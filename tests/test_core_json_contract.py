@@ -288,7 +288,18 @@ class TestMainLevelContract(unittest.TestCase):
     def _main(self, td, argv):
         cfg = _cfg(td)
         buf = io.StringIO()
-        with mock.patch.object(sys, "argv", argv), \
+        # عيب CI (2026-11-29، جولة v0.1.64): أوامر produce/
+        # assemble/publish من STAR_GATED_COMMANDS، وبوابة النجمة
+        # تطبع تحذير fail-open على stdout عند أول استدعاء
+        # لـmain() في عملية بلا حالة نجمة محفوظة وإدخال غير
+        # تفاعلي — وهي حالة عدّاء CI دائمًا، بينما لا تحدث
+        # محليًا إطلاقًا (star.json موجودة عند المالك) — فكسر
+        # التحذير وثيقة JSON الواحدة المتوقعة. QISAS_SKIP_STAR_CHECK
+        # هو مفتاح التعطيل الموثق في lib/star_gate.py نفسه؛
+        # والتأكيدات (وثيقة واحدة + رمز الخروج) تبقى صارمة.
+        with mock.patch.dict(os.environ,
+                             {"QISAS_SKIP_STAR_CHECK": "1"}), \
+                mock.patch.object(sys, "argv", argv), \
                 mock.patch.object(studio, "load_config",
                                   return_value=cfg), \
                 redirect_stdout(buf):
@@ -436,7 +447,13 @@ class TestMetaCommandsContract(unittest.TestCase):
     def _main(self, td, argv):
         cfg = _cfg(td)
         buf = io.StringIO()
-        with mock.patch.object(sys, "argv", argv), \
+        # QISAS_SKIP_STAR_CHECK=1: يعطّل بوابة النجمة أثناء
+        # استدعاء main() داخل العملية (انظر التعليق في
+        # TestMainLevelContract._main) — فلا يلوّث أي تحذير
+        # fail-open وثيقة JSON المتوقعة على عدّاء CI.
+        with mock.patch.dict(os.environ,
+                             {"QISAS_SKIP_STAR_CHECK": "1"}), \
+                mock.patch.object(sys, "argv", argv), \
                 mock.patch.object(studio, "load_config",
                                   return_value=cfg), \
                 redirect_stdout(buf):
@@ -569,7 +586,13 @@ class TestWaveCCommandsContract(unittest.TestCase):
     def _main(self, td, argv):
         cfg = _cfg(td)
         buf = io.StringIO()
-        with mock.patch.object(sys, "argv", argv), \
+        # QISAS_SKIP_STAR_CHECK=1: يعطّل بوابة النجمة أثناء
+        # استدعاء main() داخل العملية (انظر التعليق في
+        # TestMainLevelContract._main) — فلا يلوّث أي تحذير
+        # fail-open وثيقة JSON المتوقعة على عدّاء CI.
+        with mock.patch.dict(os.environ,
+                             {"QISAS_SKIP_STAR_CHECK": "1"}), \
+                mock.patch.object(sys, "argv", argv), \
                 mock.patch.object(studio, "load_config",
                                   return_value=cfg), \
                 redirect_stdout(buf):

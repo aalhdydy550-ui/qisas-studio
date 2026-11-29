@@ -37,7 +37,10 @@
 #         مثبّتة؛ وفشل المثبّت يجرّب أحدث إصدار (احتياطي متدرج).
 #   [5/7] فحص خادم الذكاء المحلي (قراءة فقط — لا يشغّل شيئًا؛
 #         يبدأ الخادم تلقائيًا عند أول أمر studio يحتاجه).
-#   [6/7] فحص doctor الكامل (مع --fix) + ملخص بالوضع النهائي.
+#   [6/7] موديل صوت Piper (تنزيل idempotent من HuggingFace مع تحقق
+#         SHA-256، ثم ملاحظة أن headless-editor نواة خاصة بالمالك
+#         غير متاحة علنًا وبديلها --backend mlt) + فحص doctor
+#         الكامل (مع --fix) + ملخص بالوضع النهائي.
 #   [7/7] كتلة PATH معلَّمة في ملفات بدء التشغيل (‏~/.local/bin
 #         و~/.npm-global/bin — نفس المجلدين اللذين يضيفهما
 #         الإصلاح الذاتي وقت التشغيل): تُستبدل في مكانها عند
@@ -304,12 +307,110 @@ path_remove_all() {
     done
 }
 
+# ---------- موديل صوت Piper (ع3 — تقييم المستخدم الجديد) ----------
+# الموديل العربي ar_JO-kareem-medium (63.2 ميجا) + ملف إعداده (.json)
+# من HuggingFace برابطين صريحين؛ والهاش متحقق منه حيًا 2026-11-29.
+# مجلد الوجهة الافتراضي ~/workspace/tts-models (يُتجاوز بـ PIPER_MODEL_DIR).
+PIPER_MODEL_URL="https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx"
+PIPER_MODEL_SHA256="9e95cab07b679da603bba17c4dec7ab3111320571964ee95c0379603c086491e"
+PIPER_MODEL_JSON_URL="${PIPER_MODEL_URL}.json"
+
 # أدوات طباعة مشتركة (قبل main() — تُستدعى من أوضاع PATH المستقلة أيضًا).
 step() { echo ""; echo "== [$1/7] $2 =="; }
 pass() { echo "[PASS] $1"; }
 warn() { echo "[WARN] $1"; }
 fail() { echo "[FAIL] $1"; }
 would() { echo "[DRY-RUN] $1"; }
+
+# ---------- موديل صوت Piper ----------
+_piper_download() {
+    # $1: الرابط، $2: ملف الهدف — curl أولًا ثم wget.
+    local url="$1" dest="$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 2 -o "$dest" "$url" 2>/dev/null
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$dest" "$url" 2>/dev/null
+    else
+        warn "لا curl ولا wget — نزّل الموديل يدويًا: $url"
+        return 1
+    fi
+}
+
+piper_model_ok() {
+    # فحص قراءة فقط (لوضع --check): الموديل موجود وبهاش صحيح؟
+    local dir="${PIPER_MODEL_DIR:-$HOME/workspace/tts-models}"
+    local model="$dir/ar_JO-kareem-medium.onnx" hash
+    if [ ! -f "$model" ]; then
+        fail "موديل Piper غائب: $model — نزّله: $PIPER_MODEL_URL"
+        return 1
+    fi
+    hash="$(sha256sum "$model" 2>/dev/null | awk '{print $1}')"
+    if [ "$hash" = "$PIPER_MODEL_SHA256" ]; then
+        pass "موديل Piper موجود بهاش صحيح ($model)"
+        return 0
+    fi
+    fail "موديل Piper بهاش مختلف — أعد تنزيله: $PIPER_MODEL_URL"
+    return 1
+}
+
+ensure_piper_model() {
+    # نزّل موديل Piper العربي + ملف إعداده (.json) — idempotent:
+    # يتخطى الملف إن وُجد بالهاش الصحيح، ويعيد تنزيله إن اختلف.
+    # التنزيل إلى ملف مؤقت ثم تحقق SHA-256 ثم نقل ذري إلى مكانه.
+    # يرجع 0 إن صار الموديل موجودًا صحيحًا (ومعه .json)، وإلا 1.
+    local dir="${PIPER_MODEL_DIR:-$HOME/workspace/tts-models}"
+    local model="$dir/ar_JO-kareem-medium.onnx"
+    local cfg="$model.json" tmp hash ok=1
+    mkdir -p "$dir" 2>/dev/null || {
+        warn "تعذّر إنشاء مجلد موديلات Piper: $dir"
+        return 1
+    }
+    if [ -f "$model" ]; then
+        hash="$(sha256sum "$model" 2>/dev/null | awk '{print $1}')"
+        if [ "$hash" = "$PIPER_MODEL_SHA256" ]; then
+            pass "موديل Piper موجود بهاش صحيح — متخطَّى ($model)"
+        else
+            warn "موديل Piper بهاش مختلف — إعادة تنزيله…"
+            rm -f "$model"
+        fi
+    fi
+    if [ ! -f "$model" ]; then
+        tmp="$model.download"
+        rm -f "$tmp"
+        echo "تنزيل موديل Piper (63 ميجا) من HuggingFace…"
+        if _piper_download "$PIPER_MODEL_URL" "$tmp"; then
+            hash="$(sha256sum "$tmp" 2>/dev/null | awk '{print $1}')"
+            if [ "$hash" = "$PIPER_MODEL_SHA256" ]; then
+                mv "$tmp" "$model"
+                pass "موديل Piper نُزّل وتحقّق SHA-256 ($model)"
+            else
+                warn "تحقق SHA-256 فشل للموديل المنزَّل (وصل: ${hash:-؟}) — أُهمل التنزيل"
+                rm -f "$tmp"
+                ok=0
+            fi
+        else
+            warn "تعذّر تنزيل موديل Piper — نزّله يدويًا: $PIPER_MODEL_URL"
+            rm -f "$tmp"
+            ok=0
+        fi
+    fi
+    if [ ! -f "$cfg" ]; then
+        tmp="$cfg.download"
+        rm -f "$tmp"
+        echo "تنزيل ملف إعداد موديل Piper (.json)…"
+        if _piper_download "$PIPER_MODEL_JSON_URL" "$tmp"; then
+            mv "$tmp" "$cfg"
+            pass "ملف إعداد Piper نُزّل ($cfg)"
+        else
+            warn "تعذّر تنزيل ملف إعداد Piper — نزّله يدويًا: $PIPER_MODEL_JSON_URL"
+            rm -f "$tmp"
+            ok=0
+        fi
+    else
+        pass "ملف إعداد Piper موجود — متخطَّى ($cfg)"
+    fi
+    [ "$ok" -eq 1 ]
+}
 
 main() {
 cd "$(dirname "$0")" || exit 1
@@ -551,15 +652,25 @@ fi
 
 # ---------- [6/7] doctor ----------
 step 6 "فحص doctor الكامل"
+# headless-editor نواة خاصة بالمالك غير متاحة علنًا — لا استنساخ
+# لها؛ والبديل لـ `run` هو `--backend mlt`.
+echo "[INFO] headless-editor نواة خاصة بالمالك غير متاحة علنًا — لا استنساخ لها؛ والبديل لـ \`run\` هو \`--backend mlt\`."
 if [ "$DRY_RUN" -eq 1 ]; then
+    would "تنزيل موديل Piper من HuggingFace إلى ~/workspace/tts-models/ مع تحقق SHA-256 (يتخطى إن وُجد صحيحًا)"
     would "تشغيل: python3 studio.py doctor --fix"
 elif [ "$CHECK" -eq 1 ]; then
+    piper_model_ok || CORE_OK=0
     if [ -f studio.py ]; then
         python3 studio.py doctor || CORE_OK=0
     else
         warn "studio.py غائب في هذا المجلد — فحص doctor متخطَّى"
     fi
 else
+    # موديل Piper قبل doctor (doctor يفحصه فحصًا أساسيًا).
+    if ! ensure_piper_model; then
+        fail "موديل Piper غير مكتمل — نزّله يدويًا ثم أعد تشغيل setup.sh"
+        CORE_OK=0
+    fi
     if [ -f studio.py ]; then
         if python3 studio.py doctor --fix; then
             pass "doctor اكتمل"

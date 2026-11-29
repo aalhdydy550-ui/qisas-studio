@@ -38,7 +38,7 @@ bash setup.sh --no-path       # تثبيت كامل بلا لمس ملفات ب�
 
 ## أنماط مثبّت AlphaCLI الستة (تقييم 2026-11-23، §2.7)
 
-المصدر: `~/workspace/alphacli-eval/REPORT-AR.md` — مثبّت AlphaCLI
+المصدر: [`docs/alphacli-eval-report-ar.md`](alphacli-eval-report-ar.md) — مثبّت AlphaCLI
 `install.sh` (v1.1.19). طُبّق منها ما يناسب `setup.sh` (المثبّت
 لا ينزّل ثنائيًا جاهزًا — تنزيلاته حزم pip)؛ والمسار المجاني
 Alphax Free (بوابة Kilo Code) **مرفوض نهائيًا ولا يُطبَّق إطلاقًا**،
@@ -221,9 +221,13 @@ ffmpeg في النظام — تقليلها يحتاج تغيير اعتماد m
 ## استكشاف الأخطاء
 
 - `doctor` يفشل على **موديل صوت Piper** أو **headless-editor**:
-  ملفان خارج المستودع (في `~/workspace/`) — نزّلهما/استنسخهما
-  كما يقول سطر `[FAIL]`، أو شغّل سكربت استعادة البيئة. هذا
-  سلوك قائم قبل هذه الحزمة وليس منها.
+  ملفان خارج المستودع. موديل Piper يُنزَّل من HuggingFace
+  (<https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx>
+  + ملف `ar_JO-kareem-medium.onnx.json` بجانبه)؛ أما
+  `headless-editor` فهو نواة خاصة بالمالك بلا مستودع عام — والبديل
+  مع `run` هو `--backend mlt` أو `--backend concat` (انظر
+  [`getting-started.md`](getting-started.md) §3، «تثبيت الأدوات
+  الثلاث»). هذا سلوك قائم قبل هذه الحزمة وليس منها.
 - `doctor` يفشل على **حماية المشروع (protect)** بعد تثبيت جديد:
   يجب ألا يحدث مع التسمية الحالية (المشتركة في `.venv-youtube`
   مستثناة). إن حدث، أبلغ المنسق — لا تحذف ملفات يدويًا.

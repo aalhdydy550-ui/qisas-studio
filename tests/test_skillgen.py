@@ -11,17 +11,21 @@
 الأوامر فيها وبعضها غائب عمدًا.
 """
 import argparse
+import json
 import os
 import re
+import subprocess
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lib import skillgen
+from lib import test_contract
 from lib.command_schema import export_schema
 from lib.skillgen import (
     NEEDS_ARABIC_REVIEW,
+    check_routed_ids,
     drift_report,
     render_command_entries,
     render_skill_commands_section,
@@ -294,6 +298,144 @@ class TestSkillCommandsSection(unittest.TestCase):
         section = render_skill_commands_section(build_mock_schema(),
                                                 MOCK_COMMANDS, "9.9.9")
         self.assertIn("v9.9.9", section)
+
+
+class TestRoutedIds(unittest.TestCase):
+    """اختبار انحدار 4.10: كل معرّف موجَّه يحلّ إلى مفتاح مضمّن.
+
+    لا «كل المفاتيح موجودة» فقط، بل «كل معرّف موجَّه يحلّ» —
+    فئة عطل AlphaCLI (4 من 137 معرّفًا موجَّهًا فقط كانت تحلّ)
+    ونفس فئة انحراف SKILL.md الذي أصاب الاستوديو (20 أمرًا
+    غائبة أُصلحت بإعادة التوليد). المعرّفات الموجَّهة هنا:
+    مفاتيح COMMANDS (بما فيها الصيغية ذات الرايات) وأعضاء
+    المجموعات الاسمية (يجب أن تكون أسماء عليا في المخطط).
+    """
+
+    def setUp(self):
+        self.schema = build_mock_schema()
+
+    def test_mock_commands_all_resolve(self):
+        result = check_routed_ids(self.schema, MOCK_COMMANDS)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["unresolved"], [])
+        self.assertEqual(result["routed"], len(MOCK_COMMANDS))
+        self.assertTrue(result["detail"].strip())
+
+    def test_variant_key_resolves_to_bare_command(self):
+        # «schedule --watch» في MOCK_COMMANDS يحلّ إلى «schedule».
+        result = check_routed_ids(
+            self.schema,
+            [("schedule --watch", "مراقبة منشور مجدول",
+              "python3 studio.py schedule --watch")])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["routed"], 1)
+
+    def test_unresolved_command_key_is_reported_by_name(self):
+        bad = list(MOCK_COMMANDS) + [
+            ("frobnicate", "أمر وصفي لا وجود له",
+             "python3 studio.py frobnicate")]
+        result = check_routed_ids(self.schema, bad)
+        self.assertFalse(result["ok"])
+        self.assertEqual(len(result["unresolved"]), 1)
+        self.assertIn("frobnicate", result["unresolved"][0])
+        self.assertEqual(result["routed"], len(bad))
+
+    def test_flag_only_key_does_not_resolve(self):
+        result = check_routed_ids(
+            self.schema, [("--watch", "راية بلا أمر", "x")])
+        self.assertFalse(result["ok"])
+        self.assertIn("--watch", result["unresolved"][0])
+
+    def test_groups_all_resolve(self):
+        groups = {"video": ["run", "queue"],
+                  "reliability": ["doctor"]}
+        result = check_routed_ids(self.schema, MOCK_COMMANDS, groups)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["routed"],
+                         len(MOCK_COMMANDS) + 3)
+
+    def test_unresolved_group_member_is_reported_by_name(self):
+        groups = {"video": ["run", "frobnicate"]}
+        result = check_routed_ids(self.schema, MOCK_COMMANDS, groups)
+        self.assertFalse(result["ok"])
+        self.assertEqual(len(result["unresolved"]), 1)
+        self.assertIn("frobnicate", result["unresolved"][0])
+        self.assertNotIn("run", result["unresolved"][0])
+
+    def test_subcommand_name_is_not_a_top_level_key(self):
+        # «add» اسم معقول ظاهريًا لكنه أمر فرعي تحت «queue»
+        # فقط — ليس مفتاحًا علويًا مضمّنًا، فلا يحلّ.
+        result = check_routed_ids(self.schema, MOCK_COMMANDS,
+                                  {"video": ["add"]})
+        self.assertFalse(result["ok"])
+        self.assertIn("add", result["unresolved"][0])
+
+    def test_nested_group_member_is_not_a_top_level_key(self):
+        # «caps» مجموعة تحت «usage» — ليست أمرًا علويًا.
+        result = check_routed_ids(self.schema, MOCK_COMMANDS,
+                                  {"video": ["caps"]})
+        self.assertFalse(result["ok"])
+
+    def test_groups_none_checks_commands_only(self):
+        result = check_routed_ids(self.schema, MOCK_COMMANDS, None)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["routed"], len(MOCK_COMMANDS))
+
+    def test_empty_inputs_are_ok(self):
+        result = check_routed_ids({"commands": []}, None, {})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["unresolved"], [])
+        self.assertEqual(result["routed"], 0)
+
+    def test_non_dict_schema_raises(self):
+        with self.assertRaises(TypeError):
+            check_routed_ids(["doctor"], MOCK_COMMANDS)
+
+    def test_non_dict_groups_raises(self):
+        with self.assertRaises(TypeError):
+            check_routed_ids(self.schema, MOCK_COMMANDS, ["video"])
+
+    def test_contract_wrapper_matches_skillgen_on_mock(self):
+        groups = {"video": ["run", "queue"]}
+        expected = check_routed_ids(self.schema, MOCK_COMMANDS,
+                                    groups)
+        result = test_contract.check_routed_ids(
+            self.schema, MOCK_COMMANDS, groups)
+        self.assertEqual(result, expected)
+
+    def test_contract_wrapper_returns_not_ok_without_exception(self):
+        result = test_contract.check_routed_ids("not-a-schema")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["unresolved"], [])
+        self.assertEqual(result["routed"], 0)
+        self.assertTrue(result["detail"].strip())
+
+
+class TestRoutedIdsLive(unittest.TestCase):
+    """حارس 4.10 على البيانات الحية: المخطط الحقيقي من
+    ``studio.py schema`` + ``lib.help_ar.COMMANDS`` +
+    ``lib.command_groups.GROUPS`` — كل معرّف موجَّه في الشجرة
+    الحية يجب أن يحلّ إلى مفتاح مضمّن حقيقي.
+
+    بلا شبكة وبلا استيراد ``studio.py``: المخطط يُبنى عبر
+    عملية فرعية (كما في ``tests/test_core_json_contract.py``).
+    """
+
+    def test_live_tables_all_resolve(self):
+        studio_root = os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))
+        proc = subprocess.run(
+            [sys.executable, "studio.py", "schema"],
+            cwd=studio_root, capture_output=True, text=True,
+            timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        schema = json.loads(proc.stdout)
+        result = test_contract.check_routed_ids(schema)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["unresolved"], [])
+        # الجداول الحية كبيرة (عشرات المفاتيح والأعضاء) —
+        # فأي عدد صغير يعني أن الجداول لم تُحمَّل أصلًا.
+        self.assertGreater(result["routed"], 100)
 
 
 if __name__ == "__main__":

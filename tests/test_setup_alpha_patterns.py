@@ -358,8 +358,12 @@ class TestMainWrapper(unittest.TestCase):
             with open(SETUP_SH, encoding="utf-8") as f:
                 lines = f.readlines()
             partial = os.path.join(tmp, "setup.sh")
+            # القطع منتصف بنية غير مكتملة (داخل heredoc PYEOF الخاص
+            # بـ path_apply_file، الأسطر 128–165) — قطع على حدّ نظيف
+            # يخرج 0 بصمت؛ إن تغيّر تخطيط setup.sh حدّث السطر ليبقى
+            # داخل بنية غير مكتملة.
             with open(partial, "w", encoding="utf-8") as f:
-                f.writelines(lines[:120])
+                f.writelines(lines[:140])
             env = dict(os.environ)
             env["HOME"] = tmp
             r = subprocess.run(["bash", partial],

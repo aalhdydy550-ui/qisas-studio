@@ -337,12 +337,47 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
         # عيب (ب) 2026-11-26: العبارات تتجاهل halign فتلتصق
         # باليسار (x≈22 < هامش 36) — توسيط بالهندسة، والرجوع
         # للهندسة القديمة حين يتعذّر القياس أو يضيق النص.
+        # جولة تزامن الكلمات 2026-11-29: عرض تراكمي كلمة
+        # بكلمة بدل العبارة كاملة دفعة واحدة (كانت الكلمات
+        # تظهر قبل نطقها بمتوسط 3.15ث). الهندسة تُحسب مرة
+        # واحدة من نص العبارة الكامل وتُستخدم لكل خطواتها —
+        # فلا يقفز موضع الكتلة مع تراكم الكلمات.
         px, pw = _centered_geometry(p["text"], CAPTION_FONTSIZE,
                                      width)
-        _text_filter(tractor, "filter-phrase%d" % i, p["text"],
-                     format_timecode(float(p["start"])),
-                     format_timecode(float(p["end"]) - 1.0 / fps),
-                     CAPTION_FONTSIZE, height - 230, 170, pw, px)
+        words = p.get("words") or []
+        if not words:
+            # بيان قديم بلا توقيتات كلمات: مرشح العبارة الواحد
+            # كما قبل (توافق خلفي).
+            _text_filter(tractor, "filter-phrase%d" % i, p["text"],
+                         format_timecode(float(p["start"])),
+                         format_timecode(float(p["end"]) - 1.0 / fps),
+                         CAPTION_FONTSIZE, height - 230, 170, pw, px)
+            continue
+        phrase_end = float(p["end"])
+        for k, w in enumerate(words):
+            w_start = float(w["start"])
+            w_end = float(w["end"])
+            if w_end <= w_start:
+                # قاعدة capite نفسها: كلمة بلا مدة تُمدَّد.
+                w_end = w_start + 0.10
+            if k + 1 < len(words):
+                step_end = min(float(words[k + 1]["start"]),
+                               phrase_end)
+            else:
+                step_end = phrase_end
+            # نهاية الخطوة = بداية التالية (بلا تداخل)؛ وناقص
+            # إطار واحد كما في مرشح العبارة الواحد.
+            step_out = step_end - 1.0 / fps
+            if step_out < w_start:
+                step_out = w_start
+            _text_filter(
+                tractor,
+                ("filter-phrase%d" % i if len(words) == 1
+                 else "filter-phrase%d-w%d" % (i, k)),
+                " ".join(str(x["w"]) for x in words[:k + 1]),
+                format_timecode(w_start),
+                format_timecode(step_out),
+                CAPTION_FONTSIZE, height - 230, 170, pw, px)
     # قائمة main_bin أخيرًا: نقطة دخول melt إلى التراكتور.
     main_bin = ET.SubElement(root, "playlist", {"id": "main_bin"})
     ET.SubElement(main_bin, "entry", {

@@ -13,6 +13,7 @@ argparse مباشرة ويقارنه بالمخطط المصدَّر.
 import argparse
 import json
 import os
+import subprocess
 import sys
 import unittest
 
@@ -410,6 +411,38 @@ class TestEdgeCases(unittest.TestCase):
         p.add_argument("--fast", action="store_true")
         schema = export_schema(ap, VERSION)
         self.assertEqual([c["name"] for c in schema["commands"]], ["run"])
+
+
+class TestRealStudioSchema(unittest.TestCase):
+    """المخطط الحي لـstudio.py (عبر عملية فرعية، بلا استيراد
+    studio): أوامر جولة AlphaCLI مربوطة فعلًا والعدد محدَّث.
+
+    جولة AlphaCLI (الدفعة ب): 134 + 4 أوامر جديدة
+    (release-guard وworkflow-check وdep-audit وarabic-text) = 138،
+    والأمر الفرعي الرابع ``publish-guard matrix``.
+    """
+
+    def _live_schema(self):
+        root = os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))
+        proc = subprocess.run(
+            [sys.executable, "studio.py", "schema"],
+            cwd=root, capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+        return json.loads(proc.stdout)
+
+    def test_live_schema_lists_new_commands_and_count_138(self):
+        doc = self._live_schema()
+        names = [c["name"] for c in doc["commands"]]
+        self.assertEqual(len(names), 138)
+        self.assertEqual(len(names), len(set(names)))
+        for want in ("release-guard", "workflow-check",
+                     "dep-audit", "arabic-text"):
+            self.assertIn(want, names)
+        guard = next(c for c in doc["commands"]
+                     if c["name"] == "publish-guard")
+        self.assertEqual([s["name"] for s in guard["subcommands"]],
+                         ["check", "verify", "watch", "matrix"])
 
 
 if __name__ == "__main__":

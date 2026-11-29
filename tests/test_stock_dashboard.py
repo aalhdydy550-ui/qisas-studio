@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+# Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
+# Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
+# Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
+"""اختبارات لوحة مخزون المحتوى — جولة Ibrahim ‏v0.1.67 (T3).
+
+بيانات وهمية فقط في مجلدات مؤقتة — بلا قراءة أي ملف
+خارج شجرة المستودع وبلا شبكة. تغطي: عدّ الفصول الجاهزة،
+حساب تاريخ النفاد، التنبيه دون 7 أيام، دفتر التغطية
+(أصل بلا حالة = خطأ)، إبراز التغييرات فقط مقابل لقطة
+سابقة، وHTML مولَّد سليم البنية.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from html.parser import HTMLParser
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from lib.stock_dashboard import (
+    StockDashboardError,
+    build_dashboard,
+    compute_exhaustion,
+    count_ready_chapters,
+    diff_snapshots,
+    is_low_stock,
+    load_previous_snapshot,
+    parse_published_tracker,
+    render_html,
+    scan_blogger,
+    scan_novel,
+    scan_reels,
+    scan_story_queue_text,
+    validate_coverage,
+    write_dashboard,
+)
+
+TODAY = "2026-11-29"
+
+
+class _TagCounter(HTMLParser):
+    """عدّاد وسوم بسيط: يرفع عند وسم غير مغلق أو متداخل خطأ."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.errors = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in ("meta", "br", "hr", "img", "link", "input"):
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if not self.stack:
+            self.errors.append("وسم إغلاق بلا فتح: %s" % tag)
+        elif self.stack[-1] != tag:
+            self.errors.append(
+                "تداخل وسوم: أُغلق %s بينما المفتوح %s"
+                % (tag, self.stack[-1]))
+        else:
+            self.stack.pop()
+
+
+def _check_html_well_formed(text):
+    parser = _TagCounter()
+    parser.feed(text)
+    parser.close()
+    return parser.errors + (["وسوم بلا إغلاق: %s" % parser.stack]
+                            if parser.stack else [])
+
+
+def _make_novel(root, chapters, published_rows, title="رواية الاختبار"):
+    """مجلد رواية وهمي: فصول + متتبع نشر."""
+    novel_dir = os.path.join(root, "novel-test")
+    chapters_dir = os.path.join(novel_dir, "chapters")
+    os.makedirs(chapters_dir)
+    for number in chapters:
+        with open(os.path.join(chapters_dir, "chapter-%02d.md" % number),
+                  "w", encoding="utf-8") as fh:
+            fh.write("# الفصل %d\n\nنص الفصل.\n" % number)
+    with open(os.path.join(novel_dir, "published-tracker.md"),
+              "w", encoding="utf-8") as fh:
+        fh.write("# تتبّع نشر «%s»\n\n" % title)
+        fh.write("| الفصل | الرابط | الحالة |\n|---|---|---|\n")
+        for number, url, status in published_rows:
+            fh.write("| الفصل %d | %s | %s |\n"
+                     % (number, url, status))
+    return novel_dir
+
+
+class TestCountChapters(unittest.TestCase):
+    def test_counts_chapter_files_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            novel_dir = _make_novel(tmp, [1, 2, 3, 5], [])
+            # ملفات ليست فصولًا: لا تُعدّ.
+            with open(os.path.join(novel_dir, "chapters",
+                                   "notes.md"),
+                      "w", encoding="utf-8") as fh:
+                fh.write("ملاحظات\n")
+            with open(os.path.join(novel_dir, "chapters",
+                                   "chapter-draft.md"),
+                      "w", encoding="utf-8") as fh:
+                fh.write("مسودة\n")
+            self.assertEqual(count_ready_chapters(novel_dir),
+                             [1, 2, 3, 5])
+
+    def test_counts_chapters_in_root_without_subdir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            novel_dir = os.path.join(tmp, "novel-x")
+            os.makedirs(novel_dir)
+            with open(os.path.join(novel_dir, "chapter-01.md"),
+                      "w", encoding="utf-8") as fh:
+                fh.write("فصل\n")
+            self.assertEqual(count_ready_chapters(novel_dir), [1])
+
+    def test_missing_dir_raises_arabic_error(self):
+        with self.assertRaises(StockDashboardError) as ctx:
+            count_ready_chapters("/no/such/novel-dir-xyz")
+        self.assertIn("تعذّر", str(ctx.exception))
+
+
+class TestPublishedTracker(unittest.TestCase):
+    def test_published_and_pending_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            novel_dir = _make_novel(tmp, [1, 2, 3], [
+                (1, "https://example.com/p1", "منشور"),
+                (2, "—", "بانتظار النشر"),
+            ])
+            tracker = os.path.join(novel_dir, "published-tracker.md")
+            result = parse_published_tracker(tracker)
+            self.assertEqual(result[1]["url"],
+                             "https://example.com/p1")
+            self.assertNotIn(2, result)
+            self.assertNotIn(3, result)
+
+    def test_missing_tracker_is_empty(self):
+        self.assertEqual(parse_published_tracker("/no/such.md"), {})
+
+
+class TestExhaustion(unittest.TestCase):
+    def test_nine_remaining_end_on_eighth_day(self):
+        # 9 فصول متبقية من 29 نوفمبر: آخرها 7 ديسمبر.
+        exhaustion, coverage = compute_exhaustion(9, 1, TODAY)
+        self.assertEqual(coverage, 9)
+        self.assertEqual(exhaustion, "2026-12-07")
+
+    def test_zero_remaining_is_exhausted_today(self):
+        exhaustion, coverage = compute_exhaustion(0, 1, TODAY)
+        self.assertEqual(coverage, 0)
+        self.assertEqual(exhaustion, TODAY)
+
+    def test_no_rate_means_no_exhaustion(self):
+        self.assertEqual(compute_exhaustion(5, None, TODAY),
+                         (None, None))
+
+    def test_two_per_day_rounds_up(self):
+        _exhaustion, coverage = compute_exhaustion(5, 2, TODAY)
+        self.assertEqual(coverage, 3)
+
+
+class TestLowStockAlert(unittest.TestCase):
+    def test_below_seven_alerts(self):
+        self.assertTrue(is_low_stock(6))
+        self.assertTrue(is_low_stock(0))
+
+    def test_seven_exactly_does_not_alert(self):
+        self.assertFalse(is_low_stock(7))
+        self.assertFalse(is_low_stock(30))
+
+    def test_no_coverage_means_no_alert(self):
+        self.assertFalse(is_low_stock(None))
+
+
+class TestScanNovel(unittest.TestCase):
+    def test_ready_published_remaining_and_alert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            novel_dir = _make_novel(tmp, [1, 2, 3, 4, 5, 6, 7, 8], [
+                (1, "https://example.com/p1", "منشور"),
+                (2, "https://example.com/p2", "منشور"),
+                (3, "https://example.com/p3", "منشور"),
+            ])
+            entry, assets = scan_novel(novel_dir, TODAY)
+            self.assertEqual(entry["name"], "رواية الاختبار")
+            self.assertEqual(entry["ready"], 8)
+            self.assertEqual(entry["published"], 3)
+            self.assertEqual(entry["remaining"], 5)
+            self.assertEqual(entry["coverage_days"], 5)
+            self.assertEqual(entry["exhaustion_date"], "2026-12-03")
+            self.assertTrue(entry["alert"])
+            self.assertIn("5 أيام", entry["alert_message"])
+            self.assertEqual(len(assets), 8)
+            published = [a for a in assets
+                         if a["status"] == "published"]
+            self.assertEqual(len(published), 3)
+            self.assertEqual(published[0]["published_where"],
+                             "https://example.com/p1")
+            ready = [a for a in assets if a["status"] == "ready"]
+            self.assertEqual(len(ready), 5)
+            self.assertTrue(all(a["published_where"] is None
+                                for a in ready))
+
+    def test_healthy_novel_has_no_alert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            novel_dir = _make_novel(tmp, list(range(1, 13)), [
+                (1, "https://example.com/p1", "منشور"),
+            ])
+            entry, _assets = scan_novel(novel_dir, TODAY)
+            self.assertEqual(entry["remaining"], 11)
+            self.assertEqual(entry["exhaustion_date"], "2026-12-09")
+            self.assertFalse(entry["alert"])
+            self.assertIsNone(entry["alert_message"])
+
+
+class TestScanReels(unittest.TestCase):
+    def test_counts_final_mp4_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sub = os.path.join(tmp, "riddle1")
+            os.makedirs(sub)
+            for name in ("riddle1-final.mp4", "riddle1-raw.mp4",
+                         "riddle1.mp4", "notes.txt"):
+                with open(os.path.join(sub, name), "w") as fh:
+                    fh.write("x")
+            with open(os.path.join(tmp, "top-final.mp4"), "w") as fh:
+                fh.write("x")
+            entry, assets = scan_reels(tmp)
+            self.assertEqual(entry["ready"], 2)
+            self.assertEqual(entry["published"], 0)
+            self.assertIsNone(entry["exhaustion_date"])
+            self.assertIsNone(entry["coverage_days"])
+            self.assertFalse(entry["alert"])
+            self.assertEqual(
+                sorted(a["id"] for a in assets),
+                ["riddle1/riddle1-final.mp4", "top-final.mp4"])
+
+    def test_missing_dir_is_zero_stock(self):
+        entry, assets = scan_reels("/no/such/videos-xyz")
+        self.assertEqual(entry["ready"], 0)
+        self.assertEqual(assets, [])
+
+
+class TestScanBlogger(unittest.TestCase):
+    def test_base_posts_only_v2_excluded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("post-01.md", "post-02.md",
+                         "post-02-v2.md", "post-03.md",
+                         "page-about.md", "MANIFEST.md"):
+                with open(os.path.join(tmp, name), "w",
+                          encoding="utf-8") as fh:
+                    fh.write("نص\n")
+            entry, assets = scan_blogger(tmp, TODAY)
+            self.assertEqual(entry["ready"], 3)
+            self.assertEqual(entry["remaining"], 3)
+            self.assertEqual(entry["coverage_days"], 3)
+            self.assertEqual(entry["exhaustion_date"], "2026-12-01")
+            self.assertTrue(entry["alert"])
+            self.assertEqual(
+                sorted(a["id"] for a in assets),
+                ["post-01", "post-02", "post-03"])
+
+    def test_published_json_marks_published(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("post-01.md", "post-02.md"):
+                with open(os.path.join(tmp, name), "w",
+                          encoding="utf-8") as fh:
+                    fh.write("نص\n")
+            with open(os.path.join(tmp, "published.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump([1], fh)
+            entry, assets = scan_blogger(tmp, TODAY)
+            self.assertEqual(entry["published"], 1)
+            self.assertEqual(entry["remaining"], 1)
+            by_id = {a["id"]: a for a in assets}
+            self.assertEqual(by_id["post-01"]["status"], "published")
+            self.assertIsNotNone(
+                by_id["post-01"]["published_where"])
+            self.assertEqual(by_id["post-02"]["status"], "ready")
+
+
+class TestScanStoryQueue(unittest.TestCase):
+    def test_waiting_entries_via_queue_lib(self):
+        text = ("# طابور قصص\n\n## في الانتظار\n\n"
+                "1. **قصة أولى** — منشور واحد\n"
+                "2. **قصة ثانية** — منشور واحد\n")
+        entry, assets, issues = scan_story_queue_text(text)
+        self.assertEqual(entry["ready"], 2)
+        self.assertEqual(entry["remaining"], 2)
+        self.assertIsNone(entry["coverage_days"])
+        self.assertFalse(entry["alert"])
+        self.assertEqual(len(assets), 2)
+        self.assertEqual(issues, [])
+
+    def test_fully_published_story_counts_published(self):
+        text = ("# طابور قصص\n\n## في الانتظار\n\n"
+                "1. **قصة أولى** — منشور واحد\n")
+        statuses = {1: {"facebook": "published",
+                        "youtube": "published",
+                        "tiktok": "published",
+                        "instagram": "published"}}
+        entry, assets, _issues = scan_story_queue_text(text, statuses)
+        self.assertEqual(entry["published"], 1)
+        self.assertEqual(entry["remaining"], 0)
+        self.assertEqual(assets[0]["status"], "published")
+
+
+class TestCoverageLedger(unittest.TestCase):
+    def test_asset_without_status_is_error(self):
+        with self.assertRaises(StockDashboardError) as ctx:
+            validate_coverage([{"id": "chapter-01",
+                                "stock": "رواية",
+                                "kind": "novel",
+                                "published_where": None,
+                                "title": "الفصل 1"}])
+        self.assertIn("بلا حالة", str(ctx.exception))
+
+    def test_asset_with_bad_status_is_error(self):
+        with self.assertRaises(StockDashboardError):
+            validate_coverage([{"id": "x", "stock": "s",
+                                "kind": "novel", "status": "soon",
+                                "published_where": None,
+                                "title": None}])
+
+    def test_published_without_where_is_error(self):
+        with self.assertRaises(StockDashboardError) as ctx:
+            validate_coverage([{"id": "chapter-01",
+                                "stock": "رواية",
+                                "kind": "novel",
+                                "status": "published",
+                                "published_where": None,
+                                "title": "الفصل 1"}])
+        self.assertIn("بلا مكان نشر", str(ctx.exception))
+
+    def test_valid_ledger_passes(self):
+        count = validate_coverage([
+            {"id": "chapter-01", "stock": "رواية", "kind": "novel",
+             "status": "published",
+             "published_where": "https://example.com/p1",
+             "title": "الفصل 1"},
+            {"id": "chapter-02", "stock": "رواية", "kind": "novel",
+             "status": "ready", "published_where": None,
+             "title": "الفصل 2"},
+        ])
+        self.assertEqual(count, 2)
+
+
+class TestDiffSnapshots(unittest.TestCase):
+    def _dashboard(self, stocks):
+        return {"stocks": stocks}
+
+    def test_only_changed_fields_appear(self):
+        previous = self._dashboard([
+            {"name": "رواية أ", "ready": 8, "published": 3,
+             "remaining": 5, "coverage_days": 5,
+             "exhaustion_date": "2026-12-03", "alert": True},
+            {"name": "مقالات بلوجر", "ready": 24, "published": 0,
+             "remaining": 24, "coverage_days": 24,
+             "exhaustion_date": "2026-12-22", "alert": False},
+        ])
+        current = self._dashboard([
+            {"name": "رواية أ", "ready": 8, "published": 4,
+             "remaining": 4, "coverage_days": 4,
+             "exhaustion_date": "2026-12-02", "alert": True},
+            {"name": "مقالات بلوجر", "ready": 24, "published": 0,
+             "remaining": 24, "coverage_days": 24,
+             "exhaustion_date": "2026-12-22", "alert": False},
+        ])
+        changes = diff_snapshots(current, previous)
+        fields = {(c["stock"], c["field"]) for c in changes}
+        self.assertEqual(fields, {
+            ("رواية أ", "published"),
+            ("رواية أ", "remaining"),
+            ("رواية أ", "coverage_days"),
+            ("رواية أ", "exhaustion_date"),
+        })
+        changed = [c for c in changes if c["field"] == "published"]
+        self.assertEqual(changed[0]["previous"], 3)
+        self.assertEqual(changed[0]["current"], 4)
+
+    def test_no_previous_marks_all_added(self):
+        current = self._dashboard([
+            {"name": "رواية أ", "ready": 1, "published": 0,
+             "remaining": 1, "coverage_days": 1,
+             "exhaustion_date": TODAY, "alert": True},
+        ])
+        changes = diff_snapshots(current, None)
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0]["field"], "added")
+
+    def test_identical_snapshots_have_no_changes(self):
+        snapshot = self._dashboard([
+            {"name": "رواية أ", "ready": 8, "published": 3,
+             "remaining": 5, "coverage_days": 5,
+             "exhaustion_date": "2026-12-03", "alert": True},
+        ])
+        self.assertEqual(diff_snapshots(snapshot, snapshot), [])
+
+    def test_removed_stock_reported(self):
+        previous = self._dashboard([
+            {"name": "رواية أ", "ready": 1, "published": 0,
+             "remaining": 1, "coverage_days": 1,
+             "exhaustion_date": TODAY, "alert": True},
+        ])
+        changes = diff_snapshots(self._dashboard([]), previous)
+        self.assertEqual(
+            [(c["stock"], c["field"]) for c in changes],
+            [("رواية أ", "removed")])
+
+
+class TestBuildDashboard(unittest.TestCase):
+    def test_full_dashboard_schema_and_alerts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            novel_dir = _make_novel(tmp, [1, 2, 3, 4, 5], [
+                (1, "https://example.com/p1", "منشور"),
+            ])
+            videos_dir = os.path.join(tmp, "videos")
+            os.makedirs(videos_dir)
+            with open(os.path.join(videos_dir, "r1-final.mp4"),
+                      "w") as fh:
+                fh.write("x")
+            blog_dir = os.path.join(tmp, "blogger")
+            os.makedirs(blog_dir)
+            with open(os.path.join(blog_dir, "post-01.md"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("مقال\n")
+            dashboard = build_dashboard(
+                {"novels": [novel_dir], "videos_dir": videos_dir,
+                 "blogger_dir": blog_dir,
+                 "queue_text": "# طابور قصص\n\n## في الانتظار\n\n"
+                               "1. **قصة** — منشور واحد\n"},
+                today=TODAY)
+            self.assertEqual(dashboard["schema_version"], 1)
+            self.assertEqual(dashboard["date"], TODAY)
+            stock_fields = {"name", "kind", "ready", "published",
+                            "remaining", "exhaustion_date",
+                            "coverage_days", "alert", "alert_message",
+                            "rate_per_day"}
+            for stock in dashboard["stocks"]:
+                self.assertTrue(stock_fields <= set(stock))
+            by_kind = {s["kind"]: s for s in dashboard["stocks"]}
+            self.assertEqual(by_kind["novel"]["remaining"], 4)
+            self.assertEqual(by_kind["articles"]["remaining"], 1)
+            self.assertEqual(by_kind["reels"]["ready"], 1)
+            self.assertEqual(by_kind["stories"]["ready"], 1)
+            # التنبيهات: الرواية (4 أيام) والمقالات (يوم واحد).
+            alert_names = {a["stock"] for a in dashboard["alerts"]}
+            self.assertEqual(alert_names,
+                             {"رواية الاختبار", "مقالات بلوجر"})
+            # دفتر التغطية: 5 فصول + ريل + مقال + قصة = 8 أصول.
+            self.assertEqual(len(dashboard["coverage"]), 8)
+            for asset in dashboard["coverage"]:
+                self.assertIn(asset["status"],
+                              ("ready", "published"))
+            # بلا سابقة: كل مخزون «جديد».
+            self.assertEqual(len(dashboard["changes"]), 4)
+            self.assertTrue(all(c["field"] == "added"
+                                for c in dashboard["changes"]))
+
+    def test_empty_sources_build_clean_dashboard(self):
+        dashboard = build_dashboard({}, today=TODAY)
+        self.assertEqual(dashboard["stocks"], [])
+        self.assertEqual(dashboard["alerts"], [])
+        self.assertEqual(dashboard["coverage"], [])
+        self.assertEqual(dashboard["changes"], [])
+
+    def test_novels_root_skips_dirs_without_chapters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _make_novel(tmp, [1, 2], [])
+            # مجلد novel-* بلا فصول (مسح مثلًا): لا يدخل اللوحة.
+            empty_dir = os.path.join(tmp, "novel-survey")
+            os.makedirs(empty_dir)
+            with open(os.path.join(empty_dir, "REPORT.md"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("مسح\n")
+            dashboard = build_dashboard({"novels_root": tmp},
+                                        today=TODAY)
+            names = [s["name"] for s in dashboard["stocks"]]
+            self.assertEqual(names, ["رواية الاختبار"])
+            # الرواية الوهمية فصلان فقط فتنبيهها صحيح؛ والمهم
+            # أن مجلد المسح بلا فصول لم يدخل اللوحة أصلًا.
+            self.assertEqual(
+                [a["stock"] for a in dashboard["alerts"]],
+                ["رواية الاختبار"])
+
+
+class TestHtmlAndWrite(unittest.TestCase):
+    def _dashboard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            novel_dir = _make_novel(tmp, [1, 2, 3, 4, 5], [
+                (1, "https://example.com/p1", "منشور"),
+            ])
+            return build_dashboard({"novels": [novel_dir]},
+                                   today=TODAY)
+
+    def test_html_well_formed_and_contains_stock(self):
+        dashboard = self._dashboard()
+        text = render_html(dashboard)
+        self.assertEqual(_check_html_well_formed(text), [])
+        self.assertIn("<!DOCTYPE html>", text)
+        self.assertIn('dir="rtl"', text)
+        self.assertIn("رواية الاختبار", text)
+        self.assertIn("2026-12-02", text)  # تاريخ النفاد (4 متبقية)
+        self.assertIn("تنبيه", text)
+        self.assertIn("الفصل 1", text)
+
+    def test_html_escapes_injected_text(self):
+        dashboard = self._dashboard()
+        dashboard["stocks"][0]["name"] = "<script>alert(1)</script>"
+        text = render_html(dashboard)
+        self.assertNotIn("<script>alert(1)</script>", text)
+        self.assertIn("&lt;script&gt;", text)
+
+    def test_write_and_load_previous_snapshot(self):
+        dashboard = self._dashboard()
+        with tempfile.TemporaryDirectory() as runs:
+            json_path, html_path = write_dashboard(dashboard, runs)
+            self.assertTrue(os.path.isfile(json_path))
+            self.assertTrue(os.path.isfile(html_path))
+            self.assertTrue(json_path.endswith(".json"))
+            with open(json_path, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            self.assertEqual(saved["schema_version"], 1)
+            self.assertEqual(saved["stocks"][0]["name"],
+                             "رواية الاختبار")
+            previous = load_previous_snapshot(
+                runs, exclude=json_path)
+            self.assertIsNone(previous)  # بلا لقطة أقدم
+            previous = load_previous_snapshot(runs)
+            self.assertEqual(previous["date"], TODAY)
+            # اللقطة التالية تبرز التغييرات فقط مقابلها.
+            second = build_dashboard(
+                {"novels": []}, today=TODAY, previous=previous)
+            self.assertEqual(
+                [(c["stock"], c["field"]) for c in second["changes"]],
+                [("رواية الاختبار", "removed")])
+
+    def test_load_previous_ignores_corrupt_files(self):
+        with tempfile.TemporaryDirectory() as runs:
+            bad = os.path.join(runs, "stock-dashboard-20260101.json")
+            with open(bad, "w", encoding="utf-8") as fh:
+                fh.write("{not json")
+            self.assertIsNone(load_previous_snapshot(runs))
+
+
+if __name__ == "__main__":
+    unittest.main()
