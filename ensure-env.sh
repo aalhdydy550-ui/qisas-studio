@@ -12,10 +12,11 @@
 # هذا الحارس يتحقق بصمت (أقل من ثانية إن كان كل شيء سليمًا) ويصلح تلقائيًا:
 #  - ملف الخدمة الغائب: يُعاد نسخه + daemon-reload + enable فورًا (سريع).
 #  - خادم OmniRoute المتوقف: يُشغَّل على loopback فورًا (سريع، بلا انتظار).
-#  - روابط /usr/local/bin الغائبة: تُعاد عبر setup-env.sh (كانت تُفحص
-#    بـ`command -v` فقط، فيراها الحارس «موجودة» ما دام ثنائي الـhome
-#    على PATH رغم غياب الرابط — عيب وُجد 2026-11-22).
-#  - أي إصلاح بطيء (تثبيت أدوات apt، قاعدة ClamAV، روابط الأدوات): يُطلق
+#  - روابط /usr/local/bin الغائبة أو الخاطئة: تُعاد متزامنًا بـ`ln -sf`
+#    فورًا (بلا خلفية وبلا apt)، وتُسجَّل إعادة الإنشاء في السجل
+#    (كانت تُفحص بـ`command -v` فقط، فيراها الحارس «موجودة» ما دام
+#    ثنائي الـhome على PATH رغم غياب الرابط — عيب وُجد 2026-11-22).
+#  - أي إصلاح بطيء (استعادة lynis، تحديث قاعدة ClamAV، أو ما تبقى من setup-env.sh): يُطلق
 #    في الخلفية منفصلًا بلا حظر للمتصل، مع قفل flock واحد يمنع إصلاحين
 #    متزامنين، وانتظار قفل apt إن كان مشغولًا.
 # آمن عند الاستدعاء المتكرر (idempotent)، ولا يفشل المتصل أبدًا.
@@ -27,16 +28,28 @@
 #   bash ~/workspace/ensure-env.sh --apt-only # أدوات الحماية + قاعدة ClamAV فقط
 #   bash ~/workspace/ensure-env.sh --dry-run  # قراءة فقط: ما الغائب وما الذي كان سيُصلح
 #
-# --- الحد المتبقي (بصراحة، 2026-11-22) ---
-# تثبيتات apt لا يمكن جعلها دائمة على هذه الـVM بتصميمها: كل ريستارت يعيد
-# /usr و/etc إلى حالة صورة النظام (يُسجَّل ذلك في /var/lib/hatch/os-intent)،
-# فتُمسح الحزم المثبتة بعد الصورة (أدوات الحماية الست + ffmpeg + غيرها) ومعها
-# قاعدة ClamAV وروابط /usr/local/bin وملف الخدمة. لا يوجد مسار «ثبّت مرة
-# واحدة وانتهى» — الحارس هو الحل: يعيد التثبيت تلقائيًا عند أول تشغيل بعد
-# الريستارت. ما ينجو بطبيعته: كل شيء في الـhome (ثنائيات، venvs، إعدادات،
-# بيانات studio). وما لا يعمل أصلًا في الـVM: fail2ban وufw مثبّتان لكن
-# netfilter ممنوع فيهما — يُعاد تثبيتهما ليبقى الفحص أخضر، لا ليعملا.
+# --- الحل الدائم (جولة env-permanence-round، 2026-11-29) ---
+# كل ما يحتاجه الاستوديو يعيش الآن في الـhome (الذي ينجو من الريستارت):
+# إغلاق melt الكامل في ~/opt/mlt، وحدة piper في venv منزلي
+# ~/workspace/tts-venv، محرك ClamAV وقاعدته في ~/opt/clamav، وأدوات
+# الحماية الست في ~/opt/* و~/workspace/protection — فلا إعادة تثبيت
+# apt بعد أي ريستارت. ما يُمسح ما زال يُمسح بالتصميم (حزم apt في /usr
+# وملف الخدمة في /etc وروابط /usr/local/bin)، لكن استعادته رخيصة:
+# ملف الخدمة والروابط والخادم تُعاد متزامنًا في هذا الحارس، وشبكة
+# أمان apt (انتظار القفل حتى 20 دقيقة في الإصلاح الخلفي) ما زالت
+# موجودة للحالات الطارئة فقط — مثل غياب أداة منزلية يستدعي بديل apt.
+# وما لا يعمل أصلًا في الـVM: fail2ban وufw ثنائيا home للفحص فقط —
+# netfilter ممنوع فيهما، فيبقى الفحص أخضر دون ادعاء وظيفة.
 # انظر التفصيل في ~/workspace/ensure-env-README.md.
+#
+# (2026-11-29 — حل مشكلة بقاء الأدوات ممسوحة بعد الريستارت): الإصلاح
+# الخلفي كان ينتظر قفل apt دقيقتين فقط ثم يُؤجَّل، بينما إعادة تشغيل
+# النظام تحتجزه ~20 دقيقة — فكان أول إصلاح بعد كل ريستارت يُؤجَّل حتمًا
+# وتبقى الأدوات غائبة حتى الاستدعاء التالي (كرون بعد 30 دقيقة أو أكثر).
+# صارت المهلة 20 دقيقة (240 × 5ث) فينتظر الإصلاح تحرر القفل ويكمل
+# في الاستدعاء نفسه، وعتبة تقادم قفل الإصلاح 45 دقيقة بدل 30 حتى لا
+# يُحذف قفل إصلاح ما زال يعمل. ما زال المسح نفسه حتميًا بالتصميم
+# (حزم apt لا تعيش في الـhome)، لكن الاستعادة صارت في استدعاء واحد.
 #
 # إصلاحات 2026-11-22 (حل مشكلة التثبيت بعد إعادة التشغيل):
 #  1) حلقة انتظار قفل apt كانت عمياء: `flock -n` على /var/lib/dpkg/lock
@@ -56,11 +69,12 @@ WORKSPACE="$HOME_DIR/workspace"
 UNIT_SRC="$WORKSPACE/studio-env-restore.service"
 UNIT_DST="/etc/systemd/system/studio-env-restore.service"
 SETUP_ENV="$WORKSPACE/setup-env.sh"
-RESTORE_TOOLS="$WORKSPACE/restore-system-tools.sh"
 UPDATE_DB="$WORKSPACE/update-clamav-db.sh"
 PROTECT_DIR="$WORKSPACE/protection"
 GITLEAKS_BIN="$PROTECT_DIR/bin/gitleaks"
 RESTORE_GITLEAKS="$PROTECT_DIR/restore-gitleaks.sh"
+LYNIS_BIN="$PROTECT_DIR/bin/lynis/lynis"
+RESTORE_LYNIS="$PROTECT_DIR/restore-lynis.sh"
 PROTECT_SCRIPTS=(integrity.py perm-audit.py clamav-scan.sh)
 BASELINE_FILE="$PROTECT_DIR/baseline.json"
 LOG_FILE="$WORKSPACE/ensure-env.log"
@@ -167,17 +181,42 @@ omniroute_bind_address() {
 }
 
 HOME_TOOLS=(ffmpeg melt yt-dlp omniroute ollama piper zstd)
-APT_TOOLS=(lynis clamscan rkhunter chkrootkit fail2ban-client ufw)
+PROTECT_TOOLS=(lynis clamscan rkhunter chkrootkit fail2ban-client ufw)
+# مسارات أدوات الحماية المنزلية (جولة الدوام 2026-11-29): كل أداة
+# بمسارها المطلق في الـhome بدل اسم apt على PATH.
+# lynis شجرة في ~/workspace/protection/bin/lynis (سكربتها bin/lynis/lynis)؛
+# وclamscan من بادئة T4 في ~/opt/clamav؛ والباقي أغلفة/ثنائيات في ~/opt/*.
+protect_tool_path() { # protect_tool_path <tool> — المسار المطلق للأداة
+    case "$1" in
+        lynis) echo "$LYNIS_BIN" ;;
+        clamscan) echo "$HOME_DIR/opt/clamav/usr/bin/clamscan" ;;
+        rkhunter) echo "$HOME_DIR/opt/rkhunter/bin/rkhunter" ;;
+        chkrootkit) echo "$HOME_DIR/opt/chkrootkit/usr/sbin/chkrootkit" ;;
+        fail2ban-client) echo "$HOME_DIR/opt/fail2ban/bin/fail2ban-client" ;;
+        ufw) echo "$HOME_DIR/opt/ufw/bin/ufw" ;;
+    esac
+}
 # روابط /usr/local/bin المتوقعة: الأداة -> هدفها في الـhome.
 # (ffmpeg ثنائي apt في /usr/bin فلا رابط له هنا.)
 LINK_TOOLS=(melt yt-dlp omniroute ollama piper zstd)
 
+melt_home_ok() { # نسخة home موجودة وتحمّل وحداتها بلا أخطاء dlopen (كما في setup-env.sh)
+    [ -x "$HOME_DIR/opt/mlt/bin/melt" ] || return 1
+    _melt_out="$("$HOME_DIR/opt/mlt/bin/melt" -version 2>&1)" || return 1
+    case "$_melt_out" in
+        *'failed to dlopen'*) return 1 ;;
+    esac
+    return 0
+}
+
 link_target() { # link_target <tool> — الهدف المتوقع لرابط الأداة
     case "$1" in
-        # melt: نسخة apt أولًا (عيب 2026-11-22: نسخة ~/opt/mlt
-        # المنزلية مكسورة بعد الريستارت — مكتبات نظامها ممسوحة)؛
-        # والمنزلية بديل فقط إن غابت apt.
-        melt) if [ -x /usr/bin/melt ]; then echo "/usr/bin/melt"; else echo "$HOME_DIR/opt/mlt/bin/melt"; fi ;;
+        # melt: المنزلية (~/opt/mlt، الإغلاق الكامل — جولة
+        # env-permanence-round) أولًا إن عملت؛ ونسخة apt بديل إن
+        # غابت المنزلية أو فشلت. (قرار المنسّق: setup-env.sh يربط
+        # المنزلي أولًا، فالحارس يجب أن يتفق معه وإلا قلب الرابط
+        # ذهابًا وإيابًا عند كل إصلاح.)
+        melt) if melt_home_ok; then echo "$HOME_DIR/opt/mlt/bin/melt"; elif [ -x /usr/bin/melt ]; then echo "/usr/bin/melt"; else echo "$HOME_DIR/opt/mlt/bin/melt"; fi ;;
         yt-dlp) echo "$HOME_DIR/.local/bin/yt-dlp" ;;
         omniroute) echo "$HOME_DIR/.npm-global/bin/omniroute" ;;
         ollama) echo "$HOME_DIR/opt/ollama/bin/ollama" ;;
@@ -188,7 +227,7 @@ link_target() { # link_target <tool> — الهدف المتوقع لرابط ا
 
 missing_home=()
 missing_links=()
-missing_apt=()
+missing_protect=()
 db_missing=0
 unit_missing=0
 server_down=0
@@ -221,16 +260,25 @@ if [ "$APT_ONLY" -eq 0 ]; then
     fi
 fi
 
-# 3) أدوات حماية apt
-for t in "${APT_TOOLS[@]}"; do
-    command -v "$t" >/dev/null 2>&1 || missing_apt+=("$t")
+# 3) أدوات الحماية المنزلية (جولة الدوام 2026-11-29) — مسارات home
+# بدل `command -v` على أسماء apt؛ الحضور (`-x`) يكفي لأن fail2ban/ufw
+# للفحص فقط وchkrootkit يخرج 1 حتى عند طباعة إصداره (انظر المواصفة).
+for t in "${PROTECT_TOOLS[@]}"; do
+    _p="$(protect_tool_path "$t")"
+    [ -x "$_p" ] || missing_protect+=("$t")
 done
+# lynis وحدها لها استعادة تلقائية (restore-lynis.sh) عند الحذف العرضي؛
+# فتُفحص وظيفيًا لا حضورًا فقط — كبوابة gitleaks المجاورة.
+lynis_missing=0
+if [ ! -x "$LYNIS_BIN" ] || ! "$LYNIS_BIN" --version >/dev/null 2>&1; then
+    lynis_missing=1
+fi
 # 4) قاعدة بيانات ClamAV — فحص كل نمط على حدة: glob بلا مطابقات يبقى
 # نصًا حرفيًا في bash، فيفشل `ls نمط1 نمط2` إن لم يطابق أحدهما (عيب
 # وُجد 2026-11-21: قاعدة موجودة بصيغة .cvd فقط قُرئت «غائبة» لأن
 # ‎*.cld بلا مطابقات فأفشل ls كله).
 db_missing=1
-for db in /var/lib/clamav/*.cvd /var/lib/clamav/*.cld; do
+for db in "$HOME_DIR/opt/clamav/db"/*.cvd "$HOME_DIR/opt/clamav/db"/*.cld; do
     [ -e "$db" ] && { db_missing=0; break; }
 done
 # 4ب) أدوات الحماية المنزلية (جولة حماية 2026-11-22) — فحص سريع بلا شبكة:
@@ -254,18 +302,18 @@ if [ "$DRY_RUN" -eq 1 ]; then
     say "links missing: ${missing_links[*]:-none}"
     say "fc-list: $([ "$fclist_missing" -eq 1 ] && echo MISSING || echo OK)"
     say "python-libs yaml/PIL: $([ "$py_missing" -eq 1 ] && echo MISSING || echo OK)"
-    say "apt-tools missing: ${missing_apt[*]:-none}"
+    say "protect-tools missing: ${missing_protect[*]:-none}"
     say "clamav-db: $([ "$db_missing" -eq 1 ] && echo MISSING || echo OK)"
     say "gitleaks: $([ "$gitleaks_missing" -eq 1 ] && echo MISSING || echo OK)"
     say "protect-scripts missing: ${missing_protect_scripts[*]:-none}"
     say "integrity-baseline: $([ "$baseline_missing" -eq 1 ] && echo MISSING || echo OK)"
     say "server: $([ "$server_down" -eq 1 ] && echo DOWN || echo OK)"
     [ "$unit_missing" -eq 1 ] && say "WOULD: restore unit file (sync)"
-    { [ "${#missing_home[@]}" -gt 0 ] || [ "${#missing_links[@]}" -gt 0 ] \
+    { [ "${#missing_home[@]}" -gt 0 ] \
         || [ "$fclist_missing" -eq 1 ] || [ "$py_missing" -eq 1 ]; } \
         && say "WOULD: run setup-env.sh (background)"
-    [ "${#missing_apt[@]}" -gt 0 ] && say "WOULD: run restore-system-tools.sh (background)"
-    [ "$db_missing" -eq 1 ] && [ "${#missing_apt[@]}" -eq 0 ] \
+    [ "$lynis_missing" -eq 1 ] && say "WOULD: run restore-lynis.sh (background)"
+    [ "$db_missing" -eq 1 ] && [ "${#missing_protect[@]}" -eq 0 ] \
         && say "WOULD: run update-clamav-db.sh (background)"
     [ "$gitleaks_missing" -eq 1 ] && say "WOULD: run restore-gitleaks.sh (background)"
     [ "$server_down" -eq 1 ] && say "WOULD: start omniroute server (sync, loopback)"
@@ -305,6 +353,18 @@ if [ "$server_down" -eq 1 ]; then
     fi
 fi
 
+# --- إصلاح سريع متزامن: روابط /usr/local/bin الغائبة أو الخاطئة ---
+# (جولة env-permanence-round، T6): الرابط مجرد `ln -sf` فوري بلا apt
+# وبلا خلفية — يُعاد هنا متزامنًا بعد إصلاح الخدمة والخادم، وتُسجَّل
+# إعادة الإنشاء في السجل. غياب رابط لم يعد سببًا لإطلاق setup-env.sh.
+for _lt in "${missing_links[@]}"; do
+    if $SUDO ln -sf "$(link_target "$_lt")" "/usr/local/bin/$_lt" 2>/dev/null; then
+        log "links: أُعيد إنشاء رابط /usr/local/bin/$_lt -> $(link_target "$_lt")"
+    else
+        log "links: تحذير — تعذّر إعادة إنشاء رابط /usr/local/bin/$_lt"
+    fi
+done
+
 # --- تحذيرات متزامنة: سكربت حماية أو أساس سلامة غائب (لا إصلاح تلقائي) ---
 if [ "${#missing_protect_scripts[@]}" -gt 0 ]; then
     log "protect: تحذير — سكربتات حماية غائبة: ${missing_protect_scripts[*]} (لا تُولَّد تلقائيًا)"
@@ -315,13 +375,13 @@ fi
 
 # --- إصلاحات بطيئة في الخلفية (مرة واحدة تحت قفل واحد) ---
 NEED=()
-{ [ "${#missing_home[@]}" -gt 0 ] || [ "${#missing_links[@]}" -gt 0 ] \
+{ [ "${#missing_home[@]}" -gt 0 ] \
     || [ "$fclist_missing" -eq 1 ] || [ "$py_missing" -eq 1 ]; } \
     && [ -f "$SETUP_ENV" ] && NEED+=("$SETUP_ENV")
-[ "${#missing_apt[@]}" -gt 0 ] && [ -f "$RESTORE_TOOLS" ] && NEED+=("$RESTORE_TOOLS")
-if [ "$db_missing" -eq 1 ] && [ "${#missing_apt[@]}" -eq 0 ] \
+[ "$lynis_missing" -eq 1 ] && [ -f "$RESTORE_LYNIS" ] && NEED+=("$RESTORE_LYNIS")
+if [ "$db_missing" -eq 1 ] && [ "${#missing_protect[@]}" -eq 0 ] \
     && [ -f "$UPDATE_DB" ]; then
-    NEED+=("$UPDATE_DB")  # restore-system-tools.sh يحدّث القاعدة أصلًا إن شُغّل
+    NEED+=("$UPDATE_DB")
 fi
 [ "$gitleaks_missing" -eq 1 ] && [ -f "$RESTORE_GITLEAKS" ] && NEED+=("$RESTORE_GITLEAKS")
 
@@ -329,7 +389,10 @@ if [ "${#NEED[@]}" -gt 0 ]; then
     (
         _repair_lockdir="/tmp/ensure-env.lock.d"
         if ! mkdir "$_repair_lockdir" 2>/dev/null; then
-            if [ -d "$_repair_lockdir" ] && [ -n "$(find "$_repair_lockdir" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then
+            # عتبة التقادم 45 دقيقة (لا 30): انتظار القفل حتى 20 دقيقة
+            # + زمن الإصلاح قد يتجاوز 30 دقيقة إجمالًا، فلا يُحذف قفل
+            # إصلاح ما زال يعمل فيُطلق إصلاح ثانٍ متزامن.
+            if [ -d "$_repair_lockdir" ] && [ -n "$(find "$_repair_lockdir" -maxdepth 0 -mmin +45 2>/dev/null)" ]; then
                 rmdir "$_repair_lockdir" 2>/dev/null
                 mkdir "$_repair_lockdir" 2>/dev/null || exit 0
             else
@@ -339,18 +402,21 @@ if [ "${#NEED[@]}" -gt 0 ]; then
         chmod 700 "$_repair_lockdir" 2>/dev/null || true
         trap 'rmdir "$_repair_lockdir" 2>/dev/null' EXIT
         # السجل يُكتب هنا (بعد الفوز بالقفل) حتى لا يتكرر إن استُدعي الحارس مرتين
-        log "repair: إطلاق إصلاح خلفي: ${NEED[*]} (أدوات home غائبة: ${missing_home[*]:-لا} | روابط غائبة: ${missing_links[*]:-لا} | fc-list: $([ "$fclist_missing" -eq 1 ] && echo غائب || echo موجود) | مكتبات بايثون: $([ "$py_missing" -eq 1 ] && echo غائبة || echo موجودة) | أدوات apt غائبة: ${missing_apt[*]:-لا} | قاعدة ClamAV: $([ "$db_missing" -eq 1 ] && echo غائبة || echo موجودة) | gitleaks: $([ "$gitleaks_missing" -eq 1 ] && echo غائب || echo موجود))"
-        # انتظر قفل apt إن كان مشغولًا بإصلاح آخر (حتى دقيقتين) —
+        log "repair: إطلاق إصلاح خلفي: ${NEED[*]} (أدوات home غائبة: ${missing_home[*]:-لا} | روابط غائبة: ${missing_links[*]:-لا} | fc-list: $([ "$fclist_missing" -eq 1 ] && echo غائب || echo موجود) | مكتبات بايثون: $([ "$py_missing" -eq 1 ] && echo غائبة || echo موجودة) | أدوات حماية غائبة: ${missing_protect[*]:-لا} | قاعدة ClamAV: $([ "$db_missing" -eq 1 ] && echo غائبة || echo موجودة) | gitleaks: $([ "$gitleaks_missing" -eq 1 ] && echo غائب || echo موجود))"
+        # انتظر قفل apt إن كان مشغولًا (حتى 20 دقيقة) — إعادة تشغيل
+        # النظام تحتجزه ~20 دقيقة (os-intent replay)، فمهلة الدقيقتين
+        # القديمة كانت تُؤجَّل الإصلاح دائمًا بعد الريستارت فيبقى
+        # الاستوديو مكسورًا حتى الاستدعاء التالي (كرون بعد 30 دقيقة).
         # بمسبار fcntl حقيقي لا بـflock (انظر apt_lock_held). وإن بقي
         # مشغولًا بعد المهلة يُؤجَّل الإصلاح كله لهذه المرة (الاستدعاء
         # التالي يعيد المحاولة) بدل تشغيل apt في وجه قفل فيفشل.
         _waited=0
-        while apt_lock_held && [ "$_waited" -lt 24 ]; do
+        while apt_lock_held && [ "$_waited" -lt 240 ]; do
             sleep 5
             _waited=$((_waited + 1))
         done
         if apt_lock_held; then
-            log "repair: تأجيل — قفل apt ما زال مشغولًا بعد دقيقتين؛ سيُعاد الإصلاح عند الاستدعاء التالي"
+            log "repair: تأجيل — قفل apt ما زال مشغولًا بعد 20 دقيقة؛ سيُعاد الإصلاح عند الاستدعاء التالي"
             exit 0
         fi
         {

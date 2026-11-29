@@ -38,20 +38,33 @@ def _read(path):
         return f.read()
 
 
-# أدوات apt للحماية + قاعدة ClamAV: موجودة على آلة المستخدم
+# أدوات الحماية المنزلية + قاعدة ClamAV: موجودة على آلة المستخدم
 # المهيأة فقط؛ غيابها في CI لا يعني عطلًا في الحارس نفسه،
 # فالفحص الجاف «الصحي» يتخطى عند غيابها (جولة v0.1.41).
-_APT_PROTECT_TOOLS = ("lynis", "clamscan", "rkhunter", "chkrootkit",
-                      "fail2ban-client", "ufw")
+# جولة env-permanence-round (T7، (ب)): الفحص صار على مسارات الـhome
+# بدل `shutil.which` على أسماء apt و`/var/lib/clamav` — لأن الحارس
+# نفسه (T6) صار يفحص تلك المسارات؛ فالمساعد هنا يطابق الحارس حرفيًا
+# (المسارات من مواصفتي T4/T5)، وإلا لتخطى الاختبار الصحي خطأً رغم
+# أن الأدوات المنزلية موجودة.
+_HOME_PROTECT_TOOL_PATHS = {
+    "lynis": "~/workspace/protection/bin/lynis/lynis",
+    "clamscan": "~/opt/clamav/usr/bin/clamscan",
+    "rkhunter": "~/opt/rkhunter/bin/rkhunter",
+    "chkrootkit": "~/opt/chkrootkit/usr/sbin/chkrootkit",
+    "fail2ban-client": "~/opt/fail2ban/bin/fail2ban-client",
+    "ufw": "~/opt/ufw/bin/ufw",
+}
 
 
 def _protection_tools_present():
     import glob
-    import shutil
-    if any(shutil.which(t) is None for t in _APT_PROTECT_TOOLS):
-        return False
-    return bool(glob.glob("/var/lib/clamav/*.cvd")
-                + glob.glob("/var/lib/clamav/*.cld"))
+    for rel in _HOME_PROTECT_TOOL_PATHS.values():
+        path = os.path.expanduser(rel)
+        if not os.path.isfile(path) or not os.access(path, os.X_OK):
+            return False
+    db_dir = os.path.join(os.path.expanduser("~"), "opt", "clamav", "db")
+    return bool(glob.glob(os.path.join(db_dir, "*.cvd"))
+                + glob.glob(os.path.join(db_dir, "*.cld")))
 
 
 class TestGuardDryRun(unittest.TestCase):
@@ -71,20 +84,28 @@ class TestGuardDryRun(unittest.TestCase):
         self.assertIn("links missing: none", r.stdout)
         self.assertIn("fc-list: OK", r.stdout)
         self.assertIn("python-libs yaml/PIL: OK", r.stdout)
-        self.assertIn("apt-tools missing: none", r.stdout)
+        # جولة env-permanence-round (T7، (أ)): سطر الفحص الجاف أُعيدت
+        # تسميته من `apt-tools missing:` إلى `protect-tools missing:`
+        # لأن الفحص صار على مسارات home بدل أسماء apt (PLAN §3.3) —
+        # التسمية القديمة صارت مضللة، والسلوك نفسه (لا غائب) لم يتغير.
+        self.assertIn("protect-tools missing: none", r.stdout)
         self.assertIn("clamav-db: OK", r.stdout)
 
     @unittest.skipUnless(
         _protection_tools_present(),
-        "آلة غير مهيأة بالكامل (أدوات apt للحماية أو قاعدة "
-        "ClamAV غائبة) — بيئة CI")
+        # جولة env-permanence-round (T7، (ب)): التخطي صار عند غياب
+        # أدوات الحماية المنزلية أو القاعدة المنزلية (لا أدوات apt).
+        "آلة غير مهيأة بالكامل (أدوات الحماية المنزلية أو قاعدة "
+        "ClamAV المنزلية غائبة) — بيئة CI")
     def test_dry_run_apt_only_healthy(self):
         env = dict(os.environ, PATH=FULL_PATH)
         r = subprocess.run(["/bin/bash", GUARD, "--apt-only", "--dry-run"],
                            capture_output=True, text=True, env=env,
                            timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("apt-tools missing: none", r.stdout)
+        # جولة env-permanence-round (T7، (أ)): إعادة التسمية نفسها
+        # كما في test_dry_run_healthy — الفحص على مسارات home.
+        self.assertIn("protect-tools missing: none", r.stdout)
         self.assertIn("clamav-db: OK", r.stdout)
 
 
@@ -441,6 +462,169 @@ class TestGuardScriptsInSync(unittest.TestCase):
             self.assertEqual(
                 repo_hash, live_hash,
                 "%s انحرف بين المستودع و~/workspace/ — زامنهما" % name)
+
+
+class TestEnvPermanenceHomePaths(unittest.TestCase):
+    """السلوك الجديد في جولة env-permanence-round (T7، (ج)):
+    الحارس وسكربت الإعداد يعملان من الـhome بلا apt بعد الريستارت.
+    كل اختبار هنا جديد في هذه الجولة؛ لا يضعف تأكيدًا قائمًا."""
+
+    def test_guard_clamav_db_points_to_home_db(self):
+        """T4: فحص قاعدة ClamAV في الحارس يشير إلى ~/opt/clamav/db
+        لا إلى /var/lib/clamav (الذي يُمسح كل ريستارت)."""
+        src = _read(GUARD)
+        self.assertIn('"$HOME_DIR/opt/clamav/db"/*.cvd', src)
+        self.assertIn('"$HOME_DIR/opt/clamav/db"/*.cld', src)
+        self.assertNotIn("/var/lib/clamav", src)
+        # حيًا: القاعدة المنزلية موجودة فعلًا على الآلة المهيأة.
+        import glob
+        db_dir = os.path.expanduser("~/opt/clamav/db")
+        self.assertTrue(
+            glob.glob(os.path.join(db_dir, "*.cvd"))
+            + glob.glob(os.path.join(db_dir, "*.cld")),
+            "القاعدة المنزلية غائبة: %s" % db_dir)
+
+    def test_guard_protect_tools_point_to_home_paths(self):
+        """T5: فحص أدوات الحماية في الحارس يشير إلى مسارات home
+        (protect_tool_path) لا إلى `command -v` على أسماء apt،
+        وسطر الفحص الجاف `protect-tools missing:` لا `apt-tools`."""
+        src = _read(GUARD)
+        self.assertIn(
+            "PROTECT_TOOLS=(lynis clamscan rkhunter chkrootkit "
+            "fail2ban-client ufw)", src)
+        self.assertIn("protect_tool_path", src)
+        self.assertIn("missing_protect", src)
+        self.assertIn("protect-tools missing:", src)
+        self.assertNotIn("APT_TOOLS=", src)
+        self.assertNotIn("missing_apt", src)
+        self.assertNotIn("apt-tools missing:", src)
+        for tool, rel in _HOME_PROTECT_TOOL_PATHS.items():
+            if tool == "lynis":
+                # lynis شجرة في protection/bin/lynis (سكربتها
+                # bin/lynis/lynis) — مسارها عبر LYNIS_BIN.
+                self.assertIn('LYNIS_BIN="$PROTECT_DIR/bin/lynis/lynis"',
+                              src)
+            else:
+                home_path = rel.replace("~", "$HOME_DIR", 1)
+                self.assertIn('"%s"' % home_path, src, tool)
+            # حيًا: كل أداة منزلية موجودة وقابلة للتنفيذ.
+            path = os.path.expanduser(rel)
+            self.assertTrue(os.path.isfile(path),
+                            "أداة الحماية المنزلية غائبة: %s" % path)
+            self.assertTrue(os.access(path, os.X_OK),
+                            "أداة الحماية المنزلية غير قابلة للتنفيذ: %s"
+                            % path)
+
+    def test_setup_env_step7_extracts_full_melt_closure(self):
+        """T2: الخطوة 7 في setup-env.sh تستخرج إغلاق melt الكامل
+        (130 حزمة من مواصفة melt-patch-spec.md) أساسيًا، وapt بديل
+        أخير فقط؛ والغلاف يضبط متغيرات الإغلاق الكامل."""
+        src = _read(SETUP)
+        m = re.search(r"(?ms)^MLT_CLOSURE_PKGS=\"(.*?)\"", src)
+        self.assertIsNotNone(m, "لم تُوجد قائمة MLT_CLOSURE_PKGS")
+        pkgs = m.group(1).split()
+        self.assertEqual(len(pkgs), 130,
+                         "الإغلاق يجب أن يكون 130 حزمة كما في مواصفة T2")
+        for pkg in ("melt", "libmlt7", "libmlt++7", "libmlt-data",
+                    "libavformat60", "libavcodec60", "libqt5network5t64",
+                    "libqt5gui5t64", "libexif12", "libopencv-core406t64",
+                    "libgdal34t64", "libsdl1.2debian"):
+            self.assertIn(pkg, pkgs, "حزمة الإغلاق غائبة: %s" % pkg)
+        self.assertIn("extract_melt_closure", src)
+        self.assertIn("melt_home_ok", src)
+        # الغلاف المضمَّن: متغيرات الإغلاق الكامل (مواصفة T2 §4).
+        self.assertIn(
+            'export LD_LIBRARY_PATH="$MLT_HOME/usr/lib/x86_64-linux-gnu:'
+            '$MLT_HOME/usr/lib', src)
+        self.assertIn('export MLT_REPOSITORY="$MLT_HOME/usr/lib/'
+                      'x86_64-linux-gnu/mlt-7"', src)
+        self.assertIn('export MLT_DATA="$MLT_HOME/usr/share/mlt-7"', src)
+        self.assertIn('export QT_PLUGIN_PATH="$MLT_HOME/usr/lib/'
+                      'x86_64-linux-gnu/qt5/plugins', src)
+        self.assertIn('export GDAL_DATA="$MLT_HOME/usr/share/gdal"', src)
+        self.assertIn('export PROJ_LIB="$MLT_HOME/usr/share/proj"', src)
+        self.assertNotIn("export VK_ICD_FILENAMES", src)
+        # المنزلي أولًا وapt بديل أخير مرة واحدة فقط (مواصفة T2 §3).
+        self.assertLess(src.index("if melt_home_ok; then"),
+                        src.index("apt_install melt"))
+        self.assertEqual(src.count("apt_install melt"), 1)
+        # عيب 2026-11-22 (استخراج 5 حزم فقط) لا يُعاد إنتاجه.
+        self.assertNotIn(
+            "apt-get download melt libmlt7 libmlt++7 libmlt-data "
+            "libsdl2-2.0-0", src)
+        # حيًا: melt_home_ok المستخرجة من setup-env.sh تقبل melt المنزلي.
+        m2 = re.search(r"(?ms)^melt_home_ok\(\) \{.*?^\}", src)
+        self.assertIsNotNone(m2, "لم تُوجد melt_home_ok في setup-env.sh")
+        with tempfile.TemporaryDirectory() as d:
+            funcs = os.path.join(d, "funcs.sh")
+            with open(funcs, "w", encoding="utf-8") as f:
+                f.write('MLT_HOME="%s"\n' % os.path.expanduser("~/opt/mlt"))
+                f.write(m2.group(0) + "\nmelt_home_ok; echo $?\n")
+            r = subprocess.run(["/bin/bash", funcs], capture_output=True,
+                               text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "0")
+
+    def test_setup_env_step6_uses_tts_venv(self):
+        """T3: الخطوة 6 في setup-env.sh تفحص piper عبر بايثون الـvenv
+        المنزلي ~/workspace/tts-venv، لا عبر `python3` النظامي ولا
+        وحدة /usr/local/lib (التي تُمسح كل ريستارت)."""
+        src = _read(SETUP)
+        self.assertIn('TTS_VENV="$HOME/workspace/tts-venv"', src)
+        self.assertIn("write_piper_wrapper", src)
+        self.assertIn('exec "$HOME/workspace/tts-venv/bin/python" '
+                      '-m piper "$@"', src)
+        self.assertIn('"$TTS_VENV/bin/python" -c "import piper"', src)
+        self.assertIn('"$TTS_VENV/bin/pip" install piper-tts', src)
+        # لا فحص بالنظامي ولا إعادة تثبيت في /usr/local/lib إطلاقًا.
+        self.assertNotIn('python3 -c "import piper"', src)
+        self.assertNotIn("pip3 install --break-system-packages piper-tts",
+                         src)
+        # كتلة الخطوة 6 نفسها (بين == 6) و== 7)) تفحص عبر الـvenv.
+        step6 = src[src.index("== 6) piper"):src.index("== 7) melt")]
+        self.assertIn('"$TTS_VENV/bin/python" -c "import piper"', step6)
+        # حيًا: بايثون الـvenv يستورد piper حتى مع PYTHONNOUSERSITE=1
+        # (الذي يخفي حزم ~/.local) — أي بلا اعتماد على /usr/local/lib.
+        venv_python = os.path.expanduser("~/workspace/tts-venv/bin/python")
+        if not os.path.isfile(venv_python):
+            raise unittest.SkipTest(
+                "~/workspace/tts-venv غائب — بيئة CI")
+        env = dict(os.environ, PYTHONNOUSERSITE="1")
+        r = subprocess.run([venv_python, "-c", "import piper"],
+                           capture_output=True, text=True, env=env,
+                           timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_guard_link_target_prefers_home_melt(self):
+        """قرار المنسّق (قلب ذهابًا وإيابًا): link_target في الحارس
+        يفضّل melt المنزلي (~/opt/mlt) عند عمله، كما يفعل
+        setup-env.sh — فلا يقلب الرابط عند كل إصلاح."""
+        src = _read(GUARD)
+        m_target = re.search(r"(?ms)^link_target\(\) \{.*?^\}", src)
+        m_ok = re.search(r"(?ms)^melt_home_ok\(\) \{.*?^\}", src)
+        self.assertIsNotNone(m_target, "لم تُوجد link_target في الحارس")
+        self.assertIsNotNone(m_ok, "لم تُوجد melt_home_ok في الحارس")
+        # ثابتًا: في فرع melt يأتي فحص المنزلي قبل بديل apt.
+        melt_case = src[src.index("melt) if melt_home_ok"):
+                         src.index("yt-dlp) echo")]
+        self.assertLess(melt_case.index("$HOME_DIR/opt/mlt/bin/melt"),
+                        melt_case.index("/usr/bin/melt"))
+        # حيًا: مع melt منزلي يعمل، الهدف هو المنزلي لا apt.
+        if not os.access(os.path.expanduser("~/opt/mlt/bin/melt"),
+                         os.X_OK):
+            raise unittest.SkipTest(
+                "~/opt/mlt/bin/melt غائب — بيئة CI")
+        with tempfile.TemporaryDirectory() as d:
+            funcs = os.path.join(d, "funcs.sh")
+            with open(funcs, "w", encoding="utf-8") as f:
+                f.write('HOME_DIR="%s"\n' % os.path.expanduser("~"))
+                f.write(m_ok.group(0) + "\n")
+                f.write(m_target.group(0) + "\nlink_target melt\n")
+            r = subprocess.run(["/bin/bash", funcs], capture_output=True,
+                               text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1],
+                         os.path.expanduser("~/opt/mlt/bin/melt"))
 
 
 if __name__ == "__main__":

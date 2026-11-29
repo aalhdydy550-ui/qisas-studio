@@ -24,6 +24,7 @@ set -u
 HOME_BIN="$HOME/.local/bin"
 NPM_GLOBAL="$HOME/.npm-global"
 MLT_HOME="$HOME/opt/mlt"
+TTS_VENV="$HOME/workspace/tts-venv"
 UNIT_SRC="$HOME/workspace/studio-env-restore.service"
 UNIT_DST="/etc/systemd/system/studio-env-restore.service"
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo -n"; fi
@@ -82,7 +83,40 @@ ensure_apt_proxy() { # إعداد بروكسي apt (في /etc فيُمسح مع 
     fi
 }
 
+apt_lock_held() { # مسبار fcntl حقيقي لقفل apt (كما في ensure-env.sh) — flock لا يراه.
+    local f
+    for f in /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend; do
+        [ -e "$f" ] || continue
+        if command -v python3 >/dev/null 2>&1; then
+            if python3 -c 'import fcntl, sys
+try:
+    fh = open(sys.argv[1], "r+")
+except OSError:
+    fh = open(sys.argv[1], "r")
+try:
+    fcntl.lockf(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)
+sys.exit(1)' "$f" 2>/dev/null; then
+                return 0
+            fi
+        elif command -v fuser >/dev/null 2>&1; then
+            if fuser -s "$f" 2>/dev/null; then return 0; fi
+        fi
+    done
+    return 1
+}
+
 apt_install() { # apt_install pkg... (إعادة حتى 3 مرات عند فشل القفل/الشبكة)
+    # انتظر قفل apt حتى 4 دقائق قبل أول apt-get — إعادة تشغيل النظام
+    # تحتجزه ~20 دقيقة، وبدون الانتظار تُستهلك المحاولات الثلاث في أول
+    # 30 ثانية. المهلة 4 دقائق فقط هنا (ضمن مهلة studio.py البالغة 300
+    # ثانية)؛ الإصلاح الخلفي في ensure-env.sh ينتظر حتى 20 دقيقة.
+    local _w=0
+    while apt_lock_held && [ "$_w" -lt 48 ]; do
+        sleep 5
+        _w=$((_w + 1))
+    done
     local attempt=1
     while [ "$attempt" -le 3 ]; do
         if [ "$NEED_APT_UPDATE" -eq 0 ]; then
@@ -240,33 +274,216 @@ elif [ -x "$HOME/opt/ollama/ollama" ]; then
     link "$HOME/opt/ollama/ollama" ollama
 fi
 
-echo "== 6) piper (ثنائي + موديل في الـhome) =="
-# عيب 2026-11-28: وحدة بايثون piper-tts تعيش في /usr/local/lib
+echo "== 6) piper (venv منزلي في ~/workspace/tts-venv) =="
+# عيب 2026-11-28/29: وحدة بايثون piper-tts كانت تعيش في /usr/local/lib
 # فتُمسح مع إعادة تشغيل الـVM، بينما سكربت ~/.local/bin/piper
 # ينجو — فيُعاد الربط لكن الأمر يفشل بـModuleNotFoundError.
-# أعد تثبيت الوحدة عند غيابها (البروكسي مضبوط أعلى السكربت).
-if [ -x "$HOME_BIN/piper" ]; then
-    if ! python3 -c "import piper" 2>/dev/null; then
-        if pip3 install --break-system-packages piper-tts >/dev/null 2>&1; then
-            echo "piper    : أُعيد تثبيت وحدة piper-tts"
+# الحل الدائم (جولة env-permanence-round، T3): الوحدة تعيش في
+# venv منزلي ~/workspace/tts-venv (ينجو من الريستارت)، وغلاف
+# ~/.local/bin/piper ينفّذ بايثون الـvenv مباشرة — فلا يعتمد على
+# وحدة /usr/local/lib ولا على حزم ~/.local التي يخفيها
+# PYTHONNOUSERSITE=1 في بيئة تنفيذ الوكيل.
+# (البروكسي مضبوط أعلى السكربت.)
+write_piper_wrapper() {
+    cat > "$HOME_BIN/piper" <<'PIPER_WRAPPER_EOF'
+#!/bin/bash
+# piper — غلاف منزلي (جولة env-permanence-round، مهمة T3، 2026-11-29)
+# ينفّذ وحدة piper-tts من بيئة venv المنزلية ~/workspace/tts-venv
+# (تعيش في الـhome فتنجو من إعادة تشغيل الـVM)، فلا يعتمد على:
+# - وحدة /usr/local/lib/python3.12/dist-packages/piper التي تُمسح
+#   مع كل ريستارت،
+# - ولا على حزم ~/.local التي يخفيها PYTHONNOUSERSITE=1 في بيئة
+#   تنفيذ الوكيل.
+# الواجهة نفسها: نفس وسائط سطر الأوامر ونفس الإدخال/الإخراج.
+exec "$HOME/workspace/tts-venv/bin/python" -m piper "$@"
+PIPER_WRAPPER_EOF
+    chmod +x "$HOME_BIN/piper"
+}
+if [ ! -x "$TTS_VENV/bin/python" ] || ! "$TTS_VENV/bin/python" -c "import piper" 2>/dev/null; then
+    if [ ! -x "$TTS_VENV/bin/python" ] || [ ! -x "$TTS_VENV/bin/pip" ]; then
+        python3 -m venv "$TTS_VENV" >/dev/null 2>&1 || true
+    fi
+    if [ -x "$TTS_VENV/bin/pip" ]; then
+        if "$TTS_VENV/bin/pip" install piper-tts >/dev/null 2>&1; then
+            echo "piper    : ثُبّتت وحدة piper-tts في venv المنزلي"
         else
-            echo "piper    : تحذير — فشل تثبيت وحدة piper-tts؛ سيُعاد عند التشغيل التالي"
+            echo "piper    : تحذير — فشل تثبيت piper-tts في الـvenv؛ سيُعاد عند التشغيل التالي"
         fi
     fi
-    # pip install يعيد كتابة /usr/local/bin/piper ملفًا حقيقيًا لا رابطًا،
-    # فيفشل فحص الروابط في ensure-env.sh — أعد الربط بعد التثبيت دائمًا.
+fi
+if [ -x "$TTS_VENV/bin/python" ] && "$TTS_VENV/bin/python" -c "import piper" 2>/dev/null; then
+    write_piper_wrapper
+    # الغلاف ملف عادي في الـhome (لا يعيد pip كتابته في /usr/local/bin)،
+    # لكن أعد الربط دائمًا كما قبل — فحص الروابط في ensure-env.sh يعتمد عليه.
     link "$HOME_BIN/piper" piper
 else
-    echo "piper    : غير موجود (ثبّته من https://github.com/rhasspy/piper)"
+    echo "piper    : غير موجود (الـvenv بلا وحدة piper-tts — ثبّتها من https://github.com/rhasspy/piper)"
 fi
 
-echo "== 7) melt (MLT 7.22.0 — يُفضَّل تثبيت apt؛ المنزلي بديل) =="
-# عيب 2026-11-22: نسخة ~/opt/mlt المنزلية تربط مكتبات نظام
-# (libavformat.so.60 وlibQt5Network.so.5 وlibexif.so.12…)
-# تُمسح مع إعادة تشغيل الـVM، فتفشل كل وحدات MLT عند التحميل:
-# لا صور qimage ولا نصوص dynamictext ولا مستهلك avformat،
-# فيريندر melt «99%» من إطارات فارغة ثم يعلق بلا ملف خرج.
-# تثبيت apt يجلب الاعتماديات كاملة، فيُقدَّم أولًا.
+echo "== 7) melt (MLT 7.22.0 — الإغلاق المنزلي الكامل أساسيًا؛ apt بديل أخير) =="
+# (جولة env-permanence-round، T2): الإغلاق الكامل (130 حزمة، قائمة
+# MLT_CLOSURE_PKGS أدناه — مطابقة لتقرير T1 melt-closure.md §7.3)
+# مستخرج في ~/opt/mlt — ينجو من إعادة تشغيل الـVM، ويثبت تقرير
+# melt-ldd-report.md أن كل مكتباته إما منزلية أو في صورة النظام.
+# تثبيت apt لم يعد المسار الأساسي؛ يبقى بديلًا أخيرًا فقط إن فشل
+# الاستخراج (شبكة أمان موثقة لا مسار أساسي). عيب 2026-11-22
+# (الغلاف القديم ذو 5 حزم يربط مكتبات نظام تُمسح) أُغلق بالاستخراج
+# الكامل — لا يُعاد إنتاج الغلاف القديم.
+# ملاحظة: mesa-vulkan-drivers (lavapipe) وpocketsphinx-en-us غير
+# مشمولتين عمدًا — اختبار تشغيل T2 أثبت عدم حاجة melt إليهما
+# (انظر melt-ldd-report.md §4)؛ فلا VK_ICD_FILENAMES في الغلاف.
+MLT_CLOSURE_PKGS="gdal-data
+gdal-plugins
+libaec0
+libarmadillo12
+libarpack2t64
+libavcodec60
+libavdevice60
+libavfilter9
+libavformat60
+libavutil58
+libblosc1
+libcaca0
+libcfitsio10t64
+libcharls2
+libdouble-conversion3
+libebur128-1
+libegl-mesa0
+libegl1
+libevdev2
+libexif12
+libfreexl1
+libfyba0t64
+libgdal34t64
+libgdcm3.0t64
+libgeos-c1t64
+libgeos3.12.1t64
+libgeotiff5
+libgif7
+libgudev-1.0-0
+libhdf4-0-alt
+libhdf5-103-1t64
+libhdf5-hl-100t64
+libhwloc-plugins
+libhwloc15
+libimath-3-1-29t64
+libinput-bin
+libinput10
+libkmlbase1t64
+libkmldom1t64
+libkmlengine1t64
+liblept5
+libmd4c0
+libminizip1t64
+libmlt++7
+libmlt-data
+libmlt7
+libmovit8
+libmtdev1t64
+libmysqlclient21
+libnetcdf19t64
+libodbc2
+libodbcinst2
+libogdi4.1
+libopencore-amrnb0
+libopencore-amrwb0
+libopencv-calib3d406t64
+libopencv-contrib406t64
+libopencv-core406t64
+libopencv-dnn406t64
+libopencv-features2d406t64
+libopencv-flann406t64
+libopencv-highgui406t64
+libopencv-imgcodecs406t64
+libopencv-imgproc406t64
+libopencv-ml406t64
+libopencv-objdetect406t64
+libopencv-video406t64
+libopenexr-3-1-30
+libopengl0
+libplacebo338
+libpocketsphinx3
+libpostproc57
+libpq5
+libproj25
+libprotobuf32t64
+libqt5core5t64
+libqt5dbus5t64
+libqt5gui5t64
+libqt5network5t64
+libqt5opengl5t64
+libqt5qml5
+libqt5qmlmodels5
+libqt5quick5
+libqt5svg5
+libqt5test5t64
+libqt5waylandclient5
+libqt5waylandcompositor5
+libqt5widgets5t64
+libqt5xml5t64
+librtaudio6
+librttopo1
+libsdl1.2debian
+libsocket++1
+libsox-fmt-alsa
+libsox-fmt-base
+libsox3
+libspatialite8t64
+libsphinxbase3t64
+libssh-gcrypt-4
+libsuperlu6
+libswresample4
+libswscale7
+libsz2
+libtbb12
+libtbbbind-2-5
+libtbbmalloc2
+libtesseract5
+liburiparser1
+libwacom-common
+libwacom9
+libwavpack1
+libxcb-icccm4
+libxcb-image0
+libxcb-keysyms1
+libxcb-render-util0
+libxcb-util1
+libxcb-xinerama0
+libxcb-xinput0
+libxcb-xkb1
+libxerces-c3.2t64
+libxkbcommon-x11-0
+libxnvctrl0
+melt
+mysql-common
+proj-bin
+proj-data
+qt5-gtk-platformtheme
+qttranslations5-l10n
+qtwayland5
+unixodbc-common"
+write_melt_wrapper() {
+    mkdir -p "$MLT_HOME/bin"
+    cat > "$MLT_HOME/bin/melt" <<'WRAPPER_EOF'
+#!/bin/bash
+# melt منزلي — نسخة MLT 7.22.0 مستخرجة من حزم .deb إلى ~/opt/mlt (تنجو من إعادة تشغيل الـVM).
+# الإغلاق الكامل (130 حزمة، T2 جولة env-permanence-round): كل مكتبة لازمة
+# إما في ~/opt/mlt أو في صورة النظام — لا اعتماد على حزم apt ما بعد الصورة.
+# VK_ICD_FILENAMES غير مضبوط عمدًا: اختبار التشغيل في T2 أثبت أن melt لا
+# يحتاج lavapipe (mesa-vulkan-drivers) — انظر melt-ldd-report.md.
+MLT_HOME="${HOME}/opt/mlt"
+export LD_LIBRARY_PATH="$MLT_HOME/usr/lib/x86_64-linux-gnu:$MLT_HOME/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# ملاحظة: libarmadillo.so.12 وحدها تسكن ‎/usr/lib (لا ‎/usr/lib/x86_64-linux-gnu)
+# في حزمة libarmadillo12، فالمسار الثاني أعلاه إلزامي لها لا زائد.
+export MLT_REPOSITORY="$MLT_HOME/usr/lib/x86_64-linux-gnu/mlt-7"
+export MLT_DATA="$MLT_HOME/usr/share/mlt-7"
+export QT_PLUGIN_PATH="$MLT_HOME/usr/lib/x86_64-linux-gnu/qt5/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+export GDAL_DATA="$MLT_HOME/usr/share/gdal"
+export PROJ_LIB="$MLT_HOME/usr/share/proj"
+exec "$MLT_HOME/usr/bin/melt" "$@"
+WRAPPER_EOF
+    chmod +x "$MLT_HOME/bin/melt"
+}
 melt_ok() { # نسخة apt موجودة وتحمّل وحداتها بلا أخطاء dlopen
     [ -x /usr/bin/melt ] || return 1
     _melt_out="$(/usr/bin/melt -version 2>&1)" || return 1
@@ -275,40 +492,55 @@ melt_ok() { # نسخة apt موجودة وتحمّل وحداتها بلا أخ�
     esac
     return 0
 }
-if melt_ok; then
-    link /usr/bin/melt melt
-    echo "melt     : apt (/usr/bin/melt) — يعمل"
-else
-    apt_install melt || true
-    if melt_ok; then
-        link /usr/bin/melt melt
-        echo "melt     : apt (/usr/bin/melt) — ثُبّت الآن"
-    else
-        write_melt_wrapper() {
-            mkdir -p "$MLT_HOME/bin"
-            cat > "$MLT_HOME/bin/melt" <<'WRAPPER_EOF'
-#!/bin/bash
-# melt منزلي — نسخة MLT 7.22.0 مستخرجة من حزم .deb إلى ~/opt/mlt (تنجو من إعادة تشغيل الـVM).
-export LD_LIBRARY_PATH="/home/hatch/opt/mlt/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export MLT_REPOSITORY="/home/hatch/opt/mlt/usr/lib/x86_64-linux-gnu/mlt-7"
-export MLT_DATA="/home/hatch/opt/mlt/usr/share/mlt-7"
-exec /home/hatch/opt/mlt/usr/bin/melt "$@"
-WRAPPER_EOF
-            chmod +x "$MLT_HOME/bin/melt"
-        }
-        if [ ! -x "$MLT_HOME/usr/bin/melt" ]; then
-            tmpd="$(mktemp -d)"
-            if (cd "$tmpd" && apt-get download melt libmlt7 libmlt++7 libmlt-data libsdl2-2.0-0 >/dev/null 2>&1); then
-                for d in "$tmpd"/*.deb; do dpkg-deb -x "$d" "$MLT_HOME" >/dev/null 2>&1; done
-            fi
-            rm -rf "$tmpd"
-            if [ ! -x "$MLT_HOME/usr/bin/melt" ]; then
-                echo "تعذّر استخراج melt المنزلي وتثبيت apt — خلفية MLT معطلة"
-            fi
+melt_home_ok() { # نسخة home موجودة وتحمّل وحداتها بلا أخطاء dlopen
+    [ -x "$MLT_HOME/bin/melt" ] || return 1
+    _melt_out="$("$MLT_HOME/bin/melt" -version 2>&1)" || return 1
+    case "$_melt_out" in
+        *'failed to dlopen'*) return 1 ;;
+    esac
+    return 0
+}
+extract_melt_closure() { # استخراج الإغلاق الكامل إلى $MLT_HOME (idempotent)
+    # المصدر الأول: كاش apt /var/cache/apt/archives (ينجو من الريستارت)؛
+    # إن نقصت حزمة عن 130 يُستكمل بـapt-get download للحزم كلها في مجلد
+    # مؤقت (الاستخراج فوق الموجود لا يكسره — dpkg-deb -x يكتب الملفات نفسها).
+    local pkg deb found=0 d tmpd
+    for pkg in $MLT_CLOSURE_PKGS; do
+        deb="$(ls /var/cache/apt/archives/"${pkg}_"*.deb 2>/dev/null | head -n 1)"
+        if [ -n "$deb" ]; then
+            dpkg-deb -x "$deb" "$MLT_HOME" >/dev/null 2>&1 && found=$((found + 1))
         fi
-        if [ -x "$MLT_HOME/usr/bin/melt" ]; then
-            [ -x "$MLT_HOME/bin/melt" ] || write_melt_wrapper
-            link "$MLT_HOME/bin/melt" melt
+    done
+    if [ "$found" -lt 130 ]; then
+        tmpd="$(mktemp -d)"
+        if (cd "$tmpd" && apt-get download $MLT_CLOSURE_PKGS >/dev/null 2>&1); then
+            for d in "$tmpd"/*.deb; do dpkg-deb -x "$d" "$MLT_HOME" >/dev/null 2>&1; done
+        fi
+        rm -rf "$tmpd"
+    fi
+    [ -x "$MLT_HOME/usr/bin/melt" ]
+}
+# الغلاف يُكتب دائمًا أولًا (إعادة كتابته حرفيًا idempotent) حتى لو كان
+# الثنائي المنزلي موجودًا — فيضمن أن إصلاحات الغلاف (مثل مسار libarmadillo
+# في LD_LIBRARY_PATH) تسري على النسخ القديمة من ~/opt/mlt.
+write_melt_wrapper
+if melt_home_ok; then
+    link "$MLT_HOME/bin/melt" melt
+    echo "melt     : home (~/opt/mlt) — يعمل"
+else
+    extract_melt_closure || true
+    write_melt_wrapper
+    if melt_home_ok; then
+        link "$MLT_HOME/bin/melt" melt
+        echo "melt     : home (~/opt/mlt) — استُخرج الآن"
+    else
+        # بديل أخير موثق (شبكة أمان لا مسار أساسي): تثبيت apt.
+        apt_install melt || true
+        if melt_ok; then
+            link /usr/bin/melt melt
+            echo "melt     : apt (/usr/bin/melt) — بديل أخير (فشل الاستخراج المنزلي)"
+        else
+            echo "تعذّر استخراج melt المنزلي وتثبيت apt — خلفية MLT معطلة"
         fi
     fi
 fi
@@ -330,10 +562,10 @@ for t in yt-dlp omniroute melt ollama ffmpeg zstd; do
         echo "غير موجود"
     fi
 done
-if python3 -c "import piper" 2>/dev/null; then
-    echo "piper    : موجود (الوحدة + السكربت)"
+if [ -x "$TTS_VENV/bin/python" ] && "$TTS_VENV/bin/python" -c "import piper" 2>/dev/null; then
+    echo "piper    : موجود (وحدة الـvenv + الغلاف)"
 elif [ -x "$HOME_BIN/piper" ]; then
-    echo "piper    : السكربت موجود لكن الوحدة غائبة"
+    echo "piper    : الغلاف موجود لكن وحدة الـvenv غائبة"
 else
     echo "piper    : غير موجود (ثبّته من https://github.com/rhasspy/piper)"
 fi
