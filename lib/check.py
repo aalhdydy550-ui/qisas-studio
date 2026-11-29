@@ -7,7 +7,8 @@
 يفحص فيديوًا جاهزًا قبل رفعه ويطبع تقريرًا عربيًا PASS/FAIL
 لكل فحص، ويرجع كود خروج غير صفري عند أي فشل:
 
-  1. المدة: 40–60 ثانية للعمودي، أو 8–12 دقيقة للأفقي الطويل.
+  1. المدة: 40–60 ثانية للعمودي اليومي، أو 60–100 ثانية
+     للشورت المقطوع من فيديو طويل، أو 8–12 دقيقة للأفقي الطويل.
   2. الصمت عند فواصل المشاهد: أي صمت شبه كامل ≥1 ثانية في
      منتصف الفيديو يُبلَّغ (فكرة من تجربة ViralForge 2026-11-21:
      مقاطع Veo تترك ~ثانيتين صمت عند كل فاصل مشهد). صمت البداية
@@ -51,6 +52,9 @@ SILENCE_MIN_SECONDS = 1.0
 # إلا صمت أطول من 4 ثوانٍ.
 LONG_SILENCE_FAIL_SECONDS = 4.0
 VERTICAL_DURATION = (40.0, 60.0)
+# الشورت المقطوع من فيديو طويل (60–100ث) — نطاق مستقل عن
+# الشورت اليومي؛ يُفحص به فقط مع cut_mode (أمر check --cut).
+CUT_VERTICAL_DURATION = (60.0, 100.0)
 LONG_DURATION = (480.0, 720.0)
 VERTICAL_SIZE = (720, 1280)
 LONG_SIZE = (1280, 720)
@@ -90,7 +94,8 @@ class CheckError(Exception):
 # الاسم ← (المعرّف، رسالة الإصلاح عند الفشل).
 _CHECK_META = {
     "المدة": ("CHK-DUR-001",
-              "أعد إنتاج الفيديو بمدة 40–60 ثانية (عمودي) أو 8–12 "
+              "أعد إنتاج الفيديو بمدة 40–60 ثانية (عمودي يومي) أو "
+              "60–100 ثانية (شورت مقطوع من فيديو طويل) أو 8–12 "
               "دقيقة (طويل) ثم أعد الفحص."),
     "الصمت عند الفواصل": ("CHK-SIL-002",
                           "أعد دمج/توليد المقطع: أزل الصمت عند فاصل "
@@ -360,14 +365,24 @@ def count_gold_pixels(image_path, width):
     return gold
 
 
-def eval_duration(duration, long_mode):
-    """قيّم المدة: (ناجح؟، تفصيل عربي)."""
-    low, high = LONG_DURATION if long_mode else VERTICAL_DURATION
+def eval_duration(duration, long_mode, cut_mode=False):
+    """قيّم المدة: (ناجح؟، تفصيل عربي).
+
+    cut_mode: شورت مقطوع من فيديو طويل — النطاق 60–100 ثانية
+    بدل 40–60 ثانية للعمودي اليومي.
+    """
+    if long_mode:
+        low, high = LONG_DURATION
+        label = "8–12 دقيقة"
+    elif cut_mode:
+        low, high = CUT_VERTICAL_DURATION
+        label = "60–100 ثانية (مقطوع)"
+    else:
+        low, high = VERTICAL_DURATION
+        label = "40–60 ثانية"
     if low <= duration <= high:
-        return True, "المدة %.1f ثانية (ضمن %s)" % (
-            duration, "8–12 دقيقة" if long_mode else "40–60 ثانية")
-    return False, "المدة %.1f ثانية — خارج النطاق %s" % (
-        duration, "8–12 دقيقة" if long_mode else "40–60 ثانية")
+        return True, "المدة %.1f ثانية (ضمن %s)" % (duration, label)
+    return False, "المدة %.1f ثانية — خارج النطاق %s" % (duration, label)
 
 
 def eval_silences(silences, duration, long_mode):
@@ -886,7 +901,7 @@ def qa_safe_area(video_path, duration, width, height, ass_path=None):
     return True, summary
 
 
-def run_checks(path, long_mode=False, ass_path=None):
+def run_checks(path, long_mode=False, cut_mode=False, ass_path=None):
     """شغّل كل فحوصات الجودة على فيديو. يرجع تقريرًا قاموسيًا.
 
     {"path", "long", "duration", "width", "height",
@@ -894,6 +909,9 @@ def run_checks(path, long_mode=False, ass_path=None):
                  "fix"}], "passed": bool,
      "caption_readability": ملخص المقروئية أو None بلا ASS}
     long_mode يُستنتج تلقائيًا من المقاس الأفقي إن لم يُمرَّر.
+    cut_mode يفحص المدة بنطاق الشورت المقطوع (60–100ث) بدل
+    نطاق العمودي اليومي (40–60ث) — للشورتات المقطوعة من
+    فيديو طويل فقط (أمر check --cut).
     ass_path ملف ASS اختياري لفحص مواضع العبارات؛ وبلاه
     يُكتشف ملف بجانب الفيديو بنفس الاسم تلقائيًا.
     الفحوصات الأساسية 6 (المدة، الصمت، الصوت، المقاس،
@@ -912,7 +930,7 @@ def run_checks(path, long_mode=False, ass_path=None):
         long_mode = True
     checks = []
 
-    ok, detail = eval_duration(duration, long_mode)
+    ok, detail = eval_duration(duration, long_mode, cut_mode)
     checks.append(_check_result("المدة", ok, detail))
 
     silences = detect_silences(path)

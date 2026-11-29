@@ -5,7 +5,7 @@
 """تقطيع الفيديو الطويل إلى شورتات (نمط OpenShorts) — جولة v0.1.39 (أ2-5).
 
 من فيديو طويل (8–12 دقيقة، أفقي 1280×720 أو عمودي) تُنتج
-شورتات مرشحة 40–60 ثانية:
+شورتات مرشحة 60–100 ثانية:
 
   (أ) اكتشاف المقاطع عبر فواصل الصمت/الكلام — يعيد استخدام
       `lib.check.detect_silences` (ffmpeg silencedetect عند
@@ -36,9 +36,10 @@ import subprocess
 from lib import check as check_lib
 from lib.avatar_aspect import validate_aspect
 
-# حدود الشورت (نفس نطاق الشورت العمودي في lib.check).
-SHORT_MIN_SECONDS = 40.0
-SHORT_MAX_SECONDS = 60.0
+# حدود الشورت المقطوع من فيديو طويل (60–100ث) — نطاق مستقل
+# عن شورت القصة اليومي (40–60ث في lib.check).
+SHORT_MIN_SECONDS = 60.0
+SHORT_MAX_SECONDS = 100.0
 DEFAULT_COUNT = 3
 MAX_COUNT = 10
 OUT_WIDTH = 720
@@ -310,7 +311,7 @@ def format_report(results, source_path):
     lines = ["تقطيع شورتات من: %s" % source_path]
     if not results:
         lines.append("لا شورتات: الفيديو بلا كلام كافٍ لمقطع "
-                     "40–60 ثانية (صامت أو مقاطع كلامه قصيرة).")
+                     "60–100 ثانية (صامت أو مقاطع كلامه قصيرة).")
         return "\n".join(lines) + "\n"
     lines.append("عدد الشورتات: %d" % len(results))
     for i, r in enumerate(results, 1):

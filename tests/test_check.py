@@ -222,6 +222,13 @@ class TestCheckRules(unittest.TestCase):
         self.assertTrue(check_lib.eval_duration(600, True)[0])
         self.assertFalse(check_lib.eval_duration(300, True)[0])
         self.assertFalse(check_lib.eval_duration(721, True)[0])
+        # الشورت المقطوع من فيديو طويل: 60–100ث (cut_mode).
+        self.assertTrue(check_lib.eval_duration(60, False, True)[0])
+        self.assertTrue(check_lib.eval_duration(100, False, True)[0])
+        self.assertTrue(check_lib.eval_duration(80, False, True)[0])
+        self.assertFalse(check_lib.eval_duration(59.9, False, True)[0])
+        self.assertFalse(check_lib.eval_duration(100.1, False, True)[0])
+        self.assertFalse(check_lib.eval_duration(45, False, True)[0])
 
     def test_silence_rules(self):
         # صمت وسط الفيديو يفشل؛ وصمت البداية والنهاية لا يُحتسبان.

@@ -123,8 +123,10 @@
 بصمت (عيب 2026-11-21، انظر _ensure_omniroute_server).
 """
 import argparse
+import contextlib
 import copy
 import datetime
+import io
 import json
 import os
 from pathlib import Path
@@ -253,7 +255,7 @@ def _print_translated(prefix, exc, context, lang="ar"):
     else:
         print(errors_lib.format_error(explained))
 
-VERSION = "0.1.63"
+VERSION = "0.1.64"
 # قيد ترخيص الصوت الإنجليزي (الموجة الأولى — W3، مقروء من بطاقة
 # الموديل en_US-ryan-medium: CC BY-NC-SA 4.0، انظر docs/voices.md):
 # يظهر حرفيًا في نص مساعدة --lang في أوامر run/long-video/
@@ -1528,11 +1530,14 @@ def _request_run_fn(cfg):
 
 def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
             backend="concat", watermark_on=True, cards_dir=None,
-            grade=None, lang="ar", resume=None, voice=None):
+            grade=None, lang="ar", resume=None, voice=None, out=None):
     runs_dir = expand(cfg["paths"]["runs_dir"])
     if backend not in ("concat", "headless", "mlt", "openreel"):
-        print(i18n_lib.t("run_unknown_backend", lang, backend))
-        return 1
+        return _emit_err(
+            out, i18n_lib.t("run_unknown_backend", lang, backend),
+            hint="الخلفيات المتاحة: concat أو headless أو mlt أو "
+                 "openreel",
+            code=1)
     # صوت الراوي (الموجة الأولى — W3): --voice قد يكون اسم محرك أو
     # اسم موديل Piper رجاليًا؛ والاسم غير المعروف أو غير الذكوري
     # يُرفض بخطأ واضح قبل أي خطوة. السرد نفسه من أصول مشروع
@@ -1541,8 +1546,10 @@ def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
     try:
         _run_engine, _run_model = _resolve_voice_arg(voice)
     except ValueError as e:
-        print(str(e))
-        return 2
+        return _emit_err(out, str(e),
+                         hint="الصوت: piper أو gtts أو supertonic-M1 "
+                              "(أو اسم موديل Piper رجالي)",
+                         code=2)
     voice_engine = _run_engine or _default_voice(cfg)
     if dry_run:
         # وضع تجريبي: يطبع ما سيفعله التشغيل دون استدعاء أي طبقة.
@@ -1603,7 +1610,11 @@ def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
                                  expand(cfg["openreel"]["render"]))
                              else i18n_lib.t("run_dry_missing", lang)))
         print(i18n_lib.t("run_dry_rundir", lang, runs_dir))
-        return 0
+        return _emit_ok(out, {"dry_run": True, "story": story,
+                              "project": project, "backend": backend,
+                              "voice": voice_engine,
+                              "voice_model": _run_model,
+                              "run_dir": runs_dir})
     # تعليم التشغيلات المنقطعة من جولات سابقة (جولة v0.1.41 —
     # بند 6): أي تشغيل ما زال running مع boot_id مختلف أو
     # عملية ميتة يُعلَّم crashed فيُستأنف لاحقًا.
@@ -1617,8 +1628,10 @@ def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
             _record_path, _resume_plan = run_resume.prepare_resume(
                 runs_dir, resume)
         except run_resume.ResumeError as e:
-            print("تعذّر الاستئناف: %s" % e)
-            return 1
+            return _emit_err(out, "تعذّر الاستئناف: %s" % e,
+                             hint="أعد المحاولة بلا --resume أو افحص "
+                                  "سجل التشغيل المنقطع",
+                             code=1)
         _ra = _resume_plan["resume_args"]
         story = story or _ra["story"]
         project = project or _ra["project"]
@@ -1766,22 +1779,24 @@ def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
         t0 = time.time()
         with _run_log.stage("assemble"):
             if backend == "headless":
-                out, secs = cmd_assemble_headless(
+                video_out, secs = cmd_assemble_headless(
                     cfg, run_dir, title, out_path, watermark_on, cards_dir,
                     grade)
             elif backend == "mlt":
-                out, secs = cmd_assemble_mlt(
+                video_out, secs = cmd_assemble_mlt(
                     cfg, run_dir, title, out_path, watermark_on, cards_dir,
                     grade)
             elif backend == "openreel":
-                out, secs = cmd_assemble_openreel(
+                video_out, secs = cmd_assemble_openreel(
                     cfg, run_dir, title, out_path, watermark_on, cards_dir,
                     grade)
             else:
-                out, secs = cmd_assemble(cfg, run_dir, title, out_path,
-                                         watermark_on, cards_dir, grade)
+                video_out, secs = cmd_assemble(cfg, run_dir, title,
+                                               out_path, watermark_on,
+                                               cards_dir, grade)
             log["steps"]["assemble"] = {"status": "ok", "seconds": secs,
-                                        "backend": backend, "output": out}
+                                        "backend": backend,
+                                        "output": video_out}
         # تسجيل الفيديو في ذاكرة المراحل (جولة الأنماط W5a):
         # تسجيل بلا نسخ وبلا إصابة تخطٍّ للتجميع في هذه الجولة؛
         # وأي فشل هنا لا يمسّ الفيديو المنتج.
@@ -1793,12 +1808,13 @@ def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
                      os.path.join(run_dir, "manifest.json")),
                  "backend": backend, "grade": grade,
                  "watermark": watermark_on},
-                out)
+                video_out)
         except Exception:
             pass
         log["status"] = "done"
-        print(i18n_lib.t("run_done", lang, out))
-        run_record.finish_record(_record_path, "done", outputs=[out])
+        print(i18n_lib.t("run_done", lang, video_out))
+        run_record.finish_record(_record_path, "done",
+                                 outputs=[video_out])
     except Exception as e:
         log["status"] = "failed"
         log["error"] = str(e)
@@ -1811,10 +1827,21 @@ def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
         _run_log.finish("failed")
         _print_translated("فشل خط الإنتاج", e, "run", lang)
         write_log(run_dir, log)
-        return 1
-    _run_log.finish("ok", output={"video": out})
+        return _emit_err(
+            out, "%s: %s" % (i18n_lib.translate_prefix(
+                "فشل خط الإنتاج", lang), e),
+            hint="سجل التشغيل: %s" % os.path.join(
+                runs_dir, "run-log-%s.json" % _run_log.correlation_id),
+            code=1, human=False)
+    _run_log.finish("ok", output={"video": video_out})
     write_log(run_dir, log)
-    return 0
+    return _emit_ok(out, {"run_id": run_id, "video": video_out,
+                          "run_dir": run_dir,
+                          "run_log": os.path.join(
+                              runs_dir, "run-log-%s.json"
+                              % _run_log.correlation_id),
+                          "story": story, "project": project,
+                          "backend": backend})
 
 
 # ------------------------------------------------------------------ quick
@@ -2144,25 +2171,36 @@ def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
 
 
 # ---------------------------------------------------------------- doctor
-def cmd_check(cfg, video, long_mode=False, as_json=False,
-              captions_dir=None, avatar_image=None,
-              aspect_policy="native"):
+def cmd_check(cfg, video, long_mode=False, cut_mode=False,
+              as_json=False, captions_dir=None, avatar_image=None,
+              aspect_policy="native", out=None):
     """فحص جودة فيديو قبل النشر (تقرير عربي PASS/FAIL).
 
     يرجع 0 إن نجحت كل الفحوصات، و1 عند أي فشل (أو تعذر القراءة).
+    مع --cut تُفحص المدة بنطاق الشورت المقطوع (60–100ث) بدل
+    نطاق العمودي اليومي (40–60ث).
     مع --captions يُدقَّق أيضًا تشكيل الكابشنات العربية في
     ملفات ASS بالمجلد (حروف متصلة، RTL، بلا U+FFFD).
     مع --avatar-image تُقارن نسبة أبعاد الفيديو بنسبة صورة
     الأفاتار (تحذير فقط — لا أثر في كود الخروج).
     """
+    # وضع JSON (المرحلة 1): `out` يحمل الوضع من راية الجذر؛
+    # و`as_json` القديم يبني Output بنفسه لتوافق الاستدعاءات
+    # المباشرة بلا `out`.
+    if out is None and as_json:
+        from lib import cli_output as _cli_output
+        out = _cli_output.Output(json_mode=True)
+    _json = out is not None and out.json_mode
     try:
-        result = check_lib.run_checks(expand(video), long_mode=long_mode)
+        result = check_lib.run_checks(expand(video), long_mode=long_mode,
+                                      cut_mode=cut_mode)
     except check_lib.CheckError as e:
-        if as_json:
-            print(json.dumps({"ok": False, "error": str(e)},
-                             ensure_ascii=False))
-        else:
-            _print_translated("تعذر فحص الفيديو", e, "check")
+        if _json:
+            return _emit_err(out, "تعذر فحص الفيديو: %s" % e,
+                             hint="تأكد أن الملف فيديو صالح قابل "
+                                  "للقراءة",
+                             code=1)
+        _print_translated("تعذر فحص الفيديو", e, "check")
         return 1
     if avatar_image:
         try:
@@ -2172,14 +2210,14 @@ def cmd_check(cfg, video, long_mode=False, as_json=False,
         except check_lib.CheckError as e:
             aspect = {"level": "warn", "detail": str(e)}
         result["avatar_aspect"] = aspect
-        if aspect["level"] == "warn" and not as_json:
+        if aspect["level"] == "warn" and not _json:
             print("تحذير — نسبة أبعاد الأفاتار: %s"
                   % aspect["detail"])
     # بيان المصدر (جولة v0.1.37): legacy تحذير فقط، لا فشل أبدًا؛
     # فيديو جديد بلا بيان (أو بيان مشوَّه) فشل.
     manifest_status, manifest_issues = manifest_lib.verify_manifest(
         expand(video))
-    if not as_json:
+    if not _json:
         if manifest_status == "ok":
             print("بيان المصدر: سليم (البصمة مطابقة)")
         elif manifest_status in ("legacy", "mismatch"):
@@ -2199,13 +2237,13 @@ def cmd_check(cfg, video, long_mode=False, as_json=False,
             result["checks"].extend(extra)
             result["passed"] = all(c["ok"] for c in result["checks"])
         except Exception as e:
-            if not as_json:
+            if not _json:
                 print("تحذير: تعذرت تأكيدات التغطية (%s)" % e)
     # عيّنة سلوكية (جولة v0.1.37 — مقترح tinker رقم 6): 3 لقطات
     # + معاينة 3 ثوانٍ في runs/samples/<اسم الفيديو>/ — للمراجعة
     # البصرية السريعة بلا فتح الفيديو كاملًا. لا تؤثر في النتيجة.
     # في وضع --json تُتخطى كاملةً ليبقى المخرج JSON خالصًا.
-    if not as_json:
+    if not _json:
         try:
             _samples_dir = os.path.join(
                 expand(cfg["paths"]["runs_dir"]), "samples",
@@ -2217,24 +2255,58 @@ def cmd_check(cfg, video, long_mode=False, as_json=False,
             print("  معاينة 3ث: %s" % _sample["preview"])
         except Exception as e:
             print("تحذير: تعذرت العيّنة السلوكية (%s)" % e)
-    if as_json:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-    else:
-        print(check_lib.format_report(result))
+    if _json:
+        # وثيقة واحدة مدمجة (المرحلة 1): الفحص + الكابشنات +
+        # البيان — بلا وثيقة ثانية وبلا نتيجة خام بلا غلاف.
+        # الفحص الذي جرى (حتى الفاشل) وثيقة نتيجة `ok` صريحة
+        # مع البيانات؛ أما تعذّر الفحص أصلًا فخطأ (أعلاه).
+        _failed = [c for c in result.get("checks", [])
+                   if not c.get("ok")]
+        _hint = None
+        if _failed:
+            _hint = (_failed[0].get("detail")
+                     or _failed[0].get("name"))
+        if not _hint and manifest_issues:
+            _hint = manifest_issues[0]
+        if not _hint:
+            _hint = "راجع الفحوصات الفاشلة في checks"
+        _ok = bool(result["passed"] and manifest_ok)
+        doc = {"ok": _ok,
+               "exitCode": 0 if _ok else 1,
+               "video": expand(video),
+               "passed": _ok,
+               "checks": result.get("checks", []),
+               "avatar_aspect": result.get("avatar_aspect"),
+               "manifest": {"status": manifest_status,
+                            "issues": list(manifest_issues)},
+               "captions": None}
+        if not _ok:
+            doc["hint"] = _hint
+        if captions_dir:
+            try:
+                ass_result = ass_shaping_lib.audit_ass_dir(captions_dir)
+            except FileNotFoundError as e:
+                doc["captions"] = {"ok": False, "error": str(e)}
+            else:
+                doc["captions"] = ass_result
+            _ok = bool(_ok and (doc["captions"] or {}).get("ok"))
+            doc["ok"] = _ok
+            doc["passed"] = _ok
+            doc["exitCode"] = 0 if _ok else 1
+            if not _ok and "hint" not in doc:
+                doc["hint"] = "راجع تدقيق الكابشنات في captions"
+        if _ok:
+            return _emit_ok(out, doc)
+        out.result(doc)
+        return 1
+    print(check_lib.format_report(result))
     if captions_dir:
         try:
             ass_result = ass_shaping_lib.audit_ass_dir(captions_dir)
         except FileNotFoundError as e:
-            if as_json:
-                print(json.dumps({"ok": False, "error": str(e)},
-                                 ensure_ascii=False))
-            else:
-                print("تعذر تدقيق الكابشنات: %s" % e)
+            print("تعذر تدقيق الكابشنات: %s" % e)
             return 1
-        if as_json:
-            print(json.dumps(ass_result, ensure_ascii=False, indent=2))
-        else:
-            print(ass_shaping_lib.format_report(ass_result))
+        print(ass_shaping_lib.format_report(ass_result))
         return 0 if (result["passed"] and ass_result["ok"]
                      and manifest_ok) else 1
     return 0 if (result["passed"] and manifest_ok) else 1
@@ -2600,7 +2672,7 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 schedule=None, privacy=None, tags=None, dry_run=False,
                 skip_check=False, skip_caption_check=False,
                 allow_missing_manifest=False, generate_meta=False,
-                part=1, parts=1, lang="ar", ai_voice=False):
+                part=1, parts=1, lang="ar", ai_voice=False, out=None):
     """انشر فيديوًا واحدًا على فيسبوك و/أو يوتيوب.
 
     يرجع 0 فقط إن نُشر على كل المنصات المطلوبة فعلًا؛ وإن نُشر بعضها
@@ -2615,19 +2687,23 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
     """
     video = expand(video)
     if not os.path.isfile(video):
-        print(i18n_lib.t("publish_video_missing", lang, video))
-        return 1
+        return _emit_err(
+            out, i18n_lib.t("publish_video_missing", lang, video),
+            hint="تأكد من مسار الفيديو (أو أنتجه أولًا بأمر run)",
+            code=1)
     # بوابة بيان المصدر (جولة v0.1.37): فيديو جديد بلا بيان لا يُنشر
     # إلا بتجاوز صريح؛ legacy تحذير فقط؛ عدم تطابق البصمة تحذير
     # (الفيديو تغيّر بعد البيان — غالبًا إضافة شعار).
     manifest_status, manifest_issues = manifest_lib.verify_manifest(video)
     if manifest_status == "missing" and not dry_run \
             and not allow_missing_manifest:
-        print(i18n_lib.t("publish_manifest_reject", lang,
-                         manifest_issues[0]))
-        print(i18n_lib.t("publish_manifest_hint", lang, video))
-        print(i18n_lib.t("publish_manifest_allow", lang))
-        return 1
+        return _emit_err(
+            out, i18n_lib.t("publish_manifest_reject", lang,
+                            manifest_issues[0]),
+            hint="%s\n%s" % (
+                i18n_lib.t("publish_manifest_hint", lang, video),
+                i18n_lib.t("publish_manifest_allow", lang)),
+            code=1)
     if manifest_status in ("legacy", "mismatch", "invalid"):
         print(i18n_lib.t("publish_manifest_warn", lang,
                          "; ".join(manifest_issues)))
@@ -2639,8 +2715,10 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                  else " (in a real publish, a new video without a "
                       "manifest is refused)"))
     if schedule and int(schedule) <= int(time.time()):
-        print(i18n_lib.t("publish_schedule_past", lang))
-        return 1
+        return _emit_err(
+            out, i18n_lib.t("publish_schedule_past", lang),
+            hint="اختر موعدًا في المستقبل (صيغة ISO أو +دقائق)",
+            code=1)
     # سطر الإفصاح (جولة v0.1.43): صوت Supertonic في بيان الفيديو
     # يفرض «صوت مولّد بالذكاء الاصطناعي» في الكابشن والوصف —
     # يُكتشف من البيان تلقائيًا، أو بعلَم --ai-voice الصريح.
@@ -2684,12 +2762,16 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 title, caption, ai_voice=ai_voice)
             yt_title = publish.build_youtube_title(title)
     except publish.PublishError as e:
-        print(i18n_lib.t("publish_meta_error", lang, e))
-        return 1
+        return _emit_err(
+            out, i18n_lib.t("publish_meta_error", lang, e),
+            hint="راجع العنوان والكابشن (الطول والأحرف المسموحة)",
+            code=1)
     thumb = expand(thumbnail) if thumbnail else None
     if thumb and not os.path.isfile(thumb):
-        print(i18n_lib.t("publish_thumb_missing", lang, thumb))
-        return 1
+        return _emit_err(
+            out, i18n_lib.t("publish_thumb_missing", lang, thumb),
+            hint="تأكد من مسار المصغرة أو احذف --thumbnail",
+            code=1)
     # فحص امتثال الكابشن مسبق افتراضيًا: أي جملة تجعل الجزء التالي
     # مشروطًا بالمتابعة أو التعليق ترفض النشر كله قبل أي فحص فيديو
     # أو طباعة حمولة. --skip-caption-check للتجاوز الصريح فقط.
@@ -2710,7 +2792,13 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
             else:
                 print(i18n_lib.t("publish_caption_hook_blocked", lang))
             print(i18n_lib.t("publish_caption_retry", lang))
-            return 1
+            return _emit_err(
+                out, "%s: %s" % (
+                    i18n_lib.t("publish_caption_rejected", lang),
+                    "; ".join("«%s» (%s)" % (i["sentence"], i["reason"])
+                              for i in cap_result["issues"])),
+                hint=i18n_lib.t("publish_caption_retry", lang),
+                code=1, human=False)
     elif "facebook" in platforms:
         print(i18n_lib.t("publish_caption_final_skipped", lang,
                          len(fb_caption)))
@@ -2724,11 +2812,18 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
             _print_translated("تعذر فحص الجودة قبل النشر", e, "check",
                               lang)
             print(i18n_lib.t("publish_check_fix_hint", lang))
-            return 1
+            return _emit_err(
+                out, "%s: %s" % (i18n_lib.translate_prefix(
+                    "تعذر فحص الجودة قبل النشر", lang), e),
+                hint=i18n_lib.t("publish_check_fix_hint", lang),
+                code=1, human=False)
         print(check_lib.format_report(result))
         if not result["passed"]:
-            print(i18n_lib.t("publish_check_failed", lang))
-            return 1
+            return _emit_err(
+                out, i18n_lib.t("publish_check_failed", lang),
+                hint="شغّل `python3 studio.py check --video %s` لرؤية "
+                     "الفحوصات الفاشلة" % video,
+                code=1)
     if dry_run:
         print(i18n_lib.t("publish_dry_header", lang))
         if "facebook" in platforms:
@@ -2736,8 +2831,11 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 argv = publish.facebook_argv(page_id, video, fb_caption,
                                              schedule)
             except publish.PublishError as e:
-                print(i18n_lib.t("publish_fb_build_fail", lang, e))
-                return 1
+                return _emit_err(
+                    out, i18n_lib.t("publish_fb_build_fail", lang, e),
+                    hint="راجع بيانات النشر (الصفحة والفيديو "
+                         "والكابشن)",
+                    code=1)
             import shlex
             print(i18n_lib.t("publish_fb_reel", lang, page_id or "?"))
             print("   " + " ".join(shlex.quote(a) for a in argv))
@@ -2758,8 +2856,10 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 res = social_lib.dry_run_summary(
                     "tiktok", video, title, caption, thumbnail=thumb)
             except social_lib.SocialPublishError as e:
-                print(i18n_lib.t("publish_tiktok_build_fail", lang, e))
-                return 1
+                return _emit_err(
+                    out, i18n_lib.t("publish_tiktok_build_fail", lang, e),
+                    hint="راجع بيانات النشر (العنوان والكابشن)",
+                    code=1)
             print(i18n_lib.t("publish_tiktok_header", lang))
             print("   " + res["summary"])
             print(json.dumps(res["payload"], ensure_ascii=False, indent=2))
@@ -2772,14 +2872,20 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                     "instagram", video, title, caption,
                     ig_user_id=ig_user_id, thumbnail=thumb)
             except social_lib.SocialPublishError as e:
-                print(i18n_lib.t("publish_ig_build_fail", lang, e))
-                return 1
+                return _emit_err(
+                    out, i18n_lib.t("publish_ig_build_fail", lang, e),
+                    hint="راجع بيانات النشر ومعرّف حساب إنستغرام",
+                    code=1)
             print(i18n_lib.t("publish_ig_header", lang))
             print("   " + res["summary"])
             print(json.dumps(res["payload"], ensure_ascii=False, indent=2))
             print(i18n_lib.t("publish_ig_unverified", lang))
-        return 0
+        return _emit_ok(out, {"dry_run": True, "video": video,
+                              "platforms": list(platforms),
+                              "scheduled": bool(schedule)})
     ok = True
+    # نتائج المنصات للوثيقة (المرحلة 1): تُملأ أدناه لكل منصة.
+    results = {}
     if "facebook" in platforms:
         try:
             res = publish.post_facebook(page_id, video, fb_caption,
@@ -2789,11 +2895,14 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                              if res["state"] == "scheduled"
                              else i18n_lib.t("publish_fb_published", lang),
                              res["post_id"]))
+            results["facebook"] = {"state": res["state"],
+                                   "post_id": res["post_id"]}
             if schedule:
                 print(i18n_lib.t("publish_scheduled_at", lang,
                                  publish.format_schedule(schedule)))
         except publish.PublishError as e:
             print(i18n_lib.t("publish_fb_failed", lang, e))
+            results["facebook"] = {"state": "failed", "error": str(e)}
             ok = False
     if "youtube" in platforms:
         token = expand(cfg.get("publish", {}).get("youtube_token") or
@@ -2804,11 +2913,15 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                     video, yt_title, yt_desc, tags, privacy, schedule,
                     thumbnail=thumb, token=token)
                 print(i18n_lib.t("publish_yt_done", lang, res["url"]))
+                results["youtube"] = {"state": "published",
+                                      "url": res["url"]}
                 if schedule:
                     print(i18n_lib.t("publish_scheduled_at", lang,
                                      publish.format_schedule(schedule)))
             except publish.PublishError as e:
                 print(i18n_lib.t("publish_yt_failed", lang, e))
+                results["youtube"] = {"state": "failed",
+                                      "error": str(e)}
                 ok = False
         else:
             bundle_dir = os.path.join(
@@ -2821,6 +2934,7 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
             print(i18n_lib.t("publish_yt_no_creds", lang))
             print(i18n_lib.t("publish_bundle_ready", lang, bundle))
             print(i18n_lib.t("publish_yt_auth_hint", lang))
+            results["youtube"] = {"state": "bundle", "bundle": bundle}
             ok = False
     if "tiktok" in platforms:
         token = social_lib.load_token("tiktok")
@@ -2828,11 +2942,15 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
             try:
                 res = social_lib.upload_tiktok(video, title, caption,
                                                token)
-                print(social_lib.format_result(
-                    social_lib.normalize_result("tiktok", res)))
+                _norm = social_lib.normalize_result("tiktok", res)
+                print(social_lib.format_result(_norm))
+                results["tiktok"] = {"state": "published",
+                                     "url": _norm.get("url")}
                 print(i18n_lib.t("publish_check_verify_fb", lang))
             except social_lib.SocialPublishError as e:
                 print(i18n_lib.t("publish_tiktok_failed", lang, e))
+                results["tiktok"] = {"state": "failed",
+                                     "error": str(e)}
                 ok = False
         else:
             bundle_dir = os.path.join(
@@ -2842,13 +2960,16 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 payload = social_lib.tiktok_init_payload(
                     video, title, caption)
             except social_lib.SocialPublishError as e:
-                print(i18n_lib.t("publish_tiktok_build_fail", lang, e))
-                return 1
+                return _emit_err(
+                    out, i18n_lib.t("publish_tiktok_build_fail", lang, e),
+                    hint="راجع بيانات النشر (العنوان والكابشن)",
+                    code=1)
             bundle = social_lib.write_social_bundle(
                 bundle_dir, "tiktok", video, title, caption, payload)
             print(i18n_lib.t("publish_tiktok_no_token", lang))
             print(i18n_lib.t("publish_bundle_ready", lang, bundle))
             print(social_lib.setup_steps("tiktok"))
+            results["tiktok"] = {"state": "bundle", "bundle": bundle}
             ok = False
     if "instagram" in platforms:
         ig_user_id = (cfg.get("publish") or {}).get("instagram_user_id")
@@ -2857,11 +2978,15 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
             try:
                 res = social_lib.upload_instagram(
                     video, title, caption, ig_user_id, token)
-                print(social_lib.format_result(
-                    social_lib.normalize_result("instagram", res)))
+                _norm = social_lib.normalize_result("instagram", res)
+                print(social_lib.format_result(_norm))
+                results["instagram"] = {"state": "published",
+                                        "url": _norm.get("url")}
                 print(i18n_lib.t("publish_check_verify_ig", lang))
             except social_lib.SocialPublishError as e:
                 print(i18n_lib.t("publish_ig_failed", lang, e))
+                results["instagram"] = {"state": "failed",
+                                        "error": str(e)}
                 ok = False
         else:
             bundle_dir = os.path.join(
@@ -2871,16 +2996,30 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 payload = social_lib.instagram_reel_payload(
                     video, title, caption, ig_user_id)
             except social_lib.SocialPublishError as e:
-                print(i18n_lib.t("publish_ig_build_fail", lang, e))
-                return 1
+                return _emit_err(
+                    out, i18n_lib.t("publish_ig_build_fail", lang, e),
+                    hint="راجع بيانات النشر ومعرّف حساب إنستغرام",
+                    code=1)
             bundle = social_lib.write_social_bundle(
                 bundle_dir, "instagram", video, title, caption, payload,
                 ig_user_id=ig_user_id)
             print(i18n_lib.t("publish_ig_no_token", lang))
             print(i18n_lib.t("publish_bundle_ready", lang, bundle))
             print(social_lib.setup_steps("instagram"))
+            results["instagram"] = {"state": "bundle",
+                                    "bundle": bundle}
             ok = False
-    return 0 if ok else 1
+    if ok:
+        return _emit_ok(out, {"video": video, "platforms": results,
+                              "scheduled": bool(schedule)})
+    _failed = [p for p, r in results.items()
+               if r.get("state") in ("failed", "bundle")]
+    return _emit_err(
+        out, "نُشر بعض المنصات فقط (فشل/حزمة يدوية: %s)"
+             % ", ".join(_failed),
+        hint="راجع نتائج المنصات في الوثيقة؛ والمنصة ذات الحزمة "
+             "اليدوية تحتاج رفعًا يدويًا أو توثيقًا",
+        code=1)
 
 
 def cmd_publish_preflight(cfg, video, title, caption, tags=None,
@@ -3811,25 +3950,26 @@ def check_story_ready(cfg, story):
 
 
 def cmd_run_queue(cfg, limit=None, continue_on_error=False, dry_run=False,
-                  allow_fallback=False):
+                  allow_fallback=False, out=None):
     """دفعة جماعية من ملف الطابور: القصص الجاهزة تُشغَّل بالتتابع
     عبر cmd_run نفسه؛ بلا مشروع تُتخطى مع تسجيل السبب. النتائج في
     runs/queue-<تاريخ>.json، وتُلحَق خلاصة بتاريخ اليوم في ملف
     الطابور (للتشغيل الحقيقي فقط)."""
     queue_path = expand(cfg["paths"]["queue_file"])
     if not os.path.isfile(queue_path):
-        print("ملف الطابور غير موجود: %s" % queue_path)
-        return 1
+        return _emit_err(out, "ملف الطابور غير موجود: %s" % queue_path,
+                         hint="تأكد من مسار ملف الطابور في الإعداد",
+                         code=1)
     try:
         stories = parse_queue(queue_path)
     except OSError as e:
-        print("تعذر قراءة ملف الطابور: %s" % e)
-        return 1
+        return _emit_err(out, "تعذر قراءة ملف الطابور: %s" % e,
+                         hint="تأكد من صلاحيات القراءة وسلامة الملف",
+                         code=1)
     if limit is not None:
         stories = stories[:limit]
     if not stories:
-        print("لا توجد قصص في الانتظار في ملف الطابور")
-        return 0
+        return _emit_ok(out, {"queue_file": queue_path, "stories": []})
     print("قصص في الانتظار (أول %d):" % len(stories))
     plan = []
     for s in stories:
@@ -3842,7 +3982,8 @@ def cmd_run_queue(cfg, limit=None, continue_on_error=False, dry_run=False,
               else "تُتخطى: %s" % reason))
     if dry_run:
         print("وضع تجريبي — لم يُشغَّل شيء ولم يُكتب أي ملف")
-        return 0
+        return _emit_ok(out, {"dry_run": True,
+                              "queue_file": queue_path, "plan": plan})
     runs_dir = expand(cfg["paths"]["runs_dir"])
     os.makedirs(runs_dir, exist_ok=True)
     date = time.strftime("%Y%m%d")
@@ -3892,7 +4033,13 @@ def cmd_run_queue(cfg, limit=None, continue_on_error=False, dry_run=False,
                     == "skipped" else ""))
     except OSError as e:
         print("تحذير: تعذر إلحاق الخلاصة بملف الطابور: %s" % e)
-    return overall
+    if overall == 0:
+        return _emit_ok(out, {"queue_file": queue_path,
+                              "results_file": out_path,
+                              "stories": results["stories"]})
+    return _emit_err(out, "فشلت بعض قصص الدفعة — راجع %s" % out_path,
+                     hint="راجع نتائج الدفعة في results_file",
+                     code=1)
 
 
 # ------------------------------------------------------------- queue add
@@ -4502,7 +4649,7 @@ def _print_first_scene_sample(cfg, project):
 
 def cmd_daily(cfg, slot="morning", execute=False, video=None,
               moral="", question="", queue_file=None,
-              auto_approve=False, backend="concat", grade=None):
+              auto_approve=False, backend="concat", grade=None, out=None):
     """أمر اليوم الواحد: خطة (dry-run افتراضيًا) أو تنفيذ
     كامل مع --execute (إنتاج + فحص + مصغرة + نشر + نص
     أول تعليق). الجولة 7: مسار Veo يحفظ خطة المشاهد ويطلب
@@ -4516,27 +4663,30 @@ def cmd_daily(cfg, slot="morning", execute=False, video=None,
     _ok, _issues = queue_check.validate_queue_file(
         expand(cfg["paths"]["queue_file"]))
     if not _ok:
-        print("بنية الطابور معطوبة — أصلحها أولًا "
-              "(python3 studio.py queue validate):")
-        for _issue in _issues:
-            print("  - %s" % _issue)
-        return 1
+        return _emit_err(
+            out, "بنية الطابور معطوبة — أصلحها أولًا "
+                 "(python3 studio.py queue validate):",
+            hint="\n".join("  - %s" % i for i in _issues),
+            code=1)
     try:
         plan = daily.plan_daily(
             cfg, slot, video=video, moral=moral, question=question,
             ready_fn=lambda s: check_story_ready(cfg, s))
     except daily.DailyError as e:
-        print("تعذر التخطيط لليوم: %s" % e)
-        return 1
+        return _emit_err(out, "تعذر التخطيط لليوم: %s" % e,
+                         hint="راجع الطابور والمشروع الجاهز",
+                         code=1)
     except publish.PublishError as e:
-        print("خطأ في بيانات النشر: %s" % e)
-        return 1
+        return _emit_err(out, "خطأ في بيانات النشر: %s" % e,
+                         hint="راجع بيانات النشر (العنوان والكابشن)",
+                         code=1)
     if not execute:
         print(daily.format_plan(plan))
         _print_first_scene_sample(cfg, plan.get("project"))
         print("== وضع تجريبي — لم يُنفَّذ شيء "
               "(أضف --execute للتنفيذ) ==")
-        return 0
+        return _emit_ok(out, {"slot": slot, "executed": False,
+                              "plan": plan})
 
     def produce_fn(c, slug, project, out_path):
         return cmd_run(c, slug, project, out_path, False,
@@ -4559,15 +4709,22 @@ def cmd_daily(cfg, slot="morning", execute=False, video=None,
             expand(cfg["paths"]["runs_dir"]), auto_approve=auto_approve,
             record_spend_fn=_record_veo_spend)
     except check_lib.CheckError as e:
-        print("تعذر فحص الجودة: %s" % e)
-        return 1
-    return rc
+        return _emit_err(out, "تعذر فحص الجودة: %s" % e,
+                         hint="تأكد أن الفيديو المنتج صالح",
+                         code=1)
+    if rc == 0:
+        return _emit_ok(out, {"slot": slot, "executed": True,
+                              "result": _result})
+    return _emit_err(out, "فشل تنفيذ خطة اليوم (رمز %d)" % rc,
+                     hint="راجع سجل التشغيل في runs/",
+                     code=rc if rc in (1, 2, 3, 4, 5, 6, 7, 8, 130)
+                     else 1)
 
 
 # ------------------------------------------------------------------ batch
 def cmd_batch(cfg, count=1, source="openmontage", execute=False,
               continue_on_error=False, queue_file=None, from_json=None,
-              no_spend=False, no_cache=False):
+              no_spend=False, no_cache=False, out=None):
     """دفعة جماعية (الجولة 7): القصص التالية من الطابور في
     تشغيل واحد — إنتاج + فحص + مصغرة + سجل. افتراضيًا وضع
     تجريبي (يطبع الخطة بلا تنفيذ)؛ والتنفيذ فقط مع --execute.
@@ -4576,8 +4733,10 @@ def cmd_batch(cfg, count=1, source="openmontage", execute=False,
     أي إنفاق (ويرفض مع --execute)؛ و--no-cache يعطّل إعادة
     استخدام منتجات الريندر."""
     if no_spend and execute:
-        print("لا يجتمع --no-spend مع --execute — اختر أحدهما")
-        return 2
+        return _emit_err(
+            out, "لا يجتمع --no-spend مع --execute — اختر أحدهما",
+            hint="استخدم --no-spend بلا --execute للمحاكاة",
+            code=2)
     if queue_file:
         cfg = copy.deepcopy(cfg)
         cfg["paths"]["queue_file"] = queue_file
@@ -4587,30 +4746,37 @@ def cmd_batch(cfg, count=1, source="openmontage", execute=False,
                 cfg, json_path=expand(from_json), source=source,
                 ready_fn=lambda s: check_story_ready(cfg, s))
         except batch_lib.BatchError as e:
-            print("تعذرت خطة الدفعة من JSON: %s" % e)
-            return 1
+            return _emit_err(out, "تعذرت خطة الدفعة من JSON: %s" % e,
+                             hint="راجع ملف JSON (البنية والقصص)",
+                             code=1)
     else:
         # بوابة بنية الطابور (جولة v0.1.37) — انظر cmd_daily.
         _ok, _issues = queue_check.validate_queue_file(
             expand(cfg["paths"]["queue_file"]))
         if not _ok:
-            print("بنية الطابور معطوبة — أصلحها أولًا "
-                  "(python3 studio.py queue validate):")
-            for _issue in _issues:
-                print("  - %s" % _issue)
-            return 1
+            return _emit_err(
+                out, "بنية الطابور معطوبة — أصلحها أولًا "
+                     "(python3 studio.py queue validate):",
+                hint="\n".join("  - %s" % i for i in _issues),
+                code=1)
         try:
             plan = batch_lib.plan_batch(
                 cfg, count, source=source,
                 ready_fn=lambda s: check_story_ready(cfg, s))
         except batch_lib.BatchError as e:
-            print("تعذرت خطة الدفعة: %s" % e)
-            return 1
+            return _emit_err(out, "تعذرت خطة الدفعة: %s" % e,
+                             hint="راجع الطابور والقصص الجاهزة",
+                             code=1)
     if no_spend:
         report = batch_lib.validate_batch(
             cfg, plan, runs_dir=expand(cfg["paths"]["runs_dir"]))
         print(batch_lib.format_no_spend_report(report))
-        return 0 if report.get("ok") else 1
+        if report.get("ok"):
+            return _emit_ok(out, {"no_spend": True, "plan": plan,
+                                  "report": report})
+        return _emit_err(out, "محاكاة الدفعة بلا إنفاق: تحقق فاشل",
+                         hint="راجع التقرير في report",
+                         code=1, human=False)
     if not execute:
         print(batch_lib.format_plan(plan))
         _first_ready = next(
@@ -4620,7 +4786,7 @@ def cmd_batch(cfg, count=1, source="openmontage", execute=False,
             _print_first_scene_sample(cfg, _first_ready["project"])
         print("== وضع تجريبي — لم يُنفَّذ شيء "
               "(أضف --execute للتنفيذ) ==")
-        return 0
+        return _emit_ok(out, {"executed": False, "plan": plan})
 
     def produce_fn(c, slug, project, out_path):
         return cmd_run(c, slug, project, out_path, False)
@@ -4640,9 +4806,15 @@ def cmd_batch(cfg, count=1, source="openmontage", execute=False,
             record_spend_fn=_record_veo_spend,
             use_cache=not no_cache)
     except check_lib.CheckError as e:
-        print("تعذر فحص الجودة: %s" % e)
-        return 1
-    return rc
+        return _emit_err(out, "تعذر فحص الجودة: %s" % e,
+                         hint="تأكد أن الفيديو المنتج صالح",
+                         code=1)
+    if rc == 0:
+        return _emit_ok(out, {"executed": True, "result": _result})
+    return _emit_err(out, "فشل تنفيذ الدفعة (رمز %d)" % rc,
+                     hint="راجع سجل التشغيل في runs/",
+                     code=rc if rc in (1, 2, 3, 4, 5, 6, 7, 8, 130)
+                     else 1)
 
 
 # ------------------------------------------------------------- scene-plan
@@ -5462,7 +5634,7 @@ def cmd_reframe(cfg, video, out, focus_x=0.5, safety_margin=0):
 # ------------------------------------------------------------ shorts-cut
 def cmd_shorts_cut(cfg, video, out_dir=None, count=3, phrases=None,
                    min_len=None, max_len=None):
-    """قطّع فيديو طويل إلى شورتات عمودية 40–60 ثانية.
+    """قطّع فيديو طويل إلى شورتات عمودية 60–100 ثانية.
 
     --phrases ملف ASS اختياري (عبارات الفيديو الطويل) لتحسين
     اختيار النوافذ؛ والكابشنات المولّدة لكل شورت ملفات ASS
@@ -5980,7 +6152,7 @@ def cmd_trend_scout(cfg, videos_file, top_n=5, as_json=False):
 # ------------------------------------------- scene-shorts (جولة v0.1.58)
 def cmd_scene_shorts(cfg, video, scenes_file, out_dir=None, phrases=None,
                      full_hook="", as_json=False):
-    """قصّ فيديو طويل إلى أجزاء مشهدية عمودية 40–60 ثانية.
+    """قصّ فيديو طويل إلى أجزاء مشهدية عمودية 60–100 ثانية.
 
     مشاهد كاملة فقط؛ والجزء غير المكتمل يُسجَّل في التقرير
     ولا يُحذف بصمت. خروج 0 إن قُصّ جزء مكتمل واحد على الأقل،
@@ -6766,6 +6938,135 @@ def _new_output(args):
     return _cli_output.Output(
         json_mode=bool(getattr(args, "json", False)),
         quiet=bool(getattr(args, "quiet", False)))
+
+
+def _emit_ok(out, doc, human=None):
+    """أصدر نجاح أمر نواة (جولة CLI-Anything، المرحلة 1): في وضع
+    --json وثيقة واحدة عبر `Output.result`؛ وإلا اطبع السطر
+    البشري (إن وُجد) كما كان. يرجع 0 دائمًا. `out=None` يعني
+    الوضع البشري القديم بلا أي تغيير."""
+    if out is not None and out.json_mode:
+        out.result(doc)
+    elif human is not None:
+        print(human)
+    return 0
+
+
+def _emit_err(out, message, hint=None, code=1, human=None):
+    """أصدر خطأ أمر نواة برمز الجدول (المرحلة 1): في وضع --json
+    وثيقة خطأ واحدة عبر `Output.error` (وتُرجع الرمز)؛ وإلا اطبع
+    الرسالة على stdout كما كان (لا stderr — سلوك المعالجات
+    القديمة) ثم التلميح إن وُجد، وارجع الرمز. `human=False`
+    يعني الرسالة طُبعت أصلًا (مثل `_print_translated`) فلا
+    تُطبع مرة ثانية؛ و`human=<نص>` يطبع ذلك النص بدل الرسالة.
+    `out=None` يعني الوضع البشري القديم بلا أي تغيير. `human=False`
+    يعني الرسالة طُبعت أصلًا (مثل `_print_translated` أو كتلة
+    متعددة الأسطر) فلا يُطبع شيء إطلاقًا في الوضع البشري."""
+    if out is not None and out.json_mode:
+        return out.error(message, hint=hint, code=code)
+    if human is False:
+        return code
+    print(human if human is not None else message)
+    if hint:
+        print(hint)
+    return code
+
+
+@contextlib.contextmanager
+def _json_capture(out):
+    """في وضع --json: التقط stdout أثناء تنفيذ فرع أمر نواة، ثم
+    أصدر وثيقة JSON الواحدة فقط (آخر سطر) — فمطبوعات التقدم
+    البشرية داخل المعالجات القديمة لا تكسر العقد. في الوضع
+    البشري لا يفعل شيئًا. إن لم يُصدر الفرع وثيقة (مسار فوّت
+    التوصيل) تُطبع وثيقة خطأ داخلي صريحة بدل الصمت — واختبارات
+    العقد تمسك أي مسار كهذا."""
+    if out is None or not out.json_mode:
+        yield
+        return
+    buf = io.StringIO()
+    old_stdout = sys.stdout
+    sys.stdout = buf
+    try:
+        yield
+    finally:
+        sys.stdout = old_stdout
+        lines = [ln for ln in buf.getvalue().splitlines() if ln.strip()]
+        doc = None
+        if lines:
+            try:
+                parsed = json.loads(lines[-1])
+                if isinstance(parsed, dict) and "ok" in parsed:
+                    doc = lines[-1]
+            except ValueError:
+                doc = None
+        if doc is None:
+            doc = json.dumps(
+                {"ok": False,
+                 "error": "internal: missing result document",
+                 "hint": "أبلغ عن هذا الخطأ مع اسم الأمر",
+                 "exitCode": 1}, ensure_ascii=False)
+        print(doc)
+
+
+_SKILLGEN_BEGIN = "<!-- BEGIN GENERATED COMMANDS (skillgen) -->"
+_SKILLGEN_END = "<!-- END GENERATED COMMANDS (skillgen) -->"
+
+
+def _splice_skillgen_section(text, header, section):
+    """حدّث ترويسة النسخة وقسم الأوامر المولّد في نص SKILL.md.
+
+    يرجع (النص الجديد، تغيّر؟). الترويسة تُستبدل في مكانها
+    (سطر `> نسخة الاستوديو: v...`)؛ والقسم المولّد يُستبدل
+    بين العلامتين إن وُجدتا، وإلا يُدرج قبل أول `## ` (بعد
+    كتلة الترويسة). (المرحلة 3 — جولة CLI-Anything.)
+    """
+    import re
+    new_text = re.sub(r"^> نسخة الاستوديو: v[^\n]*$",
+                      header, text, count=1, flags=re.M)
+    changed = new_text != text
+    marked = "%s\n%s\n%s" % (_SKILLGEN_BEGIN, section, _SKILLGEN_END)
+    if _SKILLGEN_BEGIN in new_text:
+        pattern = re.compile(re.escape(_SKILLGEN_BEGIN) + r".*?"
+                             + re.escape(_SKILLGEN_END), re.S)
+        newer, n = pattern.subn(marked, new_text, count=1)
+        if n:
+            changed = changed or newer != new_text
+            return newer, changed
+    lines = new_text.splitlines(keepends=True)
+    insert_at = None
+    for i, line in enumerate(lines):
+        if line.startswith("## "):
+            insert_at = i
+            break
+    if insert_at is None:
+        insert_at = len(lines)
+    lines.insert(insert_at, marked + "\n\n")
+    return "".join(lines), True
+
+
+def _skillgen_write(skill_path, schema, version):
+    """نفّذ `skillgen --write` على ملف SKILL.md بالمسار المعطى.
+
+    يرجع (تغيّر؟، تقرير الانحراف). ترويسة القسم المولّد
+    تُسقط (الترويسة تُحدَّث في مكانها أصلًا) حتى لا تتكرر.
+    """
+    from lib import skillgen as _skillgen
+    from lib import help_ar as _help_ar
+    with open(skill_path, encoding="utf-8") as f:
+        skill_text = f.read()
+    report = _skillgen.drift_report(schema, skill_text)
+    header = _skillgen.render_version_header(version)
+    section = _skillgen.render_skill_commands_section(
+        schema, _help_ar.COMMANDS, version)
+    sec_lines = section.splitlines()
+    if sec_lines and sec_lines[0].startswith("> نسخة الاستوديو:"):
+        section = "\n".join(sec_lines[1:]).lstrip("\n")
+    new_text, changed = _splice_skillgen_section(
+        skill_text, header, section)
+    if changed:
+        with open(skill_path, "w", encoding="utf-8") as f:
+            f.write(new_text)
+    return changed, report
 
 
 def _runs_dir_of(cfg):
@@ -8014,8 +8315,14 @@ def main():
     p.add_argument("--video", required=True, help="ملف الفيديو mp4")
     p.add_argument("--long", action="store_true",
                    help="فيديو طويل أفقي 1280×720 (8–12 دقيقة)")
+    p.add_argument("--cut", action="store_true",
+                   help="شورت مقطوع من فيديو طويل — المدة 60–100 "
+                        "ثانية بدل 40–60 ثانية للعمودي اليومي")
     p.add_argument("--json", action="store_true",
-                   help="اطبع التقرير JSON بدل النص العربي")
+                   default=argparse.SUPPRESS,
+                   help="اطبع التقرير JSON بدل النص العربي — "
+                        "الافتراضي SUPPRESS حتى لا يمحو قيمة راية "
+                        "الجذر --json حين تُمرَّر قبل الأمر")
     p.add_argument("--captions", metavar="DIR",
                    help="مجلد ملفات ASS للكابشنات — دقّق تشكيلها "
                         "العربي مع فحص الفيديو")
@@ -8452,7 +8759,7 @@ def main():
                    help="اطبع النتيجة JSON خالصًا")
     p = sub.add_parser("scene-shorts",
                        help="قصّ فيديو طويل إلى أجزاء مشهدية عمودية "
-                            "40–60 ثانية (مشاهد كاملة فقط)")
+                            "60–100 ثانية (مشاهد كاملة فقط)")
     p.add_argument("--video", required=True,
                    help="ملف الفيديو الطويل")
     p.add_argument("--scenes-file", required=True,
@@ -9184,7 +9491,7 @@ def main():
                    help="هامش أمان بالبكسلات يمنع ملامسة الحواف "
                         "(افتراضي 0)")
     p = sub.add_parser("shorts-cut",
-                       help="قطّع فيديو طويل إلى شورتات عمودية 40–60 "
+                       help="قطّع فيديو طويل إلى شورتات عمودية 60–100 "
                             "ثانية (للفيديو الأسبوعي)")
     p.add_argument("--video", required=True,
                    help="ملف الفيديو الطويل (8–12 دقيقة)")
@@ -9196,9 +9503,9 @@ def main():
                    help="ملف ASS بعبارات الفيديو الطويل لتحسين "
                         "الاختيار (اختياري)")
     p.add_argument("--min", type=float, default=None, dest="min_len",
-                   help="أدنى مدة شورت بالثواني (افتراضي 40)")
+                   help="أدنى مدة شورت بالثواني (افتراضي 60)")
     p.add_argument("--max", type=float, default=None, dest="max_len",
-                   help="أقصى مدة شورت بالثواني (افتراضي 60)")
+                   help="أقصى مدة شورت بالثواني (افتراضي 100)")
     p = sub.add_parser("balance",
                        help="توقع رصيد Veo بالأيام (مسجَّل لا حي)")
     p.add_argument("--balance", type=int, default=None,
@@ -9481,6 +9788,86 @@ def main():
                    help="النموذج الافتراضي عند الفشل المفتوح")
     p.add_argument("--role", action="append", default=[],
                    help="دور/نموذج معروض (يُكرَّر)")
+    # أوامر جولة CLI-Anything (المرحلتان 2 و4): مخطط الأوامر الآلي
+    # وسجل الإضافات — بلا رايات إضافية للمخطط (JSON دائمًا).
+    sub.add_parser("schema", help="صدّر مخطط كل الأوامر JSON من المحلل "
+                                  "الحي (الأوامر/الأعلام/رموز الخروج)")
+    p = sub.add_parser("registry", help="سجل الإضافات: خلفيات/مزودون/"
+                                        "قوالب (قائمة/عرض/صحة)")
+    _sp = p.add_subparsers(dest="registry_cmd", required=True)
+    p = _sp.add_parser("list", help="اسرد الإضافات (كل الأصناف أو صنف "
+                                    "واحد)")
+    p.add_argument("--kind", choices=["backends", "providers", "templates"],
+                   help="صنف واحد (الافتراضي: كل الأصناف)")
+    p = _sp.add_parser("info", help="اعرض إدخال إضافة واحدة")
+    p.add_argument("kind", choices=["backends", "providers", "templates"],
+                   help="الصنف")
+    p.add_argument("name", help="اسم الإضافة")
+    p = _sp.add_parser("health", help="افحص صحة إضافة (أو كل الإضافات)")
+    p.add_argument("--kind", choices=["backends", "providers", "templates"],
+                   help="صنف واحد (الافتراضي: كل الأصناف)")
+    p.add_argument("--name", help="اسم إضافة واحدة (مع --kind)")
+    # أوامر جولة CLI-Anything (المرحلة 5): بيانات النشر وقوالب
+    # القصص كأوامر رسمية؛ وskillgen (المرحلة 3) لتوليد التوثيق
+    # وفحص انحرافه. --lang في templates بـSUPPRESS حتى لا يمحو
+    # راية الجذر --lang (نمط doctor/check).
+    p = sub.add_parser("publish-meta", help="ولّد بيانات نشر قصة "
+                                            "(عنوان/وصف/وسوم)")
+    p.add_argument("--story", required=True, help="نص القصة أو عنوانها")
+    p.add_argument("--part", type=int, default=1,
+                   help="رقم الجزء (الافتراضي: 1)")
+    p.add_argument("--parts", type=int, default=1,
+                   help="عدد الأجزاء (الافتراضي: 1)")
+    p = sub.add_parser("templates", help="قوالب القصص: قائمة/عرض/مخطط")
+    _sp = p.add_subparsers(dest="templates_cmd", required=True)
+    p = _sp.add_parser("list", help="اسرد قوالب القصص")
+    p.add_argument("--lang", default=argparse.SUPPRESS,
+                   choices=["ar", "en"], help="لغة القوالب")
+    p = _sp.add_parser("show", help="اعرض قالبًا واحدًا")
+    p.add_argument("name", help="اسم القالب")
+    p.add_argument("--lang", default=argparse.SUPPRESS,
+                   choices=["ar", "en"], help="لغة القوالب")
+    p = _sp.add_parser("outline", help="ابنِ مخطط مشاهد من قالب")
+    p.add_argument("name", help="اسم القالب")
+    p.add_argument("--title", required=True, help="عنوان القصة")
+    p.add_argument("--hero", required=True, help="البطل")
+    p.add_argument("--situation", required=True, help="الموقف")
+    p.add_argument("--moral", help="العبرة")
+    p.add_argument("--clips", type=int, default=6,
+                   help="عدد المقاطع (الافتراضي: 6)")
+    p.add_argument("--lang", default=argparse.SUPPRESS,
+                   choices=["ar", "en"], help="لغة القوالب")
+    p = sub.add_parser("skillgen", help="ولّد مرجع أوامر SKILL.md من "
+                                        "المخطط الحي أو افحص انحرافه")
+    p.add_argument("--check", action="store_true",
+                   help="افحص الانحراف فقط بلا كتابة (خروج 1 عند "
+                        "انحراف)")
+    p.add_argument("--write", action="store_true",
+                   help="اكتب الترويسة وقسم الأوامر المولّد في SKILL.md")
+    # أوامر جولة CLI-Anything (المرحلة 6): مجموعات الأوامر
+    # وعقد الاختبار وملف القدرات — اكتشاف عبر المخطط الحي.
+    p = sub.add_parser("groups", help="مجموعات الأوامر: فيديو/نمو/"
+                                      "موثوقية/فريق (اكتشاف عبر المخطط)")
+    _sp = p.add_subparsers(dest="groups_cmd", required=True)
+    _sp.add_parser("list", help="اسرد المجموعات الأربع وأوامرها "
+                                "الحاضرة في المخطط")
+    p = _sp.add_parser("show", help="اعرض أوامر مجموعة واحدة")
+    p.add_argument("group", choices=["video", "growth", "reliability",
+                                     "team"],
+                   help="المجموعة")
+    p = sub.add_parser("contract", help="عقد اختبار مكشوف: مخطط + "
+                                        "مجموعة تقييم + انحراف توثيق "
+                                        "+ doctor (بلا المجموعة الكاملة)")
+    p.add_argument("--timeout", type=int, default=120,
+                   help="مهلة فحص doctor بالثواني (الافتراضي: 120)")
+    p = sub.add_parser("capabilities", help="ملف القدرات: حدود "
+                                            "التشغيل الهشّة وحالتها")
+    _sp = p.add_subparsers(dest="capabilities_cmd", required=True)
+    _sp.add_parser("list", help="اسرد كل القدرات")
+    p = _sp.add_parser("show", help="اعرض قدرة واحدة")
+    p.add_argument("capability", help="معرّف القدرة")
+    _sp.add_parser("check", help="تحقق أن أوامر القدرات موجودة "
+                                 "في المخطط")
     args = ap.parse_args()
     cfg = load_config()
     # لغة CLI (الجولة v0.1.41): --lang أولًا، ثم LANG/LANGUAGE،
@@ -9560,20 +9947,27 @@ def main():
     # تحقق وسائط run — بعد البوابتين عمدًا (جولة v0.1.48):
     # حتى يُقيَّم فحص النجمة ويُطبع تحذير fail-open قبل الخروج
     # برمز 2 عند نقص الوسائط، بدل تجاوز البوابة بصمت.
+    # `_out` يُبنى هنا (قبل doctor) لأن تحقق run يحتاجه في وضع
+    # --json (المرحلة 1) — وبناؤه قراءة رايات فقط بلا أثر.
+    _out = _new_output(args)
     if args.cmd == "run":
         if args.demo and (args.story or args.project):
-            print(i18n_lib.t("main_demo_conflict", lang))
-            return 2
+            return _emit_err(
+                _out, i18n_lib.t("main_demo_conflict", lang),
+                hint="التجربة بلا --story وبلا --project",
+                code=2)
         if not args.demo and not (args.story and args.project and args.out):
-            print(i18n_lib.t("main_run_needs", lang))
-            return 2
+            return _emit_err(
+                _out, i18n_lib.t("main_run_needs", lang),
+                hint="مرّر --story و--project و--out (أو --demo)",
+                code=2)
 
     if args.cmd == "doctor":
         return cmd_doctor(cfg, fix=args.fix, accounts_flag=args.accounts,
                           llm_flag=args.llm, lang=lang,
                           as_json=bool(getattr(args, "json", False)))
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
-    _out = _new_output(args)
+    # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":
         return cmd_approval(args, _out)
     if args.cmd == "team":
@@ -9632,6 +10026,223 @@ def main():
         return cmd_setup(args, _out)
     if args.cmd == "router":
         return cmd_router_test(args, _out)
+    if args.cmd == "schema":
+        # المرحلة 2: المخطط JSON نفسه — بلا Output (JSON دائمًا).
+        from lib import command_schema
+        print(command_schema.schema_to_json(ap, VERSION))
+        return 0
+    if args.cmd == "registry":
+        # المرحلة 4: سجل الإضافات عبر Output (JSON/بشري).
+        from lib import plugin_registry as _registry
+        if args.registry_cmd == "list":
+            plugins = _registry.list_plugins(args.kind)
+            if args.kind:
+                lines = ["%s — %s" % (e.get("name"),
+                                      e.get("description", ""))
+                         for e in plugins]
+                _out.result({"kind": args.kind, "plugins": plugins},
+                            human_lines=lines)
+            else:
+                lines = []
+                for kind in _registry.KINDS:
+                    for e in plugins.get(kind, []):
+                        lines.append("%s/%s — %s"
+                                     % (kind, e.get("name"),
+                                        e.get("description", "")))
+                _out.result({"plugins": plugins}, human_lines=lines)
+            return 0
+        if args.registry_cmd == "info":
+            entry = _registry.get_plugin(args.kind, args.name)
+            if entry is None:
+                return _out.error(
+                    "إضافة غير معروفة: %s/%s" % (args.kind, args.name),
+                    hint="اسرد المتاح بـ `registry list --kind %s`"
+                         % args.kind,
+                    code=7)
+            _out.result({"kind": args.kind, "plugin": entry},
+                        human_lines=["%s: %s" % (k, v)
+                                     for k, v in entry.items()])
+            return 0
+        if args.registry_cmd == "health":
+            if args.name and not args.kind:
+                return _out.error("--name يحتاج --kind",
+                                  hint="مثال: registry health --kind "
+                                       "backends --name concat",
+                                  code=2)
+            if (args.kind and args.name
+                    and _registry.get_plugin(args.kind, args.name) is None):
+                return _out.error(
+                    "إضافة غير معروفة: %s/%s" % (args.kind, args.name),
+                    hint="اسرد المتاح بـ `registry list --kind %s`"
+                         % args.kind,
+                    code=7)
+            items = []
+            if args.kind and args.name:
+                h = _registry.health(args.kind, args.name)
+                items.append({"kind": args.kind, "name": args.name, **h})
+            elif args.kind:
+                for e in _registry.list_plugins(args.kind):
+                    h = _registry.health(args.kind, e["name"])
+                    items.append({"kind": args.kind,
+                                  "name": e["name"], **h})
+            else:
+                for kind in _registry.KINDS:
+                    for e in _registry.list_plugins(kind):
+                        h = _registry.health(kind, e["name"])
+                        items.append({"kind": kind,
+                                      "name": e["name"], **h})
+            all_ok = all(i["ok"] for i in items)
+            _out.result({"ok": all_ok, "health": items},
+                        human_lines=[
+                            "%s/%s: %s — %s"
+                            % (i["kind"], i["name"],
+                               "سليم" if i["ok"] else "معطوب",
+                               i["detail"])
+                            for i in items])
+            return 0 if all_ok else 1
+        return 2
+    if args.cmd == "publish-meta":
+        # المرحلة 5: بيانات نشر قصة كأمر رسمي (فوق
+        # lib/publish_meta.py عبر معالج W5).
+        from lib import cli_meta_commands as _meta
+        def _meta_chat(prompt):
+            text, _via, _model = _llm_chat(
+                cfg, prompt, max_tokens=300, temperature=0.7)
+            return text
+        return _meta.cmd_publish_meta(
+            args.story, part=args.part, parts=args.parts, out=_out,
+            chat_fn=_meta_chat)
+    if args.cmd == "templates":
+        # المرحلة 5: قوالب القصص كأمر رسمي (فوق
+        # lib/story_templates.py عبر معالج W5).
+        from lib import cli_meta_commands as _meta
+        _tlang = getattr(args, "lang", "ar")
+        if args.templates_cmd == "list":
+            return _meta.cmd_templates("list", lang=_tlang, out=_out)
+        if args.templates_cmd == "show":
+            return _meta.cmd_templates("show", name=args.name,
+                                      lang=_tlang, out=_out)
+        if args.templates_cmd == "outline":
+            return _meta.cmd_templates(
+                "outline", name=args.name, lang=_tlang, out=_out,
+                title=args.title, hero=args.hero,
+                situation=args.situation, moral=args.moral,
+                clips=args.clips)
+        return 2
+    if args.cmd == "skillgen":
+        # المرحلة 3: توليد توثيق SKILL.md من المخطط الحي، أو
+        # فحص انحرافه (الكتابة فقط مع --write).
+        from lib import command_schema
+        schema = command_schema.export_schema(ap, VERSION)
+        skill_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "docs", "skill", "SKILL.md")
+        if args.write:
+            changed, report = _skillgen_write(skill_path, schema,
+                                              VERSION)
+            _out.result({"written": changed, "ok": report["ok"],
+                         "missing": report["missing"],
+                         "extra": report["extra"]},
+                        human_lines=[
+                            "كُتب قسم الأوامر المولّد في SKILL.md"
+                            if changed else
+                            "SKILL.md محدّث أصلًا — بلا تغيير",
+                            "ناقص: %s" % (", ".join(report["missing"])
+                                         or "لا شيء"),
+                            "زائد: %s" % (", ".join(report["extra"])
+                                         or "لا شيء")])
+            return 0
+        from lib import skillgen as _skillgen
+        with open(skill_path, encoding="utf-8") as f:
+            skill_text = f.read()
+        report = _skillgen.drift_report(schema, skill_text)
+        _out.result({"ok": report["ok"], "missing": report["missing"],
+                     "extra": report["extra"]},
+                    human_lines=[
+                        "الانحراف: %s" % ("لا يوجد" if report["ok"]
+                                         else "موجود"),
+                        "ناقص: %s" % (", ".join(report["missing"])
+                                     or "لا شيء"),
+                        "زائد: %s" % (", ".join(report["extra"])
+                                     or "لا شيء")])
+        return 0 if report["ok"] else 1
+    if args.cmd == "groups":
+        # المرحلة 6: مجموعات الأوامر كاكتشاف عبر المخطط الحي —
+        # الأسماء القديمة تبقى مسارات تنفيذ كما هي.
+        from lib import command_groups as _groups
+        from lib import command_schema
+        schema = command_schema.export_schema(ap, VERSION)
+        if args.groups_cmd == "list":
+            groups = _groups.list_groups(schema)
+            lines = ["%s: %s" % (name, ", ".join(cmds) or "—")
+                     for name, cmds in groups.items()]
+            _out.result({"groups": groups}, human_lines=lines)
+            return 0
+        if args.groups_cmd == "show":
+            cmds = _groups.commands_in_group(args.group, schema)
+            _out.result({"group": args.group, "commands": cmds},
+                        human_lines=["%s: %s" % (args.group,
+                                                 ", ".join(cmds)
+                                                 or "—")])
+            return 0
+        return 2
+    if args.cmd == "contract":
+        # المرحلة 6: عقد اختبار مكشوف — مخطط + مجموعة تقييم +
+        # انحراف توثيق + doctor (بلا تشغيل المجموعة الكاملة).
+        from lib import command_schema
+        from lib import test_contract as _contract
+        schema = command_schema.export_schema(ap, VERSION)
+        skill_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "docs", "skill", "SKILL.md")
+        with open(skill_path, encoding="utf-8") as f:
+            skill_text = f.read()
+        report = _contract.run_contract_checks(
+            schema, skill_text, timeout=args.timeout)
+        lines = ["العقد: %s" % ("سليم" if report["ok"] else "معطوب")]
+        for name, check in report["checks"].items():
+            lines.append("%s: %s — %s"
+                         % (name,
+                            "سليم" if check.get("ok") else "معطوب",
+                            check.get("detail", "")))
+        _out.result({"ok": report["ok"], "checks": report["checks"]},
+                    human_lines=lines)
+        return 0 if report["ok"] else 1
+    if args.cmd == "capabilities":
+        # المرحلة 6: ملف القدرات — حدود التشغيل الهشّة وحالتها.
+        from lib import capabilities as _caps
+        if args.capabilities_cmd == "list":
+            caps = _caps.list_capabilities()
+            lines = ["%s — %s (%s)" % (c["id"], c["status"],
+                                       c.get("command") or "بلا أمر")
+                     for c in caps]
+            _out.result({"capabilities": caps}, human_lines=lines)
+            return 0
+        if args.capabilities_cmd == "show":
+            entry = _caps.get_capability(args.capability)
+            if entry is None:
+                return _out.error(
+                    "قدرة غير معروفة: %s" % args.capability,
+                    hint="اسرد المتاح بـ `capabilities list`",
+                    code=7)
+            _out.result({"capability": entry},
+                        human_lines=["%s: %s" % (k, v)
+                                     for k, v in entry.items()])
+            return 0
+        if args.capabilities_cmd == "check":
+            from lib import command_schema
+            schema = command_schema.export_schema(ap, VERSION)
+            report = _caps.check_commands(schema)
+            lines = ["أوامر القدرات: %s"
+                     % ("كلها موجودة" if report["ok"]
+                        else "ناقص: %s" % ", ".join(
+                            "%s (%s)" % (m["id"], m["command"])
+                            for m in report["missing"]))]
+            _out.result({"ok": report["ok"],
+                         "missing": report["missing"]},
+                        human_lines=lines)
+            return 0 if report["ok"] else 1
+        return 2
     if args.cmd == "llm-status":
         return cmd_llm_status(cfg, lang=lang)
     if args.cmd == "debug-config":
@@ -9644,10 +10255,14 @@ def main():
     if args.cmd == "avatar-job":
         return cmd_avatar_job(cfg, args)
     if args.cmd == "check":
-        return cmd_check(cfg, args.video, long_mode=args.long,
-                         as_json=args.json, captions_dir=args.captions,
-                         avatar_image=args.avatar_image,
-                         aspect_policy=args.aspect_policy)
+        with _json_capture(_out):
+            return cmd_check(cfg, args.video, long_mode=args.long,
+                             cut_mode=args.cut,
+                             as_json=bool(getattr(args, "json", False)),
+                             captions_dir=args.captions,
+                             avatar_image=args.avatar_image,
+                             aspect_policy=args.aspect_policy,
+                             out=_out)
     if args.cmd == "fix-audio":
         return cmd_fix_audio(cfg, args.video,
                              scene_audio=args.scene_audio or None,
@@ -9672,114 +10287,162 @@ def main():
     if args.cmd == "status":
         return cmd_status(cfg, lang=lang)
     if args.cmd == "script":
-        run_dir = None
-        result, _ = cmd_script(cfg, args.story, args.allow_fallback,
-                               run_dir, lang=lang)
-        return 0 if result else 1
+        with _json_capture(_out):
+            run_dir = None
+            result, info = cmd_script(cfg, args.story, args.allow_fallback,
+                                      run_dir, lang=lang)
+            if result:
+                return _emit_ok(_out, {"script": result})
+            return _emit_err(
+                _out, "فشل توليد السيناريو: %s" % info.get("error", ""),
+                hint="أعد المحاولة (أو اسمح بالبديل بـ --allow-fallback)",
+                code=1, human=False)
     if args.cmd == "produce":
-        runs_dir = expand(cfg["paths"]["runs_dir"])
-        if args.run_id:
-            run_dir = run_dir_for(runs_dir, args.run_id)
-            os.makedirs(run_dir, exist_ok=True)
-        else:
-            _, run_dir = new_run(runs_dir, args.project)
-        try:
-            cmd_produce(cfg, args.project, run_dir)
-        except openmontage_stage.StageError as e:
-            print("فشل التجهيز: %s" % e)
-            return 1
-        except Exception as e:
-            print("فشل التجهيز بخطأ غير متوقع: %s" % e)
-            return 1
-        print("مجلد التشغيل: %s" % run_dir)
-        return 0
+        with _json_capture(_out):
+            runs_dir = expand(cfg["paths"]["runs_dir"])
+            if args.run_id:
+                run_dir = run_dir_for(runs_dir, args.run_id)
+                os.makedirs(run_dir, exist_ok=True)
+            else:
+                _, run_dir = new_run(runs_dir, args.project)
+            try:
+                manifest = cmd_produce(cfg, args.project, run_dir)
+            except openmontage_stage.StageError as e:
+                return _emit_err(_out, "فشل التجهيز: %s" % e,
+                                 hint="تأكد من وجود المشروع في "
+                                      "OpenMontage وسلامة أصوله",
+                                 code=1)
+            except Exception as e:
+                return _emit_err(
+                    _out, "فشل التجهيز بخطأ غير متوقع: %s" % e,
+                    hint="راجع سجل التشغيل في runs/",
+                    code=1)
+            return _emit_ok(_out, {"run_dir": run_dir,
+                                   "manifest": manifest},
+                            human="مجلد التشغيل: %s" % run_dir)
     if args.cmd == "assemble":
-        runs_dir = expand(cfg["paths"]["runs_dir"])
-        run_dir = run_dir_for(runs_dir, args.run_id)
-        script_path = os.path.join(run_dir, "script-ai.json")
-        if not os.path.isfile(script_path):
-            print("لا يوجد تشغيل بهذا المعرّف أو لم يُولَّد سيناريو له: %s"
-                  % run_dir)
-            return 1
-        try:
-            with open(script_path, encoding="utf-8") as f:
-                title = json.load(f)["title"]
-        except (ValueError, KeyError) as e:
-            print("ملف السيناريو تالف أو بلا عنوان (%s): %s"
-                  % (script_path, e))
-            return 1
-        if not title:
-            print("عنوان السيناريو فارغ في %s — أعد توليد السيناريو أولًا"
-                  % script_path)
-            return 1
-        try:
-            if args.backend == "headless":
-                cmd_assemble_headless(cfg, run_dir, title, expand(args.out),
-                                      not args.no_watermark,
-                                      expand(args.cards_dir)
-                                      if args.cards_dir else None,
-                                      args.grade)
-            elif args.backend == "mlt":
-                cmd_assemble_mlt(cfg, run_dir, title, expand(args.out),
+        with _json_capture(_out):
+            runs_dir = expand(cfg["paths"]["runs_dir"])
+            run_dir = run_dir_for(runs_dir, args.run_id)
+            script_path = os.path.join(run_dir, "script-ai.json")
+            if not os.path.isfile(script_path):
+                return _emit_err(
+                    _out, "لا يوجد تشغيل بهذا المعرّف أو لم يُولَّد "
+                          "سيناريو له: %s" % run_dir,
+                    hint="شغّل `python3 studio.py script --story ...` "
+                         "أولًا أو تحقق من --run",
+                    code=1)
+            try:
+                with open(script_path, encoding="utf-8") as f:
+                    title = json.load(f)["title"]
+            except (ValueError, KeyError) as e:
+                return _emit_err(
+                    _out, "ملف السيناريو تالف أو بلا عنوان (%s): %s"
+                          % (script_path, e),
+                    hint="أعد توليد السيناريو",
+                    code=1)
+            if not title:
+                return _emit_err(
+                    _out, "عنوان السيناريو فارغ في %s — أعد توليد "
+                          "السيناريو أولًا" % script_path,
+                    hint="أعد توليد السيناريو",
+                    code=1)
+            try:
+                if args.backend == "headless":
+                    cmd_assemble_headless(cfg, run_dir, title, expand(args.out),
+                                          not args.no_watermark,
+                                          expand(args.cards_dir)
+                                          if args.cards_dir else None,
+                                          args.grade)
+                elif args.backend == "mlt":
+                    cmd_assemble_mlt(cfg, run_dir, title, expand(args.out),
+                                     not args.no_watermark,
+                                     expand(args.cards_dir)
+                                     if args.cards_dir else None,
+                                     args.grade)
+                elif args.backend == "openreel":
+                    cmd_assemble_openreel(cfg, run_dir, title,
+                                          expand(args.out),
+                                          not args.no_watermark,
+                                          expand(args.cards_dir)
+                                          if args.cards_dir else None,
+                                          args.grade)
+                else:
+                    sfx_events = []
+                    for spec in args.sfx or []:
+                        if "@" not in spec:
+                            return _emit_err(
+                                _out, "صيغة --sfx خاطئة: %s — الصيغة "
+                                      "NAME@SECONDS (مثال: whoosh@2.5)"
+                                      % spec,
+                                hint="الصيغة NAME@SECONDS (مثال: "
+                                     "whoosh@2.5)",
+                                code=2)
+                        name, _, at = spec.rpartition("@")
+                        try:
+                            seconds = float(at)
+                        except ValueError:
+                            return _emit_err(
+                                _out, "صيغة --sfx خاطئة: %s — الزمن "
+                                      "يجب أن يكون رقمًا بالثواني "
+                                      "(مثال: whoosh@2.5)" % spec,
+                                hint="الصيغة NAME@SECONDS (مثال: "
+                                     "whoosh@2.5)",
+                                code=2)
+                        if not name or seconds < 0:
+                            return _emit_err(
+                                _out, "صيغة --sfx خاطئة: %s — الاسم "
+                                      "فارغ أو الزمن سالب "
+                                      "(مثال: whoosh@2.5)" % spec,
+                                hint="الصيغة NAME@SECONDS (مثال: "
+                                     "whoosh@2.5)",
+                                code=2)
+                        sfx_events.append((name, seconds))
+                    cmd_assemble(cfg, run_dir, title, expand(args.out),
                                  not args.no_watermark,
                                  expand(args.cards_dir)
                                  if args.cards_dir else None,
-                                 args.grade)
-            elif args.backend == "openreel":
-                cmd_assemble_openreel(cfg, run_dir, title,
-                                      expand(args.out),
-                                      not args.no_watermark,
-                                      expand(args.cards_dir)
-                                      if args.cards_dir else None,
-                                      args.grade)
-            else:
-                sfx_events = []
-                for spec in args.sfx or []:
-                    if "@" not in spec:
-                        print("صيغة --sfx خاطئة: %s — الصيغة NAME@SECONDS "
-                              "(مثال: whoosh@2.5)" % spec)
-                        return 2
-                    name, _, at = spec.rpartition("@")
-                    try:
-                        seconds = float(at)
-                    except ValueError:
-                        print("صيغة --sfx خاطئة: %s — الزمن يجب أن يكون "
-                              "رقمًا بالثواني (مثال: whoosh@2.5)" % spec)
-                        return 2
-                    if not name or seconds < 0:
-                        print("صيغة --sfx خاطئة: %s — الاسم فارغ أو "
-                              "الزمن سالب (مثال: whoosh@2.5)" % spec)
-                        return 2
-                    sfx_events.append((name, seconds))
-                cmd_assemble(cfg, run_dir, title, expand(args.out),
-                             not args.no_watermark,
-                             expand(args.cards_dir)
-                             if args.cards_dir else None,
-                             args.grade,
-                             sfx_events=sfx_events,
-                             overlays=args.overlay,
-                             assets_dir=expand(args.assets_dir)
-                             if args.assets_dir else None,
-                             no_title=args.no_title)
-        except concat_mcp.ConcatError as e:
-            _print_translated("فشل التجميع", e, "assemble")
-            return 1
-        except headless_stage.HeadlessError as e:
-            print("فشل التجميع عبر headless-editor: %s" % e)
-            return 1
-        except mlt_stage.MltError as e:
-            print("فشل التجميع عبر MLT/melt: %s" % e)
-            return 1
-        except openreel_lib.OpenReelError as e:
-            print("فشل التجميع عبر OpenReel: %s" % e)
-            return 1
-        except lut_grade_lib.LutError as e:
-            print("فشل التدرج اللوني: %s" % e)
-            return 1
-        except watermark.WatermarkError as e:
-            print("فشل الإنهاء (شعار/بطاقات): %s" % e)
-            return 1
-        return 0
+                                 args.grade,
+                                 sfx_events=sfx_events,
+                                 overlays=args.overlay,
+                                 assets_dir=expand(args.assets_dir)
+                                 if args.assets_dir else None,
+                                 no_title=args.no_title)
+            except concat_mcp.ConcatError as e:
+                _print_translated("فشل التجميع", e, "assemble")
+                return _emit_err(
+                    _out, "%s: %s" % (i18n_lib.translate_prefix(
+                        "فشل التجميع", lang), e),
+                    hint="راجع سجل التشغيل في runs/",
+                    code=1, human=False)
+            except headless_stage.HeadlessError as e:
+                return _emit_err(
+                    _out, "فشل التجميع عبر headless-editor: %s" % e,
+                    hint="تأكد من توفر headless-editor",
+                    code=1)
+            except mlt_stage.MltError as e:
+                return _emit_err(
+                    _out, "فشل التجميع عبر MLT/melt: %s" % e,
+                    hint="تأكد من توفر melt (راجع ensure-env.sh)",
+                    code=1)
+            except openreel_lib.OpenReelError as e:
+                return _emit_err(
+                    _out, "فشل التجميع عبر OpenReel: %s" % e,
+                    hint="تأكد من توفر OpenReel",
+                    code=1)
+            except lut_grade_lib.LutError as e:
+                return _emit_err(
+                    _out, "فشل التدرج اللوني: %s" % e,
+                    hint="راجع اسم الـpreset وملف الـLUT",
+                    code=1)
+            except watermark.WatermarkError as e:
+                return _emit_err(
+                    _out, "فشل الإنهاء (شعار/بطاقات): %s" % e,
+                    hint="راجع إعداد الشعار والخط",
+                    code=1)
+            return _emit_ok(_out, {"video": expand(args.out),
+                                   "backend": args.backend,
+                                   "run_id": args.run_id})
     if args.cmd == "clean-audio":
         try:
             cmd_clean_audio(cfg, expand(args.input), expand(args.out),
@@ -9901,31 +10564,39 @@ def main():
               "من كلمات سرد Piper (WHISPER-TEST.md).")
         return 0
     if args.cmd == "run":
-        if args.demo:
-            try:
-                # التجربة تعمل بخلفية headless دائمًا (المسار المجاني)
-                # — لا يُمرَّر افتراضي --backend (concat) هنا.
-                cmd_demo(cfg, args.out)
-            except demo.DemoError as e:
-                print("فشلت التجربة: %s" % e)
-                return 1
-            except headless_stage.HeadlessError as e:
-                print("فشل ريندر التجربة: %s" % e)
-                return 1
-            except long_narration.LongNarrationError as e:
-                print("فشل سرد التجربة: %s" % e)
-                return 1
-            except watermark.WatermarkError as e:
-                print("فشل إنهاء التجربة (شعار): %s" % e)
-                return 1
-            return 0
-        return cmd_run(cfg, args.story, args.project,
-                       expand(args.out) if args.out else None,
-                       args.allow_fallback, args.dry_run, args.backend,
-                       not args.no_watermark,
-                       expand(args.cards_dir) if args.cards_dir else None,
-                       args.grade, lang=eff_lang, resume=args.resume,
-                       voice=args.voice)
+        with _json_capture(_out):
+            if args.demo:
+                try:
+                    # التجربة تعمل بخلفية headless دائمًا (المسار المجاني)
+                    # — لا يُمرَّر افتراضي --backend (concat) هنا.
+                    cmd_demo(cfg, args.out)
+                except demo.DemoError as e:
+                    return _emit_err(_out, "فشلت التجربة: %s" % e,
+                                     hint="راجع إعداد التجربة والمسارات",
+                                     code=1)
+                except headless_stage.HeadlessError as e:
+                    return _emit_err(_out, "فشل ريندر التجربة: %s" % e,
+                                     hint="تأكد من توفر headless-editor",
+                                     code=1)
+                except long_narration.LongNarrationError as e:
+                    return _emit_err(_out, "فشل سرد التجربة: %s" % e,
+                                     hint="راجع نص السرد والصوت",
+                                     code=1)
+                except watermark.WatermarkError as e:
+                    return _emit_err(
+                        _out, "فشل إنهاء التجربة (شعار): %s" % e,
+                        hint="راجع إعداد الشعار والخط",
+                        code=1)
+                return _emit_ok(_out, {"demo": True,
+                                       "out": expand(args.out)
+                                       if args.out else None})
+            return cmd_run(cfg, args.story, args.project,
+                           expand(args.out) if args.out else None,
+                           args.allow_fallback, args.dry_run, args.backend,
+                           not args.no_watermark,
+                           expand(args.cards_dir) if args.cards_dir else None,
+                           args.grade, lang=eff_lang, resume=args.resume,
+                           voice=args.voice, out=_out)
     if args.cmd == "quick":
         return cmd_quick(cfg, args.title, lang=eff_lang,
                          voice=args.voice,
@@ -10104,43 +10775,60 @@ def main():
                   % result.get("queue_number"))
         return 0
     if args.cmd == "publish":
-        if args.preflight:
-            return cmd_publish_preflight(cfg, args.video, args.title,
-                                         args.caption, tags=args.tags,
-                                         ai_voice=args.ai_voice)
-        platforms = [pl.strip() for pl in args.platforms.split(",")
-                     if pl.strip()]
-        bad = [pl for pl in platforms
-               if pl not in ("facebook", "youtube", "tiktok",
-                             "instagram")]
-        if bad:
-            print(i18n_lib.t("publish_unknown_platforms", lang,
-                             ", ".join(bad)))
-            return 2
-        if not platforms:
-            print(i18n_lib.t("publish_need_platform", lang))
-            return 2
-        tags = ([t.strip() for t in args.tags.split(",") if t.strip()]
-                if args.tags else None)
-        schedule = None
-        if args.schedule:
-            try:
-                schedule = publish.parse_schedule(args.schedule)
-            except publish.PublishError as e:
-                print(i18n_lib.t("publish_schedule_error", lang, e))
-                return 2
-        return cmd_publish(cfg, args.video, args.title, args.caption,
-                           thumbnail=args.thumbnail, platforms=platforms,
-                           page_id=args.page_id, schedule=schedule,
-                           privacy=args.privacy, tags=tags,
-                           dry_run=args.dry_run,
-                           skip_check=args.skip_check,
-                           skip_caption_check=args.skip_caption_check,
-                           allow_missing_manifest=(
-                               args.allow_missing_manifest),
-                           generate_meta=args.generate_meta,
-                           part=args.part, parts=args.parts, lang=lang,
-                           ai_voice=args.ai_voice)
+        with _json_capture(_out):
+            if args.preflight:
+                rc = cmd_publish_preflight(cfg, args.video, args.title,
+                                           args.caption, tags=args.tags,
+                                           ai_voice=args.ai_voice)
+                if rc == 0:
+                    return _emit_ok(_out, {"preflight": True,
+                                           "passed": True,
+                                           "video": expand(args.video)})
+                return _emit_err(
+                    _out, "فشل فحص ما قبل النشر",
+                    hint="أصلح الفيديو والكابشن ثم أعد الفحص",
+                    code=1, human=False)
+            platforms = [pl.strip() for pl in args.platforms.split(",")
+                         if pl.strip()]
+            bad = [pl for pl in platforms
+                   if pl not in ("facebook", "youtube", "tiktok",
+                                 "instagram")]
+            if bad:
+                return _emit_err(
+                    _out, i18n_lib.t("publish_unknown_platforms", lang,
+                                     ", ".join(bad)),
+                    hint="المنصات المتاحة: facebook أو youtube أو "
+                         "tiktok أو instagram",
+                    code=2)
+            if not platforms:
+                return _emit_err(
+                    _out, i18n_lib.t("publish_need_platform", lang),
+                    hint="مرّر --platforms (مثال: facebook,youtube)",
+                    code=2)
+            tags = ([t.strip() for t in args.tags.split(",") if t.strip()]
+                    if args.tags else None)
+            schedule = None
+            if args.schedule:
+                try:
+                    schedule = publish.parse_schedule(args.schedule)
+                except publish.PublishError as e:
+                    return _emit_err(
+                        _out, i18n_lib.t("publish_schedule_error", lang, e),
+                        hint="صيغة الموعد: ISO (مثال: 2026-12-01T21:00) "
+                             "أو +دقائق",
+                        code=2)
+            return cmd_publish(cfg, args.video, args.title, args.caption,
+                               thumbnail=args.thumbnail, platforms=platforms,
+                               page_id=args.page_id, schedule=schedule,
+                               privacy=args.privacy, tags=tags,
+                               dry_run=args.dry_run,
+                               skip_check=args.skip_check,
+                               skip_caption_check=args.skip_caption_check,
+                               allow_missing_manifest=(
+                                   args.allow_missing_manifest),
+                               generate_meta=args.generate_meta,
+                               part=args.part, parts=args.parts, lang=lang,
+                               ai_voice=args.ai_voice, out=_out)
     if args.cmd == "youtube-auth":
         return cmd_youtube_auth(cfg, args.client_secrets, args.token)
     if args.cmd == "youtube-reauth":
@@ -10219,10 +10907,12 @@ def main():
             print("بطاقة: %s" % pth)
         return 0
     if args.cmd == "run-queue":
-        return cmd_run_queue(cfg, limit=args.limit,
-                             continue_on_error=args.continue_on_error,
-                             dry_run=args.dry_run,
-                             allow_fallback=args.allow_fallback)
+        with _json_capture(_out):
+            return cmd_run_queue(cfg, limit=args.limit,
+                                 continue_on_error=args.continue_on_error,
+                                 dry_run=args.dry_run,
+                                 allow_fallback=args.allow_fallback,
+                                 out=_out)
     if args.cmd == "analyze-ref":
         return cmd_analyze_ref(cfg, args.url, model=args.model)
     if args.cmd == "client-run":
@@ -10244,13 +10934,15 @@ def main():
         return cmd_ideas(cfg, count=args.count, theme=args.theme,
                          add=args.add, queue_file=args.queue_file)
     if args.cmd == "daily":
-        return cmd_daily(cfg, slot=args.slot,
-                         execute=args.execute and not args.dry_run,
-                         video=args.video, moral=args.moral,
-                         question=args.question,
-                         queue_file=args.queue_file,
-                         auto_approve=args.auto_approve,
-                         backend=args.backend, grade=args.grade)
+        with _json_capture(_out):
+            return cmd_daily(cfg, slot=args.slot,
+                             execute=args.execute and not args.dry_run,
+                             video=args.video, moral=args.moral,
+                             question=args.question,
+                             queue_file=args.queue_file,
+                             auto_approve=args.auto_approve,
+                             backend=args.backend, grade=args.grade,
+                             out=_out)
     if args.cmd == "schedule":
         if not args.watch:
             ap.error("الأمر schedule يحتاج --watch")
@@ -10262,13 +10954,15 @@ def main():
                                   next_part_time=args.next_part_time,
                                   execute=args.execute)
     if args.cmd == "batch":
-        return cmd_batch(cfg, count=args.count, source=args.source,
-                         execute=args.execute,
-                         continue_on_error=args.continue_on_error,
-                         queue_file=args.queue_file,
-                         from_json=args.from_json,
-                         no_spend=args.no_spend,
-                         no_cache=args.no_cache)
+        with _json_capture(_out):
+            return cmd_batch(cfg, count=args.count, source=args.source,
+                             execute=args.execute,
+                             continue_on_error=args.continue_on_error,
+                             queue_file=args.queue_file,
+                             from_json=args.from_json,
+                             no_spend=args.no_spend,
+                             no_cache=args.no_cache,
+                             out=_out)
     if args.cmd == "scene-plan":
         return cmd_scene_plan(cfg, story=args.story,
                               clips=args.clips,

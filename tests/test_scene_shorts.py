@@ -37,7 +37,7 @@ def _make_video(path, seconds=180, width=1280, height=720):
           "-c:a", "aac", "-shortest", path])
 
 
-# مشاهد فيديو 180ث: ستة مشاهد 30ث — تتجمع في 3 أجزاء 60ث.
+# مشاهد فيديو 180ث: ستة مشاهد 30ث — تتجمع في جزأين 90ث.
 SCENES_180 = [
     {"start": 0.0, "end": 30.0, "title": "البداية"},
     {"start": 30.0, "end": 60.0, "title": "اللقاء"},
@@ -103,16 +103,16 @@ class TestFindGaps(unittest.TestCase):
 
 
 class TestPlanParts(unittest.TestCase):
-    def test_whole_scenes_only_40_to_60(self):
+    def test_whole_scenes_only_60_to_100(self):
         plan = scene_shorts.plan_parts(SCENES_180, 180.0)
         parts = plan["parts"]
-        # 0–60 (30+30)، 60–120 (30+30)، 120–180 (30+30).
+        # 0–90 (30+30+30)، 90–180 (30+30+30).
         self.assertEqual([(p["start"], p["end"]) for p in parts],
-                         [(0.0, 60.0), (60.0, 120.0), (120.0, 180.0)])
+                         [(0.0, 90.0), (90.0, 180.0)])
         for p in parts:
             self.assertEqual(p["status"], "مكتمل")
-            self.assertGreaterEqual(p["duration"], 40.0)
-            self.assertLessEqual(p["duration"], 60.0)
+            self.assertGreaterEqual(p["duration"], 60.0)
+            self.assertLessEqual(p["duration"], 100.0)
             # كل حد جزء حد مشهد.
             self.assertIn(p["start"], [s["start"] for s in SCENES_180])
             self.assertIn(p["end"], [s["end"] for s in SCENES_180])
@@ -120,43 +120,42 @@ class TestPlanParts(unittest.TestCase):
     def test_part_scenes_listed(self):
         plan = scene_shorts.plan_parts(SCENES_180, 180.0)
         self.assertEqual(plan["parts"][0]["scenes"],
-                         ["البداية", "اللقاء"])
-        self.assertEqual(plan["parts"][2]["scenes"],
-                         ["العوض", "الخاتمة"])
+                         ["البداية", "اللقاء", "السر"])
+        self.assertEqual(plan["parts"][1]["scenes"],
+                         ["الانقلاب", "العوض", "الخاتمة"])
 
     def test_short_tail_marked_incomplete_not_dropped(self):
-        scenes = [{"start": 0.0, "end": 50.0, "title": "أول"},
-                  {"start": 50.0, "end": 70.0, "title": "ذيل"}]
-        plan = scene_shorts.plan_parts(scenes, 70.0)
+        scenes = [{"start": 0.0, "end": 90.0, "title": "أول"},
+                  {"start": 90.0, "end": 120.0, "title": "ذيل"}]
+        plan = scene_shorts.plan_parts(scenes, 120.0)
         self.assertEqual(len(plan["parts"]), 2)
         tail = plan["parts"][1]
         self.assertEqual(tail["status"], "غير مكتمل")
-        self.assertEqual((tail["start"], tail["end"]), (50.0, 70.0))
-        self.assertIn("أقصر من 40ث", tail["reason"])
+        self.assertEqual((tail["start"], tail["end"]), (90.0, 120.0))
+        self.assertIn("أقصر من 60ث", tail["reason"])
 
     def test_short_part_merges_with_next_when_possible(self):
-        # مشهد 20ث + مشهد 30ث = 50ث جزء واحد مكتمل.
-        scenes = [{"start": 0.0, "end": 20.0, "title": "قصير"},
-                  {"start": 20.0, "end": 50.0, "title": "تالٍ"}]
-        plan = scene_shorts.plan_parts(scenes, 50.0)
+        # مشهد 30ث + مشهد 40ث = 70ث جزء واحد مكتمل.
+        scenes = [{"start": 0.0, "end": 30.0, "title": "قصير"},
+                  {"start": 30.0, "end": 70.0, "title": "تالٍ"}]
+        plan = scene_shorts.plan_parts(scenes, 70.0)
         self.assertEqual(len(plan["parts"]), 1)
         self.assertEqual(plan["parts"][0]["status"], "مكتمل")
         self.assertEqual(plan["parts"][0]["scenes"], ["قصير", "تالٍ"])
 
     def test_oversized_single_scene_marked_incomplete(self):
-        scenes = [{"start": 0.0, "end": 80.0, "title": "مشهد طويل"},
-                  {"start": 80.0, "end": 130.0, "title": "تالٍ"}]
-        plan = scene_shorts.plan_parts(scenes, 130.0)
+        scenes = [{"start": 0.0, "end": 120.0, "title": "مشهد طويل"},
+                  {"start": 120.0, "end": 180.0, "title": "تالٍ"}]
+        plan = scene_shorts.plan_parts(scenes, 180.0)
         self.assertEqual(plan["parts"][0]["status"], "غير مكتمل")
-        self.assertIn("أطول من 60ث", plan["parts"][0]["reason"])
+        self.assertIn("أطول من 100ث", plan["parts"][0]["reason"])
         self.assertEqual(plan["parts"][1]["status"], "مكتمل")
 
     def test_hook_from_first_phrase(self):
         plan = scene_shorts.plan_parts(SCENES_180, 180.0,
                                         phrases=PHRASES_180)
         self.assertEqual(plan["parts"][0]["hook"], "فجأة طرق الباب")
-        self.assertEqual(plan["parts"][1]["hook"], "لكن كل شيء انقلب")
-        self.assertEqual(plan["parts"][2]["hook"], "وجاء العوض من الله")
+        self.assertEqual(plan["parts"][1]["hook"], "وجاء العوض من الله")
 
     def test_hook_word_raises_score(self):
         plain = scene_shorts.plan_parts(
@@ -193,21 +192,20 @@ class TestCutSceneShortsEndToEnd(unittest.TestCase):
         out = os.path.join(self.tmp, "out")
         results = scene_shorts.cut_scene_shorts(
             self.video, SCENES_180, out, phrases=PHRASES_180)
-        self.assertEqual(len(results), 3)
+        self.assertEqual(len(results), 2)
         for r in results:
             self.assertEqual(r["status"], "مكتمل")
             self.assertTrue(os.path.isfile(r["output"]))
             info = check_lib.probe(r["output"])
             self.assertEqual((info["width"], info["height"]),
                              (720, 1280))
-            self.assertGreaterEqual(info["duration"], 39.0)
-            self.assertLessEqual(info["duration"], 61.0)
+            self.assertGreaterEqual(info["duration"], 59.0)
+            self.assertLessEqual(info["duration"], 101.0)
             self.assertGreater(r["score"], 0.0)
             self.assertTrue(r["hook"])
         self.assertEqual(
             [os.path.basename(r["output"]) for r in results],
-            ["scene-part-01.mp4", "scene-part-02.mp4",
-             "scene-part-03.mp4"])
+            ["scene-part-01.mp4", "scene-part-02.mp4"])
 
     def test_captions_ass_bottom_only(self):
         out = os.path.join(self.tmp, "out-cap")
@@ -217,15 +215,15 @@ class TestCutSceneShortsEndToEnd(unittest.TestCase):
         self.assertIsNotNone(ass_path)
         with open(ass_path, encoding="utf-8") as f:
             text = f.read()
-        # عبارتا الجزء الأول فقط (0–60ث)، مُزاحتان؛ وعبارة 61ث خارجها.
+        # عبارتا الجزء الأول فقط (0–90ث)، مُزاحتان؛ وعبارة 121ث خارجها.
         self.assertIn("فجأة طرق الباب", text)
-        self.assertNotIn("لكن كل شيء انقلب", text)
+        self.assertNotIn("وجاء العوض من الله", text)
         # محاذاة 2 = أسفل الشاشة فقط (نمط whisper_captions).
         self.assertIn(",2,40,40,64,1", text)
 
     def test_incomplete_part_not_cut_but_reported(self):
-        scenes = [{"start": 0.0, "end": 50.0, "title": "أول"},
-                  {"start": 50.0, "end": 70.0, "title": "ذيل"}]
+        scenes = [{"start": 0.0, "end": 90.0, "title": "أول"},
+                  {"start": 90.0, "end": 120.0, "title": "ذيل"}]
         out = os.path.join(self.tmp, "out-tail")
         results = scene_shorts.cut_scene_shorts(self.video, scenes, out)
         self.assertEqual(len(results), 2)
@@ -264,19 +262,20 @@ class TestComparisonReport(unittest.TestCase):
             full_hook="فجأة طرق الباب")
         self.assertIn("الفيديو الكامل: 180.0 ث", report)
         self.assertIn("الهوك: فجأة طرق الباب", report)
-        self.assertIn("عدد الأجزاء: 3 (3 مكتمل، 0 غير مكتمل)", report)
+        self.assertIn("عدد الأجزاء: 2 (2 مكتمل، 0 غير مكتمل)", report)
         self.assertIn("فجأة طرق الباب", report)
         self.assertIn("التغطية: 180.0 ث من 180.0 ث (100%)", report)
 
     def test_report_marks_incomplete_and_gaps(self):
-        scenes = [{"start": 10.0, "end": 60.0, "title": "أول"},
-                  {"start": 60.0, "end": 80.0, "title": "ذيل"}]
-        plan = scene_shorts.plan_parts(scenes, 100.0)
-        self.assertEqual(plan["gaps"], [(0.0, 10.0), (80.0, 100.0)])
+        scenes = [{"start": 10.0, "end": 100.0, "title": "أول"},
+                  {"start": 110.0, "end": 130.0, "title": "ذيل"}]
+        plan = scene_shorts.plan_parts(scenes, 200.0)
+        self.assertEqual(plan["gaps"],
+                         [(0.0, 10.0), (100.0, 110.0), (130.0, 200.0)])
         report = scene_shorts.format_comparison_report(
-            plan["parts"], "long.mp4", 100.0)
+            plan["parts"], "long.mp4", 200.0)
         self.assertIn("1 غير مكتمل", report)
-        self.assertIn("التغطية: 70.0 ث من 100.0 ث (70%)", report)
+        self.assertIn("التغطية: 110.0 ث من 200.0 ث (55%)", report)
 
     def test_report_empty_parts(self):
         report = scene_shorts.format_comparison_report(

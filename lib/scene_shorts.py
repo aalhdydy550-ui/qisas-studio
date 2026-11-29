@@ -2,7 +2,7 @@
 # Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
-"""تقطيع مشهدي لفيديو طويل إلى أجزاء 40–60 ثانية — جولة v0.1.58 (W2).
+"""تقطيع مشهدي لفيديو طويل إلى أجزاء 60–100 ثانية — جولة v0.1.58 (W2).
 
 الفكرة (من نمط autoclip/clips-studio — الفكرة فقط، بلا نسخ كود):
 قصّ الفيديو الطويل على حدود مشاهده نفسها، لا على نوافذ الصمت.
@@ -17,10 +17,10 @@
 + عبارات موقوتة اختيارية (ASS/whisper).
 
 القواعد:
-- تجميع مشاهد متتالية في أجزاء 40–60 ثانية؛ جزء أقصر من 40ث
-  يُدمج مع التالي إن أمكن (أي دون تجاوز 60ث)، وإلا يُسجَّل
+- تجميع مشاهد متتالية في أجزاء 60–100 ثانية؛ جزء أقصر من 60ث
+  يُدمج مع التالي إن أمكن (أي دون تجاوز 100ث)، وإلا يُسجَّل
   «غير مكتمل» ولا يُحذف بصمت.
-- مشهد واحد أطول من 60ث لا يمكن تقطيعه دون قطع منتصف المشهد،
+- مشهد واحد أطول من 100ث لا يمكن تقطيعه دون قطع منتصف المشهد،
   فيُسجَّل جزءًا «غير مكتمل» ولا يُقصّ منه شورت خارج الصيغة.
 - هوك كل جزء من أول عبارة فيه (كلمات الهوك من
   `shorts_cut.HOOK_WORDS` — بلا تكرار لمنطقها).
@@ -151,8 +151,8 @@ def score_part(part, phrases=None):
              انقلاب من TWIST_WORDS؛ 0.0 بلا عبارات أو بلا كلمة)
            + 0.30 × اكتمال الحدود (1.0 دائمًا هنا — الجزء
              مشاهد كاملة يبدأ وينتهي عند حدي مشهد)
-           + 0.20 × ملاءمة المدة (1.0 إن كانت 40–60ث؛ وإلا
-             نسبة جزئية: المدة÷40 للأقصر، و60÷المدة للأطول).
+           + 0.20 × ملاءمة المدة (1.0 إن كانت 60–100ث؛ وإلا
+             نسبة جزئية: المدة÷60 للأقصر، و100÷المدة للأطول).
 
     يرجع (الدرجة، سبب عربي موجز).
     """
@@ -173,13 +173,14 @@ def score_part(part, phrases=None):
     complete = 1.0
     if PART_MIN_SECONDS <= length <= PART_MAX_SECONDS:
         fit = 1.0
-        fit_note = "مدة ضمن 40–60ث"
+        fit_note = "مدة ضمن %.0f–%.0fث" % (PART_MIN_SECONDS,
+                                           PART_MAX_SECONDS)
     elif length < PART_MIN_SECONDS:
         fit = round(length / PART_MIN_SECONDS, 4)
-        fit_note = "أقصر من 40ث"
+        fit_note = "أقصر من %.0fث" % PART_MIN_SECONDS
     else:
         fit = round(PART_MAX_SECONDS / length, 4)
-        fit_note = "أطول من 60ث"
+        fit_note = "أطول من %.0fث" % PART_MAX_SECONDS
     score = round(W_HOOK * hook + W_COMPLETE * complete
                   + W_FIT * fit, 4)
     parts = []
@@ -192,14 +193,14 @@ def score_part(part, phrases=None):
 
 def plan_parts(scenes, duration, phrases=None,
                min_len=PART_MIN_SECONDS, max_len=PART_MAX_SECONDS):
-    """جمّع مشاهد متتالية في أجزاء 40–60ث — مشاهد كاملة فقط.
+    """جمّع مشاهد متتالية في أجزاء 60–100ث — مشاهد كاملة فقط.
 
     يرجع {"parts": [...], "gaps": [...], "duration": ...} حيث كل
     جزء: {"index"، "start"، "end"، "duration"، "scenes" (عناوين
     مشاهده)، "hook"، "score"، "reason"، "status" ("مكتمل" أو
-    "غير مكتمل")}. جزء أقصر من 40ث يُدمج مع التالي إن أمكن
-    (دون تجاوز 60ث)؛ وإن تعذّر يُسجَّل «غير مكتمل» ولا يُحذف.
-    مشهد واحد أطول من 60ث جزء «غير مكتمل» بذاته.
+    "غير مكتمل")}. جزء أقصر من 60ث يُدمج مع التالي إن أمكن
+    (دون تجاوز 100ث)؛ وإن تعذّر يُسجَّل «غير مكتمل» ولا يُحذف.
+    مشهد واحد أطول من 100ث جزء «غير مكتمل» بذاته.
     """
     if float(min_len) <= 0 or float(max_len) < float(min_len):
         raise SceneShortsError("حدود مدة الجزء غير صالحة: %s–%s"
@@ -252,7 +253,7 @@ def plan_parts(scenes, duration, phrases=None,
 def cut_scene_shorts(video_path, scenes, out_dir, phrases=None,
                      min_len=PART_MIN_SECONDS,
                      max_len=PART_MAX_SECONDS):
-    """قصّ فيديو طويل إلى أجزاء مشهدية عمودية 40–60ث.
+    """قصّ فيديو طويل إلى أجزاء مشهدية عمودية 60–100ث.
 
     يرجع قائمة قواميس مرتبة زمنيًا، كل منها:
     {"index"، "output" (مسار mp4 أو None للجزء غير المكتمل)،

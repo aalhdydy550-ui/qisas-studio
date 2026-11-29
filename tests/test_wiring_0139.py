@@ -94,7 +94,7 @@ def _make_video(path, size="720x1280", seconds=2, gap=None):
 
 class TestVersion0143(unittest.TestCase):
     def test_version_is_0143(self):
-        self.assertEqual(studio.VERSION, "0.1.63")
+        self.assertEqual(studio.VERSION, "0.1.64")
 
 
 class TestJobsWiring(unittest.TestCase):
@@ -366,10 +366,10 @@ class TestShortsCutWiring(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             cfg = _cfg(td)
             long_video = os.path.join(td, "long.mp4")
-            # صمت 45–50ث يقسّم الكلام إلى (0–45) و(50–95) —
-            # نافذتان 40–60ث.
-            _make_video(long_video, size="1280x720", seconds=95,
-                        gap=(45, 50))
+            # صمت 65–70ث يقسّم الكلام إلى (0–65) و(70–135) —
+            # نافذتان 60–100ث.
+            _make_video(long_video, size="1280x720", seconds=135,
+                        gap=(65, 70))
             out_dir = os.path.join(td, "shorts")
             rc, out = _capture(studio.cmd_shorts_cut, cfg, long_video,
                                out_dir=out_dir, count=2)
@@ -381,14 +381,14 @@ class TestShortsCutWiring(unittest.TestCase):
                 info = check_lib.probe(os.path.join(out_dir, name))
                 self.assertEqual((info["width"], info["height"]),
                                  (720, 1280))
-                self.assertTrue(40 <= info["duration"] <= 60)
+                self.assertTrue(60 <= info["duration"] <= 100)
 
     def test_cut_with_phrases_writes_ass(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = _cfg(td)
             long_video = os.path.join(td, "long.mp4")
-            _make_video(long_video, size="1280x720", seconds=95,
-                        gap=(45, 50))
+            _make_video(long_video, size="1280x720", seconds=135,
+                        gap=(65, 70))
             ass = os.path.join(td, "long.ass")
             with open(ass, "w", encoding="utf-8") as f:
                 f.write("[Script Info]\nTitle: test\n\n"

@@ -241,7 +241,20 @@ elif [ -x "$HOME/opt/ollama/ollama" ]; then
 fi
 
 echo "== 6) piper (ثنائي + موديل في الـhome) =="
+# عيب 2026-11-28: وحدة بايثون piper-tts تعيش في /usr/local/lib
+# فتُمسح مع إعادة تشغيل الـVM، بينما سكربت ~/.local/bin/piper
+# ينجو — فيُعاد الربط لكن الأمر يفشل بـModuleNotFoundError.
+# أعد تثبيت الوحدة عند غيابها (البروكسي مضبوط أعلى السكربت).
 if [ -x "$HOME_BIN/piper" ]; then
+    if ! python3 -c "import piper" 2>/dev/null; then
+        if pip3 install --break-system-packages piper-tts >/dev/null 2>&1; then
+            echo "piper    : أُعيد تثبيت وحدة piper-tts"
+        else
+            echo "piper    : تحذير — فشل تثبيت وحدة piper-tts؛ سيُعاد عند التشغيل التالي"
+        fi
+    fi
+    # pip install يعيد كتابة /usr/local/bin/piper ملفًا حقيقيًا لا رابطًا،
+    # فيفشل فحص الروابط في ensure-env.sh — أعد الربط بعد التثبيت دائمًا.
     link "$HOME_BIN/piper" piper
 else
     echo "piper    : غير موجود (ثبّته من https://github.com/rhasspy/piper)"
@@ -317,8 +330,10 @@ for t in yt-dlp omniroute melt ollama ffmpeg zstd; do
         echo "غير موجود"
     fi
 done
-if [ -x "$HOME_BIN/piper" ]; then
-    echo "piper    : موجود في ~/.local/bin"
+if python3 -c "import piper" 2>/dev/null; then
+    echo "piper    : موجود (الوحدة + السكربت)"
+elif [ -x "$HOME_BIN/piper" ]; then
+    echo "piper    : السكربت موجود لكن الوحدة غائبة"
 else
     echo "piper    : غير موجود (ثبّته من https://github.com/rhasspy/piper)"
 fi

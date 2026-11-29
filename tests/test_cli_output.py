@@ -217,5 +217,96 @@ class TestOutputHumanMode(unittest.TestCase):
         self.assertEqual(doc["message"], "جارٍ العمل")
 
 
+class TestExitCodeName(unittest.TestCase):
+    def test_names_match_exit_codes_table(self):
+        expected = {0: "ok", 1: "failure", 2: "bad_cli",
+                    3: "needs_human", 4: "login_timeout",
+                    5: "forbidden", 6: "busy", 7: "not_found",
+                    8: "data_error", 130: "interrupted"}
+        self.assertEqual(len(expected), len(cli_output.EXIT_CODES))
+        for code, name in expected.items():
+            self.assertEqual(cli_output.exit_code_name(code), name)
+            self.assertEqual(cli_output.EXIT_CODES[name], code)
+
+    def test_unknown_code_returns_unknown(self):
+        for code in (9, 99, -1, 127, 255):
+            self.assertEqual(cli_output.exit_code_name(code),
+                             "unknown")
+
+    def test_non_numeric_returns_unknown(self):
+        for value in (None, "x", "ok", [1], {"a": 1}):
+            self.assertEqual(cli_output.exit_code_name(value),
+                             "unknown")
+
+    def test_numeric_string_is_accepted(self):
+        self.assertEqual(cli_output.exit_code_name("2"), "bad_cli")
+        self.assertEqual(cli_output.exit_code_name("130"),
+                         "interrupted")
+
+
+class TestResultDocuments(unittest.TestCase):
+    def test_success_document_dict_shape(self):
+        doc = cli_output.success_document({"job": "abc", "count": 3})
+        self.assertEqual(doc, {"ok": True, "job": "abc", "count": 3})
+
+    def test_success_document_non_dict_uses_value_key(self):
+        self.assertEqual(cli_output.success_document("done"),
+                         {"ok": True, "value": "done"})
+        self.assertEqual(cli_output.success_document(42),
+                         {"ok": True, "value": 42})
+        self.assertEqual(cli_output.success_document(None),
+                         {"ok": True, "value": None})
+
+    def test_success_document_redacts_and_does_not_mutate(self):
+        secret = "AIza" + "G" * 35
+        value = {"token": secret, "n": [1, 2]}
+        doc = cli_output.success_document(value)
+        self.assertNotIn(secret, json.dumps(doc))
+        self.assertIn("[REDACTED]", doc["token"])
+        self.assertEqual(value["token"], secret)
+
+    def test_error_document_full_shape(self):
+        doc = cli_output.error_document("تعذر الوصول",
+                                        hint="أعد المحاولة", code=4)
+        self.assertEqual(doc, {"ok": False, "error": "تعذر الوصول",
+                               "hint": "أعد المحاولة", "exitCode": 4})
+
+    def test_error_document_defaults(self):
+        doc = cli_output.error_document("فشل")
+        self.assertEqual(doc, {"ok": False, "error": "فشل",
+                               "hint": "", "exitCode": 1})
+        self.assertEqual(cli_output.error_document(None),
+                         {"ok": False, "error": "",
+                          "hint": "", "exitCode": 1})
+
+    def test_error_document_redacts_and_does_not_mutate(self):
+        secret = "gsk_" + "H" * 48
+        doc = cli_output.error_document("فشل عند %s" % secret,
+                                        hint=secret, code=7)
+        dumped = json.dumps(doc)
+        self.assertNotIn(secret, dumped)
+        self.assertIn("[REDACTED]", dumped)
+        self.assertEqual(doc["exitCode"], 7)
+
+    def test_output_result_matches_success_document(self):
+        value = {"job": "abc123", "count": 3}
+        out = Output(json_mode=True)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            out.result(value)
+        self.assertEqual(json.loads(buf.getvalue()),
+                         cli_output.success_document(value))
+
+    def test_output_error_matches_error_document(self):
+        out = Output(json_mode=True)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            out.error("تعذر الوصول", hint="أعد المحاولة", code=4)
+        self.assertEqual(
+            json.loads(buf.getvalue()),
+            cli_output.error_document("تعذر الوصول",
+                                      hint="أعد المحاولة", code=4))
+
+
 if __name__ == "__main__":
     unittest.main()

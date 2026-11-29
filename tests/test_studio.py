@@ -1556,7 +1556,12 @@ class TestMltStage(unittest.TestCase):
                 with self.assertRaises(mlt_stage.MltError) as ctx:
                     mlt_stage.render_mlt(mlt_path, out, timeout=5)
             self.assertIn("انتهت مهلة ريندر melt", str(ctx.exception))
-            self.assertEqual(killed, [(4242, signal.SIGKILL)])
+            # محاولتان (الأصلية + إعادة المحاولة): كل مهلة تقتل
+            # مجموعة عملياتها — قتل واحد لكل محاولة، لا قتل واحد
+            # للتشغيل كله (إعادة المحاولة تعني محاولة ثانية تنتهي
+            # مهلتها أيضًا فتُقتل مجموعتها).
+            self.assertEqual(killed, [(4242, signal.SIGKILL),
+                                      (4242, signal.SIGKILL)])
 
     def test_prepare_fill_images_crops_to_frame(self):
         from lib import mlt_stage

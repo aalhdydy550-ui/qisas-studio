@@ -370,6 +370,10 @@ def render_mlt(mlt_path, out_path, timeout=900):
     للصور وdynamictext للنصوص) ترفض العمل بلا جلسة X11
     («The MLT Qt module requires a X11 environment») وتترك
     الإطارات شفافة.
+
+    عند انتهاء المهلة يُعاد الريندر مرة واحدة تلقائيًا (بعرض
+    X جديد) قبل اعتباره فشلًا — عيب 2026-11-28: ريندر علّق
+    900ث مرة واحدة أثناء المجموعة الكاملة تحت ضغط.
     """
     if not os.path.isfile(mlt_path):
         raise MltError("ملف مشروع MLT غير موجود: %s" % mlt_path)
@@ -390,24 +394,40 @@ def render_mlt(mlt_path, out_path, timeout=900):
     # مجموعة العمليات كلها — subprocess.run يقتل xvfb-run فقط
     # ويترك melt يتيمًا يريندر للأبد (شوهد حيًا 2026-11-22
     # بعد مهلة 900ث، بلا ملف خرج، ويستهلك 120% CPU).
-    try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True,
-                                start_new_session=True)
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    # إعادة محاولة واحدة عند المهلة (عيب 2026-11-28: ريندر
+    # علّق 900ث مرة واحدة أثناء المجموعة الكاملة تحت ضغط —
+    # إعادة المحاولة بعرض X جديد تنجح عادة؛ والفشل بعد
+    # محاولتين خطأ حقيقي).
+    stdout = stderr = ""
+    proc = None
+    for attempt in (1, 2):
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-        try:
-            proc.wait(timeout=10)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    start_new_session=True)
+            stdout, stderr = proc.communicate(timeout=timeout)
+            break
         except subprocess.TimeoutExpired:
-            pass
-        raise MltError("انتهت مهلة ريندر melt (%d ثانية) — أعد المحاولة "
-                       "والجهاز فاضٍ" % timeout)
-    except OSError as e:
-        raise MltError("تعذر تشغيل melt: %s" % e)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            if attempt == 1:
+                # ملف خرج جزئي محتمل — أزله قبل إعادة المحاولة.
+                try:
+                    os.remove(out_path)
+                except OSError:
+                    pass
+                continue
+            raise MltError("انتهت مهلة ريندر melt (%d ثانية) بعد "
+                           "محاولتين — أعد المحاولة والجهاز فاضٍ"
+                           % timeout)
+        except OSError as e:
+            raise MltError("تعذر تشغيل melt: %s" % e)
     if proc.returncode != 0:
         tail = ((stderr or "") + (stdout or ""))[-1200:]
         raise MltError("فشل ريندر melt (رمز الخروج %d):\n%s"

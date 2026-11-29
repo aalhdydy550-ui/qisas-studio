@@ -18,6 +18,12 @@
 الاستيرادات المتقاطعة كسولة داخل الدوال (بلا اعتماد بناء
 على `lib/secret_guard.py` و`lib/id_mask.py` — تُستخدمان
 كما هما دون إعادة تنفيذ ما فيهما).
+
+جولة CLI-Anything، المرحلة 1: `exit_code_name` (رمز ← اسم)
+و`success_document`/`error_document` (بناء وثيقتي النجاح
+والخطأ أنفسهما اللتين يطبعهما `Output`) ليستخدمهما المنسّق
+عند توصيل أوامر النواة التسعة — بلا أي تغيير في سلوك
+`Output` القائم.
 """
 import json
 import sys
@@ -46,6 +52,18 @@ EXIT_CODES = {
     "data_error": EXIT_DATA_ERROR,
     "interrupted": EXIT_INTERRUPTED,
 }
+
+# الاسم ← الرمز معكوسًا (رمز ← اسم)؛ بلا تكرار لجدول الرموز.
+_EXIT_CODE_NAMES = {code: name for name, code in EXIT_CODES.items()}
+
+
+def exit_code_name(code):
+    """ارجع اسم رمز الخروج من `EXIT_CODES`، أو `"unknown"`
+    لرمز غير معرَّف أو قيمة غير رقمية."""
+    try:
+        return _EXIT_CODE_NAMES.get(int(code), "unknown")
+    except (TypeError, ValueError):
+        return "unknown"
 
 
 def short_id(s):
@@ -114,6 +132,31 @@ def redact_deep(obj):
     return obj
 
 
+def success_document(value):
+    """ابنِ وثيقة النجاح نفسها التي يطبعها `Output.result`
+    في وضع JSON: `{"ok": true, ...value}` (أو `{"ok": true,
+    "value": ...}` لغير القاموس) — منقَّحة الأسرار، بلا طباعة.
+
+    للمنسّق عند دمج أقسام (فحص + كابشنات + بيان) في وثيقة
+    واحدة قبل طباعتها.
+    """
+    if isinstance(value, dict):
+        payload = {"ok": True}
+        payload.update(redact_deep(value))
+        return payload
+    return {"ok": True, "value": redact_deep(value)}
+
+
+def error_document(message, hint=None, code=EXIT_FAILURE):
+    """ابنِ وثيقة الخطأ نفسها التي يطبعها `Output.error`
+    في وضع JSON: `{"ok": false, "error", "hint", "exitCode"}` —
+    منقَّحة الأسرار، بلا طباعة."""
+    return {"ok": False,
+            "error": redact_deep("" if message is None else str(message)),
+            "hint": redact_deep("" if hint is None else str(hint)),
+            "exitCode": int(code)}
+
+
 def _print_json(payload, stream):
     """اطبع وثيقة JSON واحدة في سطر واحد (بلا أسطر إضافية)."""
     print(json.dumps(payload, ensure_ascii=False), file=stream)
@@ -149,13 +192,7 @@ class Output:
         البشري سطور `human_lines` (أو سطور `key: value`
         من القاموس) على stdout."""
         if self.json_mode:
-            if isinstance(value, dict):
-                payload = {"ok": True}
-                payload.update(redact_deep(value))
-            else:
-                payload = {"ok": True,
-                           "value": redact_deep(value)}
-            _print_json(payload, sys.stdout)
+            _print_json(success_document(value), sys.stdout)
             return None
         lines = human_lines
         if lines is None:
@@ -179,9 +216,7 @@ class Output:
         hint = redact_deep("" if hint is None else str(hint))
         code = int(code)
         if self.json_mode:
-            payload = {"ok": False, "error": message,
-                       "hint": hint, "exitCode": code}
-            _print_json(payload, sys.stdout)
+            _print_json(error_document(message, hint, code), sys.stdout)
         else:
             print("error: %s" % message, file=sys.stderr)
             if hint:

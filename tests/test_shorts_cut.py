@@ -6,7 +6,7 @@
 
 تعمل بـ `python3 -m unittest tests.test_shorts_cut -v` من مجلد
 studio. الوسائط تُولَّد محليًا بـffmpeg (بلا شبكة): فيديو
-طويل 150 ثانية بثلاثة مقاطع كلام واضحة يفصلها صمت، وفيديو
+طويل 210 ثوانٍ بثلاثة مقاطع كلام واضحة يفصلها صمت، وفيديو
 صامت تمامًا.
 """
 import os
@@ -27,19 +27,19 @@ def _run(cmd):
 
 
 def _make_audio(path):
-    """صوت 150 ث: نغمة 50ث + صمت 2ث + نغمة 50ث + صمت 2ث + نغمة 46ث."""
+    """صوت 210 ث: نغمة 70ث + صمت 2ث + نغمة 70ث + صمت 2ث + نغمة 66ث."""
     _run(["ffmpeg", "-y", "-v", "error",
-          "-f", "lavfi", "-i", "sine=frequency=440:duration=50",
+          "-f", "lavfi", "-i", "sine=frequency=440:duration=70",
           "-t", "2", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
-          "-f", "lavfi", "-i", "sine=frequency=660:duration=50",
+          "-f", "lavfi", "-i", "sine=frequency=660:duration=70",
           "-t", "2", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
-          "-f", "lavfi", "-i", "sine=frequency=440:duration=46",
+          "-f", "lavfi", "-i", "sine=frequency=440:duration=66",
           "-filter_complex",
           "[0:a][1:a][2:a][3:a][4:a]concat=n=5:v=0:a=1[a]",
           "-map", "[a]", "-c:a", "pcm_s16le", path])
 
 
-def _make_video(path, audio=None, seconds=150, width=1280, height=720):
+def _make_video(path, audio=None, seconds=210, width=1280, height=720):
     cmd = ["ffmpeg", "-y", "-v", "error",
            "-f", "lavfi", "-i",
            "testsrc=size=%dx%d:rate=15:duration=%d"
@@ -87,15 +87,15 @@ class TestSpeechSegments(unittest.TestCase):
 
 class TestCandidateWindows(unittest.TestCase):
     def test_windows_from_segments(self):
-        segs = [(0.0, 50.0), (52.0, 102.0), (104.0, 150.0)]
+        segs = [(0.0, 70.0), (72.0, 142.0), (144.0, 210.0)]
         wins = shorts_cut.candidate_windows(segs)
         self.assertEqual([(w[0], w[1]) for w in wins],
-                         [(0.0, 50.0), (52.0, 102.0), (104.0, 150.0)])
+                         [(0.0, 70.0), (72.0, 142.0), (144.0, 210.0)])
 
     def test_oversized_segment_cut_at_max(self):
-        wins = shorts_cut.candidate_windows([(0.0, 100.0)])
+        wins = shorts_cut.candidate_windows([(0.0, 150.0)])
         self.assertEqual(len(wins), 1)
-        self.assertEqual((wins[0][0], wins[0][1]), (0.0, 60.0))
+        self.assertEqual((wins[0][0], wins[0][1]), (0.0, 100.0))
 
     def test_short_speech_produces_no_window(self):
         self.assertEqual(
@@ -155,8 +155,8 @@ class TestCutShortsEndToEnd(unittest.TestCase):
             info = check_lib.probe(r["output"])
             self.assertEqual((info["width"], info["height"]),
                              (720, 1280))
-            self.assertGreaterEqual(info["duration"], 39.0)
-            self.assertLessEqual(info["duration"], 61.0)
+            self.assertGreaterEqual(info["duration"], 59.0)
+            self.assertLessEqual(info["duration"], 101.0)
             self.assertGreater(r["score"], 0.0)
             self.assertIn("كثافة كلام", r["reason"])
 
@@ -172,7 +172,7 @@ class TestCutShortsEndToEnd(unittest.TestCase):
     def test_captions_ass_bottom_only(self):
         phrases = [{"start": 1.0, "end": 4.0, "text": "في نص الليل"},
                    {"start": 5.0, "end": 9.0, "text": "فجأة طرق الباب"},
-                   {"start": 60.0, "end": 64.0, "text": "عبارة لاحقة"}]
+                   {"start": 75.0, "end": 79.0, "text": "عبارة لاحقة"}]
         out = os.path.join(self.tmp, "out-cap")
         results = shorts_cut.cut_shorts(self.video, out, count=1,
                                         phrases=phrases)
@@ -181,7 +181,7 @@ class TestCutShortsEndToEnd(unittest.TestCase):
         self.assertIsNotNone(ass_path)
         with open(ass_path, encoding="utf-8") as f:
             text = f.read()
-        # عبارتا النافذة الأولى فقط، مُزاحتان؛ وعبارة 60ث خارجها.
+        # عبارتا النافذة الأولى فقط، مُزاحتان؛ وعبارة 75ث خارجها.
         self.assertIn("في نص الليل", text)
         self.assertIn("فجأة طرق الباب", text)
         self.assertNotIn("عبارة لاحقة", text)
