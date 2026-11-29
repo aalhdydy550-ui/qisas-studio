@@ -13,6 +13,15 @@
   وسلامة ``compare_measurement`` على عينة منه.
 - ``check_skill_drift``: انحراف التوثيق عبر
   ``lib.skillgen.drift_report``.
+- ``check_routed_ids`` (نمط 4.10): كل معرّف موجَّه يحلّ
+  إلى مفتاح مضمّن — مفاتيح ``lib.help_ar.COMMANDS`` وأعضاء
+  ``lib.command_groups.GROUPS`` مقابل المخطط الحي. بلا
+  وسائط يحمّل الجداول الحية باستيراد كسول. **ليس جزءًا من
+  ``run_contract_checks`` عمدًا**: مجموعة مفاتيح
+  ``run_contract_checks`` مجمّدة بعقد
+  ``tests/test_test_contract.py`` (يساوي المفاتيح الأربعة
+  حرفيًا) — والمنسّق هو من يوصله بأمر ``contract`` في جولة
+  لاحقة بعد تحديث ذلك الاختبار.
 - ``check_doctor``: تشغيل ``python3 studio.py doctor``
   كعملية فرعية بمهلة — بلا استيراد studio.
 - ``run_contract_checks``: يجمعها في
@@ -193,6 +202,57 @@ def check_skill_drift(schema, skill_text):
     توثيق، وأوامر موثقة ليست في المخطط.
     """
     return _skillgen.drift_report(schema, skill_text or "")
+
+
+def _load_routed_tables():
+    """حمّل الجداول الحية للمعرّفات الموجَّهة باستيراد كسول.
+
+    يرجع ``(COMMANDS, GROUPS)`` من ``lib.help_ar`` و
+    ``lib.command_groups`` (أو استيرادهما المستقل بلا حزمة
+    ``lib``)؛ ويرفع ``ImportError`` إن تعذّر تحميل أي منهما
+    — ففشل التحميل نفسه يُبلَّغ لا أن يُمرَّر بصمت.
+    """
+    try:
+        from lib.help_ar import COMMANDS as _commands
+    except ImportError:
+        from help_ar import COMMANDS as _commands
+    try:
+        from lib.command_groups import GROUPS as _groups
+    except ImportError:
+        from command_groups import GROUPS as _groups
+    return _commands, _groups
+
+
+def check_routed_ids(schema, commands_help=None, groups=None):
+    """افحص أن كل معرّف موجَّه يحلّ إلى مفتاح مضمّن (نمط 4.10).
+
+    يفوّض إلى ``lib.skillgen.check_routed_ids``: مفاتيح
+    ``COMMANDS`` وأعضاء ``GROUPS`` مقابل المخطط الحي. بلا
+    وسائط يحمّل الجداول الحية (``lib.help_ar.COMMANDS`` و
+    ``lib.command_groups.GROUPS``)؛ والوسائط الصريحة
+    للاستخدام الوحدوي على مخطط وهمي. يرجع تقرير skillgen
+    نفسه ``{"ok", "unresolved", "routed", "detail"}`` — ومخطط
+    ليس قاموسًا أو تعذّر تحميل الجداول الحية يرجع
+    ``ok: False`` بلا استثناء (مثل باقي فحوصات هذا العقد).
+    """
+    if commands_help is None or groups is None:
+        try:
+            live_commands, live_groups = _load_routed_tables()
+        except ImportError as exc:
+            return {"ok": False, "unresolved": [], "routed": 0,
+                    "detail": "تعذّر تحميل الجداول الحية للمعرّفات "
+                              "الموجَّهة: %s" % exc}
+        if commands_help is None:
+            commands_help = live_commands
+        if groups is None:
+            groups = live_groups
+    try:
+        return _skillgen.check_routed_ids(schema, commands_help,
+                                          groups)
+    except TypeError as exc:
+        return {"ok": False, "unresolved": [], "routed": 0,
+                "detail": "مدخلات غير صالحة لفحص المعرّفات "
+                          "الموجَّهة: %s" % exc}
 
 
 def check_doctor(timeout=DEFAULT_DOCTOR_TIMEOUT):

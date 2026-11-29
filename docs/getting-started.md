@@ -7,7 +7,8 @@
 عربية قصيرة (فيسبوك + يوتيوب Shorts) بأمر واحد. النسخة الإنجليزية:
 [`getting-started-en.md`](getting-started-en.md).
 
-> **الوقت المتوقع:** ~15 دقيقة من التثبيت إلى أول فيديو تجريبي.
+> **الوقت المتوقع:** ~15 دقيقة بعد اكتمال التنزيلات؛ التثبيت الأول
+> ينزّل ~1 غيغابايت (انظر قائمة التنزيلات في §1 أدناه).
 > **التكلفة:** $0 للمسار المجاني — بلا مفاتيح ولا رصيد.
 
 ## 1) ما هذا المشروع؟
@@ -23,6 +24,20 @@
 النتيجة: فيديو عمودي **720×1280**، مدته **40–60 ثانية**، سرد عربي
 بصوت رجل (Piper)، وكتابة على الشاشة متزامنة مع الكلام **أسفل الصورة
 فقط**.
+
+### التنزيلات الخارجية مقدمًا (التثبيت الأول)
+
+قبل أن يبدأ العدّاد أعلاه، ينزّل الإعداد هذه الملفات مرة واحدة
+(تحتاج إنترنت — الديمو نفسه بلا إنترنت بعد اكتمال الإعداد):
+
+| التنزيل | الحجم التقريبي |
+|---|---|
+| حزم Python الثقيلة: whisper ‏(~478MB) وmoviepy ‏(~269MB) — كسولتان، لا تُثبَّتان مقدمًا إلا بـ`--with`/`--full` | ~747MB عند تثبيتهما |
+| البيئة المشتركة `.venv-youtube` (gTTS + يوتيوب API + القص التلقائي) | ~163MB |
+| موديل الصوت Piper ‏(ar_JO-kareem-medium) من HuggingFace: <https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx> (+ ملف الإعداد `ar_JO-kareem-medium.onnx.json` بجانبه) | 63MB |
+| حزم apt (ffmpeg وخط عربي وغيرها) + الخطوط | حسب نظامك |
+
+**المجموع التقريبي للتثبيت الأول: ~1 غيغابايت.**
 
 ## 2) المتطلبات
 
@@ -49,17 +64,85 @@ bash setup.sh
 python3 studio.py doctor
 ```
 
-يجب أن ترى **26/26** فحصًا سليمًا. إن فشل فحص فاقرأ رسالته — فهي
+يجب أن ترى **28/28** فحصًا سليمًا. إن فشل فحص فاقرأ رسالته — فهي
 تخبرك بالضبط ما المفقود وكيف تصلحه.
+
+### تثبيت الأدوات الثلاث
+
+`bash setup.sh` وحده لا يثبّت الأدوات الثلاث — ثبّتها بنفسك
+بأوامر حرفية قبل أول ديمو:
+
+**1) OmniRoute** (الذكاء — الهوك والعنوان والكابشن):
+
+```bash
+npm install -g omniroute
+omniroute serve --no-open --daemon --port 20128
+```
+
+المستودع: <https://github.com/ChrisCompton/omniroute>
+
+**2) OpenMontage** (الإنتاج — السيناريو والسرد والصور والتركيب):
+
+```bash
+git clone https://github.com/OpenMontageInc/OpenMontage.git
+cd OpenMontage
+make setup
+```
+
+المتطلبات: Python 3.10+، وFFmpeg، وNode.js ‏22.x أو 24.x أو 26.x.
+المستودع (AGPL-3.0): <https://github.com/OpenMontageInc/OpenMontage>
+
+بديل بلا `make`:
+
+```bash
+git clone https://github.com/OpenMontageInc/OpenMontage.git
+cd OpenMontage
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cd remotion-composer && npm install && cd ..
+pip install piper-tts
+cp .env.example .env
+```
+
+**3) Concat** (التجميع — مشروع قابل للتعديل + تصدير الفيديو)،
+الإصدار v0.2.12 (المتحقق مع هذه النسخة من الاستوديو؛ و0.2.13
+موجود كأحدث):
+
+```bash
+curl -L -o Concat-0.2.12-x86_64.AppImage \
+  https://github.com/jub0t/Concat/releases/download/v0.2.12/Concat-0.2.12-x86_64.AppImage
+# تحقق من المجموع: يجب أن يكون
+# 73270afafa2c809c9b03cfea89fb2f53af46c0c6e46e164ccce00ec76fff08d0
+sha256sum Concat-0.2.12-x86_64.AppImage
+chmod +x Concat-0.2.12-x86_64.AppImage
+./Concat-0.2.12-x86_64.AppImage --appimage-extract
+# الثنائي بعدها في: squashfs-root/usr/bin/concat
+```
+
+المستودع: <https://github.com/jub0t/Concat>
+
+**ملاحظة عن `headless-editor`:** محرر `headless-editor` (الخلفية
+الافتراضية للديمو) نواة خاصة بالمالك، بلا مستودع عام — لا تستنسخ
+شيئًا. إن لم يكن عندك، استخدم خلفية بديلة مع `run`:
+`--backend mlt` أو `--backend concat`.
 
 ## 4) أول فيديو — التجريبي المدمج
 
+قبل الأمر: سيطلب منك المشروع مرة واحدة اسم مستخدم GitHub للتأكد
+أنك ضغطت نجمة (★) لمستودع `aalhdydy550-ui/qisas-studio` — خطوة
+واحدة، ويمكن تخطيها مؤقتًا إن لم يكن لديك حساب (يُسمح بالتشغيل
+ويُعاد السؤال في أول تشغيل متصل).
+
 ```bash
-python3 studio.py run --demo
+python3 studio.py --noncommercial run --demo
 ```
 
+`--noncommercial` تعلن أن استخدامك غير تجاري، فيمنع بدء ساعة
+التجربة التجارية (30 يومًا) التي تبدأ من أول تشغيل بلا هذا الخيار.
+
 هذا يبني فيديو عمودي حقيقي 720×1280 في ~دقيقة بالمسار المجاني فقط
-(Piper + خلفيات مولّدة + شعار) — بلا مفاتيح ولا رصيد ولا إنترنت.
+(Piper + خلفيات مولّدة + شعار) — بلا مفاتيح ولا رصيد. الديمو نفسه
+بلا إنترنت بعد اكتمال الإعداد.
 ابحث عن الملف الناتج في المجلد الذي يطبعه الأمر (تحت `runs/` أو
 المسار الذي حددته).
 
@@ -71,35 +154,42 @@ python3 studio.py check --video <مسار-الفيديو>
 
 ## 5) أول فيديو من قصة حقيقية
 
-مثال جاهز — قصة «العنزة» من مشروع OpenMontage الجاهز:
+مثال جاهز — قصة الديمو المدمجة «باع بقرته ووزّع البذور»
+(`demo/meta.json` + `demo/story.txt` في المستودع):
 
 ```bash
-python3 studio.py run --story anza --project anza-part1 \
-    --out ~/workspace/videos/studio-test.mp4 --allow-fallback
+python3 studio.py --noncommercial run --demo --out runs/demo-first.mp4
 ```
+
+هذا الأمر نفسه هو ما تحققنا منه: ينشئ مجلد الإخراج إن غاب
+(حتى مجلدًا متداخلًا غير موجود أصلًا).
+
+> ملاحظة: `run --story/--project` يحتاج مشروع OpenMontage جاهزًا
+> (مثل `anza-part1`، الموجود على جهاز المالك فقط ولا يملكه مستخدم
+> جديد) — فابدأ دائمًا بالديمو المدمج أعلاه حتى تجهّز مشروعك
+> الخاص (انظر قسم «تثبيت الأدوات الثلاث» في §3).
 
 كل تشغيل ينشئ مجلدًا في `runs/<story>-<وقت>/` فيه:
 `script-ai.json` (الهوك والكابشن)، `manifest.json` (الأصول)،
 `assets/` (صور + سرد + كتابة)، و`run-log.json` (الخطوات والأزمنة).
 
-وضع تجريبي يطبع الخطوات دون تنفيذ:
-
-```bash
-python3 studio.py run --story anza --project anza-part1 \
-    --out ~/workspace/videos/out.mp4 --dry-run
-```
+> ملاحظة عن `--dry-run`: لا يعمل مع `--demo` — موزّع الأوامر يتجاهله
+> وينفّذ الديمو كاملًا (متحقق حيًا: استدعاء `--dry-run` مع `--demo`
+> أنتج فيديو حقيقيًا `runs/demo-first.mp4` ‏48.2 ثانية). هذا آمن
+> لأن الديمو مسار مجاني بلا نشر أصلًا. وضع `--dry-run` الذي يطبع
+> الخطوات دون تنفيذ يعمل مع `run --story/--project` فقط.
 
 ## 6) صورة مصغرة
 
 ```bash
-python3 studio.py thumbnail --video ~/workspace/videos/studio-test.mp4 \
+python3 studio.py thumbnail --video runs/demo-first.mp4 \
     --hook "طردتني في نص الليل… وبعد سنة باست إيدي!"
 ```
 
 ## 7) النشر — جرّب أولًا بلا نشر حقيقي
 
 ```bash
-python3 studio.py publish --video ~/workspace/videos/studio-test.mp4 \
+python3 studio.py publish --video runs/demo-first.mp4 \
     --title "باع بقرته ووزّع البذور | قصة قصيرة" --dry-run
 ```
 
@@ -133,7 +223,7 @@ python3 studio.py batch --count 3 --source openmontage
 | الأمر | ماذا يفعل |
 |---|---|
 | `python3 studio.py status` | حالة الخادم والثنائيات |
-| `python3 studio.py doctor` | 26 فحصًا للنظام |
+| `python3 studio.py doctor` | 28 فحصًا للنظام |
 | `python3 studio.py doctor --llm` | حالة أركنة الذكاء الخمسة |
 | `python3 studio.py llm-status` | الأركنة بالترتيب والتاريخ |
 | `python3 studio.py version` | الإصدار وحالة البعيد |
@@ -141,6 +231,16 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py analyze --dna --video <ملف>` | تحليل DNA الفيروسي لفيديو |
 | `python3 studio.py scene-plan --story 4` | خطة مشاهد قبل إنفاق أي رصيد |
 | `python3 studio.py balance --cap 600` | سقف إنفاق Veo |
+
+### اكتشاف الأوامر — خريطة الـ127 أمرًا
+
+الأداة فيها 127 أمرًا؛ هذه الثلاثة تكشف خريطتها:
+
+| الأمر | ماذا يفعل |
+|---|---|
+| `python3 studio.py groups list` | يسرد المجموعات الأربع (video وgrowth وreliability وteam) وأوامر كل مجموعة |
+| `python3 studio.py contract` | يكشف عقد المشروع: المخطط والأوامر الأساسية وحالة الفحوصات |
+| `python3 studio.py capabilities list` | يسرد كل القدرات وحدودها (مدعوم/جزئي/غير مدعوم) والأمر المرتبط بكل قدرة |
 
 ## 10) قواعد ذهبية للمستخدم الجديد
 

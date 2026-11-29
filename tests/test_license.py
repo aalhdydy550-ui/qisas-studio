@@ -9,6 +9,7 @@
 أن حالته لم تتغيّر: إن كان موجودًا (كحالة المالك على جهاز
 التطوير — مسموح) فمحتواه كما هو، وإن لم يكن موجودًا فلم يُنشأ.
 """
+import io
 import json
 import os
 import stat
@@ -20,6 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import studio
 from lib import license as lic
 
 REAL_STATE = os.path.expanduser("~/.qisas-studio/license.json")
@@ -302,6 +304,47 @@ class TestDoctorCheck(LicenseTestBase):
         self.assertFalse(check["ok"])
         self.assertEqual(check["level"], "error")
         self.assertIn("فودافون كاش", check["fix"])
+
+
+class TestDemoExemption(LicenseTestBase):
+    """ع1 (تقييم المستخدم الجديد): `run --demo` معفى من بدء ساعة
+    التجربة — الديمو ليس استخدامًا تجاريًا. الإعفاء منفَّذ في
+    `studio.main()` (يستثني `run --demo` من `record_first_run`)
+    فلا يُغيَّر الكود هنا؛ والاختبار يثبت الإعفاء عبر main()
+    نفسه: الديمو لا يستدعي `record_first_run` ولا ينشئ ملف
+    الحالة، بينما الأمر الإنتاجي نفسه (`run` بلا --demo)
+    يبدأ الساعة (ضابط)."""
+
+    def _run_main(self, argv, record_spy):
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch("sys.stdout", buf), \
+             mock.patch("sys.stderr", io.StringIO()), \
+             mock.patch.object(studio, "_ensure_environment"), \
+             mock.patch.object(studio.license_lib, "record_first_run",
+                               record_spy), \
+             mock.patch.object(studio.license_lib, "commercial_allowed",
+                               return_value=(True, "")), \
+             mock.patch.object(studio.star_gate_lib, "check_star_gate",
+                               return_value=True), \
+             mock.patch.object(studio, "cmd_demo",
+                               return_value=None), \
+             mock.patch.object(studio, "cmd_run", return_value=0):
+            return studio.main()
+
+    def test_run_demo_does_not_start_trial(self):
+        spy = mock.MagicMock()
+        self._run_main(["studio.py", "run", "--demo"], spy)
+        spy.assert_not_called()
+        self.assertFalse(
+            os.path.exists(os.path.join(self.td, "license.json")),
+            "run --demo أنشأ ملف حالة الترخيص!")
+
+    def test_run_without_demo_does_start_trial(self):
+        spy = mock.MagicMock()
+        self._run_main(["studio.py", "run", "--story", "s",
+                        "--project", "p", "--out", "o.mp4"], spy)
+        spy.assert_called_once()
 
 
 if __name__ == "__main__":

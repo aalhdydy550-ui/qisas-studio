@@ -142,6 +142,57 @@ class TestRunChecks(unittest.TestCase):
         self.assertFalse(bad["ok"])
         self.assertEqual(bad["level"], "error")
 
+    def test_missing_piper_model_fix_has_huggingface_url(self):
+        (self.root / "model.onnx").unlink()
+        checks = self._run()
+        bad = [c for c in checks
+               if "موديل صوت Piper" in c["name"]][0]
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["level"], "error")
+        self.assertIn("https://huggingface.co/rhasspy/piper-voices/"
+                      "resolve/main/ar/ar_JO/kareem/medium/"
+                      "ar_JO-kareem-medium.onnx", bad["fix"])
+
+    def test_missing_headless_editor_fix_is_private_core_with_backend(self):
+        (self.root / "editor.py").unlink()
+        checks = self._run()
+        bad = [c for c in checks
+               if "headless-editor" in c["name"]][0]
+        self.assertFalse(bad["ok"])
+        self.assertIn("غير متاحة علنًا", bad["fix"])
+        self.assertIn("--backend mlt", bad["fix"])
+        self.assertNotIn("استنسخ", bad["fix"])
+
+    def test_queue_check_without_config_says_no_queue_yet(self):
+        check = doctor._queue_check({})
+        self.assertFalse(check["ok"])
+        self.assertEqual(check["level"], "warn")
+        self.assertIn("لا طابور بعد", check["detail"])
+        self.assertNotIn("goals/goal", check["detail"])
+        self.assertNotIn("goals/goal", check.get("fix", ""))
+
+    def test_queue_check_with_configured_missing_file_keeps_path(self):
+        # الطابور المُعدّ صراحةً ما زال يُفحص بمساره كما هو.
+        check = doctor._queue_check(
+            {"paths": {"queue_file": "/tmp/no-such-queue.md"}})
+        self.assertFalse(check["ok"])
+        self.assertEqual(check["level"], "warn")
+        self.assertIn("/tmp/no-such-queue.md", check["detail"])
+
+    def test_run_checks_count_is_29_with_canary_and_loopback(self):
+        # جولة v0.1.65 (أنماط AlphaCLI 4.6 و4.16): 27 + فحصا
+        # الكناري وloopback = 29، بلا أي زيادة أخرى.
+        checks = self._run()
+        self.assertEqual(len(checks), 29)
+        canary = [c for c in checks if "كناري" in c["name"]]
+        self.assertEqual(len(canary), 1)
+        self.assertTrue(canary[0]["ok"])
+        self.assertEqual(canary[0]["level"], "error")
+        loopback = [c for c in checks if "loopback" in c["name"]]
+        self.assertEqual(len(loopback), 1)
+        # الخادم متوقف في بيئة الاختبار فيُتخطى الفحص نظيفًا.
+        self.assertTrue(loopback[0]["ok"])
+
     def test_format_report_never_claims_success_on_failure(self):
         checks = [{"name": "x", "ok": False, "level": "error",
                    "detail": "غائب", "fix": ""}]
@@ -149,6 +200,129 @@ class TestRunChecks(unittest.TestCase):
         self.assertEqual(errors, 1)
         self.assertNotIn("كل الفحوصات سليمة", text)
         self.assertIn("خطأ أساسي", text)
+
+
+_PROC_HEADER = ("  sl  local_address rem_address   st tx_queue "
+                "rx_queue tr tm->when retrnsmt   uid  timeout inode")
+
+
+def _proc_line(local, state="0A"):
+    return ("   0: %s 00000000:0000 %s 00000000:00000000 00:00000000 "
+            "00000000     0        0 1 1 0000000000000000 100 0 0 10 0"
+            % (local, state))
+
+
+def _proc_reader(tcp="", tcp6=""):
+    """قارئ /proc/net مزيف للحقن: يرجع نص tcp/tcp6 حسب المسار."""
+    def read(path):
+        if path == "/proc/net/tcp":
+            return _PROC_HEADER + "\n" + tcp
+        if path == "/proc/net/tcp6":
+            return _PROC_HEADER + "\n" + tcp6
+        raise OSError("لا يوجد")
+    return read
+
+
+class TestCanaryCheck(unittest.TestCase):
+    def test_passes_on_known_good_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            gold = Path(d, "story.txt")
+            gold.write_text(doctor._CANARY_EXPECTED_STORY,
+                            encoding="utf-8")
+            check = doctor._canary_check(path=str(gold))
+            self.assertTrue(check["ok"])
+            self.assertEqual(check["level"], "error")
+            self.assertIn("كناري", check["name"])
+
+    def test_fails_on_corrupted_content(self):
+        with tempfile.TemporaryDirectory() as d:
+            gold = Path(d, "story.txt")
+            gold.write_text("قصة مفسودة ليست القصة الذهبية",
+                            encoding="utf-8")
+            check = doctor._canary_check(path=str(gold))
+            self.assertFalse(check["ok"])
+            self.assertEqual(check["level"], "error")
+            self.assertIn("كناري", check["detail"])
+            self.assertTrue(check["fix"])
+
+    def test_fails_on_missing_file(self):
+        check = doctor._canary_check(path="/tmp/no-such-golden.txt")
+        self.assertFalse(check["ok"])
+        self.assertEqual(check["level"], "error")
+        self.assertIn("كناري", check["detail"])
+
+    def test_default_golden_file_passes(self):
+        # يثبّت الثابت على الملف الذهبي الحقيقي demo/story.txt:
+        # أي تغيير غير معلن في القصة يكسر هذا الاختبار عمدًا.
+        check = doctor._canary_check()
+        self.assertTrue(check["ok"])
+        self.assertIn("demo/story.txt", check["detail"])
+
+
+class TestOmnirouteLoopbackCheck(unittest.TestCase):
+    def test_loopback_ipv4_passes(self):
+        check = doctor._omniroute_loopback_check(
+            read_text=_proc_reader(
+                tcp=_proc_line("0100007F:4EA0")))
+        self.assertTrue(check["ok"])
+        self.assertIn("127.0.0.1", check["detail"])
+
+    def test_wildcard_ipv4_fails_as_error(self):
+        check = doctor._omniroute_loopback_check(
+            read_text=_proc_reader(
+                tcp=_proc_line("00000000:4EA0")))
+        self.assertFalse(check["ok"])
+        self.assertEqual(check["level"], "error")
+        self.assertIn("0.0.0.0", check["detail"])
+        self.assertTrue(check["fix"])
+
+    def test_server_stopped_skips_cleanly(self):
+        check = doctor._omniroute_loopback_check(
+            read_text=_proc_reader())
+        self.assertTrue(check["ok"])
+        self.assertIn("متوقف", check["detail"])
+
+    def test_non_listen_state_is_ignored(self):
+        # اتصال قائم (لا LISTEN) على 0.0.0.0 ليس ربط خادم.
+        check = doctor._omniroute_loopback_check(
+            read_text=_proc_reader(
+                tcp=_proc_line("00000000:4EA0", state="01")))
+        self.assertTrue(check["ok"])
+
+    def test_other_port_is_ignored(self):
+        check = doctor._omniroute_loopback_check(
+            read_text=_proc_reader(
+                tcp=_proc_line("00000000:1F90")))
+        self.assertTrue(check["ok"])
+
+    def test_loopback_ipv6_passes(self):
+        check = doctor._omniroute_loopback_check(
+            read_text=_proc_reader(
+                tcp6=_proc_line(
+                    "00000000000000000000000001000000:4EA0")))
+        self.assertTrue(check["ok"])
+        self.assertIn("::1", check["detail"])
+
+    def test_wildcard_ipv6_fails(self):
+        check = doctor._omniroute_loopback_check(
+            read_text=_proc_reader(
+                tcp6=_proc_line("00000000000000000000000000000000:4EA0")))
+        self.assertFalse(check["ok"])
+        self.assertEqual(check["level"], "error")
+
+    def test_mixed_listeners_one_exposed_fails(self):
+        check = doctor._omniroute_loopback_check(
+            read_text=_proc_reader(
+                tcp=_proc_line("0100007F:4EA0") + "\n"
+                    + _proc_line("00000000:4EA0")))
+        self.assertFalse(check["ok"])
+        self.assertIn("0.0.0.0", check["detail"])
+
+    def test_unreadable_proc_net_skips_cleanly(self):
+        def boom(path):
+            raise OSError("لا /proc هنا")
+        check = doctor._omniroute_loopback_check(read_text=boom)
+        self.assertTrue(check["ok"])
 
 
 class TestEnsureConfig(unittest.TestCase):

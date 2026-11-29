@@ -39,6 +39,8 @@ import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 
+from lib.arabic_text import truncate_chars
+
 __all__ = [
     "DEFAULT_MAX_CHARS",
     "DEFAULT_MAX_BYTES",
@@ -293,6 +295,8 @@ def html_to_markdown(html, base_url=None, max_chars=DEFAULT_MAX_CHARS):
     converter.close()
     text = converter.result()
     if max_chars is not None and len(text) > max_chars:
-        cut = text[:max_chars].rstrip()
+        # اقتطاع واعٍ للغرافيم على حدود الأحرف (لا قطع داخل
+        # غرافيم ولا بايتًا) بدل text[:max_chars] الساذج.
+        cut = truncate_chars(text, max_chars).rstrip()
         text = cut + "\n\n<!-- مُقتطع: تجاوز سقف %d حرفًا -->\n" % max_chars
     return text

@@ -168,6 +168,21 @@ class TestCiSkips(unittest.TestCase):
         بلا FAIL/ERROR وبلا أي مكالمة شبكية."""
         self._assert_skipped("tests.test_api_smoke_live")
 
+    def test_main_level_json_passes_without_star_state(self):
+        """انحدار ع13 (2026-11-29، جولة v0.1.64): عقد JSON
+        لأوامر produce/assemble/publish المُقيَّدة بالنجمة يمر
+        في بيئة عارية بلا حالة نجمة محفوظة وإدخال غير تفاعلي
+        (حالة عدّاء CI) — بوابة النجمة كانت تطبع تحذير
+        fail-open على stdout فيكسر وثيقة JSON الواحدة
+        المتوقعة؛ والاختبارات نفسها تعطل البوابة الآن
+        بـQISAS_SKIP_STAR_CHECK=1."""
+        rc, out = _run_test_in_bare_env(
+            "tests.test_core_json_contract.TestMainLevelContract."
+            "test_assemble_fake_run_json")
+        self.assertEqual(rc, 0, out[-2000:])
+        self.assertIn("OK", out)
+        self.assertNotIn("FAILED", out)
+
 
 class TestCiWorkflow(unittest.TestCase):
     def test_ci_installs_ffmpeg(self):
@@ -203,10 +218,26 @@ class TestCiWorkflow(unittest.TestCase):
         with open(path, encoding="utf-8") as fh:
             content = fh.read()
         self.assertIn("lib.smoke_report", content)
-        self.assertIn("actions/upload-artifact@v4", content)
+        self.assertIn("actions/upload-artifact@v5", content)
+        self.assertNotIn("actions/upload-artifact@v4", content)
         self.assertIn("smoke-report.html", content)
         self.assertIn("smoke-report-junit.xml", content)
         self.assertIn("if: always()", content)
+
+    def test_ci_run_tests_uses_documented_local_command(self):
+        """انحدار ع13 (2026-11-29): خطوة Run tests تطابق أمر
+        التشغيل المحلي الموثق الأخضر — `env -u PYTHONNOUSERSITE`
+        (يمنع Pillow النظامي 10.2.0 بلا get_flattened_data)
+        + `STUDIO_ENV_RESTORED=1` (يمنع إعادة تشغيل سكربت
+        الاستعادة أثناء الاختبارات) — بلا هذين المتغيرين كان
+        سير العمل يشغّل المجموعة عارية بينما المحلي يشترطهما."""
+        path = os.path.join(STUDIO_DIR, ".github", "workflows",
+                            "ci.yml")
+        with open(path, encoding="utf-8") as fh:
+            content = fh.read()
+        self.assertIn("env -u PYTHONNOUSERSITE", content)
+        self.assertIn("STUDIO_ENV_RESTORED=1", content)
+        self.assertIn("python -m unittest discover -s tests", content)
 
     def test_setup_scripts_live_in_repo_and_parse(self):
         """انحدار جولة v0.1.41: سكربتا الإعداد داخل شجرة

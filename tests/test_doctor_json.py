@@ -181,9 +181,9 @@ class TestCoreChecksStillGreen(unittest.TestCase):
     def tearDown(self):
         self.h.cleanup()
 
-    def test_run_checks_still_27(self):
+    def test_run_checks_still_29(self):
         checks = self.h.run()
-        self.assertEqual(len(checks), 27)
+        self.assertEqual(len(checks), 29)
 
     def test_all_pass_report_is_ok(self):
         checks = self.h.run()

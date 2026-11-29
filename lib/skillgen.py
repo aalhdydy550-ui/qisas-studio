@@ -31,6 +31,14 @@
   تطابق مسارًا في المخطط حرفيًا (قائمة «الأوامر الكاملة»)؛
   وأي اسم منفرد آخر (``halign``، ``ask``، ``cwd``...) يُتجاهل
   لأنه ليس أمرًا موثقًا.
+- ``check_routed_ids`` (نمط 4.10): كل معرّف يوجَّه إليه
+  النظام يجب أن يحلّ إلى مفتاح حقيقي — لا «كل المفاتيح
+  موجودة» فقط، بل «كل معرّف موجَّه يحلّ». يفحص مفاتيح
+  ``COMMANDS`` (كلمات الأمر قبل أول راية، فيحلّ المفتاح
+  الصيغي مثل ``schedule --watch`` إلى ``schedule``) وأعضاء
+  المجموعات الاسمية (يجب أن تكون أسماء عليا في المخطط —
+  فاسم أمر فرعي مثل ``add`` وحده لا يحلّ)؛ وأي معرّف لا
+  يحلّ يُبلَّغ بالاسم لا بصمت.
 
 من الصفر بالكامل — بلا كود منسوخ من أي مستودع.
 """
@@ -240,6 +248,61 @@ def _documented_commands(schema, skill_text):
             if joined in paths:
                 documented.add(joined)
     return documented
+
+
+def check_routed_ids(schema, commands_help, groups=None):
+    """تحقق أن كل معرّف موجَّه يحلّ إلى مفتاح مضمّن حقيقي (نمط 4.10).
+
+    المعرّفات الموجَّهة مصدران:
+
+    - مفاتيح ``commands_help`` (``lib.help_ar.COMMANDS``): كل
+      مفتاح تُؤخذ كلمات أمره قبل أول راية (``_command_words``)
+      ويجب أن تطابق مسارًا في المخطط — فيحلّ المفتاح الصيغي
+      (``schedule --watch``) إلى الأمر المجرّد (``schedule``)،
+      أما مفتاح أمر فرعي وحده فلا يوصف به الأمر المجمّع.
+    - أعضاء ``groups`` (قاموس ``مجموعة -> [أوامر]`` مثل
+      ``lib.command_groups.GROUPS``): كل عضو يجب أن يكون اسم
+      أمر علوي في المخطط — فاسم أمر فرعي (``add``) أو اسم
+      وصفي لا وجود له لا يحلّ، ولو بدا معقولًا.
+
+    يرجع ``{"ok", "unresolved", "routed", "detail"}``:
+    ``unresolved`` قائمة مرتبة بالمعرّفات التي لا تحلّ
+    (``COMMANDS '...'`` أو ``group '...': '...'``)، و``routed``
+    عدد المعرّفات المفحوصة كلها، و``ok`` صحيح فقط عند خلو
+    القائمة. مخطط ليس قاموسًا أو مجموعات ليست قاموسًا يرفع
+    ``TypeError`` (مثل باقي دوال هذه الوحدة)؛ و``None`` تعني
+    بلا مساعدة عربية / بلا مجموعات لفحصها.
+    """
+    if not isinstance(schema, dict):
+        raise TypeError("schema must be a dict from export_schema")
+    if groups is not None and not isinstance(groups, dict):
+        raise TypeError("groups must be a dict of group -> [commands]")
+    paths = _schema_paths(schema)
+    top_level = {entry.get("name")
+                 for entry in schema.get("commands") or []
+                 if isinstance(entry, dict)}
+    unresolved = []
+    routed = 0
+    for key in _normalize_commands_help(commands_help):
+        routed += 1
+        resolved = " ".join(_command_words(key))
+        if resolved not in paths:
+            unresolved.append("COMMANDS %r" % key)
+    for group in sorted(groups or {}):
+        for member in groups[group] or []:
+            routed += 1
+            if not isinstance(member, str) or member not in top_level:
+                unresolved.append("group %r: %r" % (group, member))
+    unresolved.sort()
+    ok = not unresolved
+    if ok:
+        detail = ("كل المعرّفات الموجَّهة تحلّ: %d معرّفًا "
+                  "(مفاتيح COMMANDS + أعضاء مجموعات)" % routed)
+    else:
+        detail = ("معرّفات موجَّهة لا تحلّ إلى مفتاح مضمّن: %s"
+                  % ", ".join(unresolved))
+    return {"ok": ok, "unresolved": unresolved, "routed": routed,
+            "detail": detail}
 
 
 def drift_report(schema, skill_text):
