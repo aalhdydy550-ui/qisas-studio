@@ -4,7 +4,7 @@
 # AGENTS.md — قواعد تنسيق العمل بين الوكلاء في qisas-studio
 
 > قاعدة عمل للجولات متعددة الوكلاء، لا مقال. المصدر: تقييم AlphaCLI
-> ‏(`~/workspace/alphacli-eval/REPORT-AR.md`، §2.4 و§4.1 بند 5، وجدول §6
+> ([`docs/alphacli-eval-report-ar.md`](docs/alphacli-eval-report-ar.md)، §2.4 و§4.1 بند 5، وجدول §6
 > بند 5) — نمط السرب: مخطط → عمال متوازون → منسّق يدمج ويراجع → نتيجة.
 > النسخة التي وُثّق عليها النمط: qisas-studio ‏v0.1.40.
 

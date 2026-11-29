@@ -7,7 +7,8 @@ New-user guide for **qisas-studio**: a studio that produces short Arabic
 story videos (Facebook + YouTube Shorts) with one command. Arabic version:
 [`getting-started.md`](getting-started.md).
 
-> **Expected time:** ~15 minutes from install to your first demo video.
+> **Expected time:** ~15 minutes after the downloads finish; the
+> first install downloads ~1 GB (see the download list in §1 below).
 > **Cost:** $0 on the free path — no keys, no credits.
 
 ## 1) What is this project?
@@ -24,6 +25,20 @@ your machine:
 Result: a vertical **720×1280** video, **40–60 seconds** long, Arabic
 narration in a male voice (Piper), with on-screen writing synced to the
 speech **below the picture only**.
+
+### Up-front downloads (first install)
+
+Before that clock starts, setup downloads these files once (needs
+internet — the demo itself needs no internet once setup is done):
+
+| Download | Approximate size |
+|---|---|
+| Heavy Python packages: whisper (~478 MB) and moviepy (~269 MB) — lazy, not installed up front unless you pass `--with`/`--full` | ~747 MB when installed |
+| Shared environment `.venv-youtube` (gTTS + YouTube API + auto-cut) | ~163 MB |
+| Piper voice model (ar_JO-kareem-medium) from HuggingFace: <https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx> (plus its `ar_JO-kareem-medium.onnx.json` config file beside it) | 63 MB |
+| apt packages (ffmpeg, an Arabic font, and others) + fonts | depends on your system |
+
+**First-install total: roughly 1 GB.**
 
 ## 2) Requirements
 
@@ -50,19 +65,89 @@ Then check status only (no repairs):
 python3 studio.py doctor
 ```
 
-You should see **26/26** checks passing. If a check fails, read its
+You should see **28/28** checks passing. If a check fails, read its
 message — it tells you exactly what is missing and how to fix it.
+
+### Installing the three tools
+
+`bash setup.sh` alone does not install the three tools — install them
+yourself with these literal commands before your first demo:
+
+**1) OmniRoute** (intelligence — hook, title, caption):
+
+```bash
+npm install -g omniroute
+omniroute serve --no-open --daemon --port 20128
+```
+
+Repository: <https://github.com/ChrisCompton/omniroute>
+
+**2) OpenMontage** (production — script, narration, images, assembly):
+
+```bash
+git clone https://github.com/OpenMontageInc/OpenMontage.git
+cd OpenMontage
+make setup
+```
+
+Requirements: Python 3.10+, FFmpeg, Node.js 22.x, 24.x, or 26.x.
+Repository (AGPL-3.0): <https://github.com/OpenMontageInc/OpenMontage>
+
+Alternative without `make`:
+
+```bash
+git clone https://github.com/OpenMontageInc/OpenMontage.git
+cd OpenMontage
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cd remotion-composer && npm install && cd ..
+pip install piper-tts
+cp .env.example .env
+```
+
+**3) Concat** (assembly — editable project + video export),
+version v0.2.12 (the one verified with this studio version; v0.2.13
+exists as the latest):
+
+```bash
+curl -L -o Concat-0.2.12-x86_64.AppImage \
+  https://github.com/jub0t/Concat/releases/download/v0.2.12/Concat-0.2.12-x86_64.AppImage
+# Verify the checksum — it must be
+# 73270afafa2c809c9b03cfea89fb2f53af46c0c6e46e164ccce00ec76fff08d0
+sha256sum Concat-0.2.12-x86_64.AppImage
+chmod +x Concat-0.2.12-x86_64.AppImage
+./Concat-0.2.12-x86_64.AppImage --appimage-extract
+# The binary is then at: squashfs-root/usr/bin/concat
+```
+
+Repository: <https://github.com/jub0t/Concat>
+
+**Note on `headless-editor`:** the `headless-editor` (the demo's
+default backend) is a private, owner-only core with no public
+repository — do not clone anything. If you do not have it, use an
+alternative backend with `run`: `--backend mlt` or
+`--backend concat`.
 
 ## 4) Your first video — the built-in demo
 
+Before the command: the studio will ask you once for your GitHub
+username to confirm you starred the `aalhdydy550-ui/qisas-studio`
+repository (★) — one step, and you can skip it for now if you have no
+account (the run proceeds and the question comes back on the next
+online run).
+
 ```bash
-python3 studio.py run --demo
+python3 studio.py --noncommercial run --demo
 ```
 
+`--noncommercial` declares your use non-commercial, which prevents
+the 30-day commercial trial clock — started by the first run without
+this flag — from starting.
+
 This builds a real vertical 720×1280 video in ~1 minute on the free path
-only (Piper + generated backgrounds + logo) — no keys, no credits, no
-internet. Find the output file in the folder the command prints (under
-`runs/` or the path you gave).
+only (Piper + generated backgrounds + logo) — no keys, no credits. The
+demo itself needs no internet once setup is done. Find the output file
+in the folder the command prints (under `runs/` or the path you gave).
 
 Verify the video:
 
@@ -72,36 +157,46 @@ python3 studio.py check --video <path-to-video>
 
 ## 5) Your first video from a real story
 
-Ready-made example — the "goat" story from a ready OpenMontage project:
+Ready-made example — the built-in demo story "He sold his cow and
+shared the seeds" (`demo/meta.json` + `demo/story.txt` in the repo):
 
 ```bash
-python3 studio.py run --story anza --project anza-part1 \
-    --out ~/workspace/videos/studio-test.mp4 --allow-fallback
+python3 studio.py --noncommercial run --demo --out runs/demo-first.mp4
 ```
+
+This exact command was verified live: it creates the output folder
+if missing (even a nested folder that does not exist yet).
+
+> Note: `run --story/--project` needs a ready OpenMontage project
+> (such as `anza-part1`, which exists only on the owner's machine
+> and no new user has) — so always start with the built-in demo
+> above until you have your own project ready (see "Installing the
+> three tools" in §3).
 
 Every run creates a folder in `runs/<story>-<time>/` containing:
 `script-ai.json` (hook and caption), `manifest.json` (assets),
 `assets/` (images + narration + writing), and `run-log.json`
 (steps and timings).
 
-Dry-run mode prints the steps without executing:
-
-```bash
-python3 studio.py run --story anza --project anza-part1 \
-    --out ~/workspace/videos/out.mp4 --dry-run
-```
+> Note on `--dry-run`: it does not work with `--demo` — the command
+> dispatcher ignores it and the demo runs in full (verified live: a
+> `--dry-run` call with `--demo` produced a real video,
+> `runs/demo-first.mp4`, 48.2 seconds). That is safe because the demo
+> is a free path with no publishing anyway. The `--dry-run` mode that
+> prints the steps without executing works with
+> `run --story/--project` only.
 
 ## 6) Thumbnail
 
 ```bash
-python3 studio.py thumbnail --video ~/workspace/videos/studio-test.mp4 \
+python3 studio.py thumbnail --video runs/demo-first.mp4 \
     --hook "She threw me out at midnight… and a year later she kissed my hand!"
 ```
 
 ## 7) Publishing — try it first without publishing anything
 
 ```bash
-python3 studio.py publish --video ~/workspace/videos/studio-test.mp4 \
+python3 studio.py publish --video runs/demo-first.mp4 \
     --title "He sold his cow and shared the seeds | Short story" --dry-run
 ```
 
@@ -137,7 +232,7 @@ python3 studio.py batch --count 3 --source openmontage
 | Command | What it does |
 |---|---|
 | `python3 studio.py status` | Server and binaries status |
-| `python3 studio.py doctor` | 26 system checks |
+| `python3 studio.py doctor` | 28 system checks |
 | `python3 studio.py doctor --llm` | Status of the five LLM legs |
 | `python3 studio.py llm-status` | The legs in order, with the date |
 | `python3 studio.py version` | Version and remote status |
@@ -145,6 +240,16 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py analyze --dna --video <file>` | Viral-DNA analysis of a video |
 | `python3 studio.py scene-plan --story 4` | Scene plan before spending any credits |
 | `python3 studio.py balance --cap 600` | Veo spend cap |
+
+### Discovering commands — a map of the 127 commands
+
+The tool has 127 commands; these three reveal the map:
+
+| Command | What it does |
+|---|---|
+| `python3 studio.py groups list` | Lists the four groups (video, growth, reliability, team) and each group's commands |
+| `python3 studio.py contract` | Reveals the project contract: schema, core commands, and check status |
+| `python3 studio.py capabilities list` | Lists every capability and its limits (supported / partial / not supported) and the command behind each |
 
 ## 10) Golden rules for new users
 

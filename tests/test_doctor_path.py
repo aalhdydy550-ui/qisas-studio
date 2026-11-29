@@ -111,9 +111,9 @@ class TestCleanShellPathCheck(unittest.TestCase):
 
 
 class TestRunChecksCount(unittest.TestCase):
-    def test_main_checks_now_27_including_path_check(self):
+    def test_main_checks_now_29_including_path_check(self):
         checks = doctor_lib.run_checks({})
-        self.assertEqual(len(checks), 27)
+        self.assertEqual(len(checks), 29)
         names = [c["name"] for c in checks]
         self.assertIn(CHECK_NAME, names)
 

@@ -52,6 +52,14 @@ class TestLoadDemo(unittest.TestCase):
         d = demo.load_demo()
         self.assertFalse(d["hook"][:1].isdigit())
 
+    def test_no_scene_contains_license_header(self):
+        d = demo.load_demo()
+        self.assertTrue(d["scenes"][0].startswith("في قرية صغيرة"))
+        for scene in d["scenes"]:
+            self.assertFalse(scene.startswith("#"))
+        self.assertNotIn("Copyright", d["scenes"][0])
+        self.assertNotIn("Licensed", d["scenes"][0])
+
 
 class TestSceneImage(unittest.TestCase):
     def test_generates_720x1280_jpeg(self):

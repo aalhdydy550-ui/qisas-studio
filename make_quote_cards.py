@@ -10,9 +10,13 @@ Arabic shaping is handled by Pillow's raqm layout (direction='rtl').
 """
 import argparse
 import math
+import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from lib.arabic_text import normalize_for_render
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 720, 1280
@@ -68,9 +72,12 @@ def wrap_text(draw, text, font, max_width):
 
 
 def make_card(kind, text, out_path, source=""):
-    # Noto Naskh lacks the em/en dash glyphs; normalise them to a hyphen.
-    text = text.replace("—", "-").replace("–", "-")
-    source = source.replace("—", "-").replace("–", "-")
+    # كل نص بطاقة يمر عبر محرك النص العربي قبل الرسم: الشرطات
+    # وعلامة الحذف «…» مربعات فارغة في Noto Naskh، والاستبدال
+    # اليدوي القديم (—/– ← "-") كان يستبدل مربعًا بمربع آخر.
+    kind = normalize_for_render(kind)
+    text = normalize_for_render(text)
+    source = normalize_for_render(source)
     img = gold_background()
     d = ImageDraw.Draw(img)
     # double border frame

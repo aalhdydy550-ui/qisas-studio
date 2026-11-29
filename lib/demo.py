@@ -54,6 +54,11 @@ def load_demo(studio_dir=None):
         raise DemoError("ملف القصة التجريبية غير موجود: %s" % story_path)
     with open(story_path, encoding="utf-8") as f:
         text = f.read()
+    # أسطر `#` تعليقات/ترويسة — لا تُروى ولا تُكتب (حارس ضد عودة
+    # ترويسة ترخيص إلى ملف القصة كما حدث في story.txt).
+    text = "\n".join(
+        line for line in text.splitlines()
+        if not line.lstrip().startswith("#"))
     scenes = [s.strip() for s in text.strip().split("\n\n") if s.strip()]
     if not scenes:
         raise DemoError("القصة التجريبية فارغة")
