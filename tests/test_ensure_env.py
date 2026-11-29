@@ -626,6 +626,45 @@ class TestEnvPermanenceHomePaths(unittest.TestCase):
         self.assertEqual(r.stdout.strip().splitlines()[-1],
                          os.path.expanduser("~/opt/mlt/bin/melt"))
 
+    def test_lynis_version_checked_from_its_own_dir(self):
+        """عطل 2026-11-29 (3 فشل إصلاح): lynis يرفض --version من خارج
+        مجلده ("can't find include directory") — فكان فحص الحارس
+        يبلغها غائبة رغم سلامتها، وكان restore-lynis.sh يحذف الشجرة
+        المثبتة حديثًا بعد فشل فحصه؛ فكل فحص إصدار يعمل من داخل
+        مجلد lynis نفسه."""
+        src = _read(GUARD)
+        self.assertIn('LYNIS_DIR="$PROTECT_DIR/bin/lynis"', src)
+        self.assertIn('(cd "$LYNIS_DIR" && ./lynis --version', src)
+        self.assertNotIn('"$LYNIS_BIN" --version', src)
+        restore = os.path.join(WORKSPACE, "protection",
+                               "restore-lynis.sh")
+        if not os.path.isfile(restore):
+            raise unittest.SkipTest("restore-lynis.sh غائب — بيئة CI")
+        rsrc = _read(restore)
+        self.assertIn('(cd "$LYNIS_DIR" && ./lynis --version', rsrc)
+        self.assertNotIn('"$LYNIS_BIN" --version', rsrc)
+        # حيًا: --version يطبع 3.1.7 من داخل المجلد.
+        lynis_dir = os.path.expanduser(
+            "~/workspace/protection/bin/lynis")
+        if not os.path.isfile(os.path.join(lynis_dir, "lynis")):
+            raise unittest.SkipTest("شجرة lynis غائبة — بيئة CI")
+        r = subprocess.run(["./lynis", "--version"], cwd=lynis_dir,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("3.1.7", r.stdout)
+        # حيًا: الفحص الجاف على الآلة المهيأة لا يطلب استعادة lynis.
+        if not os.path.isfile(os.path.expanduser(
+                "~/workspace/studio-env-restore.service")):
+            raise unittest.SkipTest(
+                "آلة غير مهيأة (بلا ملف خدمة) — بيئة CI")
+        env = dict(os.environ, PATH=FULL_PATH)
+        r = subprocess.run(["/bin/bash", GUARD, "--dry-run"],
+                           capture_output=True, text=True, env=env,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("protect-tools missing: none", r.stdout)
+        self.assertNotIn("WOULD: run restore-lynis.sh", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

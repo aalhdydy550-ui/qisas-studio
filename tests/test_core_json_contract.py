@@ -653,8 +653,6 @@ class TestWaveCCommandsContract(unittest.TestCase):
             self.assertEqual(doc["missing"], [])
 
     def test_contract_json(self):
-        # SKILL.md مولّد في الشجرة النهائية — الانحراف صفر؛
-        # وفحص doctor وحده يُحاكى (عملية فرعية بطيئة).
         from lib import test_contract as _tc
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.object(
@@ -672,6 +670,8 @@ class TestWaveCCommandsContract(unittest.TestCase):
             self.assertTrue(doc["checks"]["eval_set"]["ok"])
             self.assertTrue(doc["checks"]["skill_drift"]["ok"])
             self.assertTrue(doc["checks"]["doctor"]["ok"])
+            self.assertEqual(doc["checks"]["skill_drift"]["missing"], [])
+            self.assertEqual(doc["checks"]["skill_drift"]["extra"], [])
 
 
 if __name__ == "__main__":

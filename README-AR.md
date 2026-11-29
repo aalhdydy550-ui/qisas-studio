@@ -461,6 +461,15 @@ python3 studio.py --json capabilities list           # ملف القدرات: ح
 python3 studio.py --json capabilities check          # تحقق أن أوامر القدرات في المخطط
 ```
 
+### أوامر جولة Hermes (0.1.66)
+
+```bash
+python3 studio.py --json clip-rank --video … --windows … --phrases … --compare  # ترتيب مرشحات خط قص بمُقيّم المقاطع (هوك/اكتفاء ذاتي/ذروة قيمة)
+python3 studio.py round-state --file … show                                     # عرض ملف حالة جولة
+python3 studio.py round-state --file … resume                                   # بقية DAG لجولة منقطعة (مهام/ملفات/اعتماديات)
+python3 studio.py --json caption-templates --title … --caption …                 # معاينة قوالب الكابشن للمنصات الثلاث (أو منصة واحدة بـ--platform)
+```
+
 الأسماء القديمة كلها تبقى أوامر تنفيذ كما هي — المجموعات اكتشاف إضافي فقط لا تستبدل شيئًا. و`docs/skill/SKILL.md` مولّد من المخطط الحي (`skillgen --write`) فلا أمر موثق غير موجود فعلًا.
 
 ## بنية المشروع

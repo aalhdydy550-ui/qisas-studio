@@ -74,6 +74,7 @@ PROTECT_DIR="$WORKSPACE/protection"
 GITLEAKS_BIN="$PROTECT_DIR/bin/gitleaks"
 RESTORE_GITLEAKS="$PROTECT_DIR/restore-gitleaks.sh"
 LYNIS_BIN="$PROTECT_DIR/bin/lynis/lynis"
+LYNIS_DIR="$PROTECT_DIR/bin/lynis"
 RESTORE_LYNIS="$PROTECT_DIR/restore-lynis.sh"
 PROTECT_SCRIPTS=(integrity.py perm-audit.py clamav-scan.sh)
 BASELINE_FILE="$PROTECT_DIR/baseline.json"
@@ -269,8 +270,10 @@ for t in "${PROTECT_TOOLS[@]}"; do
 done
 # lynis وحدها لها استعادة تلقائية (restore-lynis.sh) عند الحذف العرضي؛
 # فتُفحص وظيفيًا لا حضورًا فقط — كبوابة gitleaks المجاورة.
+# lynis لا يعمل إلا من داخل مجلده (يرفض --version بـ"can't find
+# include directory" من خارجه) — فالفحص يعمل من داخل المجلد.
 lynis_missing=0
-if [ ! -x "$LYNIS_BIN" ] || ! "$LYNIS_BIN" --version >/dev/null 2>&1; then
+if [ ! -x "$LYNIS_BIN" ] || ! (cd "$LYNIS_DIR" && ./lynis --version >/dev/null 2>&1); then
     lynis_missing=1
 fi
 # 4) قاعدة بيانات ClamAV — فحص كل نمط على حدة: glob بلا مطابقات يبقى

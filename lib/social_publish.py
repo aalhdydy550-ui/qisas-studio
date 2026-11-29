@@ -56,6 +56,7 @@ import time
 import urllib.error
 import urllib.request
 
+from lib import caption_templates as caption_templates_lib
 from lib import errors as errors_lib
 from lib import retry_policy as retry_lib
 
@@ -679,11 +680,34 @@ def validate_social_payload(platform, video, title, caption,
 
 
 def build_social_payload(platform, video, title, caption,
-                         ig_user_id=None):
-    """موزّع واحد: حمولة TikTok أو Instagram (بلا أي اتصال)."""
+                         ig_user_id=None, caption_template=None):
+    """موزّع واحد: حمولة TikTok أو Instagram (بلا أي اتصال).
+
+    caption_template=None (الافتراضي) = السلوك الحالي تمامًا؛
+    وعند "tiktok" تستخدم حمولة TikTok قالب TikTok من
+    lib.caption_templates بدل النص المشترك (جولة Hermes
+    v0.1.66). قيمة أخرى أو قالب على إنستغرام يرفعان
+    SocialPublishError برسالة عربية.
+    """
     if platform == "tiktok":
-        return tiktok_init_payload(video, title, caption)
+        if caption_template is None:
+            return tiktok_init_payload(video, title, caption)
+        if caption_template != "tiktok":
+            raise SocialPublishError(
+                "قالب الكابشن غير معروف: %s — القالب المدعوم هنا: "
+                "tiktok" % (caption_template,))
+        try:
+            text = caption_templates_lib.render_platform_caption(
+                "tiktok", title, caption)
+        except caption_templates_lib.CaptionTemplateError as e:
+            raise SocialPublishError(str(e))
+        return tiktok_init_payload(video, title, caption, text=text)
     if platform == "instagram":
+        if caption_template is not None:
+            raise SocialPublishError(
+                "قالب الكابشن «%s» لا ينطبق على إنستغرام — في هذه "
+                "الجولة قالب TikTok خاص بتيك توك فقط، وإنستغرام "
+                "يبقى على النص المشترك" % (caption_template,))
         return instagram_reel_payload(video, title, caption, ig_user_id)
     raise SocialPublishError("منصة غير معروفة: %s" % platform)
 
@@ -807,16 +831,19 @@ def require_social_config(platform, cfg=None, studio_dir=None,
 
 
 
-def tiktok_init_payload(video, title, caption):
+def tiktok_init_payload(video, title, caption, text=None):
     """جسم طلب TikTok video/init + بيانات الرفع (بلا أي اتصال).
 
     يرجع {"url", "body", "upload": {...}} — body كما يُرسل
     لـ POST /v2/post/publish/video/init/، وupload يصف خطوات
     PUT المقاطع بعده. يرفع SocialPublishError عند عنوان أطول
     من 2200 حرفًا أو ملف غير صالح.
+    text: نص جاهز (مثل قالب TikTok) يُستخدم كما هو بدل
+    دمج العنوان والكابشن — اختياري، والافتراضي None يبقي
+    السلوك الحالي تمامًا.
     """
     video = _check_video(video)
-    text = _caption_text(title, caption)
+    text = _caption_text(title, caption) if text is None else text
     _validate_text("tiktok", text)
     validate_hashtags(text, "tiktok")
     size = os.path.getsize(video)

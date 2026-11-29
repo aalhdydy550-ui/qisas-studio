@@ -255,7 +255,7 @@ def _print_translated(prefix, exc, context, lang="ar"):
     else:
         print(errors_lib.format_error(explained))
 
-VERSION = "0.1.65"
+VERSION = "0.1.66"
 # قيد ترخيص الصوت الإنجليزي (الموجة الأولى — W3، مقروء من بطاقة
 # الموديل en_US-ryan-medium: CC BY-NC-SA 4.0، انظر docs/voices.md):
 # يظهر حرفيًا في نص مساعدة --lang في أوامر run/long-video/
@@ -633,7 +633,8 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
                  "send-work", "wait-job", "interrupt-job", "switch-model",
                  "wait", "events", "brief", "workers", "export",
                  "features", "triage", "recipe", "webhook", "setup",
-                 "router")
+                 "router", "clip-rank", "round-state",
+                 "caption-templates")
 _READONLY_COMMANDS = ("version",) + _NEW_COMMANDS
 
 
@@ -8234,6 +8235,207 @@ def cmd_router_test(args, out):
     return 0
 
 
+# ------------------------------------------- أوامر جولة Hermes (v0.1.66)
+# أغلفة رقيقة فوق وحدات T1–T3 — بلا منطق تقييم أو قوالب جديد
+# هنا؛ المنطق في lib/clip_evaluator وlib/round_state
+# وlib/caption_templates. كل أمر يرجع رمز خروج: 0 عند النجاح،
+# و2 على مدخل فاسد. --json (راية الجذر) يطبع وثيقة JSON واحدة
+# عبر Output؛ وبلاها سطور بشرية عربية.
+def _load_hermes_json(path, what):
+    """اقرأ ملف JSON لأوامر Hermes؛ ValueError برسالة عربية عند
+    الفشل (ملف مفقود أو JSON فاسد أو تعذّرت القراءة)."""
+    try:
+        with open(expand(path), encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        raise ValueError("ملف %s غير موجود: %s" % (what, expand(path)))
+    except ValueError:
+        raise ValueError("ملف %s JSON فاسد: %s" % (what, expand(path)))
+    except OSError as e:
+        raise ValueError("تعذّرت قراءة ملف %s %s: %s"
+                         % (what, expand(path), e))
+
+
+def cmd_clip_rank(args, out):
+    """رتّب مرشحات خط قص بمُقيّم المقاطع قبل القص.
+
+    --video تسمية مصدر المقطع فقط (لا يُقرأ الفيديو ولا يُستخرج
+    نص منه)؛ و--windows/--scenes/--phrases/--segments ملفات JSON.
+    --compare يعرض الدرجة القديمة (baseline من score_window /
+    score_part) مقابل الجديدة جنبًا إلى جنب.
+    """
+    from lib import clip_evaluator as _ce
+    if args.top is not None and args.top < 1:
+        return _emit_err(out, "--top يجب أن يكون 1 أو أكثر",
+                         hint="مثال: clip-rank --video long.mp4 "
+                              "--windows w.json --top 3",
+                         code=2)
+    if bool(args.windows) == bool(args.scenes):
+        return _emit_err(
+            out, "مرّر --windows أو --scenes (واحدًا فقط)",
+            hint="--windows ملف نوافذ JSON، و--scenes ملف خطة "
+                 "مشاهد JSON",
+            code=2)
+    try:
+        phrases = None
+        if args.phrases:
+            phrases = _load_hermes_json(args.phrases, "العبارات")
+            if not isinstance(phrases, list):
+                raise ValueError("ملف العبارات ليس قائمة JSON")
+        segments = []
+        if args.segments:
+            raw_segments = _load_hermes_json(args.segments,
+                                             "مقاطع الكلام")
+            if not isinstance(raw_segments, list):
+                raise ValueError("ملف مقاطع الكلام ليس قائمة JSON")
+            try:
+                segments = [(float(s[0]), float(s[1]))
+                            for s in raw_segments]
+            except (TypeError, ValueError, IndexError):
+                raise ValueError(
+                    "ملف مقاطع الكلام: كل مقطع زوج [بداية، نهاية] "
+                    "بالأرقام")
+        if args.windows:
+            windows = _load_hermes_json(args.windows, "النوافذ")
+            if not isinstance(windows, list):
+                raise ValueError("ملف النوافذ ليس قائمة JSON")
+            results = _ce.evaluate_windows(windows, segments, phrases)
+        else:
+            plan = _load_hermes_json(args.scenes, "المشاهد")
+            results = _ce.evaluate_parts(plan, phrases)
+    except _ce.ClipEvaluatorError as e:
+        return _emit_err(out, "تعذّر تقييم المقاطع: %s" % e, code=2)
+    except (ValueError, TypeError, KeyError) as e:
+        return _emit_err(out, "مدخل clip-rank غير صالح: %s" % e,
+                         code=2)
+    if args.top is not None:
+        results = results[:args.top]
+    doc = {"source": args.video, "compare": bool(args.compare),
+           "results": results}
+    lines = [_ce.format_report(results, source=args.video)]
+    if args.compare:
+        cmp_lines = ["== مقارنة الدرجة القديمة بالجديدة =="]
+        for r in results:
+            baseline = r.get("baseline_score")
+            if baseline is None:
+                cmp_lines.append(
+                    "%d) %.1f–%.1f ث: جديدة %.2f (بلا درجة قديمة)"
+                    % (r["rank"], r["start"], r["end"], r["score"]))
+            else:
+                cmp_lines.append(
+                    "%d) %.1f–%.1f ث: قديمة %.2f ← جديدة %.2f "
+                    "(الفرق %+.2f)"
+                    % (r["rank"], r["start"], r["end"], baseline,
+                       r["score"], r["score"] - baseline))
+        lines.append("\n".join(cmp_lines))
+    return _emit_ok(out, doc, human="\n".join(lines))
+
+
+def cmd_round_state(args, out):
+    """ملف حالة جولة: init/update/show/resume (lib/round_state).
+
+    init يرفض الكتابة فوق ملف موجود (لا إتلاف لحالة قائمة
+    بصمت)؛ وupdate مسار الكتابة الوحيد بعد الإنشاء؛ وresume
+    يطبع بقية DAG (المهام غير المنجزة بملفاتها واعتمادياتها).
+    """
+    from lib import round_state as _rs
+    path = expand(args.file or "round-state.json")
+    try:
+        if args.round_state_cmd == "init":
+            if os.path.isfile(path):
+                return _emit_err(
+                    out, "ملف حالة الجولة موجود أصلًا: %s — احذفه "
+                         "أولًا أو مرّر --file آخر" % path,
+                    code=2)
+            tasks = []
+            if args.tasks:
+                tasks = _load_hermes_json(args.tasks, "المهام")
+                if not isinstance(tasks, list):
+                    raise ValueError("ملف المهام ليس قائمة JSON")
+            state = _rs.init_state(args.round, tasks)
+            run_record._atomic_write_json(path, state)
+            return _emit_ok(
+                out, {"file": path, "round": args.round,
+                      "tasks": len(state["tasks"])},
+                human="أُنشئ ملف حالة الجولة %s: %s (%d مهام)"
+                      % (path, args.round, len(state["tasks"])))
+        if args.round_state_cmd == "update":
+            result = None
+            if args.result:
+                result = _load_hermes_json(args.result, "النتيجة")
+                if not isinstance(result, dict):
+                    raise ValueError("ملف النتيجة ليس قاموس JSON")
+            state = _rs.update_task(path, args.task, args.status,
+                                    result=result,
+                                    note=args.note or "")
+            task = next(t for t in state["tasks"]
+                        if t["id"] == args.task)
+            return _emit_ok(
+                out, {"file": path, "round": state["round"],
+                      "task": args.task,
+                      "task_status": task["status"],
+                      "status": state["status"]},
+                human="حُدّثت المهمة %s في %s: %s (حالة الجولة: %s)"
+                      % (args.task, state["round"], task["status"],
+                         state["status"]))
+        if args.round_state_cmd == "show":
+            state = _rs.load_state(path)
+            lines = ["الجولة: %s — الحالة: %s"
+                     % (state["round"], state["status"])]
+            for t in state["tasks"]:
+                lines.append("%s — %s — %s (%s)"
+                             % (t["id"], t["title"], t["status"],
+                                t["owner"]))
+            return _emit_ok(out, {"state": state},
+                            human="\n".join(lines))
+        if args.round_state_cmd == "resume":
+            plan = _rs.resume_plan(path)
+            lines = ["بقية الجولة %s (الحالة: %s):"
+                     % (plan["round"], plan["status"])]
+            if not plan["remaining"]:
+                lines.append("لا مهام متبقية — الجولة منجزة.")
+            for t in plan["remaining"]:
+                lines.append(
+                    "%s — %s — %s — يعتمد على: %s — ملفات: %s"
+                    % (t["id"], t["title"], t["status"],
+                       ", ".join(t.get("depends_on") or []) or "—",
+                       ", ".join(t.get("files") or []) or "—"))
+            return _emit_ok(out, plan, human="\n".join(lines))
+    except _rs.RoundStateError as e:
+        return _emit_err(out, str(e), code=2)
+    except ValueError as e:
+        return _emit_err(out, "مدخل round-state غير صالح: %s" % e,
+                         code=2)
+    return 2
+
+
+def cmd_caption_templates(args, out):
+    """عاين قوالب الكابشن لكل منصة (أو منصة واحدة).
+
+    --title الهوك و--caption نص المقطع؛ و--moral العبرة
+    (يوتيوب وTikTok). بلا --platform تُعرض القوالب الثلاثة.
+    """
+    from lib import caption_templates as _ct
+    try:
+        if args.platform:
+            text = _ct.render_platform_caption(
+                args.platform, args.title, args.caption,
+                moral=args.moral or "")
+            doc = {"platform": args.platform, "caption": text}
+            human = ("== %s ==\n%s"
+                     % (_ct.PLATFORM_NAMES_AR[args.platform], text))
+        else:
+            rendered = _ct.render_all(args.title, args.caption,
+                                      moral=args.moral or "")
+            doc = {"title": args.title, "platforms": rendered}
+            human = "\n\n".join(
+                "== %s ==\n%s" % (_ct.PLATFORM_NAMES_AR[platform], text)
+                for platform, text in rendered.items())
+    except _ct.CaptionTemplateError as e:
+        return _emit_err(out, str(e), code=2)
+    return _emit_ok(out, doc, human=human)
+
+
 def main():
     # ثنائية اللغة (الجولة v0.1.41): وصف المساعدة يتبع LANG
     # من البيئة (العربي افتراضيًا)؛ و--lang العام يغلبها.
@@ -9868,6 +10070,68 @@ def main():
     p.add_argument("capability", help="معرّف القدرة")
     _sp.add_parser("check", help="تحقق أن أوامر القدرات موجودة "
                                  "في المخطط")
+    # أوامر جولة Hermes (v0.1.66): مُقيّم مقاطع + ملف حالة جولة +
+    # قوالب كابشن لكل منصة — أغلفة رقيقة فوق lib/clip_evaluator
+    # وlib/round_state وlib/caption_templates (بلا منطق جديد).
+    p = sub.add_parser("clip-rank",
+                       help="رتّب مرشحات خط قص بمُقيّم المقاطع "
+                            "(هوك/اكتفاء ذاتي/ذروة قيمة)")
+    p.add_argument("--video", required=True,
+                   help="مسار الفيديو الطويل — تسمية مصدر المقطع "
+                        "فقط (لا يُقرأ الفيديو)")
+    p.add_argument("--windows", default=None,
+                   help="ملف JSON بنوافذ مرشحة: قوائم [بداية، نهاية، "
+                        "ثواني كلام] أو قواميس start/end")
+    p.add_argument("--scenes", default=None,
+                   help="ملف JSON بخطة مشاهد: قاموس {parts: [...]} "
+                        "أو قائمة أجزاء")
+    p.add_argument("--phrases", default=None,
+                   help="ملف JSON بعبارات موقَّتة {start, end, text}")
+    p.add_argument("--segments", default=None,
+                   help="ملف JSON بمقاطع كلام [بداية، نهاية] لدرجة "
+                        "الأساس (اختياري)")
+    p.add_argument("--top", type=int, default=None,
+                   help="أعلى N مقاطع فقط (الافتراضي: الكل)")
+    p.add_argument("--compare", action="store_true",
+                   help="اعرض الدرجة القديمة مقابل الجديدة جنبًا "
+                        "إلى جنب")
+    p = sub.add_parser("round-state",
+                       help="ملف حالة جولة: إنشاء/تحديث/عرض/استئناف")
+    p.add_argument("--file", default="round-state.json",
+                   help="ملف حالة الجولة JSON — قبل الأمر الفرعي "
+                        "(الافتراضي: round-state.json)")
+    _sp = p.add_subparsers(dest="round_state_cmd", required=True)
+    p = _sp.add_parser("init", help="أنشئ ملف حالة جولة جديدة")
+    p.add_argument("--round", required=True, help="اسم الجولة")
+    p.add_argument("--tasks", default=None,
+                   help="ملف JSON بقائمة المهام {id, title, owner, "
+                        "files?, depends_on?}")
+    p = _sp.add_parser("update",
+                       help="حدّث مهمة واحدة (مسار الكتابة الوحيد)")
+    p.add_argument("--task", required=True, help="معرّف المهمة")
+    p.add_argument("--status", required=True,
+                   choices=["مخطط", "جارٍ", "منجز", "محظور"],
+                   help="الحالة الجديدة")
+    p.add_argument("--result", default=None,
+                   help="ملف JSON بالنتيجة (منجز: {summary, report, "
+                        "tests}؛ محظور: {blocked_by, reason})")
+    p.add_argument("--note", default="", help="ملاحظة")
+    _sp.add_parser("show", help="اعرض حالة الجولة ومهامها")
+    _sp.add_parser("resume",
+                   help="اطبع بقية DAG: المهام غير المنجزة بملفاتها "
+                        "واعتمادياتها")
+    p = sub.add_parser("caption-templates",
+                       help="عاين قوالب الكابشن لكل منصة (فيسبوك/"
+                            "يوتيوب/TikTok)")
+    p.add_argument("--title", required=True,
+                   help="عنوان المقطع (الهوك)")
+    p.add_argument("--caption", required=True, help="نص المقطع")
+    p.add_argument("--moral", default="",
+                   help="العبرة (تظهر في يوتيوب وTikTok)")
+    p.add_argument("--platform",
+                   choices=["facebook", "youtube", "tiktok"],
+                   default=None,
+                   help="منصة واحدة (الافتراضي: القوالب الثلاثة معًا)")
     args = ap.parse_args()
     cfg = load_config()
     # لغة CLI (الجولة v0.1.41): --lang أولًا، ثم LANG/LANGUAGE،
@@ -10026,6 +10290,12 @@ def main():
         return cmd_setup(args, _out)
     if args.cmd == "router":
         return cmd_router_test(args, _out)
+    if args.cmd == "clip-rank":
+        return cmd_clip_rank(args, _out)
+    if args.cmd == "round-state":
+        return cmd_round_state(args, _out)
+    if args.cmd == "caption-templates":
+        return cmd_caption_templates(args, _out)
     if args.cmd == "schema":
         # المرحلة 2: المخطط JSON نفسه — بلا Output (JSON دائمًا).
         from lib import command_schema

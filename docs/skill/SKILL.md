@@ -3,7 +3,7 @@
 <!-- Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md. -->
 # مهارة وكيل قصص وعبر — توليد فيديو قصة كامل من جملة واحدة
 
-> نسخة الاستوديو: v0.1.64 — أوامر حقيقية فقط من `studio.py`.
+> نسخة الاستوديو: v0.1.66 — أوامر حقيقية فقط من `studio.py`.
 > كل أمر في هذا الملف موجود فعلًا في الاستوديو (تحقّق منه قبل
 > الاستخدام بـ `python3 studio.py help-ar`). لا تخترع أوامر ولا
 > وسائط غير مذكورة هنا.
@@ -478,6 +478,27 @@
 - `capabilities check` — تحقق أن أوامر القدرات موجودة في المخطط
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py capabilities check`
+- `clip-rank` — رتّب مرشحات خط قص بمُقيّم المقاطع (هوك/اكتفاء ذاتي/ذروة قيمة)
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py clip-rank`
+- `round-state` — ملف حالة جولة: إنشاء/تحديث/عرض/استئناف
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py round-state`
+- `round-state init` — أنشئ ملف حالة جولة جديدة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py round-state init`
+- `round-state update` — حدّث مهمة واحدة (مسار الكتابة الوحيد)
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py round-state update`
+- `round-state show` — اعرض حالة الجولة ومهامها
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py round-state show`
+- `round-state resume` — اطبع بقية DAG: المهام غير المنجزة بملفاتها واعتمادياتها
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py round-state resume`
+- `caption-templates` — عاين قوالب الكابشن لكل منصة (فيسبوك/يوتيوب/TikTok)
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py caption-templates`
 <!-- END GENERATED COMMANDS (skillgen) -->
 
 ## القواعد الصارمة (لا تُخالَف أبدًا)

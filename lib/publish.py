@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 
+from lib import caption_templates as caption_templates_lib
 from lib import errors as errors_lib
 from lib.supertonic_voice import DISCLOSURE_LINE
 from datetime import datetime
@@ -106,29 +107,19 @@ def find_facebook_bin():
 def build_caption(title, caption, part_tag=None, ai_voice=False):
     """ابنِ كابشن فيسبوك: عنوان + نص + حزمة الهاشتاجات الثابتة.
 
+    يفوّض القالب الفيسبوكي في lib.caption_templates داخليًا —
+    نفس المخرجات بايتًا بايتًا (جولة Hermes v0.1.66).
     يرفع PublishError إن تجاوز 1024 حرفًا (حد المنصة).
     ai_voice=True يلحق سطر الإفصاح «صوت مولّد بالذكاء الاصطناعي»
     (إلزامي لترخيص Supertonic، المادة A(e)) قبل الهاشتاجات —
     لفيديوهات Supertonic فقط، لا لصوت Piper أبدًا.
     """
-    lines = []
-    if title:
-        lines.append(title.strip())
-    if caption:
-        lines.append(caption.strip())
-    lines.append("عندك قصة حصلتلك؟ ابعتها في رسائل الصفحة وهنحكيها "
-                 "باسمك أو بدون اسم.")
-    if part_tag:
-        lines.append(part_tag.strip())
-    if ai_voice:
-        lines.append(DISCLOSURE_LINE)
-    lines.append(" ".join(HASHTAGS))
-    text = "\n".join(lines)
-    if len(text) > FB_CAPTION_LIMIT:
-        raise PublishError(
-            "الكابشن أطول من حد فيسبوك (1024 حرفًا): %d حرفًا — قصّره "
-            "%d حرفًا" % (len(text), len(text) - FB_CAPTION_LIMIT))
-    return text
+    try:
+        return caption_templates_lib.render_platform_caption(
+            "facebook", title, caption, part_tag=part_tag,
+            ai_voice=ai_voice)
+    except caption_templates_lib.CaptionTemplateError as e:
+        raise PublishError(str(e))
 
 
 def build_youtube_description(title, caption, moral="", ai_voice=False):
