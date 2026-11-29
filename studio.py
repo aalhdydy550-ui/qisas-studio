@@ -255,7 +255,7 @@ def _print_translated(prefix, exc, context, lang="ar"):
     else:
         print(errors_lib.format_error(explained))
 
-VERSION = "0.1.66"
+VERSION = "0.1.67"
 # قيد ترخيص الصوت الإنجليزي (الموجة الأولى — W3، مقروء من بطاقة
 # الموديل en_US-ryan-medium: CC BY-NC-SA 4.0، انظر docs/voices.md):
 # يظهر حرفيًا في نص مساعدة --lang في أوامر run/long-video/
@@ -2581,7 +2581,7 @@ def cmd_doctor(cfg, fix=False, accounts_flag=False, llm_flag=False,
     else:
         checks = doctor.run_checks(cfg)
     # فحص الترخيص (جولة v0.1.43): حالة التجربة/الرخصة — يرفع
-    # عدّاد doctor الكلي إلى 28 (27 في run_checks + هذا الفحص).
+    # عدّاد doctor الكلي إلى 30 (29 في run_checks + هذا الفحص).
     checks = checks + [license_lib.doctor_check()]
     text, errors, warnings = doctor.format_report(checks)
     print(text)
@@ -8436,6 +8436,390 @@ def cmd_caption_templates(args, out):
     return _emit_ok(out, doc, human=human)
 
 
+# أوامر جولة Ibrahim (v0.1.67): حارس النشر + موجّه النماذج +
+# لوحة المخزون + فرز التعليقات + رادار الترندات + رسم الكود +
+# أدوات التشغيل — أغلفة رقيقة فوق lib/publish_guard و
+# lib/model_router وlib/second_review وlib/bakeoff و
+# lib/stock_dashboard وlib/comment_triage وlib/trend_radar و
+# lib/code_graph وlib/ops_status وlib/pending_tracker و
+# lib/prepublish_reminder (بلا منطق جديد).
+def _ibrahim_runs_dir(args):
+    """مجلد runs للأمر: --runs-dir أو الافتراضي في الوحدة."""
+    value = getattr(args, "runs_dir", None)
+    return expand(value) if value else None
+
+
+def cmd_publish_guard(args, out):
+    """حارس النشر: check|verify|watch (lib/publish_guard)."""
+    from lib import publish_guard as _pg
+    try:
+        if args.publish_guard_cmd == "check":
+            asset = {"platform": args.platform,
+                     "video": args.video,
+                     "caption": args.caption,
+                     "image": args.image}
+            if args.title is not None:
+                asset["title"] = args.title
+            if args.description is not None:
+                asset["description"] = args.description
+            if args.tags:
+                asset["tags"] = list(args.tags)
+            if args.page_id is not None:
+                asset["page_id"] = args.page_id
+            if args.token is not None:
+                asset["token"] = args.token
+            result = _pg.check(asset, runs_dir=_ibrahim_runs_dir(args))
+            return _emit_ok(
+                out, result,
+                human="فحص الحارس ناجح: المنصة %s — الفحوصات: %s"
+                      % (result.get("platform"),
+                         "، ".join(result.get("checks") or [])))
+        if args.publish_guard_cmd == "verify":
+            expected = {}
+            if args.expected_file:
+                expected = _load_hermes_json(args.expected_file,
+                                             "المتوقع")
+                if not isinstance(expected, dict):
+                    raise ValueError(
+                        "ملف المتوقع ليس قاموس JSON")
+            if args.caption is not None:
+                expected["caption"] = args.caption
+            if args.title is not None:
+                expected["title"] = args.title
+            if args.description is not None:
+                expected["description"] = args.description
+            result = _pg.verify(args.platform, args.post_id,
+                                expected,
+                                runs_dir=_ibrahim_runs_dir(args))
+            status = result.get("status")
+            human = ("التحقق بعد النشر: %s — المنصة %s — المنشور %s"
+                     % (status, result.get("platform"),
+                        result.get("post_id")))
+            if result.get("reason"):
+                human += "\n%s" % result["reason"]
+            return _emit_ok(out, result, human=human)
+        if args.publish_guard_cmd == "matrix":
+            assets = list(args.asset) if args.asset else []
+            checks = list(args.check) if args.check \
+                else list(_pg.PLATFORMS)
+            result = _pg.coverage_matrix(
+                assets, checks, runs_dir=_ibrahim_runs_dir(args))
+            gaps = result.get("gaps") or []
+            human = ("مصفوفة تغطية الحارس: %d أصل × %d فحص — "
+                     "فجوات لم يُصَل إليها: %d"
+                     % (len(result.get("assets") or []),
+                        len(result.get("checks") or []),
+                        len(gaps)))
+            if gaps:
+                human += "\n" + "\n".join(
+                    "%s × %s" % (g.get("asset"), g.get("check"))
+                    for g in gaps)
+            return _emit_ok(out, result, human=human)
+        if args.publish_guard_cmd == "watch":
+            slots = list(args.slot) if args.slot else None
+            result = _pg.watch(
+                slots, runs_dir=_ibrahim_runs_dir(args))
+            notified = result.get("notified") or []
+            human = ("ناظر الحارس: فُحصت %d خانة — تنبيهات جديدة: %s"
+                     % (len(result.get("slots") or []),
+                        ", ".join(notified) or "لا شيء"))
+            return _emit_ok(out, result, human=human)
+    except _pg.PublishGuardError as e:
+        return _emit_err(out, str(e), code=2)
+    except ValueError as e:
+        return _emit_err(
+            out, "مدخل publish-guard غير صالح: %s" % e, code=2)
+    return 2
+
+
+def cmd_release_guard(args, out):
+    """حارس الإصدار: مسح الملفات المشحونة (lib/release_guard)."""
+    from lib import release_guard as _rg
+    argv = list(args.paths or [])
+    for identity in (args.identity or []):
+        argv += ["--identity", identity]
+    if args.aapt2 is not None:
+        argv += ["--aapt2", args.aapt2]
+    return _rg.main(argv)
+
+
+def cmd_workflow_check(args, out):
+    """تحقق ذاتي من ملفات سير عمل GitHub Actions."""
+    from lib import workflow_check as _wc
+    return _wc.main(list(args.paths or []))
+
+
+def cmd_dep_audit(args, out):
+    """تدقيق تبعيات بايثون مقابل requirements.txt."""
+    from lib import dep_audit as _da
+    return _da.main([args.requirements] if args.requirements
+                    else [])
+
+
+def cmd_arabic_text(args, out):
+    """محرك النص العربي: تطبيع وعزل BiDi واقتطاع آمن وفحص RTL."""
+    from lib import arabic_text as _at
+    argv = []
+    if args.normalize is not None:
+        argv += ["--normalize", args.normalize]
+    elif args.isolate is not None:
+        argv += ["--isolate", args.isolate]
+    elif args.truncate is not None:
+        argv += ["--truncate", args.truncate,
+                 "--max-chars", str(args.max_chars),
+                 "--ellipsis", args.ellipsis]
+    elif args.check is not None:
+        argv += ["--check", args.check]
+    return _at.main(argv)
+
+
+def cmd_model_router(args, out):
+    """موجّه النماذج: generate|budget|usage|review|bakeoff."""
+    from lib import bakeoff as _bakeoff
+    from lib import model_router as _mr
+    from lib import second_review as _sr
+    try:
+        if args.model_router_cmd == "generate":
+            text = _mr.generate(
+                args.prompt, args.task, provider=args.provider,
+                model=args.model, max_tokens=args.max_tokens,
+                temperature=args.temperature)
+            return _emit_ok(
+                out, {"task": args.task,
+                      "provider": args.provider,
+                      "model": args.model,
+                      "text": text},
+                human=text)
+        if args.model_router_cmd == "budget":
+            plan = _mr.plan_budget(args.task,
+                                   args.estimated_calls)
+            return _emit_ok(
+                out, plan,
+                human="مخطط الميزانية لمهمة %s: المباشر %s — "
+                      "يكفي %d مكالمة مقدرة: %s"
+                      % (plan.get("task"),
+                         plan.get("direct_provider"),
+                         plan.get("estimated_calls"),
+                         "نعم" if plan.get("direct_can_run")
+                         else "لا"))
+        if args.model_router_cmd == "usage":
+            summary = _mr.usage_summary()
+            lines = ["استخدام اليوم لكل مزود:"]
+            for key, entry in summary.items():
+                # ميزانية 0 = غير مضبوطة (T3): remaining وdaily_limit
+                # None — تُعرض «غير محدودة» بدل كسر تنسيق %d.
+                remaining = entry.get("remaining")
+                limit = entry.get("daily_limit")
+                lines.append(
+                    "%s (%s): %d مكالمة — المتبقي %s من %s"
+                    % (key, entry.get("model"),
+                       entry.get("calls_today"),
+                       "غير محدودة" if remaining is None
+                       else remaining,
+                       "غير محدودة" if limit is None else limit))
+            return _emit_ok(out, {"providers": summary},
+                            human="\n".join(lines))
+        if args.model_router_cmd == "review":
+            result = _sr.review_once(
+                args.text, args.writer, reviewer=args.reviewer)
+            return _emit_ok(
+                out, result,
+                human="المراجعة الثانية: الحكم «%s» — المراجع %s"
+                      % (result.get("verdict"),
+                         result.get("reviewer")))
+        if args.model_router_cmd == "bakeoff":
+            result = _bakeoff.bakeoff(
+                args.task, args.with_layer, args.without_layer,
+                judge_provider=args.judge)
+            return _emit_ok(
+                out, result,
+                human="فحص bakeoff لمهمة %s: %s (p=%.4f)"
+                      % (result.get("task"),
+                         result.get("decision"),
+                         result.get("p_value") or 0.0))
+    except (_mr.ModelRouterError, _sr.SecondReviewError,
+            _bakeoff.BakeoffError, ValueError) as e:
+        return _emit_err(
+            out, "مدخل model-router غير صالح: %s" % e, code=2)
+    return 2
+
+
+def cmd_stock_dashboard(args, out):
+    """لوحة مخزون المحتوى (lib/stock_dashboard)."""
+    from lib import stock_dashboard as _sd
+    sources = {}
+    novels_root = expand(args.novels_root)
+    if os.path.isdir(novels_root):
+        sources["novels_root"] = novels_root
+    videos_dir = expand(args.videos_dir)
+    if os.path.isdir(videos_dir):
+        sources["videos_dir"] = videos_dir
+    blogger_dir = expand(args.blogger_dir)
+    if os.path.isdir(blogger_dir):
+        sources["blogger_dir"] = blogger_dir
+    if args.queue:
+        queue_path = expand(args.queue)
+        if not os.path.isfile(queue_path):
+            return _emit_err(
+                out, "ملف الطابور غير موجود: %s" % queue_path,
+                code=2)
+        sources["queue_path"] = queue_path
+    runs_dir = _ibrahim_runs_dir(args) or _sd_default_runs()
+    try:
+        previous = _sd.load_previous_snapshot(runs_dir)
+        dashboard = _sd.build_dashboard(sources, previous=previous)
+        json_path, html_path = _sd.write_dashboard(dashboard,
+                                                   runs_dir)
+    except _sd.StockDashboardError as e:
+        return _emit_err(out, str(e), code=2)
+    doc = {"json_path": json_path, "html_path": html_path,
+           "date": dashboard.get("date"),
+           "stocks": dashboard.get("stocks"),
+           "alerts": dashboard.get("alerts"),
+           "changes": dashboard.get("changes"),
+           "notes": dashboard.get("notes")}
+    lines = ["لوحة المخزون — %s: %d مخزون، %d تنبيه"
+             % (dashboard.get("date"),
+                len(dashboard.get("stocks") or []),
+                len(dashboard.get("alerts") or []))]
+    for alert in dashboard.get("alerts") or []:
+        lines.append("تنبيه: %s" % alert.get("message"))
+    lines.append("JSON: %s" % json_path)
+    lines.append("HTML: %s" % html_path)
+    return _emit_ok(out, doc, human="\n".join(lines))
+
+
+def _sd_default_runs():
+    """مجلد runs الافتراضي للوحة (runs/ بجانب studio.py)."""
+    return os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "runs")
+
+
+def cmd_comment_triage(args, out):
+    """فرز التعليقات: جلب + تصنيف + ملف مراجعة."""
+    from lib import comment_triage as _ctri
+    try:
+        summary = _ctri.run_triage(
+            post_ids=list(args.post_id or []),
+            video_ids=list(args.video_id or []),
+            runs_dir=_ibrahim_runs_dir(args))
+    except _ctri.CommentTriageError as e:
+        return _emit_err(out, str(e), code=2)
+    doc = dict(summary)
+    human = ("فرز التعليقات: جُلب %d — جديد %d — صُنّف %d "
+             "(سبام %d) — ملف المراجعة: %s"
+             % (summary.get("fetched"), summary.get("new"),
+                summary.get("classified"), summary.get("spam"),
+                summary.get("review_path")))
+    return _emit_ok(out, doc, human=human)
+
+
+def cmd_trend_radar(args, out):
+    """رادار الترندات والأفكار (بحث يوتيوب واحد لكل تشغيل)."""
+    from lib import trend_radar as _tr
+    try:
+        result = _tr.run_radar(
+            top_n=args.top_n,
+            seen_path=(expand(args.seen_file)
+                       if args.seen_file else None))
+    except (_tr.TrendRadarError, ValueError) as e:
+        return _emit_err(
+            out, "مدخل trend-radar غير صالح: %s" % e, code=2)
+    if args.ideas:
+        doc = {"mode": "ideas",
+               "ideas": result.get("ideas"),
+               "ideas_total": result.get("ideas_total"),
+               "query": result.get("query"),
+               "quota": result.get("quota")}
+        lines = ["رادار الأفكار — %d فكرة قصة:"
+                 % len(result.get("ideas") or [])]
+        for i, idea in enumerate(result.get("ideas") or [], 1):
+            lines.append("%d) %s" % (i, idea.get("title")))
+        lines.append("الأفكار اقتراحات فقط — بلا كتابة قصة وبلا نشر.")
+        return _emit_ok(out, doc, human="\n".join(lines))
+    return _emit_ok(out, result,
+                    human=_tr.format_report(result))
+
+
+def cmd_code_graph(args, out):
+    """رسم الكود المعرفي (lib/code_graph — ast فقط)."""
+    from lib import code_graph as _cg
+    root = expand(args.root) if args.root else os.path.dirname(
+        os.path.abspath(__file__))
+    if not os.path.isdir(root):
+        return _emit_err(
+            out, "جذر الشجرة غير موجود: %s" % root, code=2)
+    output = expand(args.output) if args.output else None
+    try:
+        path, graph = _cg.write_graph(root, output)
+    except ValueError as e:
+        return _emit_err(out, str(e), code=2)
+    summary = _cg.summarize(graph)
+    doc = {"path": path, "summary": summary}
+    human = ("رسم الكود: %d عقدة، %d حافة، %d ملف — حُفظ في %s"
+             % (summary.get("nodes", 0), summary.get("edges", 0),
+                summary.get("files", 0), path))
+    return _emit_ok(out, doc, human=human)
+
+
+def cmd_ops(args, out):
+    """أدوات التشغيل: status|pending|remind."""
+    from lib import ops_status as _ops
+    from lib import pending_tracker as _pt
+    from lib import prepublish_reminder as _pr
+    try:
+        if args.ops_cmd == "status":
+            status = _ops.build_status(
+                runs_dir=_ibrahim_runs_dir(args))
+            return _emit_ok(out, status,
+                            human=_ops.format_status(status))
+        if args.ops_cmd == "pending":
+            runs_dir = _ibrahim_runs_dir(args)
+            if args.pending_cmd == "add":
+                item = _pt.add_decision(
+                    args.title, detail=args.detail, due=args.due,
+                    runs_dir=runs_dir)
+                return _emit_ok(
+                    out, {"item": item},
+                    human="أُضيف القرار المعلق %s: %s"
+                          % (item.get("id"), item.get("title")))
+            if args.pending_cmd == "resolve":
+                item = _pt.resolve_decision(args.id,
+                                            runs_dir=runs_dir)
+                return _emit_ok(
+                    out, {"item": item},
+                    human="حُلّ القرار %s: %s"
+                          % (item.get("id"), item.get("title")))
+            items = _pt.list_decisions(
+                runs_dir, status=args.status or "pending")
+            return _emit_ok(
+                out, {"items": items, "count": len(items)},
+                human=_pt.format_list(items))
+        if args.ops_cmd == "remind":
+            slot = {"time": args.slot,
+                    "routine": args.routine,
+                    "label": args.label or args.routine
+                             or args.slot}
+            asset = None
+            if args.video or args.caption or args.image:
+                asset = {"platform": args.platform,
+                         "video": args.video,
+                         "caption": args.caption,
+                         "image": args.image}
+                if args.title is not None:
+                    asset["title"] = args.title
+            result = _pr.remind(
+                slot, asset=asset,
+                runs_dir=_ibrahim_runs_dir(args))
+            return _emit_ok(out, result,
+                            human=result.get("text") or
+                            _pr.format_reminder(result))
+    except (_ops.OpsStatusError, _pt.PendingTrackerError,
+            _pr.PrepublishReminderError, ValueError) as e:
+        return _emit_err(out, "مدخل ops غير صالح: %s" % e, code=2)
+    return 2
+
+
 def main():
     # ثنائية اللغة (الجولة v0.1.41): وصف المساعدة يتبع LANG
     # من البيئة (العربي افتراضيًا)؛ و--lang العام يغلبها.
@@ -10132,6 +10516,239 @@ def main():
                    choices=["facebook", "youtube", "tiktok"],
                    default=None,
                    help="منصة واحدة (الافتراضي: القوالب الثلاثة معًا)")
+    # أوامر جولة Ibrahim (v0.1.67) — أغلفة رقيقة فوق وحدات
+    # lib/ الجديدة (بلا منطق جديد).
+    p = sub.add_parser("publish-guard",
+                       help="حارس النشر: فحص قبل النشر / تحقق "
+                            "بعد النشر / ناظر مواعيد")
+    _sp = p.add_subparsers(dest="publish_guard_cmd", required=True)
+    p = _sp.add_parser("check", help="افحص أصلًا قبل النشر")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p.add_argument("--platform", required=True,
+                   choices=["facebook", "youtube", "tiktok",
+                            "instagram"], help="منصة النشر")
+    p.add_argument("--video", required=True,
+                   help="مسار ملف الفيديو")
+    p.add_argument("--caption", required=True, help="نص الكابشن")
+    p.add_argument("--image", required=True,
+                   help="مسار الصورة التوضيحية")
+    p.add_argument("--title", default=None, help="عنوان الفيديو")
+    p.add_argument("--description", default=None,
+                   help="وصف الفيديو (يوتيوب)")
+    p.add_argument("--tag", action="append", default=[],
+                   dest="tags", help="وسم (يُكرَّر)")
+    p.add_argument("--page-id", default=None,
+                   help="معرّف صفحة فيسبوك")
+    p.add_argument("--token", default=None,
+                   help="توكن المنصة (يوتيوب — عند الحاجة)")
+    p = _sp.add_parser("verify",
+                       help="تحقق بعد النشر بإعادة قراءة المنشور")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p.add_argument("--platform", required=True,
+                   choices=["facebook", "youtube", "tiktok",
+                            "instagram"], help="منصة المنشور")
+    p.add_argument("--post-id", required=True,
+                   help="معرّف المنشور المنشور")
+    p.add_argument("--caption", default=None,
+                   help="الكابشن المتوقع")
+    p.add_argument("--title", default=None,
+                   help="العنوان المتوقع")
+    p.add_argument("--description", default=None,
+                   help="الوصف المتوقع")
+    p.add_argument("--expected-file", default=None,
+                   help="ملف JSON بالمتوقع {caption/title/"
+                        "description}")
+    p = _sp.add_parser("watch",
+                       help="راقب مواعيد النشر ونبّه على الفشل الجديد")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p.add_argument("--slot", action="append", default=[],
+                   help="موعد HH:MM (يُكرَّر؛ الافتراضي: مواعيد "
+                        "الحارس الأربعة)")
+    p = _sp.add_parser("matrix",
+                       help="مصفوفة تغطية (أصل × منصة/فحص) "
+                            "وفجوات لم يُصَل إليها")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p.add_argument("--asset", action="append", default=[],
+                   required=True,
+                   help="معرّف أصل (يُكرَّر)")
+    p.add_argument("--check", action="append", default=[],
+                   help="فحص/منصة (يُكرَّر؛ الافتراضي: منصات "
+                        "PLATFORMS)")
+    # أوامر جولة AlphaCLI (الدفعة ب — ربط CLI فقط، بلا منطق
+    # جديد: أغلفة رقيقة فوق وحدات lib/ الجديدة).
+    p = sub.add_parser("release-guard",
+                       help="حارس الإصدار: مسح الملفات المشحونة "
+                            "بحثًا عن هوية الباني وبيانات الإصدار")
+    p.add_argument("paths", nargs="+",
+                   help="ملفات أو مجلدات للفحص")
+    p.add_argument("--identity", action="append", default=[],
+                   help="هوية باني إضافية للمسح (تُكرَّر)")
+    p.add_argument("--aapt2", default=None,
+                   help="مسار ثنائي aapt2 لفحص إصدار APK")
+    p = sub.add_parser("workflow-check",
+                       help="تحقق ذاتي من ملفات سير عمل "
+                            "GitHub Actions")
+    p.add_argument("paths", nargs="*", metavar="WORKFLOW",
+                   help="ملفات workflow لفحصها (الافتراضي: "
+                        ".github/workflows/*)")
+    p = sub.add_parser("dep-audit",
+                       help="تدقيق تبعيات بايثون مقابل "
+                            "requirements.txt")
+    p.add_argument("requirements", nargs="?", default="requirements.txt",
+                   help="ملف المتطلبات (الافتراضي: requirements.txt)")
+    p = sub.add_parser("arabic-text",
+                       help="محرك النص العربي: تطبيع وعزل BiDi "
+                            "واقتطاع آمن وفحص RTL")
+    _grp = p.add_mutually_exclusive_group(required=True)
+    _grp.add_argument("--normalize", metavar="TEXT",
+                      help="طبّع النص قبل الرسم واطبعه")
+    _grp.add_argument("--isolate", metavar="TEXT",
+                      help="اعزل المقاطع اللاتينية واطبع النص")
+    _grp.add_argument("--truncate", metavar="TEXT",
+                      help="اقتطع النص على حدود الغرافيم واطبعه")
+    _grp.add_argument("--check", metavar="TEXT",
+                      help="افحص النص بقواعد RTL واطبع المشاكل")
+    p.add_argument("--max-chars", type=int, default=100,
+                   help="حد الاقتطاع مع --truncate (افتراضي 100)")
+    p.add_argument("--ellipsis", default="",
+                   help="لاحقة الاقتطاع مع --truncate (افتراضي بلا)")
+    p = sub.add_parser("model-router",
+                       help="موجّه النماذج: توليد واحد + ميزانيات "
+                            "+ مراجعة ثانية + bakeoff")
+    _sp = p.add_subparsers(dest="model_router_cmd", required=True)
+    p = _sp.add_parser("generate", help="ولّد نصًا عبر generate()")
+    p.add_argument("--prompt", required=True, help="نص الطلب")
+    p.add_argument("--task", required=True,
+                   help="اسم المهمة للمحاسبة")
+    p.add_argument("--provider", default=None,
+                   choices=["gemini", "ernie", "gemini-lite"],
+                   help="مزود مفروض (الافتراضي: المباشر أولًا)")
+    p.add_argument("--model", default=None, help="نموذج مفروض")
+    p.add_argument("--max-tokens", type=int, default=200,
+                   help="أقصى رموز (الافتراضي: 200)")
+    p.add_argument("--temperature", type=float, default=0.7,
+                   help="الحرارة (الافتراضي: 0.7)")
+    p = _sp.add_parser("budget",
+                       help="مخطط الميزانية قبل التنفيذ")
+    p.add_argument("--task", required=True,
+                   help="اسم المهمة للمحاسبة")
+    p.add_argument("--estimated-calls", type=int, default=1,
+                   help="عدد المكالمات المقدر (الافتراضي: 1)")
+    _sp.add_parser("usage", help="ملخص استخدام اليوم لكل مزود")
+    p = _sp.add_parser("review",
+                       help="راجع فصلًا بمزود ثانٍ في جولة واحدة")
+    p.add_argument("--text", required=True, help="نص الفصل")
+    p.add_argument("--writer", required=True,
+                   choices=["gemini", "ernie", "gemini-lite"],
+                   help="مزود الكاتب")
+    p.add_argument("--reviewer", default=None,
+                   choices=["gemini", "ernie", "gemini-lite"],
+                   help="مزود المراجع (الافتراضي: المزود الآخر)")
+    p = _sp.add_parser("bakeoff",
+                       help="قارن مهمة بطبقة تحقق وبدونها بحكم أعمى")
+    p.add_argument("--task", required=True, help="اسم المهمة")
+    p.add_argument("--with-layer", required=True,
+                   dest="with_layer", help="الناتج بطبقة التحقق")
+    p.add_argument("--without-layer", required=True,
+                   dest="without_layer",
+                   help="الناتج بلا طبقة التحقق")
+    p.add_argument("--judge", default="ernie",
+                   choices=["gemini", "ernie", "gemini-lite"],
+                   help="مزود الحكم الأعمى (الافتراضي: ernie)")
+    p = sub.add_parser("stock-dashboard",
+                       help="لوحة مخزون المحتوى: مخزون + تاريخ "
+                            "نفاد + تنبيه دون 7 أيام")
+    p.add_argument("--novels-root", default="~/workspace/studio-work",
+                   help="مجلد يحوي novel-*/ (الافتراضي: "
+                        "~/workspace/studio-work)")
+    p.add_argument("--videos-dir", default="~/workspace/videos",
+                   help="مجلد الريلز (الافتراضي: ~/workspace/videos)")
+    p.add_argument("--blogger-dir",
+                   default="~/workspace/studio-work/blogger-content",
+                   help="مجلد مقالات بلوجر")
+    p.add_argument("--queue", default=None,
+                   help="ملف طابور القصص (اختياري)")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs للإخراج (الافتراضي: runs/)")
+    p = sub.add_parser("comment-triage",
+                       help="فرز التعليقات: جلب + تصنيف + ملف "
+                            "مراجعة صباحي")
+    p.add_argument("--post-id", action="append", default=[],
+                   help="منشور فيسبوك (يُكرَّر)")
+    p.add_argument("--video-id", action="append", default=[],
+                   help="فيديو يوتيوب (يُكرَّر)")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p = sub.add_parser("trend-radar",
+                       help="رادار ترندات يوتيوب + أفكار قصص "
+                            "(بحث واحد لكل تشغيل)")
+    p.add_argument("--ideas", action="store_true",
+                   help="وضع الأفكار: قائمة القصص فقط")
+    p.add_argument("--top-n", type=int, default=10,
+                   help="عدد المرشحين (الافتراضي: 10)")
+    p.add_argument("--seen-file", default=None,
+                   help="ملف قائمة المشاهدات (الافتراضي: ملف الرادار)")
+    p = sub.add_parser("code-graph",
+                       help="رسم الكود المعرفي: عقد وحواف من ast")
+    p.add_argument("--root", default=None,
+                   help="جذر الشجرة (الافتراضي: جذر الاستوديو)")
+    p.add_argument("--output", default=None,
+                   help="مسار ملف الرسم (الافتراضي: "
+                        "runs/code-graph.json)")
+    p = sub.add_parser("ops",
+                       help="أدوات التشغيل: حالة / قرارات معلقة / "
+                            "تذكير قبل الموعد")
+    _sp = p.add_subparsers(dest="ops_cmd", required=True)
+    p = _sp.add_parser("status",
+                       help="لخّص الجدول والمخزون والمعلّق")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p = _sp.add_parser("pending",
+                       help="القرارات المعلقة: سرد / إضافة / حلّ")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p.add_argument("--status", default=None,
+                   choices=["pending", "resolved"],
+                   help="تصفية السرد (الافتراضي: المعلقة فقط)")
+    _psp = p.add_subparsers(dest="pending_cmd")
+    p = _psp.add_parser("add", help="أضف قرارًا معلقًا")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p.add_argument("--title", required=True,
+                   help="عنوان القرار المطلوب")
+    p.add_argument("--detail", default=None, help="تفصيل اختياري")
+    p.add_argument("--due", default=None,
+                   help="موعد التذكير YYYY-MM-DD أو ISO")
+    p = _psp.add_parser("resolve", help="حلّ قرارًا معلقًا")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p.add_argument("--id", required=True, help="معرّف القرار")
+    p = _sp.add_parser("remind",
+                       help="ذكّر قبل موعد بقائمة فحص المشاهد")
+    p.add_argument("--runs-dir", default=None,
+                   help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p.add_argument("--slot", required=True,
+                   help="الموعد HH:MM")
+    p.add_argument("--routine", default=None,
+                   help="اسم الروتين (اختياري)")
+    p.add_argument("--label", default=None,
+                   help="تسمية الموعد (اختياري)")
+    p.add_argument("--platform", default="facebook",
+                   choices=["facebook", "youtube", "tiktok",
+                            "instagram"],
+                   help="منصة الأصل المفحوص (الافتراضي: facebook)")
+    p.add_argument("--video", default=None,
+                   help="مسار ملف الفيديو (للفحص)")
+    p.add_argument("--caption", default=None,
+                   help="نص الكابشن (للفحص)")
+    p.add_argument("--image", default=None,
+                   help="مسار الصورة (للفحص)")
+    p.add_argument("--title", default=None,
+                   help="عنوان الفيديو (للفحص)")
     args = ap.parse_args()
     cfg = load_config()
     # لغة CLI (الجولة v0.1.41): --lang أولًا، ثم LANG/LANGUAGE،
@@ -10296,6 +10913,28 @@ def main():
         return cmd_round_state(args, _out)
     if args.cmd == "caption-templates":
         return cmd_caption_templates(args, _out)
+    if args.cmd == "publish-guard":
+        return cmd_publish_guard(args, _out)
+    if args.cmd == "release-guard":
+        return cmd_release_guard(args, _out)
+    if args.cmd == "workflow-check":
+        return cmd_workflow_check(args, _out)
+    if args.cmd == "dep-audit":
+        return cmd_dep_audit(args, _out)
+    if args.cmd == "arabic-text":
+        return cmd_arabic_text(args, _out)
+    if args.cmd == "model-router":
+        return cmd_model_router(args, _out)
+    if args.cmd == "stock-dashboard":
+        return cmd_stock_dashboard(args, _out)
+    if args.cmd == "comment-triage":
+        return cmd_comment_triage(args, _out)
+    if args.cmd == "trend-radar":
+        return cmd_trend_radar(args, _out)
+    if args.cmd == "code-graph":
+        return cmd_code_graph(args, _out)
+    if args.cmd == "ops":
+        return cmd_ops(args, _out)
     if args.cmd == "schema":
         # المرحلة 2: المخطط JSON نفسه — بلا Output (JSON دائمًا).
         from lib import command_schema
