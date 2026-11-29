@@ -470,6 +470,23 @@ python3 studio.py round-state --file … resume                                 
 python3 studio.py --json caption-templates --title … --caption …                 # معاينة قوالب الكابشن للمنصات الثلاث (أو منصة واحدة بـ--platform)
 ```
 
+### أوامر جولة Ibrahim (0.1.67)
+
+```bash
+python3 studio.py --json publish-guard check --platform facebook --video … --caption … --image … --page-id …  # فحص ما قبل النشر: أصول + كابشن + ترخيص (فشل سريع؛ Almani مستثناة)
+python3 studio.py --json publish-guard verify --platform facebook --post-id … --caption …                   # تحقق مستقل من مستويين بعد النشر (مطابقة تامة)
+python3 studio.py --json publish-guard watch [--slot 09:00]                                                # ناظر كرونات: فشل جديد فقط، بلا إعادة نشر تلقائية
+python3 studio.py --json model-router generate --prompt … --task … [--provider gemini|ernie|gemini-lite]    # توليد واحد بميزانية؛ و429 توقف فوري بلا مزود ثانٍ
+python3 studio.py --json model-router budget --task …                                                       # ميزانية مهمة والمتبقي اليومي (20/50/500)
+python3 studio.py --json stock-dashboard [--novels-root …]                                                 # لوحة مخزون المحتوى: تاريخ نفاد + تنبيه دون 7 أيام
+python3 studio.py --json comment-triage [--post-id …] [--video-id …]                                       # فرز تعليقات: ملف مراجعة صباحي، بلا رد/حذف تلقائي
+python3 studio.py --json trend-radar [--ideas] [--top-n 10]                                                # رادار ترندات وأفكار قصص (بحث واحد، 100 وحدة حصة)
+python3 studio.py --json code-graph [--root …] [--output runs/code-graph.json]                             # رسم معرفي للكود (ast) — اعتُمد على grep في 4 من 5 أسئلة
+python3 studio.py --json ops status                                                                        # حالة التشغيل: جدولة + لوحة + معلق
+python3 studio.py --json ops pending                                                                       # قائمة المعلق (تبدأ فارغة)
+python3 studio.py --json ops remind                                                                        # تذكير ما قبل الموعد بقائمة فحص المشاهدين العشر
+```
+
 الأسماء القديمة كلها تبقى أوامر تنفيذ كما هي — المجموعات اكتشاف إضافي فقط لا تستبدل شيئًا. و`docs/skill/SKILL.md` مولّد من المخطط الحي (`skillgen --write`) فلا أمر موثق غير موجود فعلًا.
 
 ## بنية المشروع

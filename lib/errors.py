@@ -32,6 +32,8 @@ API (توكن منتهٍ، حصة يومية، رفع فشل)، ملف مفقو�
 """
 import re
 
+from lib.arabic_text import truncate_chars
+
 # الفئات بالترتيب — الأولى أولوية عند تطابق أكثر من نمط.
 CATEGORIES = (
     "ffmpeg_not_found",
@@ -678,7 +680,7 @@ def explain_error(exc_or_text, context=None):
                   "steps": [_UNKNOWN_DO,
                             "شغّل: python3 studio.py doctor — "
                             "للتأكد أن بيئة studio سليمة قبل إعادة المحاولة."],
-                  "original": original[:4000]}
+                  "original": truncate_chars(original, 4000)}
     else:
         rule = _RULE_BY_CATEGORY[category]
         result = {"category": rule["category"],
@@ -688,7 +690,7 @@ def explain_error(exc_or_text, context=None):
                   "what_happened": rule["what_happened"],
                   "what_to_do": rule["what_to_do"],
                   "steps": list(rule["steps"]),
-                  "original": original[:4000]}
+                  "original": truncate_chars(original, 4000)}
     result["ماذا حدث"] = result["what_happened"]
     result["ماذا تفعل"] = result["what_to_do"]
     return result

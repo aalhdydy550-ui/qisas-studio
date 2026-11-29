@@ -14,6 +14,7 @@
   من المثال) وإنشاء مجلدي الفيديو والتشغيل — وكلاهما صريح من
   `--fix` فقط. لا يدّعي نجاح فحص فشل أبدًا.
 """
+import ipaddress
 import os
 import shutil
 import subprocess
@@ -146,6 +147,152 @@ def _omniroute_server_check():
             "level": "warn",
             "detail": "يعمل" if ok else "متوقف (يُشغَّل تلقائيًا عند الحاجة)",
             "fix": "omniroute serve --no-open --daemon --port 20128"}
+
+
+# ------------------------------------------------------------------
+# فحص الكناري + فحص loopback (أنماط AlphaCLI 4.6 و4.16، جولة
+# v0.1.65) — فحصان جديدان في run_checks (27 ← 29).
+#
+# - الكناري (4.6): طلب معروف-الصلاحية — قراءة الملف الذهبي
+#   demo/story.txt ومطابقة محتواه حرفيًا. فشله يعني بيئة
+#   مكسورة تُبطل الدفعة كلها، لا فحصًا منفردًا، فمستواه error
+#   ورسالته تذكر «كناري» صراحة. إن غُيّرت القصة التجريبية
+#   عمدًا حدّث `_CANARY_EXPECTED_STORY` معها — الفحص مقصود
+#   أن يفشل عند أي تغيير غير معلن في الملف الذهبي.
+# - loopback ‏(4.16): أي واجهة ويب محلية يجب أن تبقى مقصورة
+#   على loopback؛ الفحص يقرأ /proc/net/tcp وtcp6 ويتأكد أن
+#   المنفذ 20128 مستمع على 127.0.0.1 (أو ::1) فقط لا على
+#   0.0.0.0. وإن لم يكن الخادم يعمل يُتخطى الفحص نظيفًا كما
+#   يفعل `_omniroute_server_check` — لا فشل على خادم متوقف.
+# ------------------------------------------------------------------
+
+# المحتوى المتوقع حرفيًا لـ demo/story.txt (القصة التجريبية
+# المدمجة — `studio.py run --demo`): ثلاث فقرات تنتهي بسطر جديد.
+_CANARY_STORY_FILE = os.path.join(STUDIO_DIR, "demo", "story.txt")
+_CANARY_EXPECTED_STORY = (
+    "في قرية صغيرة على ضفة النيل، عاش رجل عجوز اسمه سليم، "
+    "يزرع أرضه وحده منذ أربعين سنة.\n"
+    "\n"
+    "وفي سنة قحط جفّت الأرض، فباع سليم بقرته واشترى بثمنها بذورًا، "
+    "ووزّع نصفها على جيرانه الفقراء.\n"
+    "\n"
+    "جاء المطر أخيرًا، فأنبتت أرض سليم ضعف ما أنبتت أرض غيره، "
+    "فقال جيرانه: من زرع الخير حصده. وعاد الخير إلى القرية كلها، "
+    "وصارت قصة سليم تُروى في كل مجلس، وصار جيرانه يزرعون معه أرضه كل عام.\n"
+)
+
+
+def _canary_check(path=None, expected=None):
+    """فحص الكناري (4.6): اقرأ الملف الذهبي المعروف وطابق
+    محتواه حرفيًا. `path` و`expected` للحقن في الاختبارات
+    (محاكاة ملف سليم/مفسود)."""
+    name = "كناري: الملف الذهبي demo/story.txt"
+    target = path or _CANARY_STORY_FILE
+    want = _CANARY_EXPECTED_STORY if expected is None else expected
+    try:
+        with open(target, encoding="utf-8") as f:
+            got = f.read()
+    except OSError as e:
+        return {"name": name, "ok": False, "level": "error",
+                "detail": "كناري: تعذّر قراءة الملف الذهبي %s (%s) — "
+                          "البيئة مكسورة، والدفعة كلها غير صالحة"
+                          % (target, e),
+                "fix": "أعد الملف الذهبي demo/story.txt إلى مكانه "
+                       "ومحتواه المعروف ثم أعد الفحص"}
+    if got != want:
+        return {"name": name, "ok": False, "level": "error",
+                "detail": "كناري: محتوى الملف الذهبي %s لا يطابق "
+                          "المتوقع حرفيًا — البيئة مكسورة، والدفعة "
+                          "كلها غير صالحة" % target,
+                "fix": "أعد الملف الذهبي demo/story.txt إلى محتواه "
+                       "المعروف ثم أعد الفحص"}
+    return {"name": name, "ok": True, "level": "error",
+            "detail": "كناري: الملف الذهبي سليم (%s)" % target,
+            "fix": ""}
+
+
+_OMNIROUTE_PORT = 20128
+_LOOPBACK_ADDRESSES = ("127.0.0.1", "::1")
+
+
+def _read_proc_net_file(path):
+    """اقرأ ملف /proc/net/tcp أو tcp6 كنص (للحقن في الاختبارات
+    عبر تمرير `read_text` بدل هذه الدالة)."""
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def _proc_net_ip(raw, family):
+    """حوّل عنوانًا محليًا من /proc/net/tcp[6] (سداسي عشري،
+    little-endian لكل كلمة 4 بايتات) إلى نص IP. يرفع ValueError
+    عند صيغة غير صالحة."""
+    if family == 4:
+        if len(raw) != 8:
+            raise ValueError("عنوان IPv4 غير صالح: %s" % raw)
+        octets = bytes.fromhex(raw)[::-1]
+        return str(ipaddress.IPv4Address(octets))
+    if len(raw) != 32:
+        raise ValueError("عنوان IPv6 غير صالح: %s" % raw)
+    words = b"".join(bytes.fromhex(raw[i:i + 8])[::-1]
+                     for i in (0, 8, 16, 24))
+    return str(ipaddress.IPv6Address(words))
+
+
+def _proc_net_listeners(port, read_text=None):
+    """كل المستمعين على `port` من /proc/net/tcp وtcp6:
+    قائمة (ip, state) حيث state سداسي عشري («0A» = LISTEN).
+    `read_text` للحقن في الاختبارات: دالة (path) ترجع النص
+    أو ترفع OSError؛ وغياب الملف يُتخطى (غير لينكس)."""
+    reader = read_text or _read_proc_net_file
+    listeners = []
+    for path, family in (("/proc/net/tcp", 4),
+                         ("/proc/net/tcp6", 6)):
+        try:
+            text = reader(path)
+        except OSError:
+            continue
+        for line in (text or "").splitlines():
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            try:
+                addr_raw, port_raw = parts[1].rsplit(":", 1)
+                if int(port_raw, 16) != port:
+                    continue
+                ip = _proc_net_ip(addr_raw, family)
+            except ValueError:
+                continue
+            listeners.append((ip, parts[3]))
+    return listeners
+
+
+def _omniroute_loopback_check(port=_OMNIROUTE_PORT, read_text=None):
+    """فحص loopback ‏(4.16): تأكد أن خادم OmniRoute مستمع على
+    loopback فقط. يُتخطى نظيفًا إن لم يكن الخادم يعمل (لا مستمع
+    LISTEN على المنفذ) أو تعذّرت قراءة /proc/net/tcp — لا فشل
+    على خادم متوقف. `read_text` للحقن في الاختبارات."""
+    name = "خادم OmniRoute مقيد بـloopback (127.0.0.1:20128)"
+    listening = [(ip, st) for ip, st in
+                 _proc_net_listeners(port, read_text) if st == "0A"]
+    if not listening:
+        return {"name": name, "ok": True, "level": "warn",
+                "detail": "الخادم متوقف — يُتخطى فحص الربط "
+                          "(لا مستمع على المنفذ %d)" % port,
+                "fix": ""}
+    exposed = sorted({ip for ip, _ in listening
+                      if ip not in _LOOPBACK_ADDRESSES})
+    if exposed:
+        return {"name": name, "ok": False, "level": "error",
+                "detail": "الخادم مستمع على %s — مكشوف خارج "
+                          "loopback؛ أي جهاز على الشبكة يصل إليه"
+                          % "، ".join(exposed),
+                "fix": "أوقف الخادم وأعد تشغيله بـ "
+                       "HOSTNAME=127.0.0.1 (omniroute serve --no-open "
+                       "--daemon --port 20128)، ثم أعد الفحص"}
+    return {"name": name, "ok": True, "level": "warn",
+            "detail": "مستمع على %s فقط"
+                      % "، ".join(sorted({ip for ip, _ in listening})),
+            "fix": ""}
 
 
 def _writable_dir_check(path, name):
@@ -292,8 +439,14 @@ def _queue_check(cfg=None):
     if cfg:
         queue_file = (cfg.get("paths") or {}).get("queue_file")
     if not queue_file:
-        queue_file = ("~/workspace/goals/goal/hidden_files/"
-                      "story-queue-2026-11-20.md")
+        # بلا طابور مُعدّ (تثبيت جديد): لا نشير إلى أي مسار
+        # افتراضي — فلا مسار طابور داخل المستودع أصلًا — بل
+        # نبلغ أن لا طابور بعد وأن `queue add` ينشئه.
+        return {"name": "بنية الطابور",
+                "ok": False,
+                "level": "warn",
+                "detail": "لا طابور بعد — أنشئه بـ `queue add`",
+                "fix": "أنشئه بـ `queue add` أو انسخ ملف طابور موجود"}
     path = os.path.expanduser(queue_file)
     if not os.path.isfile(path):
         return {"name": "بنية الطابور",
@@ -330,6 +483,7 @@ def run_checks(cfg=None):
         p["runs_dir"] = cfg["paths"]["runs_dir"]
 
     checks = [
+        _canary_check(),
         _python_check(),
         _check("ffmpeg", "ffmpeg (أساسي للريندر)"),
         _check("ffprobe", "ffprobe (قراءة مدد الفيديو)"),
@@ -341,10 +495,17 @@ def run_checks(cfg=None):
         _check("piper", "Piper (ثنائي السرد)"),
         _file_check(long_narration.PIPER_MODEL, "موديل صوت Piper "
                     "(ar_JO-kareem-medium)",
-                    fix="نزّل الموديل إلى ~/workspace/tts-models/"),
+                    fix="نزّل الموديل من "
+                        "https://huggingface.co/rhasspy/piper-voices/"
+                        "resolve/main/ar/ar_JO/kareem/medium/"
+                        "ar_JO-kareem-medium.onnx إلى "
+                        "~/workspace/tts-models/ (ومعه ملف الإعداد "
+                        "من الرابط نفسه + .json) — أو شغّل bash setup.sh"),
         _file_check(p["headless_editor"], "محرر headless-editor "
                     "(خلفية التجربة)",
-                    fix="استنسخ ~/workspace/headless-editor/"),
+                    fix="headless-editor نواة خاصة بالمالك غير متاحة "
+                        "علنًا — لا استنساخ لها؛ والبديل لـ `run` هو "
+                        "`--backend mlt` أو `concat`"),
         _lib_check("yaml", "PyYAML (قراءة config.yaml)",
                    fix="pip install --user pyyaml"),
         _lib_check("PIL", "Pillow (خلفيات التجربة)",
@@ -360,6 +521,7 @@ def run_checks(cfg=None):
         _check("omniroute", "OmniRoute (بوابة الذكاء)", level="warn"),
         _clean_shell_path_check(),
         _omniroute_server_check(),
+        _omniroute_loopback_check(),
         _dir_check(p["openmontage_root"], "OpenMontage (خط الإنتاج)",
                    level="warn",
                    fix="استنسخ https://github.com/OpenMontageInc/OpenMontage"),
@@ -420,7 +582,7 @@ def run_llm_checks(cfg=None):
     (ركن ثانٍ — مفتاح/اتصال) وOllama المحلي (ساق أخيرة —
     تحذير فقط).
     قسم منفصل بعدّاده الخاص — لا تغيّر عدد فحوصات doctor
-    الأساسية (27 بعد إضافة فحص PATH في shell جديدة، بند 8)."""
+    الأساسية (29 بعد إضافة فحصي الكناري وloopback، جولة v0.1.65)."""
     return [
         _check("omniroute", "OmniRoute CLI (بوابة الذكاء)",
                level="warn"),
@@ -532,8 +694,8 @@ def format_report(checks):
 #   مجلدي الفيديو والتشغيل) ثم يعيد الفحص.
 # - فحوص المضيف (شبكة، مساحة قرص، أدوات خارجية melt/piper)
 #   بنفس صيغة سطور الفحوصات الأساسية — قسم مستقل لا يغيّر
-#   عدد الفحوصات الأساسية (27 في run_checks + فحص الترخيص
-#   = 28 في `studio.py doctor`).
+#   عدد الفحوصات الأساسية (29 في run_checks + فحص الترخيص
+#   = 30 في `studio.py doctor`).
 # ------------------------------------------------------------------
 
 # رمز خروج doctor عند أي FAIL (ع20 — وهو رمز ع1 رقم 7).
@@ -679,7 +841,7 @@ def run_host_checks(cfg=None, disk_path=None, min_free_gb=1.0,
 
 
 def run_all_checks(cfg=None, **host_kwargs):
-    """كل الفحوصات: الأساسية (27) + المضيف. عدد الأساسية
+    """كل الفحوصات: الأساسية (29) + المضيف. عدد الأساسية
     لا يتغيّر — فحوص المضيف قسم إضافي بعدها."""
     return run_checks(cfg) + run_host_checks(cfg, **host_kwargs)
 

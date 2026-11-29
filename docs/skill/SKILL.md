@@ -3,7 +3,7 @@
 <!-- Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md. -->
 # مهارة وكيل قصص وعبر — توليد فيديو قصة كامل من جملة واحدة
 
-> نسخة الاستوديو: v0.1.66 — أوامر حقيقية فقط من `studio.py`.
+> نسخة الاستوديو: v0.1.67 — أوامر حقيقية فقط من `studio.py`.
 > كل أمر في هذا الملف موجود فعلًا في الاستوديو (تحقّق منه قبل
 > الاستخدام بـ `python3 studio.py help-ar`). لا تخترع أوامر ولا
 > وسائط غير مذكورة هنا.
@@ -499,6 +499,81 @@
 - `caption-templates` — عاين قوالب الكابشن لكل منصة (فيسبوك/يوتيوب/TikTok)
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py caption-templates`
+- `publish-guard` — حارس النشر: فحص قبل النشر / تحقق بعد النشر / ناظر مواعيد
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py publish-guard`
+- `publish-guard check` — افحص أصلًا قبل النشر
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py publish-guard check`
+- `publish-guard verify` — تحقق بعد النشر بإعادة قراءة المنشور
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py publish-guard verify`
+- `publish-guard watch` — راقب مواعيد النشر ونبّه على الفشل الجديد
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py publish-guard watch`
+- `publish-guard matrix` — مصفوفة تغطية (أصل × منصة/فحص) وفجوات لم يُصَل إليها
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py publish-guard matrix`
+- `release-guard` — حارس الإصدار: مسح الملفات المشحونة بحثًا عن هوية الباني وبيانات الإصدار
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py release-guard`
+- `workflow-check` — تحقق ذاتي من ملفات سير عمل GitHub Actions
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py workflow-check`
+- `dep-audit` — تدقيق تبعيات بايثون مقابل requirements.txt
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py dep-audit`
+- `arabic-text` — محرك النص العربي: تطبيع وعزل BiDi واقتطاع آمن وفحص RTL
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py arabic-text`
+- `model-router` — موجّه النماذج: توليد واحد + ميزانيات + مراجعة ثانية + bakeoff
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py model-router`
+- `model-router generate` — ولّد نصًا عبر generate()
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py model-router generate`
+- `model-router budget` — مخطط الميزانية قبل التنفيذ
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py model-router budget`
+- `model-router usage` — ملخص استخدام اليوم لكل مزود
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py model-router usage`
+- `model-router review` — راجع فصلًا بمزود ثانٍ في جولة واحدة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py model-router review`
+- `model-router bakeoff` — قارن مهمة بطبقة تحقق وبدونها بحكم أعمى
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py model-router bakeoff`
+- `stock-dashboard` — لوحة مخزون المحتوى: مخزون + تاريخ نفاد + تنبيه دون 7 أيام
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py stock-dashboard`
+- `comment-triage` — فرز التعليقات: جلب + تصنيف + ملف مراجعة صباحي
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py comment-triage`
+- `trend-radar` — رادار ترندات يوتيوب + أفكار قصص (بحث واحد لكل تشغيل)
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py trend-radar`
+- `code-graph` — رسم الكود المعرفي: عقد وحواف من ast
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py code-graph`
+- `ops` — أدوات التشغيل: حالة / قرارات معلقة / تذكير قبل الموعد
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py ops`
+- `ops status` — لخّص الجدول والمخزون والمعلّق
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py ops status`
+- `ops pending` — القرارات المعلقة: سرد / إضافة / حلّ
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py ops pending`
+- `ops pending add` — أضف قرارًا معلقًا
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py ops pending add`
+- `ops pending resolve` — حلّ قرارًا معلقًا
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py ops pending resolve`
+- `ops remind` — ذكّر قبل موعد بقائمة فحص المشاهد
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py ops remind`
 <!-- END GENERATED COMMANDS (skillgen) -->
 
 ## القواعد الصارمة (لا تُخالَف أبدًا)
