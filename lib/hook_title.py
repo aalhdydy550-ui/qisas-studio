@@ -67,6 +67,14 @@ from lib import whisper_captions as captions_lib
 
 HOOK_TITLE_START = 0.0
 HOOK_TITLE_END = 3.0
+# دعوة الاشتراك على الشاشة (جولة يوتيوب للربح 2026-11-30):
+# آخر 3 ثوانٍ فقط، في النطاق الأوسط نفسه كهوك العنوان —
+# بلا تداخل مع الكابشنات وبلا نص في الثلث العلوي أبدًا.
+SUBSCRIBE_CTA_TEXT = "اشترك في القناة عشان توصلك القصة الجديدة كل يوم"
+SUBSCRIBE_CTA_DURATION = 3.0
+# أقصى سطور لدعوة الاشتراك: نصها أطول من هوك عادي (3 سطور
+# × 58 تملأ 174px من نطاق أوسط ~685px — تتسع بارتياح).
+SUBSCRIBE_CTA_MAX_LINES = 3
 # أسلوب النص من نمط العناوين القائم (lib.thumbnail — Hook).
 TITLE_FONT = thumbnail_lib.FONT
 TITLE_FONT_SIZE = thumbnail_lib.FONTSIZE
@@ -269,6 +277,38 @@ def detect_burned_title(video_path, title):
     return None
 
 
+def detect_burned_subscribe_cta(video_path):
+    """أعلن البيان الجانبي دعوة اشتراك محروقة أصلًا؟
+
+    يرجع نص الدعوة المحروقة كما هو في البيان
+    (`extra.subscribe_cta`)، أو None: بلا بيان، أو بيان
+    تالف/ليس قاموسًا، أو الحقل فارغ، أو فيديو مفقود.
+    أي دعوة مسجلة تُعدّ مضاعفة — نص الدعوة ثابت قياسيًا
+    فلا مقارنة تداخل هنا. بلا بيان أو بيان تالف: fail-open
+    موثّق كما في detect_burned_title (لا رفض أعمى).
+    """
+    if not video_path:
+        return None
+    try:
+        path = manifest_lib.manifest_path_for(video_path)
+    except (OSError, ValueError):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(manifest, dict):
+        return None
+    extra = manifest.get("extra")
+    if not isinstance(extra, dict):
+        return None
+    burned = extra.get("subscribe_cta")
+    if burned and isinstance(burned, str):
+        return burned
+    return None
+
+
 def _max_chars_per_line(width, fontsize=TITLE_FONT_SIZE):
     """حروف السطر من العرض الآمن: عرض الإطار ناقص هامشي 5%
     (`lib.check.QA_SAFE_MARGIN`) مقسومًا على عرض الحرف العربي
@@ -278,7 +318,33 @@ def _max_chars_per_line(width, fontsize=TITLE_FONT_SIZE):
     return max(1, int(usable // char_w))
 
 
-def hook_title_spec(title, width=720, height=1280):
+def _wrap_lines(text, max_chars, max_lines):
+    """قسّم نصًا إلى سطور (كلمة كاملة في كل سطر) بحد أقصى
+    max_lines سطور — بلا دمج الزائد في السطر الأخير (خلاف
+    `thumbnail.wrap_hook` الذي يدمج كل الزائد في سطرين).
+    الزائد عن الحد يُدمج في السطر الأخير فقط حين يتجاوز
+    العدد — فيرفضه التحقق لاحقًا إن طال عن الحد (لا نص
+    يفيض عن الإطار بصمت)."""
+    words = (text or "").split()
+    if not words:
+        return [""]
+    lines, cur = [], ""
+    for w in words:
+        trial = (cur + " " + w).strip()
+        if len(trial) <= max_chars or not cur:
+            cur = trial
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines - 1] + [" ".join(lines[max_lines - 1:])]
+    return lines
+
+
+def hook_title_spec(title, width=720, height=1280,
+                    max_lines=TITLE_MAX_LINES):
     """احسب مواصفة عنوان الهوك (قاموس JSON خالص، حتمي).
 
     {"text" (الأصلي)، "render_text" (المطبَّع للعرض)، "lines"
@@ -315,7 +381,13 @@ def hook_title_spec(title, width=720, height=1280):
                              % caption["alignment"])
     render_text = normalize_hook_text(title.strip())
     max_chars = _max_chars_per_line(width)
-    lines = thumbnail_lib.wrap_hook(render_text, max_chars=max_chars)
+    if max_lines <= TITLE_MAX_LINES:
+        lines = thumbnail_lib.wrap_hook(render_text, max_chars=max_chars)
+    else:
+        # نص أطول من هوك عادي (دعوة الاشتراك): سطور إضافية
+        # بلا دمج — كل سطر ضمن الحد فيُقبل، والزائد يرفضه
+        # التحقق بدل أن يفيض عن الإطار.
+        lines = _wrap_lines(render_text, max_chars, max_lines)
     lines = [ln for ln in lines if ln]
     if not lines:
         raise HookTitleError("نص الهوك فارغ بعد التطبيع")
@@ -335,6 +407,7 @@ def hook_title_spec(title, width=720, height=1280):
             "bordercolor": TITLE_BORDER_COLOR,
             "borderw": TITLE_BORDER_WIDTH,
             "start": HOOK_TITLE_START, "end": HOOK_TITLE_END,
+            "max_lines": max_lines,
             "top_limit": round(top_limit, 2),
             "caption_zone_top": caption_zone_top,
             "y0": y0, "y1": y1,
@@ -347,10 +420,14 @@ def hook_title_spec(title, width=720, height=1280):
     return spec
 
 
-def validate_spec(spec):
+def validate_spec(spec, timing=True):
     """تحقق من مواصفة عنوان: يرجع قائمة مشاكل عربية (فارغة =
-    سليمة). يفحص الهندسة (النطاق الأوسط فقط)، والتوقيت
-    (0–3 ثوانٍ بالظبط)، والسطور (≤ سطرين وكل سطر ضمن الحد)."""
+    سليمة). يفحص الهندسة (النطاق الأوسط فقط)، والسطور (≤
+    `max_lines` في المواصفة — افتراضي سطران — وكل سطر ضمن
+    الحد). timing=True (الافتراضي): التوقيت 0–3 ثوانٍ بالظبط
+    (عنوان الهوك). timing=False: يتحقق من الهندسة والسطور
+    فقط + أن 0 ≤ start < end ≤ duration وأن المدة 3.0ث
+    (دعوة الاشتراك في آخر 3 ثوانٍ)."""
     problems = []
     top = spec.get("top_limit")
     cap_top = spec.get("caption_zone_top")
@@ -369,18 +446,37 @@ def validate_spec(spec):
     if y1 <= y0:
         problems.append("كتلة العنوان بلا ارتفاع (y0=%d، y1=%d)"
                         % (y0, y1))
-    if spec.get("start") != HOOK_TITLE_START:
-        problems.append("بداية العنوان %.1f — يجب أن تكون %.1f"
-                        % (spec.get("start"), HOOK_TITLE_START))
-    if spec.get("end") != HOOK_TITLE_END:
-        problems.append("نهاية العنوان %.1f — يجب أن تكون %.1f"
-                        % (spec.get("end"), HOOK_TITLE_END))
+    start = spec.get("start")
+    end = spec.get("end")
+    if timing:
+        if start != HOOK_TITLE_START:
+            problems.append("بداية العنوان %.1f — يجب أن تكون %.1f"
+                            % (start, HOOK_TITLE_START))
+        if end != HOOK_TITLE_END:
+            problems.append("نهاية العنوان %.1f — يجب أن تكون %.1f"
+                            % (end, HOOK_TITLE_END))
+    else:
+        duration = spec.get("duration")
+        if start is None or end is None:
+            problems.append("المواصفة بلا توقيت (start/end)")
+        elif not (0 <= start < end):
+            problems.append("توقيت غير صالح: start=%.2f وend=%.2f — "
+                            "يجب أن يكون 0 ≤ start < end"
+                            % (start, end))
+        else:
+            if abs((end - start) - SUBSCRIBE_CTA_DURATION) > 0.01:
+                problems.append("مدة العرض %.2f ث — يجب أن تكون %.1f ث"
+                                % (end - start, SUBSCRIBE_CTA_DURATION))
+            if duration is not None and end > duration + 0.01:
+                problems.append("نهاية العرض %.2f تتجاوز مدة الفيديو "
+                                "%.2f" % (end, duration))
     lines = spec.get("lines") or []
     if not lines:
         problems.append("العنوان بلا سطور")
-    if len(lines) > TITLE_MAX_LINES:
+    max_lines = spec.get("max_lines") or TITLE_MAX_LINES
+    if len(lines) > max_lines:
         problems.append("العنوان %d سطور — الحد %d"
-                        % (len(lines), TITLE_MAX_LINES))
+                        % (len(lines), max_lines))
     max_chars = spec.get("max_chars_per_line")
     if max_chars:
         for ln in lines:
@@ -396,13 +492,48 @@ def validate_spec(spec):
     return problems
 
 
-def build_drawtext_filter(spec):
+def subscribe_cta_spec(text, duration, width=720, height=1280):
+    """احسب مواصفة دعوة الاشتراك (قاموس JSON خالص، حتمي).
+
+    يعيد استخدام hook_title_spec للسطور والهندسة (النطاق
+    الأوسط، لا الثلث العلوي أبدًا، ولا تداخل مع الكابشنات —
+    بحد 3 سطور لأن نص الدعوة أطول من هوك عادي)، ثم يضبط
+    start=duration-3.0 وend=duration (آخر 3 ثوانٍ فقط).
+    يرفع HookTitleError عند نص فارغ أو مدة < 3 ثوانٍ أو
+    أبعاد غير صالحة.
+    """
+    if not text or not text.strip():
+        raise HookTitleError("نص دعوة الاشتراك فارغ")
+    try:
+        duration = float(duration)
+    except (TypeError, ValueError):
+        raise HookTitleError("مدة الفيديو غير صالحة: %s" % (duration,))
+    if duration < SUBSCRIBE_CTA_DURATION:
+        raise HookTitleError("مدة الفيديو %.1f ث — دعوة الاشتراك "
+                             "تحتاج فيديو ≥ %.1f ثوانٍ"
+                             % (duration, SUBSCRIBE_CTA_DURATION))
+    spec = hook_title_spec(text.strip(), width, height,
+                           max_lines=SUBSCRIBE_CTA_MAX_LINES)
+    spec["start"] = round(duration - SUBSCRIBE_CTA_DURATION, 3)
+    spec["end"] = round(duration, 3)
+    spec["duration"] = round(duration, 3)
+    spec["kind"] = "subscribe_cta"
+    problems = validate_spec(spec, timing=False)
+    if problems:
+        raise HookTitleError("؛ ".join(problems))
+    return spec
+
+
+def build_drawtext_filter(spec, timing=True):
     """ابنِ فلتر ffmpeg drawtext من المواصفة: مرشح drawtext
     واحد لكل سطر (بلا `\\n` — موضع كل سطر محسوب صراحة)،
     متمركز أفقيًا `x=(w-text_w)/2`، ومقيّد زمنيًا
-    `enable='between(t,0,3)'` — العنوان ظاهر في أول 3 ثوانٍ
-    فقط. النص يُهرب بـ `escape_drawtext_text`."""
-    problems = validate_spec(spec)
+    `enable='between(t,start,end)'` — العنوان ظاهر في أول 3
+    ثوانٍ فقط (أو دعوة الاشتراك في آخر 3 ثوانٍ عند
+    timing=False — فيتحقق من الهندسة والسطور فقط + أن
+    0 ≤ start < end ≤ duration وأن المدة 3.0ث). النص يُهرب بـ
+    `escape_drawtext_text`."""
+    problems = validate_spec(spec, timing=timing)
     if problems:
         raise HookTitleError("مواصفة عنوان غير صالحة: %s"
                              % "؛ ".join(problems))
@@ -481,4 +612,104 @@ def apply_hook_title(video_path, title, out_path, timeout=600,
     if not os.path.isfile(out_path):
         raise HookTitleError("انتهى ffmpeg دون إنشاء الفيديو: %s"
                              % out_path)
+    return out_path
+
+
+def _record_subscribe_cta(video_path, out_path, text):
+    """سجّل دعوة الاشتراك المحروقة في البيان الجانبي للخرج
+    بأفضل جهد — أبدًا لا يفشل الحرق: أي عطل (بلا بيان مصدر،
+    بيان تالف، تعذّر كتابة) يُتجاهل بصمت. يُنسخ بيان المصدر
+    (إن وُجد قاموسًا) إلى جانب الخرج مع تحديث بصمة/حجم/مدة
+    الفيديو الجديد."""
+    try:
+        src = manifest_lib.manifest_path_for(video_path)
+        with open(src, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        if not isinstance(manifest, dict):
+            return
+        extra = manifest.get("extra")
+        if not isinstance(extra, dict):
+            extra = {}
+            manifest["extra"] = extra
+        extra["subscribe_cta"] = text
+        try:
+            info = check_lib.probe(out_path)
+            video = manifest.get("video")
+            if isinstance(video, dict):
+                video["sha256"] = manifest_lib.sha256_file(out_path)
+                video["size_bytes"] = os.path.getsize(out_path)
+                video["duration_seconds"] = round(info["duration"], 3)
+        except Exception:
+            pass
+        manifest_lib.write_manifest(out_path, manifest)
+    except Exception:
+        pass
+
+
+def apply_subscribe_cta(video_path, out_path,
+                        text=SUBSCRIBE_CTA_TEXT, timeout=600,
+                        force=False):
+    """طبّق دعوة الاشتراك على فيديو: حرق النص في آخر 3 ثوانٍ
+    فقط وإعادة ترميز على نمط `apply_hook_title` نفسه
+    (libx264 veryfast crf 20 + yuv420p + aac إن وُجد صوت).
+    يرجع مسار الخرج. يرفع HookTitleError عند ملف مفقود أو
+    نص فارغ أو فيديو أقصر من 3 ثوانٍ أو فشل ffmpeg — والمدة
+    والأبعاد والصوت تُحفظ كما هي (الدعوة إضافة بصرية فقط).
+
+    الحارس (قبل المواصفة، بعد فحص الفيديو): إن أعلن البيان
+    الجانبي دعوة اشتراك محروقة أصلًا يرفض برسالة عربية
+    تسمّي الدعوة المحروقة وتذكّر بـ`--force` (أو
+    `force=True`) — و`--force` يطبّق عند الطلب الصريح. بلا
+    بيان أو بيان تالف: fail-open كما في detect_burned_title.
+    بعد نجاح الحرق يُحدَّث البيان الجانبي بأفضل جهد (يُسجَّل
+    نص الدعوة في `extra.subscribe_cta`) دون أن يفشل الحرق
+    أبدًا إن تعذّر التحديث.
+    """
+    if not os.path.isfile(video_path):
+        raise HookTitleError("ملف الفيديو غير موجود: %s" % video_path)
+    video_path = os.path.abspath(os.path.expanduser(video_path))
+    try:
+        info = check_lib.probe(video_path)
+    except check_lib.CheckError as e:
+        raise HookTitleError(str(e))
+    if not force:
+        burned = detect_burned_subscribe_cta(video_path)
+        if burned:
+            raise HookTitleError(
+                "الفيديو يحمل دعوة اشتراك محروقة أصلًا: «%s» — "
+                "لن تُحرق الدعوة مرة ثانية حتى لا تتضاعف في "
+                "الشريط نفسه. مرّر --force للتطبيق رغم التضاعف."
+                % burned)
+    spec = subscribe_cta_spec(text, info["duration"],
+                              info["width"], info["height"])
+    if not os.path.isfile(spec["fontfile"]):
+        raise HookTitleError("ملف خط العناوين غير موجود: %s"
+                             % spec["fontfile"])
+    out_dir = os.path.dirname(os.path.abspath(out_path))
+    os.makedirs(out_dir, exist_ok=True)
+    filt = build_drawtext_filter(spec, timing=False)
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", video_path,
+           "-vf", filt, "-c:v", "libx264", "-preset", "veryfast",
+           "-crf", "20", "-pix_fmt", "yuv420p"]
+    if info["has_audio"]:
+        cmd += ["-c:a", "aac"]
+    cmd.append(out_path)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise HookTitleError("انتهت مهلة حرق دعوة الاشتراك (%d ثانية)"
+                             % timeout)
+    except OSError as e:
+        raise HookTitleError("تعذر تشغيل ffmpeg: %s" % e)
+    if proc.returncode != 0:
+        raise HookTitleError("فشل ffmpeg في حرق دعوة الاشتراك "
+                             "(رمز %d):\n%s"
+                             % (proc.returncode,
+                                (proc.stderr or "")[-800:]))
+    if not os.path.isfile(out_path):
+        raise HookTitleError("انتهى ffmpeg دون إنشاء الفيديو: %s"
+                             % out_path)
+    _record_subscribe_cta(video_path, out_path,
+                          (text or "").strip())
     return out_path

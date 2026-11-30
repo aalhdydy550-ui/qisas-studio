@@ -514,6 +514,42 @@ def suggest_hooks_n(title, chat_fn=None, n=3):
     return hooks[:n], src
 
 
+def best_hook(title, story_text=None, chat_fn=None, margin=2):
+    """اختر هوك أول ثانيتين: العنوان ضد 3 مرشحين من
+    suggest_hooks_n — كلهم يُسجَّلون بـscore_hooks (جدول DNA
+    في lib.dna). يرجع (الهوك الفائز، قاموس درجته، المصدر):
+    المصدر "title" إن فاز العنوان أو تعادل، و"suggested" إن
+    فاز مرشح مقترح. لا يُستبدل العنوان بمنافس إلا إن تفوّق
+    عليه بهامش ≥ margin (افتراضي 2 — فرق نقطة واحدة ضجيج
+    قياس لا يستحق تبديل العنوان). دالة نقية حتمية بلا شبكة
+    عند chat_fn=None (البديل المحلي في suggest_hooks_n).
+    يرفع ValueError برسالة عربية عند عنوان فارغ أو هامش سالب.
+    """
+    if isinstance(margin, bool) or not isinstance(margin, (int, float)) \
+            or margin < 0:
+        raise ValueError("هامش التفوق يجب أن يكون رقمًا ≥ 0 "
+                         "(وصل: %s)" % (margin,))
+    title = _norm(title)
+    if not title:
+        raise ValueError("العنوان مطلوب لاختيار هوك أول ثانيتين")
+    suggested, _src = suggest_hooks_n(title, chat_fn, n=3)
+    candidates = []
+    for cand in [title] + list(suggested):
+        if cand and cand not in candidates:
+            candidates.append(cand)
+    scores = score_hooks(candidates, story_text=story_text)
+    title_score = scores[0]
+    best_comp = None
+    for cand, score in zip(candidates[1:], scores[1:]):
+        if best_comp is None \
+                or score["total"] > best_comp[1]["total"]:
+            best_comp = (cand, score)
+    if best_comp is not None and best_comp[1]["total"] \
+            - title_score["total"] >= margin:
+        return best_comp[0], best_comp[1], "suggested"
+    return title, title_score, "title"
+
+
 def score_hooks(hooks, story_text=None, index=None, embed_fn=None):
     """درجة DNA لكل هوك عبر dna.score_hook الموجود (جدول
     maquina 0–10). يرجع قائمة قواميس score_hook بنفس ترتيب

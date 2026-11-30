@@ -137,6 +137,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from lib import ab as ab_lib
 from lib import omniroute_client
 from lib import llm_state
 from lib import openmontage_stage
@@ -1130,6 +1131,22 @@ def _check_phrases_readability(phrases):
 
 
 # -------------------------------------------------------------- assemble
+def _choose_opening_hook(title, story_text=None):
+    """اختر هوك أول ثانيتين عبر lib.ab.best_hook (بلا شبكة —
+    البديل المحلي فقط): العنوان ضد 3 مرشحين بدرجة DNA، ولا
+    يُستبدل العنوان إلا بتفوق ≥ هامش 2. يطبع سطر سجل عربيًا
+    بالهوك المختار ودرجة DNA والمصدر، ويرجع (الهوك، قاموس
+    الدرجة). (جولة يوتيوب للربح 2026-11-30 — §7: أول ثانيتين
+    أكبر رافعة.)"""
+    hook, score, source = ab_lib.best_hook(title,
+                                           story_text=story_text)
+    print("الهوك المختار لأول ثانيتين: «%s» (درجة DNA %s/%s — "
+          "المصدر: %s)"
+          % (hook, score.get("total"), score.get("max"),
+             "العنوان" if source == "title" else "مقترح"))
+    return hook, score
+
+
 def cmd_assemble(cfg, run_dir, title, out_path, watermark_on=True,
                  cards_dir=None, grade=None, sfx_events=(),
                  overlays=(), assets_dir=None, no_title=False):
@@ -1160,9 +1177,20 @@ def cmd_assemble(cfg, run_dir, title, out_path, watermark_on=True,
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
     t0 = time.time()
+    # هوك أول ثانيتين (جولة يوتيوب للربح 2026-11-30): الهوك
+    # المختار (عنوان أو منافس متفوق بهامش) هو العنوان المحروق
+    # — ومسار no_title=True بلا أي تغيير إطلاقًا.
+    hook_score = None
+    opening_hook = None
+    burn_title = title
+    if not no_title and title:
+        burn_title, _hook_score = _choose_opening_hook(
+            title, story_text=manifest.get("full_text"))
+        opening_hook = burn_title
+        hook_score = _hook_score.get("total")
     out = concat_mcp.assemble(
         concat_bin, projects_root, project_name, concat_assets_dir,
-        manifest, None if no_title else title, out_path, cfg["video"],
+        manifest, None if no_title else burn_title, out_path, cfg["video"],
         log_path)
     print("صُدّر الفيديو: %s (%.0f ثانية تصدير)"
           % (out, time.time() - t0))
@@ -1178,13 +1206,17 @@ def cmd_assemble(cfg, run_dir, title, out_path, watermark_on=True,
         out = assets_lib.apply_assets(
             out, out, sfx=tuple(sfx_events or ()),
             overlays=tuple(overlays or ()), assets_dir=assets_dir)
-    _write_assemble_manifest(cfg, run_dir, None if no_title else title,
-                             out, "concat", no_title=no_title)
+    _write_assemble_manifest(cfg, run_dir, None if no_title else burn_title,
+                             out, "concat", no_title=no_title,
+                             hook_score=hook_score,
+                             opening_hook=opening_hook)
     return out, round(time.time() - t0, 1)
 
 
 def _write_assemble_manifest(cfg, run_dir, title, out_path,
-                               backend, source="studio", no_title=False):
+                               backend, source="studio", no_title=False,
+                               hook_score=None, opening_hook=None,
+                               subscribe_cta_text=None):
     """اكتب بيان مصدر الفيديو بعد التجميع (جولة v0.1.37).
 
     يقرأ بيان الإنتاج (run_dir/manifest.json: الهوك والعبارات
@@ -1193,6 +1225,13 @@ def _write_assemble_manifest(cfg, run_dir, title, out_path,
     no_title=True (جولة v0.1.62): لم يُحرق أي عنوان، فلا يُكتب
     عنوان في البيان — وإلا رفض حارس hook-title (lib/hook_title.py)
     حرق الهوك لاحقًا ظنًا أن العنوان محروق أصلًا.
+    hook_score/opening_hook (جولة يوتيوب للربح 2026-11-30):
+    درجة DNA للهوك المختار لأول ثانيتين ونصه — تُسجَّلان في
+    extra (hook_score/opening_hook)، وعنوان البيان هو الهوك
+    المحروق نفسه (ما يقرأه حارس hook-title).
+    subscribe_cta_text: نص دعوة الاشتراك المحروقة أصليًا
+    (خلفية MLT) — يُسجَّل في extra.subscribe_cta فيقرأه حارس
+    دعوة الاشتراك (lib/hook_title.detect_burned_subscribe_cta).
     """
     try:
         produce = {}
@@ -1229,12 +1268,21 @@ def _write_assemble_manifest(cfg, run_dir, title, out_path,
         extra = {"backend": backend,
                  "project": produce.get("project"),
                  "script_source": script.get("source")}
+        if hook_score is not None:
+            extra["hook_score"] = hook_score
+        if opening_hook:
+            extra["opening_hook"] = opening_hook
+        if subscribe_cta_text:
+            extra["subscribe_cta"] = subscribe_cta_text
         if readability is not None:
             extra["caption_readability"] = readability
         # عنوان البيان هو العنوان المحروق الذي يقرأه حارس
         # hook-title — فبلا حرق (no_title) يبقى فارغًا حتى لو
         # حمل السيناريو عنوانًا؛ وحقل hook وحده لا يفعّل الحارس.
-        man_title = "" if no_title else (script.get("title")
+        # والهوك المختار لأول ثانيتين (opening_hook) هو المحروق
+        # فعلًا فيقدَّم على عنوان السيناريو.
+        man_title = "" if no_title else (opening_hook
+                                         or script.get("title")
                                          or title or "")
         man = manifest_lib.build_manifest(
             out_path, title=man_title,
@@ -1344,8 +1392,22 @@ def cmd_assemble_mlt(cfg, run_dir, title, out_path,
         manifest, assets_dir, fill_dir,
         int(cfg["video"]["width"]), int(cfg["video"]["height"]))
     mlt_path = os.path.join(run_dir, "mlt-project.mlt")
-    xml_text = mlt_stage.build_mlt(manifest, title, assets_dir,
-                                   cfg["video"], images_dir=fill_dir)
+    # هوك أول ثانيتين (جولة يوتيوب للربح 2026-11-30): الهوك
+    # المختار هو العنوان المحروق — بهندسة النطاق الأوسط 0–3ث
+    # (as_hook_title=True) بدل عنوان الأسفل الافتراضي 0–4ث،
+    # ومع دعوة اشتراك في آخر 3 ثوانٍ (subscribe_cta=True).
+    hook_score = None
+    opening_hook = None
+    burn_title = title
+    if title:
+        burn_title, _hook_score = _choose_opening_hook(
+            title, story_text=manifest.get("full_text"))
+        opening_hook = burn_title
+        hook_score = _hook_score.get("total")
+    xml_text = mlt_stage.build_mlt(manifest, burn_title, assets_dir,
+                                   cfg["video"], images_dir=fill_dir,
+                                   as_hook_title=True,
+                                   subscribe_cta=True)
     with open(mlt_path, "w", encoding="utf-8") as f:
         f.write(xml_text)
     out_dir = os.path.dirname(os.path.abspath(out_path))
@@ -1360,7 +1422,11 @@ def cmd_assemble_mlt(cfg, run_dir, title, out_path,
     else:
         out = result["output"]
     out = _finish_video(out, watermark_on, cards_dir)
-    _write_assemble_manifest(cfg, run_dir, title, out, "mlt")
+    _write_assemble_manifest(cfg, run_dir, burn_title, out, "mlt",
+                             hook_score=hook_score,
+                             opening_hook=opening_hook,
+                             subscribe_cta_text=(
+                                 hook_title_lib.SUBSCRIBE_CTA_TEXT))
     return out, result["seconds"]
 
 
@@ -3612,7 +3678,7 @@ def cmd_long_video(cfg, args, lang="ar"):
                      u["source"], "title": u["title"]}
                 for u in usable]}
             if not args.title:
-                args.title = "قصص الأسبوع | القصة الكاملة"
+                args.title = "قصص الأسبوع | قصص واقعية"
             if not args.hook:
                 args.hook = "قصص الأسبوع كاملة — اسمعهم ورا بعض"
         title = args.title or spec.get("title")
@@ -6419,6 +6485,71 @@ def cmd_hook_title(cfg, video, title, out=None, as_json=False, force=False):
         return 1
     print("حُرق عنوان الهوك «%s» في أول 3 ثوانٍ: %s"
           % (title.strip(), out_path))
+    return 0
+
+
+# ------------------------------------------- subscribe-cta
+# (جولة يوتيوب للربح 2026-11-30 — §7: تحويل المشاهدات
+# لمشتركين 0.34% فقط)
+def cmd_subscribe_cta(cfg, video, text=None, out=None, as_json=False,
+                      force=False):
+    """دعوة اشتراك مكتوبة في آخر 3 ثوانٍ — على شورت جاهز.
+
+    على نمط cmd_hook_title تمامًا: --json يعرض مواصفة الدعوة
+    فقط (بلا حرق) بأبعاد ومدة الفيديو — فيحتاج --video لمعرفة
+    المدة؛ وبلا --json يحرق الدعوة في الفيديو (إعادة ترميز
+    على نمط shorts_cut). خروج 0 عند النجاح، و1 عند فشل
+    الحرق، و2 على مدخل فاسد (فيديو مفقود أو فيديو أقصر من
+    3 ثوانٍ أو بلا فيديو في وضع --json). الدعوة في النطاق
+    الأوسط فقط — أبدًا في الثلث العلوي أو منطقة الكابشنات؛
+    والنص الافتراضي نص الاشتراك القياسي
+    (lib.hook_title.SUBSCRIBE_CTA_TEXT).
+    """
+    del cfg  # الإعداد غير مستخدم: الأمر خطوة مستقلة على فيديو جاهز.
+    text = (text or "").strip() \
+        or hook_title_lib.SUBSCRIBE_CTA_TEXT
+    if as_json:
+        if not video:
+            print("وضع --json يحتاج --video لمعرفة مدة الفيديو "
+                  "(الدعوة في آخر 3 ثوانٍ)")
+            return 2
+        video = expand(video)
+        if not os.path.isfile(video):
+            print("ملف الفيديو غير موجود: %s" % video)
+            return 2
+        try:
+            info = check_lib.probe(video)
+        except check_lib.CheckError as e:
+            print("تعذّر فحص الفيديو: %s" % e)
+            return 2
+        try:
+            spec = hook_title_lib.subscribe_cta_spec(
+                text, info["duration"], info["width"], info["height"])
+        except hook_title_lib.HookTitleError as e:
+            print("مواصفة دعوة الاشتراك غير صالحة: %s" % e)
+            return 2
+        _print_json(spec)
+        return 0
+    if not video:
+        print("مرّر --video (فيديو الشورت الجاهز)")
+        return 2
+    video = expand(video)
+    if not os.path.isfile(video):
+        print("ملف الفيديو غير موجود: %s" % video)
+        return 2
+    if out:
+        out_path = expand(out)
+    else:
+        base, ext = os.path.splitext(os.path.abspath(video))
+        out_path = base + "-subscribe-cta" + (ext or ".mp4")
+    try:
+        hook_title_lib.apply_subscribe_cta(video, out_path, text,
+                                           force=force)
+    except hook_title_lib.HookTitleError as e:
+        print("تعذّر حرق دعوة الاشتراك: %s" % e)
+        return 1
+    print("حُرقت دعوة الاشتراك «%s» في آخر 3 ثوانٍ: %s"
+          % (text, out_path))
     return 0
 
 
@@ -9517,6 +9648,21 @@ def main():
     p.add_argument("--force", action="store_true",
                    help="طبّق عنوان الهوك رغم وجود عنوان محروق أصلًا "
                         "في الفيديو")
+    p = sub.add_parser("subscribe-cta",
+                       help="دعوة اشتراك مكتوبة في آخر 3 ثوانٍ على شورت "
+                            "جاهز (النطاق الأوسط فقط — جولة يوتيوب "
+                            "للربح 2026-11-30)")
+    p.add_argument("--video",
+                   help="ملف فيديو الشورت الجاهز")
+    p.add_argument("--text",
+                   help="نص الدعوة (افتراضي: نص الاشتراك القياسي)")
+    p.add_argument("--out",
+                   help="ملف الخرج (افتراضي: نفس الاسم + -subscribe-cta)")
+    p.add_argument("--json", action="store_true",
+                   help="اعرض مواصفة الدعوة فقط (بلا حرق)")
+    p.add_argument("--force", action="store_true",
+                   help="طبّق الدعوة رغم وجود دعوة محروقة أصلًا "
+                        "في الفيديو")
     p = sub.add_parser("reliability-report",
                        help="تقرير موثوقية من سجلات تشغيل JSON "
                             "(قراءة/تشخيص فقط)")
@@ -11670,6 +11816,10 @@ def main():
     if args.cmd == "hook-title":
         return cmd_hook_title(cfg, args.video, args.title, out=args.out,
                               as_json=args.json, force=args.force)
+    if args.cmd == "subscribe-cta":
+        return cmd_subscribe_cta(cfg, args.video, text=args.text,
+                                 out=args.out, as_json=args.json,
+                                 force=args.force)
     if args.cmd == "reliability-report":
         return cmd_reliability_report(cfg, args.runs_json,
                                       window_days=args.window_days,

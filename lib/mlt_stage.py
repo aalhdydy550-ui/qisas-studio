@@ -205,7 +205,7 @@ def prepare_fill_images(manifest, assets_dir, out_dir, width, height):
 
 
 def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
-              as_hook_title=False):
+              as_hook_title=False, subscribe_cta=False, cold_open=None):
     """ابنِ نص XML لمشروع MLT من بيان studio (دالة نقية).
 
     images_dir (اختياري): مجلد فيه نسخ الصور بمقاس الإطار
@@ -215,6 +215,18 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
     `hook_title_spec` (النطاق الأوسط، 0–3ث، مرشح dynamictext
     لكل سطر) بدل عنوان الأسفل 4ث — حرق واحد بلا تضاعف؛
     والافتراضي (False) بلا أي تغيير (عنوان أسفل واحد 0–4ث).
+    subscribe_cta: عند التفعيل تُحرق دعوة الاشتراك القياسية
+    في آخر 3 ثوانٍ بهندسة النطاق الأوسط نفسها (عبر
+    `subscribe_cta_spec` + تجاوز التوقيت لآخر 3ث من المدة
+    الكلية)؛ والافتراضي (False) بلا أي تغيير.
+    cold_open: عند تمرير {"image": <اسم من sequence>،
+    "seconds": 2.0} يُقسَّم المقطع الأول إلى منتجين: صورة
+    الصدمة المسماة لأول seconds ثم الصورة الأصلية الأولى
+    لباقي مدة المقطع — المدة الكلية بلا تغيير (الافتتاح
+    البارد يأكل من رأس المقطع الأول لا يضيف زمنًا)؛ والصورة
+    المسماة يجب أن تكون في sequence وإلا MltError عربي.
+    (prepare_fill_images يقصّ الصور لتملأ الإطار أصلًا —
+    فالافتتاح البارد يستخدم النسخة المقصوصة نفسها.)
     """
     clip_seconds = float(manifest.get(
         "image_clip_seconds",
@@ -254,6 +266,32 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
         if i == len(seq) - 1 and duration > 0 and start + dur < duration:
             dur = duration - start
         clip_durs.append(dur)
+    # الافتتاح البارد (جولة يوتيوب للربح 2026-11-30): صورة
+    # الصدمة المسماة تأكل أول seconds من رأس المقطع الأول —
+    # المدة الكلية ثابتة، والمقاطع التالية بلا تغيير.
+    segments = [(name, dur) for name, dur in zip(seq, clip_durs)]
+    if cold_open is not None:
+        if not isinstance(cold_open, dict):
+            raise MltError("مواصفة الافتتاح البارد يجب أن تكون "
+                           "قاموسًا {\"image\", \"seconds\"}")
+        cold_image = cold_open.get("image")
+        try:
+            cold_seconds = float(cold_open.get("seconds", 2.0))
+        except (TypeError, ValueError):
+            raise MltError("مدة الافتتاح البارد غير صالحة: %s"
+                           % (cold_open.get("seconds"),))
+        if cold_image not in seq:
+            raise MltError("صورة الافتتاح البارد «%s» ليست في "
+                           "تسلسل البيان — اختر صورة من المشاهد "
+                           "نفسها" % (cold_image,))
+        if cold_seconds <= 0 or cold_seconds >= clip_durs[0]:
+            raise MltError("مدة الافتتاح البارد %.1f ث يجب أن تكون "
+                           "بين 0 ومدة المقطع الأول (%.1f ث)"
+                           % (cold_seconds, clip_durs[0]))
+        segments = ([(cold_image, cold_seconds),
+                     (seq[0], clip_durs[0] - cold_seconds)]
+                    + segments[1:])
+    for i, (name, dur) in enumerate(segments):
         clip_end_tc = format_timecode(dur - 1.0 / fps)
         img_path = (os.path.join(images_dir, name) if images_dir
                     else os.path.join(assets_dir, "images", name))
@@ -273,8 +311,8 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
     # قائمة الصور — ملحوظة: in/out كل إدخال على زمن المنتج نفسه
     # (0 ← مدة المقطع)، لا زمنًا تراكميًا على التايم لاين.
     playlist = ET.SubElement(root, "playlist", {"id": "playlist0"})
-    for i, name in enumerate(seq):
-        clip_end_tc = format_timecode(clip_durs[i] - 1.0 / fps)
+    for i, (name, dur) in enumerate(segments):
+        clip_end_tc = format_timecode(dur - 1.0 / fps)
         ET.SubElement(playlist, "entry", {
             "producer": "img%d" % i,
             "in": format_timecode(0),
@@ -333,6 +371,27 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
                          format_timecode(0),
                          format_timecode(HOOK_DURATION_SECONDS - 1.0 / fps),
                          HOOK_FONTSIZE, height - 420, 150, hw, hx)
+    if subscribe_cta:
+        # دعوة الاشتراك في آخر 3 ثوانٍ (جولة يوتيوب للربح
+        # 2026-11-30): هندسة النطاق الأوسط عبر
+        # subscribe_cta_spec (المبنية على hook_title_spec)،
+        # والتوقيت آخر 3ث من المدة الكلية — مرشح dynamictext
+        # لكل سطر، بهندسة متمركزة كالهوك.
+        from lib import hook_title as hook_title_lib
+        try:
+            cta_spec = hook_title_lib.subscribe_cta_spec(
+                hook_title_lib.SUBSCRIBE_CTA_TEXT, total, width, height)
+        except hook_title_lib.HookTitleError as e:
+            raise MltError(str(e))
+        for i, (line, y) in enumerate(zip(cta_spec["lines"],
+                                          cta_spec["line_y"])):
+            cx, cw = _centered_geometry(line, cta_spec["fontsize"],
+                                        width)
+            _text_filter(
+                tractor, "filter-cta%d" % i, line,
+                format_timecode(cta_spec["start"]),
+                format_timecode(cta_spec["end"] - 1.0 / fps),
+                cta_spec["fontsize"], y, HOOK_TITLE_BOX_HEIGHT, cw, cx)
     for i, p in enumerate(manifest.get("phrases", [])):
         # عيب (ب) 2026-11-26: العبارات تتجاهل halign فتلتصق
         # باليسار (x≈22 < هامش 36) — توسيط بالهندسة، والرجوع
