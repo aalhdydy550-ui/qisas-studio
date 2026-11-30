@@ -47,7 +47,32 @@
 مخطط JSON المجمّد (يقرأه عامل T7 من ملف الإخراج لا من
 هذه الوحدة — لا يُغيَّر بصمت؛ أي تغيير فيه يُنسَّق معه):
   {
-    "schema_version": 1,            # int — نسخة المخطط
+    "schema_version": 2,            # int — نسخة المخطط
+    "generated_at": str,            # ISO-8601 بتوقيت القاهرة
+    "date": "YYYY-MM-DD",           # تاريخ اللقطة (القاهرة)
+    "providers": {                  # اختياري (v2) — غائب = بلا بيانات مزودين
+      "usage": [                    # قسم استخدام النماذج (نمط 4)
+        {"provider": str,           # مفتاح المزود
+         "model": str,              # معرّف النموذج
+         "calls_today": int,        # مكالمات اليوم
+         "successes_today": int,
+         "failures_today": int,
+         "tokens_estimated_today": int|null,  # تقديري — طول النص ÷ 4
+         "remaining": int|null,     # المتبقي من الحد اليومي (null = بلا حدّ)
+         "daily_limit": int|null,
+         "reset_at": str,           # وقت إعادة الضبط
+         "cooling_down": bool},     # في تهدئة حصة؟
+      ],
+      "health": [                   # بطاقات صحة المزودين (نمط 6)
+        {"provider": str,
+         "model": str,
+         "driver": str,             # اسم المحرك في سجل model_driver
+         "available": bool,
+         "reason": str|null,        # رمز عدم التوفر أو null
+         "detail": str|null,        # تفصيل عربي أو null
+         "latency_ms": float|null}, # زمن health() الخفيف (null عند الحقن بلا زمن)
+      ],
+    },
     "generated_at": str,            # ISO-8601 بتوقيت القاهرة
     "date": "YYYY-MM-DD",           # تاريخ اللقطة (القاهرة)
     "stocks": [                     # مخزون واحد لكل مصدر
@@ -80,6 +105,11 @@
     "notes": [str],                 # ملاحظات وحدود القراءة
   }
 مفاتيح JSON إنجليزية ASCII، والنصوص البشرية عربية.
+ملاحظة v2: أضافت مفتاح `providers` الاختياري (غائب = بلا
+بيانات مزودين)؛ و`load_previous_snapshot` يتخطى لقطات v1
+بأمان لأنها لا تطابق `SCHEMA_VERSION` — ففجوة diff ليوم
+واحد بعد الانتقال إلى v2 (اللقطة السابقة v1 لا تُقارَن،
+وكل مخزون يظهر «جديدًا» في أول لقطة v2).
 """
 import glob
 import html
@@ -87,6 +117,7 @@ import json
 import math
 import os
 import re
+import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -107,6 +138,8 @@ __all__ = [
     "scan_blogger",
     "scan_story_queue",
     "scan_story_queue_text",
+    "scan_model_usage",
+    "scan_provider_health",
     "compute_exhaustion",
     "is_low_stock",
     "validate_coverage",
@@ -122,7 +155,7 @@ LOW_STOCK_DAYS = 7
 CHAPTERS_PER_DAY = 1
 ARTICLES_PER_DAY = 1
 NOVEL_PUBLISH_HOUR = 21
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 CHAPTER_FILE_RE = re.compile(r"^chapter-(\d+)\.md$", re.IGNORECASE)
 REEL_FILE_RE = re.compile(r"^(.+)-final\.mp4$", re.IGNORECASE)
@@ -531,6 +564,283 @@ def scan_story_queue(queue_path):
     return scan_story_queue_text(text, statuses)
 
 
+def _int_or(value, default=0):
+    """عدد صحيح دفاعي: قيمة غير عددية ← الافتراضي."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _tokens_estimated(state, model, now=None):
+    """الرموز التقديرية اليوم لنموذج من `llm_state`.
+
+    من `provider_status(state, model, model=model)[tpd_tokens]`
+    — تقديري (طول النص ÷ 4 عند التسجيل) لا عدّ فعلي من
+    المزوّد، ويُوسم كذلك باسم الحقل `tokens_estimated_today`
+    وفي التوثيق. عطل القراءة ← None (لا رقم مختلَق).
+    """
+    from lib import llm_state
+    try:
+        status = llm_state.provider_status(state, model,
+                                           model=model, now=now)
+    except Exception:  # noqa: BLE001 — القراءة لا تُسقط اللوحة
+        return None
+    if not isinstance(status, dict):
+        return None
+    tokens = status.get("tpd_tokens")
+    if tokens is None:
+        return None
+    return _int_or(tokens, 0)
+
+
+def scan_model_usage(state=None, usage=None, now=None):
+    """امسح استخدام النماذج اليوم (نمط 4 — لوحة فقط).
+
+    يرجع قائمة مرتبة بترتيب جدول الميزانيات، سطر لكل مزود:
+    {provider, model, calls_today, successes_today,
+    failures_today, tokens_estimated_today, remaining,
+    daily_limit, reset_at, cooling_down}.
+
+    الافتراضي من `model_router.usage_summary(state, now)`؛
+    والرموز التقديرية من `llm_state.provider_status(...)`
+    (انظر `_tokens_estimated`) — إلا إن حمل الملخص المحقون
+    `tokens_estimated_today` أصلًا فيُستخدم كما هو. `usage`
+    محقون للاختبارات (قاموس ملخص الاستخدام نفسه). كل حقل
+    اختياري يُقرأ بـ `.get` دفاعيًا (بلا اعتماد على أي حقل
+    جديد من خارج هذه الوحدة): غياب النموذج ← نموذج جدول
+    الميزانيات، وغياب المتبقي/الحد ← حسابهما من الجدول
+    والمكالمات. قراءة فقط — بلا شبكة وبلا تسجيل.
+    """
+    from lib import llm_state
+    from lib import model_router
+    if usage is None:
+        usage = model_router.usage_summary(state, now)
+    if not isinstance(usage, dict):
+        raise StockDashboardError(
+            "ملخص استخدام غير صالح: %r (يجب أن يكون قاموسًا)"
+            % (usage,))
+    budgets = model_router.provider_budgets()
+    order = [key for key in budgets if key in usage] + \
+        [key for key in usage if key not in budgets]
+    resolved_state = state
+    rows = []
+    for key in order:
+        entry = usage.get(key) or {}
+        if not isinstance(entry, dict):
+            entry = {}
+        budget = budgets.get(key) or {}
+        model = entry.get("model") or budget.get("model")
+        calls = _int_or(entry.get("calls_today"), 0)
+        tokens = entry.get("tokens_estimated_today")
+        if tokens is None and model is not None:
+            if resolved_state is None:
+                resolved_state = llm_state.load_state()
+            tokens = _tokens_estimated(resolved_state, model,
+                                       now=now)
+        daily_limit = entry.get("daily_limit")
+        if daily_limit is None:
+            limit = budget.get("daily_calls")
+            daily_limit = limit if limit else None
+        remaining = entry.get("remaining")
+        if remaining is None:
+            if daily_limit is None:
+                remaining = None
+            else:
+                remaining = max(0, daily_limit - calls)
+        rows.append({
+            "provider": key,
+            "model": model,
+            "calls_today": calls,
+            "successes_today": _int_or(
+                entry.get("successes_today"), 0),
+            "failures_today": _int_or(
+                entry.get("failures_today"), 0),
+            "tokens_estimated_today": tokens,
+            "remaining": remaining,
+            "daily_limit": daily_limit,
+            "reset_at": entry.get("reset_at")
+                        or budget.get("reset_at"),
+            "cooling_down": bool(entry.get("cooling_down", False)),
+        })
+    return rows
+
+
+def _latency_for(latencies, provider, driver):
+    """زمن محقون: بالمحرك أولًا ثم بمفتاح المزود، أو None."""
+    if not isinstance(latencies, dict):
+        return None
+    for lookup in (driver, provider):
+        if lookup is not None and lookup in latencies:
+            value = latencies[lookup]
+            if value is None:
+                return None
+            try:
+                return round(float(value), 2)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def scan_provider_health(health_report=None, latencies=None):
+    """امسح صحة المزودين (نمط 6 — لوحة فقط).
+
+    يرجع بطاقة لكل مزود في جدول الميزانيات (مرتبة):
+    {provider, model, driver, available, reason, detail,
+    latency_ms} — أسماء المحركات من
+    `model_router.provider_budgets()[key]["driver"]`.
+
+    الافتراضي من `model_driver.driver_health_all()`؛ وزمن
+    الاستجابة بقياس استدعاء `health()` الخفيف نفسه لكل
+    محرك (`get_driver(driver).health()` بتوقيت `perf_counter`
+    — فحص ملف/أمر محلي بلا شبكة ثقيلة، حسب عقد Driver؛
+    ويُستدعى `health()` مرة ثانية لهذا القياس بعد تقرير
+    `driver_health_all()` لأن التقرير نفسه بلا أزمنة).
+    محرك غائب من التقرير ← بطاقة غير متاح بلا سبب
+    (reason/detail ‏None) لا إسقاط للبطاقة.
+    `health_report` محقون للاختبارات (قاموس التقرير نفسه،
+    مفاتيحه أسماء محركات — أو مفاتيح مزودين دفاعيًا)؛
+    و`latencies` قاموس زمن محقون (بالمحرك أو بالمزود) —
+    وعند الحقن بلا زمن يكون `latency_ms` ‏None.
+    """
+    from lib import model_driver
+    from lib import model_router
+    budgets = model_router.provider_budgets()
+    injected = health_report is not None
+    if injected:
+        report = health_report
+    else:
+        try:
+            report = model_driver.driver_health_all()
+        except Exception:  # noqa: BLE001 — الصحة لا تُسقط اللوحة
+            report = {}
+    if not isinstance(report, dict):
+        report = {}
+    cards = []
+    for key in budgets:
+        entry = budgets[key]
+        driver_name = entry.get("driver")
+        health = report.get(driver_name)
+        if health is None:
+            health = report.get(key)
+        if not isinstance(health, dict):
+            health = {}
+        if injected:
+            latency = _latency_for(latencies, key, driver_name)
+        else:
+            latency = None
+            try:
+                driver = model_driver.get_driver(driver_name)
+                start = time.perf_counter()
+                try:
+                    driver.health()
+                finally:
+                    latency = round(
+                        (time.perf_counter() - start) * 1000.0, 2)
+            except Exception:  # noqa: BLE001 — زمن بلا قياس
+                latency = None
+        cards.append({
+            "provider": key,
+            "model": entry.get("model"),
+            "driver": driver_name,
+            "available": bool(health.get("available")),
+            "reason": health.get("reason"),
+            "detail": health.get("detail"),
+            "latency_ms": latency,
+        })
+    return cards
+
+
+def _normalize_providers(providers):
+    """وحّد مدخل `providers` إلى {usage: [...], health: [...]}.
+
+    قاموس فيه قائمتا الدالتين (`usage`/`health`) ← يُنسخ
+    كما هو (بقائمتين فارغتين للغائب منهما)؛ وقائمة مفردة
+    ← تُفرَز حسب محتواها (بطاقة فيها `available` صحة،
+    وسطر فيه `calls_today` استخدام)؛ وNone ← None (بلا
+    مفتاح providers في اللوحة). نوع آخر ← خطأ عربي.
+    """
+    if providers is None:
+        return None
+    if isinstance(providers, dict):
+        return {
+            "usage": list(providers.get("usage") or []),
+            "health": list(providers.get("health") or []),
+        }
+    if isinstance(providers, (list, tuple)):
+        usage, health = [], []
+        for item in providers:
+            if not isinstance(item, dict):
+                continue
+            if "available" in item:
+                health.append(item)
+            elif "calls_today" in item:
+                usage.append(item)
+        return {"usage": usage, "health": health}
+    raise StockDashboardError(
+        "مدخل providers غير صالح: %r "
+        "(يجب أن يكون قاموسًا فيه usage/health أو قائمة)"
+        % (providers,))
+
+
+def _merge_provider_rows(providers):
+    """ادمج قائمتي الاستخدام والصحة بمفتاح المزود للعرض.
+
+    يرجع صفًا لكل مزود ظهر في أي من القائمتين (ترتيب
+    الاستخدام أولًا ثم الصحة): {provider, model, available
+    (True/False/None بلا بطاقة صحة)، latency_ms، calls_today،
+    tokens_estimated_today، remaining، reset_at} — وقيم
+    غائبة ← None يعرضها HTML «—».
+    """
+    normalized = _normalize_providers(providers)
+    if normalized is None:
+        return []
+    merged = {}
+    order = []
+    for row in normalized["usage"]:
+        if not isinstance(row, dict):
+            continue
+        key = row.get("provider")
+        if key is None or key in merged:
+            continue
+        merged[key] = {
+            "provider": key,
+            "model": row.get("model"),
+            "available": None,
+            "latency_ms": None,
+            "calls_today": row.get("calls_today"),
+            "tokens_estimated_today":
+                row.get("tokens_estimated_today"),
+            "remaining": row.get("remaining"),
+            "reset_at": row.get("reset_at"),
+        }
+        order.append(key)
+    for card in normalized["health"]:
+        if not isinstance(card, dict):
+            continue
+        key = card.get("provider")
+        if key is None:
+            continue
+        if key not in merged:
+            merged[key] = {
+                "provider": key,
+                "model": card.get("model"),
+                "available": None,
+                "latency_ms": None,
+                "calls_today": None,
+                "tokens_estimated_today": None,
+                "remaining": None,
+                "reset_at": None,
+            }
+            order.append(key)
+        row = merged[key]
+        if row["model"] is None:
+            row["model"] = card.get("model")
+        row["available"] = card.get("available")
+        row["latency_ms"] = card.get("latency_ms")
+    return [merged[key] for key in order]
+
+
 def validate_coverage(assets):
     """حقّق دفتر التغطية: كل أصل له حالة صالحة — وإلا خطأ.
 
@@ -609,7 +919,7 @@ def diff_snapshots(current, previous):
 
 
 def build_dashboard(sources, today=None, previous=None,
-                    generated_at=None):
+                    generated_at=None, providers=None):
     """ابنِ لوحة المخزون كاملة من المصادر (قراءة فقط).
 
     `sources`: قاموس بالمفاتيح الاختيارية:
@@ -618,6 +928,11 @@ def build_dashboard(sources, today=None, previous=None,
       videos_dir: مجلد الريلز؛ blogger_dir: مجلد المقالات؛
       queue_path: ملف طابور القصص (أو queue_text نصه).
     `previous`: لقطة JSON السابقة (لإبراز التغييرات فقط).
+    `providers`: قاموس فيه قائمتا `scan_model_usage` و
+    `scan_provider_health` (`usage`/`health`) أو إحدى
+    القائمتين مفردة — يُوحَّد إلى {usage, health} ويُضاف
+    مفتاح "providers" إلى اللوحة؛ وبلاه (None) لا يظهر
+    المفتاح إطلاقًا (غائب = بلا بيانات مزودين، مخطط v2).
     يرجع قاموسًا بالمخطط المجمّد في docstring الوحدة.
     """
     today = _today_cairo(today)
@@ -688,7 +1003,13 @@ def build_dashboard(sources, today=None, previous=None,
               for s in stocks if s["alert"]]
     changes = diff_snapshots({"stocks": stocks}, previous)
     generated = _now_cairo_iso(generated_at)
-    return {
+    normalized_providers = _normalize_providers(providers)
+    if normalized_providers is not None:
+        notes.append(
+            "المزودون: الرموز التقديرية (طول النص ÷ 4) لا عدّ "
+            "فعلي من المزوّد؛ وزمن الاستجابة زمن فحص الصحة "
+            "الخفيف لا زمن توليد.")
+    result = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": generated,
         "date": today.isoformat(),
@@ -698,6 +1019,9 @@ def build_dashboard(sources, today=None, previous=None,
         "changes": changes,
         "notes": notes,
     }
+    if normalized_providers is not None:
+        result["providers"] = normalized_providers
+    return result
 
 
 def render_html(dashboard):
@@ -771,6 +1095,48 @@ def render_html(dashboard):
         "<li>%s</li>" % esc(note) for note in notes) if notes \
         else "<li>بلا ملاحظات.</li>"
 
+    provider_rows = _merge_provider_rows(
+        dashboard.get("providers"))
+    if provider_rows:
+        rows_html = []
+        for row in provider_rows:
+            available = row.get("available")
+            if available is True:
+                available_text = "نعم"
+            elif available is False:
+                available_text = "لا"
+            else:
+                available_text = "—"
+            latency = row.get("latency_ms")
+            latency_text = "—" if latency is None \
+                else ("%.1f" % latency)
+            calls = row.get("calls_today")
+            calls_text = "—" if calls is None else str(calls)
+            tokens = row.get("tokens_estimated_today")
+            tokens_text = "—" if tokens is None else str(tokens)
+            remaining = row.get("remaining")
+            if remaining is None and calls is None:
+                remaining_text = "—"  # بلا سطر استخدام أصلًا
+            elif remaining is None:
+                remaining_text = "غير محدود"  # ميزانية 0 = بلا حدّ
+            else:
+                remaining_text = str(remaining)
+            rows_html.append(
+                "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+                "<td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+                % (esc(row.get("provider")), esc(row.get("model")),
+                   esc(available_text), esc(latency_text),
+                   esc(calls_text), esc(tokens_text),
+                   esc(remaining_text), esc(row.get("reset_at"))))
+        providers_html = (
+            "<table>\n<tr><th>المزود</th><th>النموذج</th>"
+            "<th>متاح؟</th><th>زمن الاستجابة (م.ث)</th>"
+            "<th>مكالمات اليوم</th><th>الرموز التقديرية</th>"
+            "<th>المتبقي</th><th>إعادة الضبط</th></tr>\n%s\n</table>"
+            % "\n".join(rows_html))
+    else:
+        providers_html = "<p>بلا بيانات مزودين.</p>"
+
     return (
         "<!DOCTYPE html>\n<html lang=\"ar\" dir=\"rtl\">\n<head>\n"
         "<meta charset=\"utf-8\">\n<title>%s</title>\n"
@@ -785,6 +1151,7 @@ def render_html(dashboard):
         "<tr><th>المخزون</th><th>النوع</th><th>الجاهز</th>"
         "<th>المنشور</th><th>المتبقي</th><th>تاريخ النفاد</th>"
         "<th>أيام التغطية</th><th>التنبيه</th></tr>\n%s\n</table>\n"
+        "<h2>المزودون</h2>\n%s\n"
         "<h2>التغييرات مقابل اللقطة السابقة</h2>\n%s\n"
         "<h2>دفتر التغطية</h2>\n<table>\n"
         "<tr><th>الأصل</th><th>المخزون</th><th>الحالة</th>"
@@ -792,8 +1159,8 @@ def render_html(dashboard):
         "<h2>ملاحظات</h2>\n<ul>%s</ul>\n"
         "</body>\n</html>\n"
         % (esc(title), esc(title), esc(generated), esc(date),
-           alerts_html, "\n".join(stock_rows), changes_html,
-           "\n".join(coverage_rows), notes_html))
+           alerts_html, "\n".join(stock_rows), providers_html,
+           changes_html, "\n".join(coverage_rows), notes_html))
 
 
 def _timestamp_from(generated_at):
@@ -834,7 +1201,9 @@ def load_previous_snapshot(runs_dir, exclude=None):
     """اقرأ أحدث لقطة JSON سابقة في `runs_dir` (أو None).
 
     ملف تالف أو غائب ← None (لا يُسقط التشغيل — اللقطة
-    أساس مقارن لا بوابة). `exclude`: مسار يُستثنى (لقطة
+    أساس مقارن لا بوابة). لقطة بمخطط أقدم (v1 بعد رفع
+    المخطط إلى v2) تُتخطى كذلك — فجوة diff ليوم واحد
+    (انظر docstring الوحدة). `exclude`: مسار يُستثنى (لقطة
     التشغيل الحالي نفسه).
     """
     if not runs_dir or not os.path.isdir(runs_dir):

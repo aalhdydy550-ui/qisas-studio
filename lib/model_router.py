@@ -118,6 +118,27 @@ Gemini/OpenRouter). فلا موضع استدعاء داخل الشجرة
 الحتمية: الاختيار دالة حتمية من (المدخلات + حالة
 `llm_state` + صحة المحركات + سجل المكالمات) — بلا عشوائية
 وبلا اعتماد على وقت إلا عبر معامل `now` القابل للحقن في الاختبارات.
+
+جولة FCC (v0.1.67) — أنماط مسح free-claude-code §6.13، من الصفر:
+- قائمة رجوع مرتبة `FALLBACK_CHAIN` بمدخلات {provider,
+  effort, key_ref} — ‏effort‏ مسجَّل لا مفروض (Lite ‏low‏
+  لأنه يكتب مسودات قصيرة؛ Gemini/Ernie ‏standard‏)؛ و‏key_ref‏
+  «provider:1» تدقيق فقط (مفتاح واحد لكل مزود — بلا مفتاح
+  ثانٍ وبلا تدوير)؛ و‏ROUTE_ORDER‏ يُشتق منها (توافق رجعي).
+- تصنيف أعطال قانوني عام `classify_failure()` — نوع الخطأ
+  وإجراؤه (إيقاف/تجاوز) ورسالته العربية؛ و‏generate()‎‏
+  يستخدمه بدل فحص العضوية المباشر في رموز التوقف.
+- سياسة قبول `admit()` + سجل سعة `admission_ledger()` —
+  تُربط في `generate_for_tier()` فقط، و‏generate()‎‏ القديم
+  بلا مساس.
+- `usage_summary()` يضيف `tokens_estimated_today` لكل مزود
+  من `llm_state.provider_status(...)[tpd_tokens]` — تقديري
+  وموسوم كذلك صراحةً.
+- استئناف البث المقطوع `continue_text()` عبر `generate()`
+  مع قيد `continuation=True` وسبب «استئناف بعد انقطاع».
+- تجاوزات نموذج لكل طبقة `WRITING_TIERS` + ‏`generate_for_tier()`‏.
+قاعدة الإيقاف الملزم عند 429 لكل مزود لا تُضعف بأي شكل:
+لا تجاوز لمزود آخر عند 429، ولا تبديل مفاتيح للالتفاف.
 """
 import time
 
@@ -126,15 +147,39 @@ from lib import model_driver
 
 __all__ = [
     "ModelRouterError", "QuotaError", "BudgetExhaustedError",
-    "ROUTE_ORDER", "ERNIE_MODEL",
+    "ROUTE_ORDER", "FALLBACK_CHAIN", "WRITING_TIERS", "ERNIE_MODEL",
     "ROUTED_NOVEL_CALL_SITES", "UNROUTED_CALL_SITES",
     "provider_budgets", "choose", "generate", "plan_budget",
     "usage_summary", "call_log", "clear_call_log",
     "outcome_stats", "should_stop",
+    "classify_failure", "admit", "admission_ledger",
+    "continue_text", "generate_for_tier",
 ]
 
-# ─── ترتيب التوجيه المصرَّح (مباشر أولًا) ───
-ROUTE_ORDER = ("gemini", "ernie", "gemini-lite")
+# ─── قائمة الرجوع المرتبة (جولة FCC — النمط 1) ───
+# كل مدخل {provider, effort, key_ref}: ‏effort‏ مسجَّل لا
+# مفروض — Lite ‏low‏ (مسودات قصيرة ~800–950 كلمة) وGemini/
+# Ernie ‏standard‏؛ و‏key_ref‏ «provider:1» تدقيق فقط:
+# مفتاح واحد لكل مزود (بلا مفتاح ثانٍ وبلا تدوير — والتبديل
+# بين مفاتيح للالتفاف محظور كالتبديل بين مزودات عند 429).
+FALLBACK_CHAIN = (
+    {"provider": "gemini", "effort": "standard", "key_ref": "gemini:1"},
+    {"provider": "ernie", "effort": "standard", "key_ref": "ernie:1"},
+    {"provider": "gemini-lite", "effort": "low",
+     "key_ref": "gemini-lite:1"},
+)
+
+# ─── ترتيب التوجيه المصرَّح (مباشر أولًا) — يُشتق من
+# قائمة الرجوع (توافق رجعي)؛ فلا ترتيب مكتوب مرتين.
+ROUTE_ORDER = tuple(entry["provider"] for entry in FALLBACK_CHAIN)
+
+# ─── تجاوزات نموذج لكل طبقة كتابة (جولة FCC — النمط 7) ───
+# draft/extend مسودات قصيرة على Lite؛ وreview مراجعة على Gemini.
+WRITING_TIERS = {
+    "draft": "gemini-lite",
+    "extend": "gemini-lite",
+    "review": "gemini",
+}
 
 # معرّف نموذج Ernie عبر OpenRouter (من سجل الجولة: يعمل
 # ويكتب عربية أدبية سليمة؛ بلا ذكر له في الشجرة حتى الآن).
@@ -274,9 +319,20 @@ def _estimate_tokens(prompt, text):
     return max(1, total // 4)
 
 
+def _chain_entry(provider_key):
+    """مدخل قائمة الرجوع لمزود (نسخة) — {provider, effort,
+    key_ref}؛ ومدخل افتراضي لمزود خارج القائمة."""
+    for entry in FALLBACK_CHAIN:
+        if entry["provider"] == provider_key:
+            return dict(entry)
+    return {"provider": provider_key, "effort": "standard",
+            "key_ref": "%s:1" % provider_key}
+
+
 def _log_attempt(task, provider_key, model, ok, error_code=None,
                  tokens=None, tokens_estimated=False, reason=None,
-                 kind="attempt"):
+                 kind="attempt", effort=None, key_ref=None,
+                 continuation=False):
     """قيّد محاولة في سجل الوحدة (المهمة، المزود، النموذج،
     ناجح/نوع الخطأ، الرموز عند توفرها، سبب التجاوز).
 
@@ -284,7 +340,12 @@ def _log_attempt(task, provider_key, model, ok, error_code=None,
     تُخطّي قبل الإرسال (صحة/ميزانية/حصة) — فلا تُحسب
     التخطيات محاولات في المحاسبة. وحقل `action`
     (‏"المهمة:المزود") هوية الإجراء لحارس الإيقاف
-    (`should_stop(action=...)` — تكرار الإجراء نفسه)."""
+    (`should_stop(action=...)` — تكرار الإجراء نفسه).
+    وكل قيد يحمل `effort` و`key_ref` من قائمة الرجوع
+    (جولة FCC — النمط 1/تدقيق 10)، و`continuation`
+    (‏True‏ عند استئناف بث مقطوع عبر `continue_text()`).
+    """
+    chain = _chain_entry(provider_key)
     _CALL_LOG.append({
         "kind": kind,
         "action": "%s:%s" % (task, provider_key),
@@ -296,6 +357,10 @@ def _log_attempt(task, provider_key, model, ok, error_code=None,
         "tokens": tokens,
         "tokens_estimated": bool(tokens_estimated),
         "reason": reason,
+        "effort": effort if effort is not None else chain["effort"],
+        "key_ref": key_ref if key_ref is not None
+                   else chain["key_ref"],
+        "continuation": bool(continuation),
     })
 
 
@@ -657,7 +722,7 @@ def choose(task, state=None, drivers=None, now=None):
 def generate(prompt, task, provider=None, model=None, system=None,
              max_tokens=200, temperature=0.7, timeout=120,
              state=None, drivers=None, now=None,
-             expected_gain=None, cost=None):
+             expected_gain=None, cost=None, continuation=False):
     """ولّد نصًا عبر دالة واحدة فوق المحركات القائمة.
 
     prompt: نص الطلب؛ task: اسم المهمة للمحاسبة (مطلوب)؛
@@ -670,7 +735,10 @@ def generate(prompt, task, provider=None, model=None, system=None,
     (بلا شبكة)؛ now: طابع زمني للحتمية في الاختبارات؛
     expected_gain/cost: لحارس الإيقاف — يُرفض الإجراء
     الذي لا يغطي مكسبه المتوقع تكلفته (بلا أحدهما لا
-    فحص مكسب).
+    فحص مكسب)؛ continuation: ‏True‏ عند استئناف بث مقطوع
+    (يمررها `continue_text()` فقط) — فيُوسم كل قيد في
+    سجل هذه المكالمة `continuation=True` وسبب النجاح
+    «استئناف بعد انقطاع».
 
     قبل أي محاولة يُستشار حارس الإيقاف `should_stop()`:
     نفاد ميزانية الحاكم/تهدئته ← `BudgetExhaustedError`،
@@ -730,7 +798,8 @@ def generate(prompt, task, provider=None, model=None, system=None,
                 # التجاوز — يُتخطّى مع تسجيل السبب.
                 _log_attempt(task, key, model_id, False,
                              error_code=None, tokens=0,
-                             reason=reason, kind="skip")
+                             reason=reason, kind="skip",
+                             continuation=continuation)
                 entered_failover = True
                 last_error = ModelRouterError(
                     "المزود %s غير متاح: %s" % (key, reason))
@@ -747,20 +816,21 @@ def generate(prompt, task, provider=None, model=None, system=None,
                         error_code=code, tokens=0, now=now)
                 _log_attempt(task, key, model_id, False,
                              error_code=code, tokens=0,
-                             reason="فشل الإرسال (%s)" % code)
-                if code in _QUOTA_CODES:
+                             reason="فشل الإرسال (%s)" % code,
+                             continuation=continuation)
+                # التصنيف القانوني (جولة FCC — النمط 2): الإيقاف
+                # (حصة/مصادقة) يوقف المهمة بلا مزود آخر — بلا
+                # تغيير سلوك عن فحص العضوية المباشر السابق.
+                classified = classify_failure(exc)
+                if classified["kind"] == "quota":
                     remaining, _used = _remaining(
                         state, key, now=now)
                     raise QuotaError(
                         "%s — وقت إعادة الضبط %s."
                         % (_quota_message(key, entry, remaining),
                            entry["reset_at"]))
-                if code in _STOP_CODES:
-                    detail = model_driver.ERROR_MESSAGES_AR.get(
-                        code, "")
-                    raise ModelRouterError(
-                        "توقف التوليد: %s — يحتاج تدخلًا بشريًا "
-                        "ولا يُجرَّب مزود آخر." % detail)
+                if classified["action"] == "stop":
+                    raise ModelRouterError(classified["message"])
                 if provider is not None:
                     raise ModelRouterError(
                         "فشل المزود المفروض %s (%s) — بلا تجاوز "
@@ -779,7 +849,8 @@ def generate(prompt, task, provider=None, model=None, system=None,
                         error_code="unknown", tokens=0, now=now)
                 _log_attempt(task, key, model_id, False,
                              error_code="unknown", tokens=0,
-                             reason="رد فارغ من المزود")
+                             reason="رد فارغ من المزود",
+                             continuation=continuation)
                 if provider is not None:
                     raise ModelRouterError(
                         "رد فارغ من المزود %s — بلا تجاوز لمزود آخر."
@@ -794,10 +865,13 @@ def generate(prompt, task, provider=None, model=None, system=None,
                 continue
             tokens = _estimate_tokens(prompt, text)
             _record(state, model_id, True, tokens=tokens, now=now)
+            success_reason = ("استئناف بعد انقطاع" if continuation
+                              else ("تجاوز موثّق بعد فشل سابق"
+                                    if entered_failover else None))
             _log_attempt(task, key, model_id, True, tokens=tokens,
                          tokens_estimated=True,
-                         reason=("تجاوز موثّق بعد فشل سابق"
-                                 if entered_failover else None))
+                         reason=success_reason,
+                         continuation=continuation)
             return text
         if last_error is not None:
             raise last_error
@@ -821,6 +895,221 @@ def _classify(exc):
                                                 status=status)
 
 
+def classify_failure(code_or_exc):
+    """صنّف عطل مزود تصنيفًا قانونيًا عامًا (جولة FCC — النمط 2).
+
+    يقبل رمز خطأ (`"upstream_outage"`) أو استثناءً
+    (`ProviderError` أو غيره — يُصنَّف عبر `_classify`)،
+    ويرجع {code, kind, action, message}:
+    - kind من `_CODE_TO_KIND` (quota/auth/server/not_found/
+      unknown — ورمز خارج الجدول ← "unknown").
+    - action: ‏quota/auth → ‏"stop" (توقف بلا مزود آخر —
+      قاعدة الإيقاف الملزم عند 429)، وserver/not_found/
+      unknown → ‏"failover" (يُجرَّب التالي في الترتيب).
+    - message عربية تشرح الإجراء؛ ورسالة الإيقاف للمصادقة
+      هي رسالة التوليد نفسها («توقف التوليد: …») بلا تغيير.
+    بلا شبكة وبلا كتابة — قراءة من جداول الوحدة فقط.
+    """
+    if isinstance(code_or_exc, BaseException):
+        code = _classify(code_or_exc)
+    elif code_or_exc is None:
+        code = "unknown"
+    else:
+        code = str(code_or_exc)
+    kind = _CODE_TO_KIND.get(code, "unknown")
+    action = "stop" if kind in ("quota", "auth") else "failover"
+    detail = model_driver.ERROR_MESSAGES_AR.get(code, "")
+    if kind == "quota":
+        message = ("نفدت حصة المزود (429) — توقفت المهمة ولم "
+                   "يُجرَّب مزود آخر.")
+    elif kind == "auth":
+        message = ("توقف التوليد: %s — يحتاج تدخلًا بشريًا "
+                   "ولا يُجرَّب مزود آخر." % (detail or code))
+    elif kind == "server":
+        message = ("فشل المزود (%s) — يُجرَّب المزود التالي في "
+                   "الترتيب." % (detail or code))
+    elif kind == "not_found":
+        message = ("المزود أو النموذج غير موجود (%s) — يُجرَّب "
+                   "المزود التالي في الترتيب." % (detail or code))
+    else:
+        message = ("خطأ غير معروف من المزود (%s) — يُجرَّب "
+                   "المزود التالي في الترتيب." % (detail or code))
+    return {"code": code, "kind": kind, "action": action,
+            "message": message}
+
+
+# ─── سياسة قبول + سجل سعة (جولة FCC — النمط 3) ───
+
+def _admit(tier, provider, state, now):
+    """القبول الداخلي — يرجع (مسموح؟، السبب، نوع السبب).
+
+    نوع السبب واحد من: "tier" (طبقة/مزود غير مطابق)،
+    "budget" (نفاد ميزانية أو تهدئة/حصة)؛ و(None) عند
+    السماح. والفحص: قائمة سماح الطبقة (`WRITING_TIERS`)
+    + متبقي الميزانية + التهدئة + `can_call`.
+    """
+    budgets = provider_budgets()
+    if tier not in WRITING_TIERS:
+        return False, ("طبقة كتابة غير معروفة: %s — الطبقات "
+                       "المتاحة: %s."
+                       % (tier, ", ".join(sorted(WRITING_TIERS)))), \
+            "tier"
+    if provider not in budgets:
+        return False, "مزود غير معروف: %s" % provider, "tier"
+    wanted = WRITING_TIERS[tier]
+    if provider != wanted:
+        return False, ("المزود %s لا يطابق طبقة الكتابة «%s» "
+                       "(المزود المطلوب %s)."
+                       % (provider, tier, wanted)), "tier"
+    entry = budgets[provider]
+    remaining, _used = _remaining(state, provider, now=now)
+    if remaining is not None and remaining <= 0:
+        return False, _budget_message(provider, entry, remaining), \
+            "budget"
+    model_id = entry["model"]
+    cooling, retry = llm_state.cooling_down(state, model_id, now=now)
+    if cooling:
+        return False, ("المزود %s في تهدئة حصة بعد خطأ 429 — أعد "
+                       "المحاولة بعد %d ثانية (إعادة الضبط %s)؛ ولم "
+                       "يُجرَّب مزود آخر."
+                       % (provider, retry, entry["reset_at"])), \
+            "budget"
+    allowed, quota_reason, retry = llm_state.can_call(
+        state, model_id, model=model_id, now=now)
+    if not allowed:
+        if quota_reason == "cooldown":
+            return False, ("المزود %s في تهدئة حصة — أعد المحاولة "
+                           "بعد %d ثانية."
+                           % (provider, retry)), "budget"
+        return False, ("تجاوز المزود %s حد الحصة (%s) — أعد "
+                       "المحاولة بعد %d ثانية."
+                       % (provider, quota_reason, retry)), "budget"
+    return True, None, None
+
+
+def admit(tier, provider, state=None, now=None):
+    """سياسة قبول (جولة FCC — النمط 3) — (مسموح؟، السبب).
+
+    tier: طبقة كتابة من `WRITING_TIERS`؛ وprovider: المزود
+    المرشح؛ وstate: حالة `llm_state` (None = تُحمَّل)؛ وnow:
+    طابع زمني للحتمية. السبب عربي أو None عند السماح.
+    تُربط في `generate_for_tier()` فقط — و`generate()`
+    القديم بلا مساس.
+    """
+    state = state if state is not None else llm_state.load_state()
+    now = now if now is not None else time.time()
+    allowed, reason, _cause = _admit(tier, provider, state, now)
+    return allowed, reason
+
+
+def admission_ledger():
+    """سجل سعة من سجل المكالمات (جولة FCC — النمط 3).
+
+    المحاولات الفعلية (kind == ‏"attempt") = مقبول؛
+    والتخطيات (kind == ‏"skip") = مرفوض مع السبب.
+    يرجع {accepted, rejected, rejected_reasons,
+    by_provider: {مفتاح: {accepted, rejected}}} — قراءة
+    فقط، بلا تنفيذ وبلا شبكة.
+    """
+    ledger = {"accepted": 0, "rejected": 0, "rejected_reasons": [],
+              "by_provider": {key: {"accepted": 0, "rejected": 0}
+                              for key in ROUTE_ORDER}}
+    for entry in _CALL_LOG:
+        key = entry.get("provider")
+        if key not in ledger["by_provider"]:
+            ledger["by_provider"][key] = {"accepted": 0,
+                                          "rejected": 0}
+        if entry.get("kind") == "attempt":
+            ledger["accepted"] += 1
+            ledger["by_provider"][key]["accepted"] += 1
+        elif entry.get("kind") == "skip":
+            ledger["rejected"] += 1
+            ledger["by_provider"][key]["rejected"] += 1
+            reason = entry.get("reason")
+            if reason:
+                ledger["rejected_reasons"].append(reason)
+    return ledger
+
+
+def generate_for_tier(prompt, tier, task, model=None, system=None,
+                      max_tokens=200, temperature=0.7, timeout=120,
+                      state=None, drivers=None, now=None,
+                      expected_gain=None, cost=None):
+    """ولّد نصًا لمزود طبقة كتابة (جولة FCC — النمط 7).
+
+    يفحص `admit()` أولًا (طبقة + ميزانية + تهدئة) ثم
+    يفرض مزود الطبقة عبر `generate(provider=...)`.
+    طبقة مجهولة → ‏ValueError‏؛ ورفض القبول → ‏
+    `BudgetExhaustedError` عند نفاد الميزانية/التهدئة،
+    وإلا `ModelRouterError` — وبلا أي محاولة عند الرفض.
+    """
+    if tier not in WRITING_TIERS:
+        raise ValueError(
+            "طبقة كتابة غير معروفة: %s — الطبقات المتاحة: %s."
+            % (tier, ", ".join(sorted(WRITING_TIERS))))
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("البرومبت فارغ — التوليد يحتاج نص طلب")
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("اسم المهمة مطلوب للمحاسبة")
+    own_state = state is None
+    state = state if state is not None else llm_state.load_state()
+    now = now if now is not None else time.time()
+    provider = WRITING_TIERS[tier]
+    allowed, reason, cause = _admit(tier, provider, state, now)
+    if not allowed:
+        if cause == "budget":
+            raise BudgetExhaustedError(reason)
+        raise ModelRouterError(reason)
+    try:
+        return generate(prompt, task, provider=provider, model=model,
+                        system=system, max_tokens=max_tokens,
+                        temperature=temperature, timeout=timeout,
+                        state=state, drivers=drivers, now=now,
+                        expected_gain=expected_gain, cost=cost)
+    finally:
+        if own_state:
+            try:
+                llm_state.save_state(state)
+            except Exception:  # noqa: BLE001 — الحفظ لا يكسر الرد
+                pass
+
+
+def continue_text(prompt, partial_text, task, provider=None,
+                  model=None, system=None, max_tokens=200,
+                  temperature=0.7, timeout=120, state=None,
+                  drivers=None, now=None, expected_gain=None,
+                  cost=None):
+    """استأنف بثًا مقطوعًا (جولة FCC — النمط 5).
+
+    يبني برومبت استئناف (الطلب الأصلي + الجزء المتوقف +
+    تعليمة «أكمل من حيث توقفت دون تكرار») ويمرره عبر
+    `generate()`؛ فقيد السجل يحمل `continuation=True`
+    وسبب «استئناف بعد انقطاع». ‏partial‏ فارغ → ‏
+    ValueError‏. بلا شبكة جديدة — الإرسال عبر
+    `Driver.send` في `generate()` فقط.
+    """
+    if not isinstance(partial_text, str) or not partial_text.strip():
+        raise ValueError(
+            "لا نص متوقف لاستئنافه — الاستئناف يحتاج الجزء "
+            "المكتوب قبل الانقطاع")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("البرومبت فارغ — التوليد يحتاج نص طلب")
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("اسم المهمة مطلوب للمحاسبة")
+    if provider is not None and provider not in provider_budgets():
+        raise ValueError("مزود غير معروف: %s" % provider)
+    continuation_prompt = (
+        "%s\n\nالنص المكتوب حتى توقف البث:\n%s\n\n"
+        "أكمل من حيث توقفت دون تكرار ما سبق — واصل النص نفسه "
+        "بنفس الأسلوب." % (prompt, partial_text.strip()))
+    return generate(continuation_prompt, task, provider=provider,
+                    model=model, system=system,
+                    max_tokens=max_tokens, temperature=temperature,
+                    timeout=timeout, state=state, drivers=drivers,
+                    now=now, expected_gain=expected_gain, cost=cost,
+                    continuation=True)
+
+
 def plan_budget(task, estimated_calls=1, state=None, now=None,
                 expected_gain=None, cost=None):
     """مخطط الميزانية قبل التنفيذ — بلا تنفيذ بلا خطة.
@@ -828,12 +1117,13 @@ def plan_budget(task, estimated_calls=1, state=None, now=None,
     يرجع الحصة المتبقية لكل مزود: {task, estimated_calls,
     direct_provider, direct_can_run, providers: {مفتاح:
     {model, daily_limit, used_today, remaining, reset_at,
-    can_run, cooling_down, usage_fraction}}, should_stop,
-    stop_reason, stop_cause}. `can_run` تعني أن المتبقي
+    can_run, cooling_down, usage_fraction, effort, key_ref}},
+    should_stop, stop_reason, stop_cause}. `can_run` تعني أن المتبقي
     يكفي `estimated_calls`؛ وميزانية 0 = غير مضبوطة
     (remaining ‏None وdaily_limit ‏None وcan_run صحيح).
     وحقول should_stop من حارس الإيقاف (نمط 4.12) لنفس
-    المهمة. لا يستدعي أي مزود ولا يسجّل أي محاولة.
+    المهمة. و`effort`/`key_ref` من قائمة الرجوع (جولة FCC —
+    النمط 1). لا يستدعي أي مزود ولا يسجّل أي محاولة.
     """
     if not isinstance(task, str) or not task.strip():
         raise ValueError("اسم المهمة مطلوب للمحاسبة")
@@ -852,6 +1142,7 @@ def plan_budget(task, estimated_calls=1, state=None, now=None,
     providers = {}
     for key in ROUTE_ORDER:
         entry = budgets[key]
+        chain = _chain_entry(key)
         model_id = entry["model"]
         remaining, used = _remaining(state, key, now=now)
         cooling, _ = llm_state.cooling_down(state, model_id,
@@ -870,6 +1161,10 @@ def plan_budget(task, estimated_calls=1, state=None, now=None,
             "cooling_down": cooling,
             "usage_fraction": max(fractions.values())
                              if fractions else 0.0,
+            # قائمة الرجوع (جولة FCC — النمط 1): جهد مسجَّل
+            # ومرجع مفتاح تدقيقي لكل مزود.
+            "effort": chain["effort"],
+            "key_ref": chain["key_ref"],
         }
     direct = providers[ROUTE_ORDER[0]]
     return {"task": task,
@@ -888,9 +1183,14 @@ def usage_summary(state=None, now=None):
 
     {مفتاح: {model, calls_today, successes_today,
     failures_today, remaining, daily_limit, reset_at,
-    cooling_down, usage_fraction}} — قراءة فقط، بلا تنفيذ.
+    cooling_down, usage_fraction, tokens_estimated_today,
+    tokens_estimated}} — قراءة فقط، بلا تنفيذ.
     وميزانية 0 = غير مضبوطة (remaining ‏None وdaily_limit
-    ‏None).
+    ‏None). و`tokens_estimated_today` تقديري صراحةً:
+    مجموع الرموز المقدَّرة (طول النص ÷ 4) من
+    `llm_state.provider_status(...)[tpd_tokens]` — لا عدّ
+    فعلي من المزوّد، فالعلامة `tokens_estimated` ‏True‏
+    دائمًا معه.
     """
     state = state if state is not None else llm_state.load_state()
     now = now if now is not None else time.time()
@@ -909,6 +1209,12 @@ def usage_summary(state=None, now=None):
         fractions = llm_state.usage_fractions(
             state, model_id, model=model_id, now=now)
         limit = entry["daily_calls"]
+        try:
+            status = llm_state.provider_status(
+                state, model_id, model=model_id, now=now)
+            tokens_today = int(status.get("tpd_tokens") or 0)
+        except Exception:  # noqa: BLE001 — الملخص لا يكسر
+            tokens_today = 0
         summary[key] = {
             "model": model_id,
             "calls_today": int(calls.get(model_id, 0)),
@@ -921,5 +1227,7 @@ def usage_summary(state=None, now=None):
             "cooling_down": cooling,
             "usage_fraction": max(fractions.values())
                              if fractions else 0.0,
+            "tokens_estimated_today": tokens_today,
+            "tokens_estimated": True,
         }
     return summary

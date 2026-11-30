@@ -19,6 +19,7 @@ from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from lib import llm_state
 from lib.stock_dashboard import (
     StockDashboardError,
     build_dashboard,
@@ -30,7 +31,9 @@ from lib.stock_dashboard import (
     parse_published_tracker,
     render_html,
     scan_blogger,
+    scan_model_usage,
     scan_novel,
+    scan_provider_health,
     scan_reels,
     scan_story_queue_text,
     validate_coverage,
@@ -429,7 +432,7 @@ class TestBuildDashboard(unittest.TestCase):
                  "queue_text": "# طابور قصص\n\n## في الانتظار\n\n"
                                "1. **قصة** — منشور واحد\n"},
                 today=TODAY)
-            self.assertEqual(dashboard["schema_version"], 1)
+            self.assertEqual(dashboard["schema_version"], 2)
             self.assertEqual(dashboard["date"], TODAY)
             stock_fields = {"name", "kind", "ready", "published",
                             "remaining", "exhaustion_date",
@@ -519,7 +522,7 @@ class TestHtmlAndWrite(unittest.TestCase):
             self.assertTrue(json_path.endswith(".json"))
             with open(json_path, encoding="utf-8") as fh:
                 saved = json.load(fh)
-            self.assertEqual(saved["schema_version"], 1)
+            self.assertEqual(saved["schema_version"], 2)
             self.assertEqual(saved["stocks"][0]["name"],
                              "رواية الاختبار")
             previous = load_previous_snapshot(
@@ -539,6 +542,319 @@ class TestHtmlAndWrite(unittest.TestCase):
             bad = os.path.join(runs, "stock-dashboard-20260101.json")
             with open(bad, "w", encoding="utf-8") as fh:
                 fh.write("{not json")
+            self.assertIsNone(load_previous_snapshot(runs))
+
+
+NOW = 1795000000  # طابع ثابت للاختبارات (حتمية النوافذ)
+_USAGE_FIELDS = {"provider", "model", "calls_today",
+                 "successes_today", "failures_today",
+                 "tokens_estimated_today", "remaining",
+                 "daily_limit", "reset_at", "cooling_down"}
+_HEALTH_FIELDS = {"provider", "model", "driver", "available",
+                  "reason", "detail", "latency_ms"}
+
+
+def _usage_row(provider, model, calls=0, successes=0, failures=0,
+               tokens=None, remaining=None, daily_limit=None,
+               reset_at="~10:00 بتوقيت القاهرة",
+               cooling_down=False):
+    """سطر ملخص استخدام محقون (tokens ‏None = بلا رموز)."""
+    row = {"provider": provider, "model": model,
+           "calls_today": calls, "successes_today": successes,
+           "failures_today": failures, "remaining": remaining,
+           "daily_limit": daily_limit, "reset_at": reset_at,
+           "cooling_down": cooling_down}
+    if tokens is not None:
+        row["tokens_estimated_today"] = tokens
+    return row
+
+
+class TestScanModelUsage(unittest.TestCase):
+    def test_injected_usage_passes_tokens_through(self):
+        usage = {
+            "gemini": _usage_row("gemini",
+                                 "gemini-3-flash-preview",
+                                 calls=3, successes=2, failures=1,
+                                 tokens=1200, remaining=17,
+                                 daily_limit=20),
+            "ernie": _usage_row(
+                "ernie", "baidu/ernie-5.5-flash-preview:free",
+                calls=1, tokens=400, remaining=49, daily_limit=50,
+                reset_at="~02:00 بتوقيت القاهرة"),
+        }
+        rows = scan_model_usage(usage=usage, now=NOW)
+        self.assertEqual([r["provider"] for r in rows],
+                         ["gemini", "ernie"])
+        for row in rows:
+            self.assertTrue(_USAGE_FIELDS <= set(row))
+        gemini = rows[0]
+        self.assertEqual(gemini["calls_today"], 3)
+        self.assertEqual(gemini["successes_today"], 2)
+        self.assertEqual(gemini["failures_today"], 1)
+        self.assertEqual(gemini["tokens_estimated_today"], 1200)
+        self.assertEqual(gemini["remaining"], 17)
+        self.assertEqual(gemini["daily_limit"], 20)
+        self.assertFalse(gemini["cooling_down"])
+
+    def test_tokens_come_from_provider_status_when_missing(self):
+        state = llm_state.default_state()
+        llm_state.record_attempt(
+            state, "gemini-3-flash-preview", True, now=NOW,
+            model="gemini-3-flash-preview", tokens=400)
+        usage = {"gemini": _usage_row(
+            "gemini", "gemini-3-flash-preview", calls=1)}
+        rows = scan_model_usage(state, usage=usage, now=NOW)
+        self.assertEqual(rows[0]["tokens_estimated_today"], 400)
+        # الرموز موسومة تقديرية باسم الحقل نفسه.
+        self.assertIn("estimated", "tokens_estimated_today")
+
+    def test_missing_optional_fields_fall_back_to_budgets(self):
+        # بلا نموذج وبلا متبقٍ وبلا حدّ: من جدول الميزانيات.
+        usage = {"gemini-lite": {"calls_today": 5}}
+        rows = scan_model_usage(usage=usage, now=NOW)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["model"], "gemini-3.1-flash-lite")
+        self.assertEqual(row["daily_limit"], 500)
+        self.assertEqual(row["remaining"], 495)
+        self.assertEqual(row["successes_today"], 0)
+        self.assertEqual(row["failures_today"], 0)
+        self.assertFalse(row["cooling_down"])
+
+    def test_order_follows_budgets_not_insertion(self):
+        usage = {
+            "gemini-lite": _usage_row("gemini-lite",
+                                      "gemini-3.1-flash-lite"),
+            "gemini": _usage_row("gemini",
+                                 "gemini-3-flash-preview"),
+        }
+        rows = scan_model_usage(usage=usage, now=NOW)
+        self.assertEqual([r["provider"] for r in rows],
+                         ["gemini", "gemini-lite"])
+
+    def test_default_path_reads_live_summary(self):
+        # المسار الافتراضي: usage_summary + provider_status
+        # على الحالة المحفوظة (قراءة فقط) — بنية فقط.
+        rows = scan_model_usage(now=NOW)
+        self.assertEqual([r["provider"] for r in rows],
+                         ["gemini", "ernie", "gemini-lite"])
+        for row in rows:
+            self.assertTrue(_USAGE_FIELDS <= set(row))
+            self.assertIsInstance(row["calls_today"], int)
+
+    def test_non_dict_usage_raises(self):
+        with self.assertRaises(StockDashboardError):
+            scan_model_usage(usage=["not", "a", "dict"])
+
+
+class TestScanProviderHealth(unittest.TestCase):
+    def _report(self):
+        return {
+            "gemini": {"available": True,
+                       "detail": "مساعد Gemini موجود"},
+            "openrouter-free": {"available": False,
+                                "reason": "missing_cli",
+                                "detail": "أمر omniroute غير موجود"},
+            "gemini-flash-lite": {"available": True,
+                                  "detail": "مساعد Gemini موجود"},
+        }
+
+    def test_injected_report_and_latencies(self):
+        cards = scan_provider_health(
+            health_report=self._report(),
+            latencies={"gemini": 12.34, "openrouter-free": 5.0,
+                       "gemini-flash-lite": 0.5})
+        self.assertEqual([c["provider"] for c in cards],
+                         ["gemini", "ernie", "gemini-lite"])
+        for card in cards:
+            self.assertTrue(_HEALTH_FIELDS <= set(card))
+        self.assertEqual(cards[0]["driver"], "gemini")
+        self.assertEqual(cards[0]["model"],
+                         "gemini-3-flash-preview")
+        self.assertTrue(cards[0]["available"])
+        self.assertIsNone(cards[0]["reason"])
+        self.assertEqual(cards[0]["latency_ms"], 12.34)
+        self.assertFalse(cards[1]["available"])
+        self.assertEqual(cards[1]["reason"], "missing_cli")
+        self.assertEqual(cards[1]["detail"],
+                         "أمر omniroute غير موجود")
+        self.assertEqual(cards[1]["latency_ms"], 5.0)
+
+    def test_injected_without_latencies_is_none(self):
+        cards = scan_provider_health(health_report=self._report())
+        self.assertTrue(all(c["latency_ms"] is None
+                            for c in cards))
+
+    def test_latencies_keyed_by_provider_also_work(self):
+        cards = scan_provider_health(
+            health_report=self._report(),
+            latencies={"ernie": 7.25})
+        self.assertEqual(cards[1]["latency_ms"], 7.25)
+        self.assertIsNone(cards[0]["latency_ms"])
+
+    def test_missing_driver_becomes_unavailable_card(self):
+        cards = scan_provider_health(
+            health_report={"gemini": {"available": True}})
+        self.assertEqual(len(cards), 3)
+        ernie = cards[1]
+        self.assertFalse(ernie["available"])
+        self.assertIsNone(ernie["reason"])
+        self.assertIsNone(ernie["detail"])
+        self.assertIsNone(ernie["latency_ms"])
+
+    def test_report_keyed_by_provider_falls_back(self):
+        cards = scan_provider_health(
+            health_report={"ernie": {"available": False,
+                                     "reason": "missing_cli",
+                                     "detail": "بلا محرك"}})
+        self.assertFalse(cards[1]["available"])
+        self.assertEqual(cards[1]["reason"], "missing_cli")
+
+    def test_default_path_measures_light_health(self):
+        # المسار الافتراضي: driver_health_all + زمن health()
+        # الخفيف لكل محرك — بنية وأزمنة فقط (بلا شبكة ثقيلة).
+        cards = scan_provider_health()
+        self.assertEqual([c["provider"] for c in cards],
+                         ["gemini", "ernie", "gemini-lite"])
+        for card in cards:
+            self.assertTrue(_HEALTH_FIELDS <= set(card))
+            self.assertIsInstance(card["available"], bool)
+            self.assertIsInstance(card["latency_ms"], float)
+            self.assertGreaterEqual(card["latency_ms"], 0.0)
+        drivers = {c["provider"]: c["driver"] for c in cards}
+        self.assertEqual(drivers, {"gemini": "gemini",
+                                   "ernie": "openrouter-free",
+                                   "gemini-lite":
+                                       "gemini-flash-lite"})
+
+
+class TestDashboardProviders(unittest.TestCase):
+    def _providers(self):
+        usage = scan_model_usage(
+            usage={"gemini": _usage_row(
+                "gemini", "gemini-3-flash-preview", calls=3,
+                tokens=1200, remaining=17, daily_limit=20)},
+            now=NOW)
+        health = scan_provider_health(
+            health_report={"gemini": {"available": True,
+                                      "detail": "مساعد موجود"}},
+            latencies={"gemini": 12.3})
+        return {"usage": usage, "health": health}
+
+    def test_dict_providers_adds_key_and_schema_v2(self):
+        dashboard = build_dashboard({}, today=TODAY,
+                                    providers=self._providers())
+        self.assertEqual(dashboard["schema_version"], 2)
+        self.assertEqual(set(dashboard["providers"]),
+                         {"usage", "health"})
+        self.assertEqual(
+            dashboard["providers"]["usage"][0]["provider"],
+            "gemini")
+        self.assertEqual(
+            dashboard["providers"]["health"][0]["provider"],
+            "gemini")
+        self.assertTrue(any("تقديرية" in n
+                            for n in dashboard["notes"]))
+
+    def test_bare_health_list_normalizes(self):
+        health = scan_provider_health(
+            health_report={"gemini": {"available": True}},
+            latencies={"gemini": 1.5})
+        dashboard = build_dashboard({}, today=TODAY,
+                                    providers=health)
+        self.assertEqual(dashboard["providers"]["health"], health)
+        self.assertEqual(dashboard["providers"]["usage"], [])
+
+    def test_bare_usage_list_normalizes(self):
+        usage = scan_model_usage(
+            usage={"ernie": _usage_row(
+                "ernie", "baidu/ernie-5.5-flash-preview:free",
+                calls=2, tokens=800)},
+            now=NOW)
+        dashboard = build_dashboard({}, today=TODAY,
+                                    providers=usage)
+        self.assertEqual(dashboard["providers"]["usage"], usage)
+        self.assertEqual(dashboard["providers"]["health"], [])
+
+    def test_no_providers_means_no_key(self):
+        dashboard = build_dashboard({}, today=TODAY)
+        self.assertNotIn("providers", dashboard)
+        dashboard = build_dashboard({}, today=TODAY,
+                                    providers=None)
+        self.assertNotIn("providers", dashboard)
+
+    def test_invalid_providers_type_raises(self):
+        with self.assertRaises(StockDashboardError):
+            build_dashboard({}, today=TODAY, providers="gemini")
+
+    def test_html_providers_table_merges_usage_and_health(self):
+        dashboard = build_dashboard({}, today=TODAY,
+                                    providers=self._providers())
+        text = render_html(dashboard)
+        self.assertEqual(_check_html_well_formed(text), [])
+        self.assertIn("المزودون", text)
+        self.assertIn("gemini-3-flash-preview", text)
+        self.assertIn("12.3", text)  # زمن الاستجابة المقاس
+        self.assertIn("1200", text)  # الرموز التقديرية
+        self.assertIn("17", text)  # المتبقي
+        self.assertIn("نعم", text)  # متاح؟
+
+    def test_html_without_providers_shows_line(self):
+        dashboard = build_dashboard({}, today=TODAY)
+        text = render_html(dashboard)
+        self.assertIn("بلا بيانات مزودين", text)
+        self.assertNotIn("gemini-3-flash-preview", text)
+
+    def test_html_health_only_shows_dashes_for_usage(self):
+        health = scan_provider_health(
+            health_report={"gemini": {"available": False,
+                                      "reason": "missing_cli",
+                                      "detail": "بلا محرك"}})
+        dashboard = build_dashboard({}, today=TODAY,
+                                    providers=health)
+        text = render_html(dashboard)
+        self.assertIn("لا", text)  # متاح؟ = لا
+        self.assertIn("—", text)  # مكالمات/رموز/متبقٍ بلا استخدام
+
+    def test_html_escapes_provider_text(self):
+        providers = {
+            "usage": [{"provider": "<b>x</b>",
+                       "model": "<script>alert(1)</script>",
+                       "calls_today": 1, "successes_today": 1,
+                       "failures_today": 0,
+                       "tokens_estimated_today": 10,
+                       "remaining": 19, "daily_limit": 20,
+                       "reset_at": "~10:00",
+                       "cooling_down": False}],
+            "health": []}
+        text = render_html(build_dashboard(
+            {}, today=TODAY, providers=providers))
+        self.assertNotIn("<script>alert(1)</script>", text)
+        self.assertNotIn("<b>x</b>", text)
+        self.assertIn("&lt;script&gt;", text)
+
+    def test_write_load_round_trip_keeps_providers_v2(self):
+        dashboard = build_dashboard({}, today=TODAY,
+                                    providers=self._providers())
+        with tempfile.TemporaryDirectory() as runs:
+            json_path, _html = write_dashboard(dashboard, runs)
+            with open(json_path, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            self.assertEqual(saved["schema_version"], 2)
+            self.assertEqual(saved["providers"],
+                             dashboard["providers"])
+            self.assertEqual(load_previous_snapshot(runs)["date"],
+                             TODAY)
+
+    def test_load_previous_skips_v1_snapshot(self):
+        # فجوة diff ليوم واحد بعد الانتقال إلى v2: لقطة v1
+        # تُتخطى بأمان (لا تُقارَن ولا تُسقط التشغيل).
+        with tempfile.TemporaryDirectory() as runs:
+            v1 = os.path.join(
+                runs, "stock-dashboard-20261129-210000.json")
+            with open(v1, "w", encoding="utf-8") as fh:
+                json.dump({"schema_version": 1, "date": "2026-11-29",
+                           "stocks": []}, fh)
             self.assertIsNone(load_previous_snapshot(runs))
 
 
