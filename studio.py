@@ -255,7 +255,7 @@ def _print_translated(prefix, exc, context, lang="ar"):
     else:
         print(errors_lib.format_error(explained))
 
-VERSION = "0.1.67"
+VERSION = "0.1.68"
 # قيد ترخيص الصوت الإنجليزي (الموجة الأولى — W3، مقروء من بطاقة
 # الموديل en_US-ryan-medium: CC BY-NC-SA 4.0، انظر docs/voices.md):
 # يظهر حرفيًا في نص مساعدة --lang في أوامر run/long-video/
@@ -8669,13 +8669,17 @@ def cmd_model_router(args, out):
                 # None — تُعرض «غير محدودة» بدل كسر تنسيق %d.
                 remaining = entry.get("remaining")
                 limit = entry.get("daily_limit")
+                tokens = entry.get("tokens_estimated_today")
+                tokens_text = ("—" if tokens is None
+                               else "~%d رمزًا تقديريًا" % tokens)
                 lines.append(
-                    "%s (%s): %d مكالمة — المتبقي %s من %s"
+                    "%s (%s): %d مكالمة — المتبقي %s من %s — %s"
                     % (key, entry.get("model"),
                        entry.get("calls_today"),
                        "غير محدودة" if remaining is None
                        else remaining,
-                       "غير محدودة" if limit is None else limit))
+                       "غير محدودة" if limit is None else limit,
+                       tokens_text))
             return _emit_ok(out, {"providers": summary},
                             human="\n".join(lines))
         if args.model_router_cmd == "review":
@@ -8724,9 +8728,29 @@ def cmd_stock_dashboard(args, out):
                 code=2)
         sources["queue_path"] = queue_path
     runs_dir = _ibrahim_runs_dir(args) or _sd_default_runs()
+    providers = None
+    providers_note = None
+    if getattr(args, "providers", False):
+        # قسم اختياري (جولة FCC): استخدام النماذج + بطاقات
+        # الصحة — فحص health() الخفيف فقط، بلا توليد. عطل
+        # الفحص لا يُسقط اللوحة: تُبنى بلا قسم مع ملاحظة.
+        try:
+            from lib import llm_state as _ls
+            state = _ls.load_state()
+            providers = {
+                "usage": _sd.scan_model_usage(state=state),
+                "health": _sd.scan_provider_health(),
+            }
+        except Exception as exc:  # noqa: BLE001 — قسم اختياري
+            providers = None
+            providers_note = ("تعذّر فحص المزودين لقسم اللوحة: %s"
+                              % exc)
     try:
         previous = _sd.load_previous_snapshot(runs_dir)
-        dashboard = _sd.build_dashboard(sources, previous=previous)
+        dashboard = _sd.build_dashboard(
+            sources, previous=previous, providers=providers)
+        if providers_note is not None:
+            dashboard.setdefault("notes", []).append(providers_note)
         json_path, html_path = _sd.write_dashboard(dashboard,
                                                    runs_dir)
     except _sd.StockDashboardError as e:
@@ -8736,11 +8760,18 @@ def cmd_stock_dashboard(args, out):
            "stocks": dashboard.get("stocks"),
            "alerts": dashboard.get("alerts"),
            "changes": dashboard.get("changes"),
-           "notes": dashboard.get("notes")}
+           "notes": dashboard.get("notes"),
+           "providers": dashboard.get("providers")}
     lines = ["لوحة المخزون — %s: %d مخزون، %d تنبيه"
              % (dashboard.get("date"),
                 len(dashboard.get("stocks") or []),
                 len(dashboard.get("alerts") or []))]
+    if dashboard.get("providers") is not None:
+        lines.append("المزودون: %d بطاقة صحة"
+                     % len(dashboard["providers"].get("health")
+                           or []))
+    if providers_note is not None:
+        lines.append(providers_note)
     for alert in dashboard.get("alerts") or []:
         lines.append("تنبيه: %s" % alert.get("message"))
     lines.append("JSON: %s" % json_path)
@@ -10733,6 +10764,9 @@ def main():
                    help="ملف طابور القصص (اختياري)")
     p.add_argument("--runs-dir", default=None,
                    help="مجلد runs للإخراج (الافتراضي: runs/)")
+    p.add_argument("--providers", action="store_true",
+                   help="أضف قسم المزودين: استخدام النماذج + "
+                        "بطاقات الصحة (فحص health() الخفيف)")
     p = sub.add_parser("comment-triage",
                        help="فرز التعليقات: جلب + تصنيف + ملف "
                             "مراجعة صباحي")

@@ -13,6 +13,11 @@
 بمعدل النجاح الحديث (نمط 4.2)؛ «صفر = غير مضبوط»
 (نمط 4.12)؛ حارس إيقاف `should_stop()` (ميزانية/
 سلسلة فشل/تكرار/مكسب-تكلفة).
+جولة FCC: قائمة رجوع مرتبة `FALLBACK_CHAIN` (جهد + مرجع
+مفتاح)؛ تصنيف أعطال قانوني `classify_failure()`؛ سياسة
+قبول `admit()` + سجل سعة `admission_ledger()`؛ رموز تقديرية
+في `usage_summary()`؛ استئناف `continue_text()`؛ طبقات
+كتابة `WRITING_TIERS` + ‏`generate_for_tier()`.
 """
 import os
 import sys
@@ -752,6 +757,371 @@ class TestShouldStop(unittest.TestCase):
                         expected_gain=5, cost=10)
         self.assertIn("المكسب", str(ctx.exception))
         self.assertEqual(drivers["gemini"].calls, [])
+
+
+class TestFallbackChain(unittest.TestCase):
+    """قائمة الرجوع المرتبة (جولة FCC — النمط 1 + تدقيق 10)."""
+
+    def setUp(self):
+        mr.clear_call_log()
+
+    def test_chain_entries_have_provider_effort_key_ref(self):
+        self.assertEqual(
+            [e["provider"] for e in mr.FALLBACK_CHAIN],
+            ["gemini", "ernie", "gemini-lite"])
+        self.assertEqual(
+            {e["provider"]: e["effort"] for e in mr.FALLBACK_CHAIN},
+            {"gemini": "standard", "ernie": "standard",
+             "gemini-lite": "low"})
+        for entry in mr.FALLBACK_CHAIN:
+            self.assertEqual(entry["key_ref"],
+                             "%s:1" % entry["provider"])
+            self.assertIn(entry["effort"],
+                          ("low", "standard", "high"))
+
+    def test_route_order_derived_from_chain(self):
+        self.assertEqual(
+            mr.ROUTE_ORDER,
+            tuple(e["provider"] for e in mr.FALLBACK_CHAIN))
+
+    def test_call_log_carries_effort_and_key_ref(self):
+        drivers = _drivers()
+        state = state_lib.default_state()
+        mr.generate("اكتب فصلًا", "فصل-رواية",
+                    state=state, drivers=drivers, now=NOW)
+        attempts = [e for e in mr.call_log()
+                    if e["kind"] == "attempt"]
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(attempts[0]["effort"], "standard")
+        self.assertEqual(attempts[0]["key_ref"], "gemini:1")
+        self.assertFalse(attempts[0]["continuation"])
+
+    def test_skip_log_carries_effort_and_key_ref(self):
+        unhealthy = _FakeDriver("gemini", healthy=False)
+        drivers = _drivers(gemini=unhealthy)
+        state = state_lib.default_state()
+        mr.generate("اكتب فصلًا", "فصل-رواية",
+                    state=state, drivers=drivers, now=NOW)
+        skips = [e for e in mr.call_log() if e["kind"] == "skip"]
+        self.assertEqual(len(skips), 1)
+        self.assertEqual(skips[0]["effort"], "standard")
+        self.assertEqual(skips[0]["key_ref"], "gemini:1")
+        attempts = [e for e in mr.call_log()
+                    if e["kind"] == "attempt"]
+        self.assertEqual(attempts[0]["effort"], "standard")
+        self.assertEqual(attempts[0]["key_ref"], "ernie:1")
+
+    def test_plan_budget_shows_effort_and_key_ref(self):
+        plan = mr.plan_budget("فصل-رواية", 1,
+                              state=state_lib.default_state(), now=NOW)
+        self.assertEqual(plan["providers"]["gemini"]["effort"],
+                         "standard")
+        self.assertEqual(plan["providers"]["gemini"]["key_ref"],
+                         "gemini:1")
+        self.assertEqual(
+            plan["providers"]["gemini-lite"]["effort"], "low")
+        self.assertEqual(
+            plan["providers"]["gemini-lite"]["key_ref"],
+            "gemini-lite:1")
+
+
+class TestClassifyFailure(unittest.TestCase):
+    """التصنيف القانوني للأعطال (جولة FCC — النمط 2)."""
+
+    def test_quota_code_stops(self):
+        result = mr.classify_failure("quota_or_region_restriction")
+        self.assertEqual(result["kind"], "quota")
+        self.assertEqual(result["action"], "stop")
+        self.assertIn("429", result["message"])
+        self.assertIn("لم يُجرَّب مزود آخر", result["message"])
+        result = mr.classify_failure("turn_usage_limit_refused")
+        self.assertEqual((result["kind"], result["action"]),
+                         ("quota", "stop"))
+
+    def test_auth_code_stops(self):
+        for code in ("invalid_credentials", "inactive_subscription",
+                     "insufficient_funds"):
+            result = mr.classify_failure(code)
+            self.assertEqual(result["kind"], "auth")
+            self.assertEqual(result["action"], "stop")
+            self.assertIn("توقف التوليد", result["message"])
+            self.assertIn("ولا يُجرَّب مزود آخر", result["message"])
+
+    def test_server_and_not_found_failover(self):
+        for code, kind in (("upstream_outage", "server"),
+                           ("turn_not_started", "server"),
+                           ("missing_cli", "not_found"),
+                           ("model_catalog_outage", "not_found"),
+                           ("unknown", "unknown")):
+            result = mr.classify_failure(code)
+            self.assertEqual(result["kind"], kind)
+            self.assertEqual(result["action"], "failover")
+            self.assertIn("التالي", result["message"])
+
+    def test_unknown_code_maps_to_unknown_failover(self):
+        result = mr.classify_failure("رمز-غير-موجود")
+        self.assertEqual(result["kind"], "unknown")
+        self.assertEqual(result["action"], "failover")
+
+    def test_exception_input_is_classified(self):
+        result = mr.classify_failure(
+            md.ProviderError("quota_or_region_restriction"))
+        self.assertEqual((result["kind"], result["action"]),
+                         ("quota", "stop"))
+        result = mr.classify_failure(Exception("503 Service "
+                                               "Unavailable"))
+        self.assertEqual((result["kind"], result["action"]),
+                         ("server", "failover"))
+        result = mr.classify_failure(Exception("429 Too Many "
+                                               "Requests"))
+        self.assertEqual((result["kind"], result["action"]),
+                         ("quota", "stop"))
+
+    def test_generate_auth_failure_keeps_stop_message(self):
+        failing = _FakeDriver(
+            "gemini", fail=md.ProviderError("invalid_credentials"))
+        drivers = _drivers(gemini=failing)
+        state = state_lib.default_state()
+        with self.assertRaises(mr.ModelRouterError) as ctx:
+            mr.generate("اكتب فصلًا", "فصل-رواية",
+                        state=state, drivers=drivers, now=NOW)
+        self.assertIn("توقف التوليد", str(ctx.exception))
+        self.assertEqual(drivers["openrouter-free"].calls, [])
+
+
+class TestAdmitAndLedger(unittest.TestCase):
+    """سياسة القبول + سجل السعة (جولة FCC — النمط 3)."""
+
+    def setUp(self):
+        mr.clear_call_log()
+
+    def test_admit_allows_matching_tier_and_provider(self):
+        state = state_lib.default_state()
+        allowed, reason = mr.admit("draft", "gemini-lite",
+                                   state=state, now=NOW)
+        self.assertTrue(allowed)
+        self.assertIsNone(reason)
+        allowed, reason = mr.admit("review", "gemini",
+                                   state=state, now=NOW)
+        self.assertTrue(allowed)
+        allowed, reason = mr.admit("extend", "gemini-lite",
+                                   state=state, now=NOW)
+        self.assertTrue(allowed)
+
+    def test_admit_rejects_wrong_provider_for_tier(self):
+        state = state_lib.default_state()
+        allowed, reason = mr.admit("draft", "gemini",
+                                   state=state, now=NOW)
+        self.assertFalse(allowed)
+        self.assertIn("gemini-lite", reason)
+        allowed, reason = mr.admit("review", "ernie",
+                                   state=state, now=NOW)
+        self.assertFalse(allowed)
+        self.assertIn("gemini", reason)
+
+    def test_admit_rejects_unknown_tier(self):
+        allowed, reason = mr.admit("غير-موجودة", "gemini",
+                                   state=state_lib.default_state(),
+                                   now=NOW)
+        self.assertFalse(allowed)
+        self.assertIn("غير معروفة", reason)
+
+    def test_admit_rejects_exhausted_budget(self):
+        state = state_lib.default_state()
+        _exhaust(state, oc.GEMINI_LITE_DEFAULT_MODEL, 500)
+        allowed, reason = mr.admit("draft", "gemini-lite",
+                                   state=state, now=NOW)
+        self.assertFalse(allowed)
+        self.assertIn("نفدت", reason)
+
+    def test_admit_rejects_cooling_down_provider(self):
+        failing = _FakeDriver(
+            "gemini-flash-lite",
+            fail=md.ProviderError("quota_or_region_restriction"))
+        state = state_lib.default_state()
+        with self.assertRaises(mr.QuotaError):
+            mr.generate("اكتب فصلًا", "فصل-رواية",
+                        provider="gemini-lite", state=state,
+                        drivers=_drivers(lite=failing), now=NOW)
+        allowed, reason = mr.admit("draft", "gemini-lite",
+                                   state=state, now=NOW)
+        self.assertFalse(allowed)
+        self.assertIn("تهدئة", reason)
+
+    def test_admission_ledger_counts_attempts_and_skips(self):
+        _seed_log([("gemini", True), ("ernie", False)])
+        mr._log_attempt("فصل-رواية", "gemini",
+                        mr.provider_budgets()["gemini"]["model"],
+                        False, kind="skip", reason="تخطي صحة")
+        ledger = mr.admission_ledger()
+        self.assertEqual(ledger["accepted"], 2)
+        self.assertEqual(ledger["rejected"], 1)
+        self.assertEqual(ledger["rejected_reasons"], ["تخطي صحة"])
+        self.assertEqual(ledger["by_provider"]["gemini"],
+                         {"accepted": 1, "rejected": 1})
+        self.assertEqual(ledger["by_provider"]["ernie"],
+                         {"accepted": 1, "rejected": 0})
+
+    def test_admission_ledger_empty_log(self):
+        ledger = mr.admission_ledger()
+        self.assertEqual(ledger["accepted"], 0)
+        self.assertEqual(ledger["rejected"], 0)
+        self.assertEqual(ledger["rejected_reasons"], [])
+
+
+class TestUsageTokensEstimated(unittest.TestCase):
+    """الرموز التقديرية في ملخص الاستخدام (جولة FCC — النمط 4)."""
+
+    def setUp(self):
+        mr.clear_call_log()
+
+    def test_usage_summary_tokens_estimated_today(self):
+        state = state_lib.default_state()
+        drivers = _drivers()
+        mr.generate("اكتب فصلًا", "فصل-رواية",
+                    state=state, drivers=drivers, now=NOW)
+        summary = mr.usage_summary(state=state, now=NOW)
+        # تقدير الرموز (طول البرومبت + الرد) ÷ 4.
+        expected = (len("اكتب فصلًا") + len("رد Gemini")) // 4
+        self.assertEqual(summary["gemini"]["tokens_estimated_today"],
+                         expected)
+        self.assertTrue(summary["gemini"]["tokens_estimated"])
+        self.assertEqual(summary["ernie"]["tokens_estimated_today"],
+                         0)
+        self.assertTrue(summary["ernie"]["tokens_estimated"])
+
+    def test_usage_summary_tokens_zero_before_any_call(self):
+        summary = mr.usage_summary(
+            state=state_lib.default_state(), now=NOW)
+        for key in mr.ROUTE_ORDER:
+            self.assertEqual(
+                summary[key]["tokens_estimated_today"], 0)
+
+
+class TestContinueText(unittest.TestCase):
+    """استئناف البث المقطوع (جولة FCC — النمط 5)."""
+
+    def setUp(self):
+        mr.clear_call_log()
+
+    def test_empty_partial_rejected(self):
+        with self.assertRaises(ValueError):
+            mr.continue_text("اكتب فصلًا", "   ", "فصل-رواية",
+                             state=state_lib.default_state(),
+                             drivers=_drivers(), now=NOW)
+        with self.assertRaises(ValueError):
+            mr.continue_text("اكتب فصلًا", "", "فصل-رواية",
+                             state=state_lib.default_state(),
+                             drivers=_drivers(), now=NOW)
+
+    def test_continue_builds_resume_prompt_and_logs_it(self):
+        drivers = _drivers()
+        state = state_lib.default_state()
+        text = mr.continue_text("اكتب فصلًا", "كان يا ما كان",
+                                "فصل-رواية", state=state,
+                                drivers=drivers, now=NOW)
+        self.assertEqual(text, "رد Gemini")
+        sent = drivers["gemini"].calls[0]["prompt"]
+        self.assertIn("اكتب فصلًا", sent)
+        self.assertIn("كان يا ما كان", sent)
+        self.assertIn("دون تكرار", sent)
+        attempts = [e for e in mr.call_log()
+                    if e["kind"] == "attempt"]
+        self.assertEqual(len(attempts), 1)
+        self.assertTrue(attempts[0]["continuation"])
+        self.assertEqual(attempts[0]["reason"],
+                         "استئناف بعد انقطاع")
+
+    def test_continue_with_forced_provider(self):
+        drivers = _drivers()
+        state = state_lib.default_state()
+        text = mr.continue_text("اكتب فصلًا", "نص متوقف",
+                                "فصل-رواية", provider="ernie",
+                                state=state, drivers=drivers, now=NOW)
+        self.assertEqual(text, "رد Ernie")
+        self.assertEqual(drivers["gemini"].calls, [])
+
+    def test_continue_unknown_provider_rejected(self):
+        with self.assertRaises(ValueError):
+            mr.continue_text("اكتب فصلًا", "نص متوقف",
+                             "فصل-رواية", provider="غير-موجود",
+                             state=state_lib.default_state(),
+                             drivers=_drivers(), now=NOW)
+
+
+class TestWritingTiers(unittest.TestCase):
+    """تجاوزات نموذج لكل طبقة (جولة FCC — النمط 7)."""
+
+    def setUp(self):
+        mr.clear_call_log()
+
+    def test_writing_tiers_table(self):
+        self.assertEqual(mr.WRITING_TIERS,
+                         {"draft": "gemini-lite",
+                          "extend": "gemini-lite",
+                          "review": "gemini"})
+
+    def test_generate_for_tier_draft_uses_lite(self):
+        drivers = _drivers()
+        state = state_lib.default_state()
+        text = mr.generate_for_tier("اكتب مسودة", "draft",
+                                    "فصل-رواية", state=state,
+                                    drivers=drivers, now=NOW)
+        self.assertEqual(text, "رد Lite")
+        self.assertEqual(drivers["gemini"].calls, [])
+        self.assertEqual(drivers["openrouter-free"].calls, [])
+        self.assertEqual(len(drivers["gemini-flash-lite"].calls), 1)
+
+    def test_generate_for_tier_review_uses_gemini(self):
+        drivers = _drivers()
+        state = state_lib.default_state()
+        text = mr.generate_for_tier("راجع الفصل", "review",
+                                    "فصل-رواية", state=state,
+                                    drivers=drivers, now=NOW)
+        self.assertEqual(text, "رد Gemini")
+        self.assertEqual(drivers["openrouter-free"].calls, [])
+
+    def test_generate_for_tier_extend_uses_lite(self):
+        drivers = _drivers()
+        state = state_lib.default_state()
+        text = mr.generate_for_tier("مدّد الفصل", "extend",
+                                    "فصل-رواية", state=state,
+                                    drivers=drivers, now=NOW)
+        self.assertEqual(text, "رد Lite")
+
+    def test_generate_for_tier_unknown_tier_rejected(self):
+        with self.assertRaises(ValueError):
+            mr.generate_for_tier("نص", "غير-موجودة", "فصل-رواية",
+                                 state=state_lib.default_state(),
+                                 drivers=_drivers(), now=NOW)
+
+    def test_generate_for_tier_refuses_exhausted_tier_budget(self):
+        state = state_lib.default_state()
+        _exhaust(state, oc.GEMINI_LITE_DEFAULT_MODEL, 500)
+        drivers = _drivers()
+        with self.assertRaises(mr.BudgetExhaustedError) as ctx:
+            mr.generate_for_tier("اكتب مسودة", "draft",
+                                 "فصل-رواية", state=state,
+                                 drivers=drivers, now=NOW)
+        self.assertIn("نفدت", str(ctx.exception))
+        # الرفض قبل أي محاولة — بلا استدعاء محرك.
+        self.assertEqual(drivers["gemini"].calls, [])
+        self.assertEqual(drivers["openrouter-free"].calls, [])
+        self.assertEqual(drivers["gemini-flash-lite"].calls, [])
+        self.assertEqual(mr.call_log(), [])
+
+    def test_generate_for_tier_429_stops_without_second_provider(self):
+        failing = _FakeDriver(
+            "gemini",
+            fail=md.ProviderError("quota_or_region_restriction"))
+        drivers = _drivers(gemini=failing)
+        state = state_lib.default_state()
+        with self.assertRaises(mr.QuotaError):
+            mr.generate_for_tier("راجع الفصل", "review",
+                                 "فصل-رواية", state=state,
+                                 drivers=drivers, now=NOW)
+        self.assertEqual(drivers["openrouter-free"].calls, [])
+        self.assertEqual(drivers["gemini-flash-lite"].calls, [])
 
 
 if __name__ == "__main__":

@@ -276,6 +276,20 @@ class TestModelRouterCli(_MainMixin):
                 self.assertIn("remaining", entry)
                 self.assertIn("daily_limit", entry)
 
+    def test_usage_includes_estimated_tokens(self):
+        # جولة FCC: ملخص الاستخدام يحمل الرموز التقديرية
+        # لليوم لكل مزود، موسومة تقديرية صراحةً.
+        with tempfile.TemporaryDirectory() as td:
+            rc, doc = self._main_json(
+                td, ["studio.py", "--json", "model-router", "usage"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(doc["ok"])
+            for entry in doc["providers"].values():
+                self.assertIn("tokens_estimated_today", entry)
+                self.assertIsInstance(
+                    entry["tokens_estimated_today"], int)
+                self.assertTrue(entry["tokens_estimated"])
+
     def test_generate_empty_prompt_arabic_error(self):
         with tempfile.TemporaryDirectory() as td:
             rc, doc = self._main_json(
@@ -392,6 +406,30 @@ class TestStockDashboardCli(_MainMixin):
             self.assertEqual(rc, 2)
             self.assertFalse(doc["ok"])
             self.assertIn("الطابور", doc["error"])
+
+    def test_dashboard_with_providers(self):
+        # جولة FCC: علَم --providers يضيف قسم المزودين
+        # (استخدام + صحة) إلى JSON/HTML بالمخطط v2.
+        with tempfile.TemporaryDirectory() as td:
+            novels, videos, blogger = self._sources(td)
+            runs = os.path.join(td, "runs")
+            rc, doc = self._main_json(
+                td, ["studio.py", "--json", "stock-dashboard",
+                     "--novels-root", novels, "--videos-dir", videos,
+                     "--blogger-dir", blogger, "--runs-dir", runs,
+                     "--providers"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(doc["ok"])
+            self.assertIsNotNone(doc["providers"])
+            self.assertEqual(len(doc["providers"]["usage"]), 3)
+            self.assertEqual(len(doc["providers"]["health"]), 3)
+            with open(doc["json_path"], encoding="utf-8") as fh:
+                saved = json.load(fh)
+            self.assertEqual(saved["schema_version"], 2)
+            self.assertIn("providers", saved)
+            with open(doc["html_path"], encoding="utf-8") as fh:
+                html = fh.read()
+            self.assertIn("المزودون", html)
 
 
 class TestCommentTriageCli(_MainMixin):
