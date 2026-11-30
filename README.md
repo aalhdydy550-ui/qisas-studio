@@ -53,7 +53,7 @@ Vertical 720×1280 video ready to publish
 - **Developers** who want a tested, self-healing CLI pipeline they can extend
   (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-## Highlights (v0.1.40)
+## Highlights (v0.1.67)
 
 **Production — from text to a finished video**
 - One command (`python3 studio.py run`) turns a story into a 720×1280
@@ -85,7 +85,7 @@ Vertical 720×1280 video ready to publish
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **1524/1524 automated tests green** (v0.1.40), `doctor` 26/26 checks,
+- **4941/4941 automated tests green** (v0.1.67), `doctor` 34/34 checks,
   CI on GitHub.
 - A provenance manifest (`<video>.manifest.json`) with every video: title,
   hook, story, moral, source, scenes, word-timed phrases, sha256 fingerprint.
@@ -96,8 +96,14 @@ Vertical 720×1280 video ready to publish
   (short and long paths); phrases faster than 17 chars/sec are reported
   with their text and speed in `check` and in the manifest — warning
   only, never a publish failure.
-- Self-healing: the system reinstalls its own tools and service file after
-  any machine restart, with no manual step.
+- Self-healing (owner's Linux VM only — Linux + systemd + apt):
+  `ensure-env.sh` reinstalls the apt tools wiped by a VM restart, with no
+  manual step; the ClamAV database lives in `~/opt/clamav/db`, not
+  `/var/lib/clamav`.
+- The OmniRoute server starts automatically on `127.0.0.1:20128`
+  (loopback only, `REQUIRE_API_KEY=true`) on every run when `omniroute`
+  is installed — it listens on localhost only and never leaves the
+  machine. There is no environment variable to disable this auto-start.
 
 **Earning**
 - A ready client-order system: a "request a video" page — the client writes
@@ -110,8 +116,9 @@ Vertical 720×1280 video ready to publish
 **Independent comparison (2026-11-23): qisas-studio ranked 1st, 9.0/10** —
 the only project covering the full daily Arabic line (generation + assembly +
 publishing + scheduling + client orders + Arabic). Nearest rival
-MoneyPrinterTurbo scored 7.0, AutoContent.Live 5.5. Full comparison (Arabic):
-`~/workspace/comparison-2026-11-23/COMPARISON-AR.md` (outside this repo).
+MoneyPrinterTurbo scored 7.0, AutoContent.Live 5.5. Full comparison (Arabic,
+2026-11-23, on v0.1.38):
+[`docs/comparison-2026-11-23.md`](docs/comparison-2026-11-23.md).
 
 ## Quick start
 
@@ -123,8 +130,14 @@ python3 studio.py doctor
 
 # 2) A real built-in demo video — vertical 720×1280 in ~1 minute,
 #    free path only (Piper + generated backgrounds + logo).
-#    No keys, no credits, no internet.
-python3 studio.py run --demo
+#    No keys, no credits. The demo itself needs no internet once setup
+#    is complete; the first setup downloads ~1 GB.
+#    The studio will ask once for your GitHub username to confirm you
+#    starred this repository — a one-time check; you can skip it for now
+#    if you have no GitHub account.
+#    `--noncommercial` declares non-commercial use and prevents the
+#    30-day trial clock from starting.
+python3 studio.py --noncommercial run --demo
 
 # 3) The full pipeline for a story (example: the goat, from a ready
 #    OpenMontage project)
@@ -148,6 +161,16 @@ browser-task path stays primary. Full evaluation:
 New here? Follow **[docs/getting-started.md](docs/getting-started.md)**
 (also in English: [docs/getting-started-en.md](docs/getting-started-en.md)) —
 from install to your first video, step by step.
+
+### Discovering commands
+
+The tool has **138 top-level commands**; these three reveal the map:
+
+| Command | What it does |
+|---|---|
+| `groups list` | List command groups |
+| `contract` | Show the unified CLI contract |
+| `capabilities list` | Check fragile limits and capabilities |
 
 More commands and the full reference live in the Arabic README:
 [`README-AR.md`](README-AR.md) — including the daily queue, batches,
@@ -177,8 +200,9 @@ and troubleshooting.
 - **Slow export without a GPU**: Concat needs Vulkan; on a headless machine
   `mesa-vulkan-drivers` (lavapipe) is required. Exporting 55 s took ~119 s.
   The `headless` and `mlt` backends are faster on CPU-only machines.
-- **The machine is small** (1.5 CPU units, ~6 GB RAM): steps run one after
-  another, not in parallel, and no servers are left running when done.
+- **The machine is small** (1.5 CPU units, ~6 GB RAM — developer's
+  machine specs, not requirements): steps run one after another, not in
+  parallel, and no servers are left running when done.
 
 ## Project structure
 
@@ -218,7 +242,7 @@ suite green. The short version:
 ```bash
 python3 -m unittest discover -s tests   # the full suite must stay green
 python3 studio.py doctor                # system checks
-python3 studio.py run --demo            # try the demo
+python3 studio.py --noncommercial run --demo   # try the demo
 ```
 
 ## Security
@@ -251,10 +275,11 @@ Commercial use needs a paid license:
 - **Individuals: 1000 EGP**
 - **Companies: 5000 EGP**
 
-**Payment (Vodafone Cash):** transfer the amount to **01023468196**, then
-open an Issue in this repository and attach a screenshot of the transfer
-with the license type (individual or company), and the license file will
-be sent to you.
+**Payment (Vodafone Cash):** email **aalhdydy550@gmail.com** to arrange
+payment and send a screenshot of the transfer with the license type
+(individual or company) by email; the license file will be sent to you
+by email after payment is confirmed. Do not post the transfer
+screenshot in a public Issue.
 
 ### Free trial (30 days)
 
@@ -436,15 +461,23 @@ does not change the license: personal use stays free.
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.63 (2026-11-27)**:
-Multi-agent coordination from OpenMausBot patterns (from-scratch
-implementation, no copied code; enterprise features excluded):
-five approval levels with a safety floor, `team.yaml` rosters,
-a unified CLI contract (`--json`/`--quiet`, exit codes 0–8/130),
-`doctor --json` (exit 7 on FAIL) and `--fix`, a fail-open model
-router, usage caps (429/409 `spend_cap`), a typed-error driver
-registry, routines ledger + check-back, a budgeted memory store,
-Sentinel + control fixture + diagnostic export, round packs,
-recipes, a daily brief, write-only keys, and ~25 new command
-groups — all times Africa/Cairo, webhooks disabled by default.
-Full test suite **4081/4081**, `doctor` 28/28.
+See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.67 (2026-11-29)**.
+
+- **0.1.67** — Ibrahim round: publish guard (`publish-guard`
+  check/verify/watch), model router with daily budgets (Gemini 20/day,
+  Ernie 50/day, Lite ~500/day; a 429 stops immediately with no second
+  provider), content-stock dashboard, comment triage, trend radar, code
+  graph, and `ops` commands.
+- **0.1.66** — Hermes round: clip ranking before cutting, a resumable
+  round-state file, and per-platform caption templates (Facebook ≤1024 /
+  YouTube ≤5000 / TikTok ≤2200 characters).
+- **0.1.65** — Permanent fix for tools wiped on every VM restart: melt,
+  piper, ClamAV, and the protection tools now live in the home directory
+  instead of apt paths.
+- **0.1.64** — Unified CLI contract: one JSON document and exit codes
+  0–8/130 for the nine core commands, plus `schema`, `registry`,
+  `groups`, `contract`, `capabilities`, and `skillgen` discovery
+  commands.
+
+Full test suite **4941/4941**, `doctor` 34/34. The tool has **138
+top-level commands** (verified with `python3 studio.py --help`).

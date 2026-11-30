@@ -7,6 +7,7 @@
 بناء المشروع يُختبر بمحاكاة (mock) للسرد؛ والريندر الحقيقي يُتحقق
 منه يدويًا عبر `studio.py run --demo` (انظر README).
 """
+import io
 import json
 import os
 from pathlib import Path
@@ -116,6 +117,65 @@ class TestBuildDemoProject(unittest.TestCase):
     def test_run_demo_rejects_other_backends(self):
         with self.assertRaises(demo.DemoError):
             demo.run_demo(self.cfg, "/tmp/x.mp4", backend="mlt")
+
+
+class TestDemoDryRun(unittest.TestCase):
+    """د1: `run --demo --dry-run` لا ينشئ ملف فيديو (كان يُتجاهل
+    فيُنتج فيديو حقيقيًا)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = {"video": {"width": 720, "height": 1280, "fps": 30}}
+        self.out = os.path.join(self.tmp.name, "nested", "demo.mp4")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_run_demo_dry_run_creates_no_video_file(self):
+        result = demo.run_demo(self.cfg, self.out, dry_run=True)
+        self.assertTrue(result["dry_run"])
+        self.assertEqual(result["output"], self.out)
+        self.assertEqual(result["scenes"], 3)
+        self.assertFalse(os.path.exists(self.out),
+                         "الوضع التجريبي أنشأ ملف فيديو!")
+        self.assertFalse(os.path.exists(
+            os.path.join(self.tmp.name, "nested")),
+            "الوضع التجريبي أنشأ مجلد إخراج!")
+
+    def test_cmd_demo_dry_run_creates_no_video_file(self):
+        import studio
+        cfg = dict(self.cfg)
+        cfg["paths"] = {"videos_dir": self.tmp.name,
+                        "runs_dir": self.tmp.name}
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            result = studio.cmd_demo(cfg, self.out, dry_run=True)
+        self.assertTrue(result["dry_run"])
+        self.assertIn("لن يُنشأ", buf.getvalue())
+        self.assertFalse(os.path.exists(self.out),
+                         "الوضع التجريبي أنشأ ملف فيديو!")
+        self.assertFalse(os.path.exists(
+            os.path.join(self.tmp.name, "nested")))
+
+    def test_main_run_demo_dry_run_creates_no_video_file(self):
+        """التمرير الكامل: الموزّع يمرر --dry-run إلى cmd_demo."""
+        import studio
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv",
+                               ["studio.py", "--noncommercial", "run",
+                                "--demo", "--dry-run", "--out", self.out]), \
+             mock.patch("sys.stdout", buf), \
+             mock.patch("sys.stderr", io.StringIO()), \
+             mock.patch.object(studio, "_ensure_environment"), \
+             mock.patch.object(studio.license_lib, "commercial_allowed",
+                               return_value=(True, "")), \
+             mock.patch.object(studio.star_gate_lib, "check_star_gate",
+                               return_value=True):
+            rc = studio.main()
+        self.assertEqual(rc, 0)
+        self.assertIn("لن يُنشأ", buf.getvalue())
+        self.assertFalse(os.path.exists(self.out),
+                         "run --demo --dry-run أنشأ ملف فيديو!")
 
 
 if __name__ == "__main__":

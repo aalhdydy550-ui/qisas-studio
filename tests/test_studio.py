@@ -1644,16 +1644,16 @@ class TestEnsureEnvironment(unittest.TestCase):
              glob_return=None):
         # إصلاح CI 315 (2026-11-27): ‏_ensure_environment‏ تستدعي في
         # النهاية ‏_ensure_protection_tools‏ التي تفحص
-        # ‏glob.glob("/var/lib/clamav/*.cvd")‏ و‏*.cld‏ — وglob لم يكن
+        # ‏glob.glob("~/opt/clamav/db/*.cvd")‏ و‏*.cld‏ — وglob لم يكن
         # محجوبًا هنا فيقرأ نظام الملفات الحقيقي؛ وعلى العدّاء (بلا
-        # ‏/var/lib/clamav‏) يصير db_missing=True فيُطلق
+        # ‏~/opt/clamav/db‏) يصير db_missing=True فيُطلق
         # ‏Popen(ensure-env.sh --apt-only)‏ في الخلفية — استدعاء
         # ثانٍ غير متوقع يكسر ‏test_missing_unit_file_...‏ ويُطلق
         # سرًا سكربتًا حقيقيًا في ‏test_all_present_no_restore‏.
         # الافتراضي: القاعدة موجودة، فيصير مسار الحماية حتميًا بلا
         # إطلاق شيء؛ واختبار مسار الحماية المخصص يمرر [].
         if glob_return is None:
-            glob_return = ["/var/lib/clamav/daily.cvd"]
+            glob_return = ["~/opt/clamav/db/daily.cvd"]
         env = {"PATH": "/usr/bin:/bin"}
         with mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch("shutil.which",

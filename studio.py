@@ -579,13 +579,56 @@ _EXPECTED_TOOLS = ("ffmpeg", "melt", "yt-dlp", "omniroute", "ollama",
 _SETUP_ENV_SCRIPT = os.path.join(os.path.expanduser("~"), "workspace",
                                   "setup-env.sh")
 _UNIT_FILE = "/etc/systemd/system/studio-env-restore.service"
-# أدوات الحماية (apt) وقاعدة ClamAV — تُمسح مع كل ريستارت، وحارس البيئة
-# ensure-env.sh يعيدها في الخلفية (انظر _ensure_protection_tools).
+# أدوات الحماية وقاعدة ClamAV — تعيش في الـhome (جولة v0.1.65)
+# وتُمسح مع كل ريستارت، وحارس البيئة ensure-env.sh يعيدها في
+# الخلفية (انظر _ensure_protection_tools). الفحص هنا على مسارات
+# الـhome نفسها لا على أسماء apt في PATH ولا على /var/lib/clamav
+# (غير موجود على هذه الآلة أصلًا) — وإلا ظهر تحذير كاذب عن قاعدة
+# موجودة فعلًا (ع14).
 _PROTECTION_TOOLS = ("lynis", "clamscan", "rkhunter", "chkrootkit",
                      "fail2ban-client", "ufw")
-_ENSURE_ENV_SCRIPT = os.path.join(os.path.expanduser("~"), "workspace",
-                                  "ensure-env.sh")
-_CLAMAV_DB_DIR = "/var/lib/clamav"
+# مسارات أدوات الحماية في الـhome — مطابقة لخريطة protect_tool_path
+# في ensure-env.sh (lynis شجرة في protection/bin/lynis؛ والباقي
+# ثنائيات/أغلفة في ~/opt/*). lynis يُفحص حضورًا قابلًا للتنفيذ
+# (-x) فقط: لا يعمل إلا من داخل مجلده فيرفض --version من خارجه.
+_PROTECTION_TOOL_PATHS = {
+    "lynis": "~/workspace/protection/bin/lynis/lynis",
+    "clamscan": "~/opt/clamav/usr/bin/clamscan",
+    "rkhunter": "~/opt/rkhunter/bin/rkhunter",
+    "chkrootkit": "~/opt/chkrootkit/usr/sbin/chkrootkit",
+    "fail2ban-client": "~/opt/fail2ban/bin/fail2ban-client",
+    "ufw": "~/opt/ufw/bin/ufw",
+}
+
+
+def _protection_tool_present(tool):
+    """هل أداة الحماية موجودة وقابلة للتنفيذ؟ مسار الـhome أولًا،
+    وshutil.which احتياطيًا (نسخة apt على PATH إن وُجدت)."""
+    import shutil
+    path = os.path.expanduser(_PROTECTION_TOOL_PATHS[tool])
+    if os.path.isfile(path) and os.access(path, os.X_OK):
+        return True
+    return shutil.which(tool) is not None
+
+
+def _resolve_ensure_env_script():
+    """مسار سكربت حارس البيئة: نسخة المستودع أولًا (تعمل على أي
+    جهاز يُستنسخ إليه المشروع)، واحتياطيًا نسخة ~/workspace/
+    على جهاز المالك (ع14 — البند 3)."""
+    repo_script = Path(__file__).resolve().parent / "ensure-env.sh"
+    if repo_script.is_file():
+        return str(repo_script)
+    return os.path.join(os.path.expanduser("~"), "workspace",
+                        "ensure-env.sh")
+
+
+_ENSURE_ENV_SCRIPT = _resolve_ensure_env_script()
+# قاعدة ClamAV في الـhome (~/opt/clamav/db) لا /var/lib/clamav
+# (مسار apt — غير موجود على هذه الآلة؛ فحصه كان يبلغ القاعدة
+# غائبة دائمًا حتى بعد الاستعادة — ع14 البند 1). الفحص في
+# _ensure_protection_tools يطابق ملفات *.cvd/*.cld داخل هذا المجلد.
+_CLAMAV_DB_DIR = os.path.join(os.path.expanduser("~"), "opt", "clamav",
+                              "db")
 
 
 def _script_safe_to_run(script):
@@ -821,10 +864,12 @@ def _ensure_protection_tools():
     الخلفية (مع قفل flock يمنع التكرار) وأكملت التشغيل فورًا — أدوات
     الحماية ليست في مسار النشر الحرج، فلا معنى لحظر النشر دقائق في
     انتظار apt. أي فشل صامت ولا يوقف التشغيل أبدًا.
+    الفحص على مسارات الـhome (_PROTECTION_TOOL_PATHS) مع
+    shutil.which احتياطيًا، والقاعدة في ~/opt/clamav/db (ع14).
     """
     import glob
-    import shutil
-    missing = [t for t in _PROTECTION_TOOLS if shutil.which(t) is None]
+    missing = [t for t in _PROTECTION_TOOLS
+               if not _protection_tool_present(t)]
     db_missing = (not glob.glob(os.path.join(_CLAMAV_DB_DIR, "*.cvd"))
                   and not glob.glob(os.path.join(_CLAMAV_DB_DIR, "*.cld")))
     if not missing and not db_missing:
@@ -2617,12 +2662,26 @@ def cmd_protect(cfg):
 
 
 # ------------------------------------------------------------------- demo
-def cmd_demo(cfg, out_path=None, backend="headless"):
+def cmd_demo(cfg, out_path=None, backend="headless", dry_run=False):
     """نفّذ القصة التجريبية المدمجة (مسار مجاني فقط)."""
     if out_path is None:
         out_path = os.path.join(
             expand(cfg["paths"]["videos_dir"]),
             "demo-%s.mp4" % time.strftime("%Y%m%d-%H%M%S"))
+    if dry_run:
+        # د1: --dry-run مع --demo يطبع الخطة بلا أي ريندر وبلا أي
+        # كتابة ملفات — لا سجل تشغيل ولا بيان مصدر ولا فيديو.
+        _plan = demo.run_demo(cfg, expand(out_path), backend=backend,
+                              dry_run=True)
+        print("وضع تجريبي — الديمو (بلا ريندر وبلا كتابة ملفات):")
+        print("القصة: %s" % _plan["title"])
+        print("الهوك: %s" % _plan["hook"])
+        print("المشاهد: %d — الخلفية: %s — الأبعاد: %dx%d"
+              % (_plan["scenes"], backend, _plan["width"],
+                 _plan["height"]))
+        print("المخرج المتوقع: %s (لن يُنشأ في الوضع التجريبي)"
+              % expand(out_path))
+        return _plan
     # سجل تشغيل (جولة v0.1.37).
     _demo_settings = run_record.resolve_settings(
         cfg, {"backend": backend, "story": "demo"})
@@ -11478,7 +11537,7 @@ def main():
                 try:
                     # التجربة تعمل بخلفية headless دائمًا (المسار المجاني)
                     # — لا يُمرَّر افتراضي --backend (concat) هنا.
-                    cmd_demo(cfg, args.out)
+                    cmd_demo(cfg, args.out, dry_run=args.dry_run)
                 except demo.DemoError as e:
                     return _emit_err(_out, "فشلت التجربة: %s" % e,
                                      hint="راجع إعداد التجربة والمسارات",
@@ -11497,6 +11556,7 @@ def main():
                         hint="راجع إعداد الشعار والخط",
                         code=1)
                 return _emit_ok(_out, {"demo": True,
+                                       "dry_run": args.dry_run,
                                        "out": expand(args.out)
                                        if args.out else None})
             return cmd_run(cfg, args.story, args.project,

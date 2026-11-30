@@ -214,11 +214,27 @@ def build_demo_project(cfg, work_dir):
 
 
 def run_demo(cfg, out_path, studio_dir=None, runs_dir=None,
-             backend="headless"):
-    """نفّذ التجربة كاملة: بناء + ريندر + شعار. يرجع معلومات الناتج."""
+             backend="headless", dry_run=False):
+    """نفّذ التجربة كاملة: بناء + ريندر + شعار. يرجع معلومات الناتج.
+
+    مع dry_run=True: خطة فقط — يقرأ القصة والبيانات الوصفية ويرجع
+    المخرجات المتوقعة بلا بناء سرد وبلا ريندر وبلا شعار وبلا أي
+    كتابة ملفات (د1: كان --dry-run يُتجاهل مع --demo فيُنتج فيديو
+    حقيقيًا).
+    """
     if backend != "headless":
         raise DemoError("التجربة تعمل بخلفية headless فقط (وصل: %s)"
                         % backend)
+    if dry_run:
+        demo_data = load_demo(studio_dir)
+        video = cfg.get("video") or {}
+        return {"dry_run": True, "output": out_path,
+                "title": demo_data["title"], "hook": demo_data["hook"],
+                "moral": demo_data["moral"],
+                "scenes": len(demo_data["scenes"]),
+                "backend": backend,
+                "width": int(video.get("width", 720)),
+                "height": int(video.get("height", 1280))}
     studio_dir = studio_dir or STUDIO_DIR
     runs_dir = runs_dir or os.path.expanduser(
         cfg["paths"]["runs_dir"])

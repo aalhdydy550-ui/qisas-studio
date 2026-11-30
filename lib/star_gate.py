@@ -229,7 +229,10 @@ def _fail_open_warning(reason):
 def check_star_gate(fetcher=None, input_fn=None):
     """بوابة النجمة: True = مسموح بالتشغيل، False = مرفوض.
 
-    تطبع التحذيرات ورسالة الرفض بنفسها (عربي). الترتيب:
+    تطبع التحذيرات ورسالة الرفض بنفسها (عربي). التحذيرات
+    (fail-open) تذهب إلى stderr حتى لا تلوّث مخرجات JSON على
+    stdout؛ ورسالة الرفض وحدها تبقى على stdout (د2 — انظر
+    السطر الأخير أدناه). الترتيب:
     تعطيل بيئة الاختبار → إعفاء المالك → cache إيجابي →
     stdin غير تفاعلي (fail-open) → سؤال مرة واحدة → فحص
     GitHub (fail-open عند تعذّره) → حفظ الإيجابي فقط.
@@ -246,22 +249,24 @@ def check_star_gate(fetcher=None, input_fn=None):
     if not sys.stdin.isatty():
         print(_fail_open_warning(
             "الإدخال غير تفاعلي (كرون/CI/أنبوب) — لا يمكن سؤالك "
-            "عن اسم مستخدم GitHub"))
+            "عن اسم مستخدم GitHub"), file=sys.stderr)
         return True
     ask = input_fn or input
     try:
         username = ask("اسم مستخدم GitHub الخاص بك (لإضافة نجمة "
                        "لمستودع qisas-studio): ").strip()
     except (EOFError, KeyboardInterrupt):
-        print(_fail_open_warning("تعذّر قراءة اسم المستخدم"))
+        print(_fail_open_warning("تعذّر قراءة اسم المستخدم"),
+              file=sys.stderr)
         return True
     if not username:
-        print(_fail_open_warning("لم يُدخل اسم مستخدم"))
+        print(_fail_open_warning("لم يُدخل اسم مستخدم"),
+              file=sys.stderr)
         return True
     try:
         starred = has_starred(username, fetcher=fetcher)
     except StarCheckUnavailable as e:
-        print(_fail_open_warning(str(e)))
+        print(_fail_open_warning(str(e)), file=sys.stderr)
         return True
     if starred:
         try:
@@ -269,6 +274,9 @@ def check_star_gate(fetcher=None, input_fn=None):
         except OSError:
             pass
         return True
+    # رسالة الرفض تبقى على stdout عمدًا (د2): عند الرفض يخرج
+    # main() برمز 1 بلا أي مخرج JSON، فهي المخرج الوحيد
+    # للمستخدم في هذا المسار ولا تلوّث وثيقة JSON.
     print(denial_message())
     return False
 

@@ -428,11 +428,29 @@ class TestPublishDryRunContract(unittest.TestCase):
                  "-i", "color=c=black:s=720x1280:d=10",
                  "-an", video],
                 check=True)
-            rc, out = _capture(
-                studio.cmd_publish, _cfg(td), video, "قصة اختبار",
-                "قصة قصيرة عن الأمانة والصدق",
-                platforms=["facebook"], dry_run=True, skip_check=True,
-                page_id="123456789", out=_json_out())
+            # (إصلاح فشل CI على d2dd9ff4): النشر التجريبي يستدعي
+            # publish.facebook_argv الذي يرفع PublishError إن لم
+            # يجد facebook-cli — ومحليًا يُوجد عبر المرشح المطلق
+            # /opt/hatch/bin/facebook-cli، أما على عدّاء CI فلا
+            # هذا المسار موجود ولا facebook-cli في PATH فيرجع
+            # cmd_publish الرمز 1. نضع facebook-cli وهميًا
+            # تنفيذيًا في مجلد الاختبار المؤقت ونلحقه في مقدمة
+            # PATH (إلحاق لا استبدال — الاختبار نفسه يستدعي
+            # ffmpeg عبر subprocess) فيجده shutil.which دون
+            # الاعتماد على أي مسار مضيف، ويمرّ عبر كود البحث
+            # الحقيقي find_facebook_bin بدل ترقيعه.
+            fake_fb = os.path.join(td, "facebook-cli")
+            with open(fake_fb, "w") as fh:
+                fh.write("#!/bin/sh\nexit 0\n")
+            os.chmod(fake_fb, 0o755)
+            with mock.patch.dict(
+                    os.environ,
+                    {"PATH": td + os.pathsep + os.environ["PATH"]}):
+                rc, out = _capture(
+                    studio.cmd_publish, _cfg(td), video, "قصة اختبار",
+                    "قصة قصيرة عن الأمانة والصدق",
+                    platforms=["facebook"], dry_run=True, skip_check=True,
+                    page_id="123456789", out=_json_out())
             self.assertEqual(rc, 0)
             doc = _last_doc(out)
             self.assertTrue(doc["ok"])

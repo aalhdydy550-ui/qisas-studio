@@ -102,6 +102,27 @@ class StarGateTestBase(unittest.TestCase):
                 input_fn=lambda _prompt: username)
         return result, out.getvalue()
 
+    def _check_split(self, fetcher, username="someuser",
+                     interactive=True, input_fn=None):
+        """كـ _check لكن مع التقاط stderr منفصلًا عن stdout.
+
+        ترجع (النتيجة، stdout، stderr) — لاختبارات د2: تحذيرات
+        fail-open يجب أن تذهب إلى stderr ويبقى stdout نظيفًا.
+        """
+        stdin = (_interactive_stdin() if interactive
+                 else _non_interactive_stdin())
+        out = io.StringIO()
+        err = io.StringIO()
+        with mock.patch("sys.stdin", stdin), \
+                contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            result = star_gate_lib.check_star_gate(
+                fetcher=fetcher,
+                input_fn=input_fn
+                if input_fn is not None
+                else (lambda _prompt: username))
+        return result, out.getvalue(), err.getvalue()
+
     def _star_path(self):
         return os.path.join(self.td, "star.json")
 
@@ -173,19 +194,24 @@ class TestCheckStarGate(StarGateTestBase):
         self.assertFalse(os.path.exists(self._star_path()))
 
     def test_network_error_fail_open_with_warning(self):
+        # د2: التحذير كان على stdout قبل الرقعة؛ صار على stderr
+        # وstdout يبقى نظيفًا.
         fake = FakeGitHub(
             error=lambda url: urllib.error.URLError("no network"))
-        result, out = self._check(fake)
+        result, out, err = self._check_split(fake)
         self.assertTrue(result)
-        self.assertIn("تحذير", out)
-        self.assertIn("GitHub", out)
+        self.assertEqual(out, "")
+        self.assertIn("تحذير", err)
+        self.assertIn("GitHub", err)
         self.assertFalse(os.path.exists(self._star_path()))
 
     def test_403_rate_limit_fail_open_with_warning(self):
+        # د2: انظر التعليق في الاختبار السابق.
         fake = FakeGitHub(error=lambda url: _http_error(url, 403))
-        result, out = self._check(fake)
+        result, out, err = self._check_split(fake)
         self.assertTrue(result)
-        self.assertIn("تحذير", out)
+        self.assertEqual(out, "")
+        self.assertIn("تحذير", err)
         self.assertFalse(os.path.exists(self._star_path()))
 
     def test_positive_cache_skips_network_entirely(self):
@@ -246,13 +272,53 @@ class TestCheckStarGate(StarGateTestBase):
         self.assertEqual(out.getvalue(), "")
 
     def test_non_interactive_fail_open_without_prompt(self):
+        # د2: التحذير كان على stdout قبل الرقعة؛ صار على stderr
+        # وstdout يبقى نظيفًا.
         fake = FakeGitHub({1: [REPO_ITEM]})
-        result, out = self._check(fake, interactive=False)
+        result, out, err = self._check_split(fake, interactive=False)
         self.assertTrue(result)
-        self.assertIn("تحذير", out)
-        self.assertIn("غير تفاعلي", out)
+        self.assertEqual(out, "")
+        self.assertIn("تحذير", err)
+        self.assertIn("غير تفاعلي", err)
         self.assertEqual(len(fake.calls), 0)
         self.assertFalse(os.path.exists(self._star_path()))
+
+    def test_fail_open_warnings_go_to_stderr_stdout_stays_json_clean(self):
+        """انحدار د2: كل تحذيرات fail-open على stderr، وstdout
+        نظيف بحيث تبقى وثيقة JSON تُطبع بعده صالحة للتحليل."""
+        # 1) إدخال غير تفاعلي.
+        fake = FakeGitHub({1: [REPO_ITEM]})
+        result, out, err = self._check_split(fake, interactive=False)
+        self.assertTrue(result)
+        self.assertEqual(out, "")
+        self.assertIn("تحذير", err)
+        # 2) خطأ شبكة أثناء الفحص.
+        fake = FakeGitHub(
+            error=lambda url: urllib.error.URLError("no network"))
+        result, out, err = self._check_split(fake)
+        self.assertTrue(result)
+        self.assertEqual(out, "")
+        self.assertIn("تحذير", err)
+        # 3) اسم مستخدم فارغ.
+        fake = FakeGitHub({1: [REPO_ITEM]})
+        result, out, err = self._check_split(
+            fake, input_fn=lambda _prompt: "   ")
+        self.assertTrue(result)
+        self.assertEqual(out, "")
+        self.assertIn("تحذير", err)
+        # 4) وثيقة JSON تُطبع على stdout بعد التحذير تبقى صالحة.
+        out_stream = io.StringIO()
+        err_stream = io.StringIO()
+        with mock.patch("sys.stdin", _non_interactive_stdin()), \
+                contextlib.redirect_stdout(out_stream), \
+                contextlib.redirect_stderr(err_stream):
+            star_gate_lib.check_star_gate(
+                fetcher=FakeGitHub({1: [REPO_ITEM]}),
+                input_fn=lambda _prompt: "someuser")
+            print(json.dumps({"ok": True, "command": "assemble"}))
+        self.assertEqual(json.loads(out_stream.getvalue()),
+                         {"ok": True, "command": "assemble"})
+        self.assertIn("تحذير", err_stream.getvalue())
 
 
 if __name__ == "__main__":

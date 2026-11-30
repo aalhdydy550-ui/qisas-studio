@@ -820,7 +820,10 @@ def _read_youtube_video(video_id, runner=None):
     مؤقت يُحذف بعد القراءة.
     """
     client = YOUTUBE_MCP_CLIENT
-    if not os.path.isfile(client):
+    # فحص وجود العميل للـrunner الافتراضي فقط: الـrunner
+    # المحقون (اختبار) هو الوصلة نفسها، ومسار العميل ما زال
+    # يُمرَّر كـ argv[0] فيتحقق منه الاختبار.
+    if runner is None and not os.path.isfile(client):
         raise PublishGuardError(
             "عميل قراءة يوتيوب غير موجود: %s" % client)
     run = runner or _default_runner

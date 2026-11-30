@@ -99,10 +99,14 @@ class TestReleaseGuardCli(_MainMixin):
             self.assertIn("pass", out)
 
     def test_tainted_fixture_fails(self):
+        # الـfixture يحوي حرفيًا "/home/hatch"؛ مرّرها صراحةً
+        # لتظل الهوية مطابَقة على أي مضيف (على CI لا يغطيها
+        # default_identities() فيرجع الأمر 0 خطأً).
         with tempfile.TemporaryDirectory() as td:
             rc, out = self._main(
                 td, ["studio.py", "release-guard",
-                     os.path.join(FIXTURES, "tainted-ascii.bin")])
+                     os.path.join(FIXTURES, "tainted-ascii.bin"),
+                     "--identity", "/home/hatch"])
             self.assertEqual(rc, 1)
             self.assertIn("fail", out)
 

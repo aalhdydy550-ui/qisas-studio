@@ -194,8 +194,12 @@ class TestCleanAndStructure(unittest.TestCase):
     def test_cli_exit_codes(self):
         self.assertEqual(
             release_guard.main([_fixture("clean.txt")]), 0)
+        # الـfixture يحوي حرفيًا "/home/hatch"؛ مرّرها صراحةً
+        # لتظل الهوية مطابَقة على أي مضيف (على CI لا يغطيها
+        # default_identities() فيرجع main() ‏0 خطأً).
         self.assertEqual(
-            release_guard.main([_fixture("tainted-ascii.bin")]), 1)
+            release_guard.main([_fixture("tainted-ascii.bin"),
+                                "--identity", "/home/hatch"]), 1)
         self.assertEqual(
             release_guard.main([_fixture("binary-manifest.apk")]), 1)
 
