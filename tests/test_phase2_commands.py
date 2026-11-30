@@ -738,6 +738,72 @@ class TestLangThreading(unittest.TestCase):
             self.assertIn("Direction: LTR",
                           Path(ass_path).read_text(encoding="utf-8"))
 
+    def test_long_video_auto_week_default_title_is_search_title(self):
+        # جولة يوتيوب للربح: العنوان الاحتياطي لـ--auto-week عنوان
+        # بحثي («قصص واقعية») لا «القصة الكاملة» العامة.
+        os.makedirs(os.path.expanduser("~/workspace"), exist_ok=True)
+        with tempfile.TemporaryDirectory() as td:
+            cfg = studio.load_config()
+            cfg["paths"]["runs_dir"] = os.path.join(td, "runs")
+            cfg["long_video"] = {"default_music": "none"}
+            qpath = os.path.join(td, "queue.md")
+            Path(qpath).write_text("## المنشور\n", encoding="utf-8")
+            out_mp4 = os.path.join(td, "long.mp4")
+            fake_info = _fake_synth_info(td)
+            project = {"tracks": [
+                {"type": "text", "words": [
+                    {"w": "Hello", "start": 0.0, "end": 0.5},
+                    {"w": "world.", "start": 0.5, "end": 1.0}]}]}
+            meta = {"total_duration": 30.0,
+                    "intro": {"start": 0.0, "end": 5.0},
+                    "outro": {"start": 25.0, "end": 30.0},
+                    "chapters": [{"index": 1, "title": "A",
+                                  "start": 5.0, "end": 15.0,
+                                  "moral": ""},
+                                 {"index": 2, "title": "B",
+                                  "start": 15.0, "end": 25.0,
+                                  "moral": ""}]}
+            usable = [
+                {"title": "A", "date": datetime.date(2026, 11, 22),
+                 "type": "chapter-dir", "source": "/tmp/a"},
+                {"title": "B", "date": datetime.date(2026, 11, 22),
+                 "type": "chapter-dir", "source": "/tmp/b"}]
+            args = argparse.Namespace(
+                out=out_mp4, title=None, hook=None, intro=None,
+                outro=None, music=None, story=[], project=[],
+                run_id=[], chapter_dir=[], chapter_text=[],
+                text_file=[], cover=[], moral=[],
+                chapters_file=None, auto_week=True, since=None,
+                queue_file=qpath, motion="kenburns",
+                motion_manifest=None, motion_dir=None, atempo=1.0,
+                no_watermark=True, voice="en_US-ryan-medium",
+                cmd_lang="en", improve_motion=False)
+            chapter = {"title": "A", "duration": 10.0, "phrases": [],
+                       "text": ""}
+            with mock.patch("lib.autoweek.pick_week_stories",
+                            return_value=(usable, [])) as pick, \
+                 mock.patch.object(studio, "_resolve_long_chapter",
+                                   return_value=chapter), \
+                 mock.patch("lib.long_narration.synthesize_long",
+                            return_value=fake_info), \
+                 mock.patch("lib.long_video.build_project",
+                            return_value=(project, meta)) as build, \
+                 mock.patch("lib.headless_stage.render_project",
+                            return_value={"output": out_mp4,
+                                          "seconds": 1.0,
+                                          "size_bytes": 100}), \
+                 mock.patch.object(studio, "_finish_video",
+                                   return_value=out_mp4):
+                rc, out = _capture(studio.cmd_long_video, cfg, args,
+                                   lang="ar")
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(pick.call_count, 1)
+            self.assertEqual(args.title, "قصص الأسبوع | قصص واقعية")
+            self.assertEqual(build.call_args[0][0]["title"],
+                             "قصص الأسبوع | قصص واقعية")
+            self.assertNotIn("القصة الكاملة",
+                             build.call_args[0][0]["title"])
+
     def test_long_video_improve_motion_calls_improver(self):
         os.makedirs(os.path.expanduser("~/workspace"), exist_ok=True)
         ws_tmp = tempfile.mkdtemp(prefix=".test-lv3-",

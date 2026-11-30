@@ -247,5 +247,195 @@ class TestApplyFFmpeg(unittest.TestCase):
                 self.video, "  ", os.path.join(self.tmp, "out2.mp4"))
 
 
+class TestSubscribeCtaSpec(unittest.TestCase):
+    # جولة يوتيوب للربح 2026-11-30 — دعوة الاشتراك في آخر
+    # 3 ثوانٍ بهندسة النطاق الأوسط نفسها كهوك العنوان.
+    def test_default_cta_last_three_seconds(self):
+        spec = hook_title.subscribe_cta_spec(
+            hook_title.SUBSCRIBE_CTA_TEXT, 10.0)
+        self.assertEqual(spec["start"], 7.0)
+        self.assertEqual(spec["end"], 10.0)
+        self.assertEqual(spec["duration"], 10.0)
+        self.assertEqual(spec["text"], hook_title.SUBSCRIBE_CTA_TEXT)
+
+    def test_cta_stays_in_middle_band(self):
+        spec = hook_title.subscribe_cta_spec(
+            hook_title.SUBSCRIBE_CTA_TEXT, 10.0)
+        self.assertGreaterEqual(spec["y0"], spec["top_limit"])
+        self.assertLessEqual(spec["y1"], spec["caption_zone_top"])
+        # نص الدعوة أطول من هوك عادي: 3 سطور كحد أقصى، كل
+        # سطر ضمن حد الحروف — بلا فيض عن الإطار.
+        self.assertLessEqual(len(spec["lines"]), 3)
+        for ln in spec["lines"]:
+            self.assertLessEqual(len(ln), spec["max_chars_per_line"])
+
+    def test_filter_uses_last_three_seconds_only(self):
+        spec = hook_title.subscribe_cta_spec(
+            hook_title.SUBSCRIBE_CTA_TEXT, 10.0)
+        filt = hook_title.build_drawtext_filter(spec, timing=False)
+        self.assertEqual(filt.count("drawtext="), len(spec["lines"]))
+        self.assertEqual(
+            filt.count("enable='between(t,7.0,10.0)'"),
+            len(spec["lines"]))
+
+    def test_default_timing_rejects_cta_spec(self):
+        # توقيت 7–10ث ليس 0–3ث — فالفلتر الافتراضي يرفضه،
+        # ولا يمر إلا بـ timing=False الصريح.
+        spec = hook_title.subscribe_cta_spec(
+            hook_title.SUBSCRIBE_CTA_TEXT, 10.0)
+        with self.assertRaises(hook_title.HookTitleError):
+            hook_title.build_drawtext_filter(spec)
+
+    def test_validate_timing_false_checks_duration(self):
+        spec = hook_title.subscribe_cta_spec(
+            hook_title.SUBSCRIBE_CTA_TEXT, 10.0)
+        bad = dict(spec, end=12.0)
+        problems = hook_title.validate_spec(bad, timing=False)
+        self.assertTrue(any("المدة" in p or "تتجاوز" in p
+                            for p in problems))
+        short = dict(spec, start=9.0, end=10.0)
+        problems = hook_title.validate_spec(short, timing=False)
+        self.assertTrue(any("3.0" in p for p in problems))
+
+    def test_short_video_raises(self):
+        with self.assertRaises(hook_title.HookTitleError):
+            hook_title.subscribe_cta_spec(
+                hook_title.SUBSCRIBE_CTA_TEXT, 2.5)
+
+    def test_empty_text_raises(self):
+        with self.assertRaises(hook_title.HookTitleError):
+            hook_title.subscribe_cta_spec("  ", 10.0)
+
+
+class TestApplySubscribeCta(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="subscribe-cta-")
+        cls.video = os.path.join(cls.tmp, "short.mp4")
+        _make_video(cls.video)
+
+    def _write_manifest(self, path, extra=None):
+        import json as _json
+        with open(path, "w", encoding="utf-8") as f:
+            _json.dump({"schema_version": 1, "video": {},
+                        "title": "", "hook": "", "extra": extra or {}},
+                       f, ensure_ascii=False)
+
+    def test_applies_and_preserves_duration_size_audio(self):
+        out = os.path.join(self.tmp, "cta.mp4")
+        hook_title.apply_subscribe_cta(self.video, out)
+        self.assertTrue(os.path.isfile(out))
+        info = check_lib.probe(out)
+        self.assertEqual((info["width"], info["height"]),
+                         (720, 1280))
+        self.assertAlmostEqual(info["duration"], 10.0, delta=0.6)
+        self.assertTrue(info["has_audio"])
+
+    @unittest.skipUnless(_HAS_IMG, "PIL/numpy غير متاحتين")
+    def test_cta_visible_last_3s_only(self):
+        out = os.path.join(self.tmp, "cta-timed.mp4")
+        hook_title.apply_subscribe_cta(self.video, out)
+        early = os.path.join(self.tmp, "frame-cta-early.png")
+        late = os.path.join(self.tmp, "frame-cta-late.png")
+        check_lib.extract_frame(out, 5.0, early)
+        check_lib.extract_frame(out, 8.5, late)
+        # النطاق الأوسط: y ‏427–1112؛ والثلث العلوي: y ‏0–427.
+        self.assertEqual(_bright_pixels(early, 427, 1112), 0)
+        self.assertGreater(_bright_pixels(late, 427, 1112), 200)
+        self.assertEqual(_bright_pixels(late, 0, 427), 0)
+
+    def test_guard_refuses_double_burn(self):
+        # البيان الجانبي يسجّل دعوة محروقة أصلًا → رفض،
+        # ومع force يُطبَّق.
+        src = os.path.join(self.tmp, "guarded.mp4")
+        _make_video(src)
+        self._write_manifest(
+            src + ".manifest.json",
+            {"subscribe_cta": hook_title.SUBSCRIBE_CTA_TEXT})
+        out = os.path.join(self.tmp, "guarded-out.mp4")
+        with self.assertRaises(hook_title.HookTitleError) as ctx:
+            hook_title.apply_subscribe_cta(src, out)
+        self.assertIn("محروقة أصلًا", str(ctx.exception))
+        self.assertFalse(os.path.isfile(out))
+        hook_title.apply_subscribe_cta(src, out, force=True)
+        self.assertTrue(os.path.isfile(out))
+
+    def test_guard_fail_open_without_manifest(self):
+        # بلا بيان جانبي: المتابعة مسموحة (fail-open).
+        src = os.path.join(self.tmp, "no-manifest.mp4")
+        _make_video(src)
+        out = os.path.join(self.tmp, "no-manifest-out.mp4")
+        hook_title.apply_subscribe_cta(src, out)
+        self.assertTrue(os.path.isfile(out))
+
+    def test_manifest_records_cta_after_burn(self):
+        src = os.path.join(self.tmp, "record.mp4")
+        _make_video(src)
+        self._write_manifest(src + ".manifest.json")
+        out = os.path.join(self.tmp, "record-out.mp4")
+        hook_title.apply_subscribe_cta(src, out)
+        import json as _json
+        with open(out + ".manifest.json", encoding="utf-8") as f:
+            manifest = _json.load(f)
+        self.assertEqual(manifest["extra"]["subscribe_cta"],
+                         hook_title.SUBSCRIBE_CTA_TEXT)
+
+    def test_missing_file_raises(self):
+        with self.assertRaises(hook_title.HookTitleError):
+            hook_title.apply_subscribe_cta(
+                os.path.join(self.tmp, "nope.mp4"),
+                os.path.join(self.tmp, "out.mp4"))
+
+
+class TestSubscribeCtaCli(unittest.TestCase):
+    # مستوى الأمر (studio.cmd_subscribe_cta): التوجيه + ترتيب
+    # الوسائط إلى apply_subscribe_cta + رموز الخروج.
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="subscribe-cta-cli-")
+        cls.video = os.path.join(cls.tmp, "short.mp4")
+        _make_video(cls.video)
+
+    def _write_manifest(self, path, extra=None):
+        import json as _json
+        with open(path, "w", encoding="utf-8") as f:
+            _json.dump({"schema_version": 1, "video": {},
+                        "title": "", "hook": "", "extra": extra or {}},
+                       f, ensure_ascii=False)
+
+    def test_cli_burns_and_json_shows_spec(self):
+        import studio as studio_mod
+        out = os.path.join(self.tmp, "cli-out.mp4")
+        self.assertEqual(
+            studio_mod.cmd_subscribe_cta(None, self.video, out=out),
+            0)
+        self.assertTrue(os.path.isfile(out))
+        self.assertEqual(
+            studio_mod.cmd_subscribe_cta(None, self.video,
+                                         as_json=True),
+            0)
+        # بلا فيديو في وضع --json: مدخل فاسد (المدة مجهولة).
+        self.assertEqual(
+            studio_mod.cmd_subscribe_cta(None, None, as_json=True),
+            2)
+
+    def test_cli_guard_returns_1(self):
+        import studio as studio_mod
+        src = os.path.join(self.tmp, "cli-guarded.mp4")
+        _make_video(src)
+        self._write_manifest(
+            src + ".manifest.json",
+            {"subscribe_cta": hook_title.SUBSCRIBE_CTA_TEXT})
+        out = os.path.join(self.tmp, "cli-guarded-out.mp4")
+        self.assertEqual(
+            studio_mod.cmd_subscribe_cta(None, src, out=out), 1)
+        self.assertFalse(os.path.isfile(out))
+        self.assertEqual(
+            studio_mod.cmd_subscribe_cta(None, src, out=out,
+                                         force=True),
+            0)
+        self.assertTrue(os.path.isfile(out))
+
+
 if __name__ == "__main__":
     unittest.main()

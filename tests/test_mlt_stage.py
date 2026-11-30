@@ -164,6 +164,141 @@ class TestCumulativeWordSteps(unittest.TestCase):
         self.assertEqual(_prop(filters[1], "out"), "00:00:05.967")
 
 
+def _hook_filters(xml_text):
+    root = ET.fromstring(xml_text)
+    return [f for f in root.findall("tractor/filter")
+            if (f.get("id") or "").startswith("filter-hook")]
+
+
+def _cta_filters(xml_text):
+    root = ET.fromstring(xml_text)
+    return [f for f in root.findall("tractor/filter")
+            if (f.get("id") or "").startswith("filter-cta")]
+
+
+def _image_producers(xml_text):
+    root = ET.fromstring(xml_text)
+    return [p for p in root.findall("producer")
+            if (p.get("id") or "").startswith("img")]
+
+
+def _playlist_entries(xml_text):
+    root = ET.fromstring(xml_text)
+    playlist = root.find("playlist[@id='playlist0']")
+    return list(playlist.findall("entry"))
+
+
+class TestAsHookTitleGeometry(unittest.TestCase):
+    # جولة يوتيوب للربح 2026-11-30 — cmd_assemble_mlt يمرّر
+    # as_hook_title=True: هندسة النطاق الأوسط 0–3ث بدل عنوان
+    # الأسفل الافتراضي 0–4ث.
+    def test_hook_title_uses_middle_band_0_to_3s(self):
+        xml_text = mlt_stage.build_mlt(
+            _manifest([]), "فجأة مات الملك", "/tmp/assets",
+            dict(VIDEO), as_hook_title=True)
+        hooks = _hook_filters(xml_text)
+        self.assertEqual(len(hooks), 1)
+        self.assertEqual(hooks[0].get("id"), "filter-hook0")
+        self.assertEqual(_prop(hooks[0], "in"), "00:00:00.000")
+        self.assertEqual(_prop(hooks[0], "out"), "00:00:02.967")
+        x, y, w, h = _geometry(hooks[0])
+        # النطاق الأوسط: أعلى من 1280/3 وينتهي قبل منطقة
+        # الكابشنات (1112)؛ والارتفاع 150 لا 58 (بلا قصّ).
+        self.assertGreaterEqual(y, 1280 // 3)
+        self.assertLessEqual(y + h, 1112)
+        self.assertEqual(h, 150)
+
+    def test_default_hook_stays_bottom_0_to_4s(self):
+        xml_text = mlt_stage.build_mlt(
+            _manifest([]), "فجأة مات الملك", "/tmp/assets",
+            dict(VIDEO))
+        hooks = _hook_filters(xml_text)
+        self.assertEqual(len(hooks), 1)
+        self.assertEqual(hooks[0].get("id"), "filter-hook")
+        self.assertEqual(_prop(hooks[0], "in"), "00:00:00.000")
+        self.assertEqual(_prop(hooks[0], "out"), "00:00:03.967")
+        x, y, w, h = _geometry(hooks[0])
+        self.assertEqual((y, h), (VIDEO["height"] - 420, 150))
+
+
+class TestSubscribeCta(unittest.TestCase):
+    # جولة يوتيوب للربح 2026-11-30 — دعوة اشتراك في آخر
+    # 3 ثوانٍ بهندسة النطاق الأوسط (المدة الكلية 12ث هنا).
+    def test_cta_filters_last_three_seconds_middle_band(self):
+        xml_text = mlt_stage.build_mlt(
+            _manifest([]), "هوك", "/tmp/assets", dict(VIDEO),
+            subscribe_cta=True)
+        ctas = _cta_filters(xml_text)
+        self.assertGreaterEqual(len(ctas), 1)
+        self.assertEqual(_prop(ctas[0], "argument"),
+                         "اشترك في القناة")
+        self.assertEqual(_prop(ctas[0], "in"), "00:00:09.000")
+        self.assertEqual(_prop(ctas[0], "out"), "00:00:11.967")
+        for filt in ctas:
+            x, y, w, h = _geometry(filt)
+            self.assertGreaterEqual(y, 1280 // 3)
+            self.assertLessEqual(y + h, 1112)
+
+    def test_cta_absent_by_default(self):
+        xml_text = mlt_stage.build_mlt(
+            _manifest([]), "هوك", "/tmp/assets", dict(VIDEO))
+        self.assertEqual(_cta_filters(xml_text), [])
+
+
+class TestColdOpen(unittest.TestCase):
+    # جولة يوتيوب للربح 2026-11-30 — الافتتاح البارد يأكل
+    # من رأس المقطع الأول ولا يضيف زمنًا (المدة الكلية 12ث:
+    # مقطعان 5ث + 7ث بعد تمديد الأخير للسرد).
+    def test_cold_open_splits_first_clip(self):
+        xml_text = mlt_stage.build_mlt(
+            _manifest([]), "هوك", "/tmp/assets", dict(VIDEO),
+            cold_open={"image": "scene2.jpg", "seconds": 2.0})
+        producers = _image_producers(xml_text)
+        self.assertEqual(len(producers), 3)
+        self.assertTrue(
+            _prop(producers[0], "resource").endswith("scene2.jpg"))
+        self.assertTrue(
+            _prop(producers[1], "resource").endswith("scene1.jpg"))
+        self.assertTrue(
+            _prop(producers[2], "resource").endswith("scene2.jpg"))
+        entries = _playlist_entries(xml_text)
+        self.assertEqual(len(entries), 3)
+        self.assertEqual(entries[0].get("producer"), "img0")
+        self.assertEqual(entries[0].get("out"), "00:00:01.967")
+        self.assertEqual(entries[1].get("producer"), "img1")
+        self.assertEqual(entries[1].get("out"), "00:00:02.967")
+        self.assertEqual(entries[2].get("producer"), "img2")
+        self.assertEqual(entries[2].get("out"), "00:00:06.967")
+        # المدة الكلية ثابتة: 2 + 3 + 7 = 12ث.
+        root = ET.fromstring(xml_text)
+        main_bin = root.find("playlist[@id='main_bin']")
+        entry = main_bin.find("entry")
+        self.assertEqual(entry.get("out"), "00:00:11.967")
+
+    def test_no_cold_open_unchanged(self):
+        xml_text = mlt_stage.build_mlt(
+            _manifest([]), "هوك", "/tmp/assets", dict(VIDEO))
+        producers = _image_producers(xml_text)
+        self.assertEqual(len(producers), 2)
+        entries = _playlist_entries(xml_text)
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0].get("out"), "00:00:04.967")
+        self.assertEqual(entries[1].get("out"), "00:00:06.967")
+
+    def test_cold_open_image_must_be_in_sequence(self):
+        with self.assertRaises(mlt_stage.MltError) as ctx:
+            mlt_stage.build_mlt(
+                _manifest([]), "هوك", "/tmp/assets", dict(VIDEO),
+                cold_open={"image": "scene9.jpg", "seconds": 2.0})
+        self.assertIn("ليست في تسلسل", str(ctx.exception))
+
+    def test_cold_open_seconds_must_fit_first_clip(self):
+        with self.assertRaises(mlt_stage.MltError):
+            mlt_stage.build_mlt(
+                _manifest([]), "هوك", "/tmp/assets", dict(VIDEO),
+                cold_open={"image": "scene2.jpg", "seconds": 5.0})
+
+
 def _proc_mock():
     proc = mock.Mock()
     # pid غير موجود — killpg يرفع ProcessLookupError فيُلتقط.

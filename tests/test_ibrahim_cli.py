@@ -641,13 +641,13 @@ class TestOpsCli(_MainMixin):
 
 
 class TestIbrahimSchemaAndHelp(_MainMixin):
-    def test_schema_lists_seven_commands_and_count_138(self):
+    def test_schema_lists_seven_commands_and_count_139(self):
         with tempfile.TemporaryDirectory() as td:
             rc, out = self._main(td, ["studio.py", "schema"])
             self.assertEqual(rc, 0)
             doc = json.loads(out)
             names = [c["name"] for c in doc["commands"]]
-            self.assertEqual(len(names), 138)
+            self.assertEqual(len(names), 139)
             self.assertEqual(len(names), len(set(names)))
             for want in ("publish-guard", "model-router",
                          "stock-dashboard", "comment-triage",

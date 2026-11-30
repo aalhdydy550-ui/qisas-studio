@@ -58,6 +58,64 @@ class TestSuggestHooks(unittest.TestCase):
         self.assertEqual(src, "local")
 
 
+class TestBestHook(unittest.TestCase):
+    # جولة يوتيوب للربح 2026-11-30 — اختيار هوك أول ثانيتين:
+    # العنوان ضد 3 مرشحين بدرجة DNA، ولا استبدال إلا بتفوق
+    # ≥ الهامش (افتراضي 2). الدرجات من lib.dna.score_hook
+    # (مقاسة لا مخترعة): العنوان «رجل فقير وجد كنزا في بيته»
+    # = 2، والمنافس القوي «لماذا سرق الأخ...؟» = 6، والمنافس
+    # الأضعف «حافظ قرآن...» = 3.
+    TITLE = "رجل فقير وجد كنزا في بيته"
+    STRONG = "لماذا سرق الأخ أموال أخيه؟ الحقيقة انكشفت فجأة!"
+    WEAK_WIN = "حافظ قرآن وبيقوم الليل وفجأة أدمن الحبوب"
+
+    def _chat(self, first):
+        def fake_chat(prompt):
+            return (first + "\nقصة عادية عن يوم عادي\n"
+                    "رجل طيب ساعد جاره الفقير")
+        return fake_chat
+
+    def test_title_wins_on_tie_offline(self):
+        # البديل المحلي: العنوان + لواحق لا ترفع الدرجة
+        # (اللواحق «النهاية هتصدمك» لا تطابق كلمات التشويق
+        # في جدول DNA) — فالكل 2 والعنوان يفوز بالتعادل.
+        hook, score, source = ab.best_hook(self.TITLE)
+        self.assertEqual(hook, self.TITLE)
+        self.assertEqual(source, "title")
+        self.assertEqual(score["total"], 2)
+        self.assertEqual(score["hook"], self.TITLE)
+
+    def test_stronger_competitor_wins_by_margin(self):
+        # منافس 6 مقابل عنوان 2 — فرق 4 ≥ هامش 2 فيفوز.
+        hook, score, source = ab.best_hook(
+            self.TITLE, chat_fn=self._chat(self.STRONG))
+        self.assertEqual(hook, self.STRONG)
+        self.assertEqual(source, "suggested")
+        self.assertEqual(score["total"], 6)
+
+    def test_competitor_below_margin_keeps_title(self):
+        # منافس 3 مقابل عنوان 2 — فرق 1 < هامش 2 فيبقى العنوان.
+        hook, score, source = ab.best_hook(
+            self.TITLE, chat_fn=self._chat(self.WEAK_WIN))
+        self.assertEqual(hook, self.TITLE)
+        self.assertEqual(source, "title")
+        self.assertEqual(score["total"], 2)
+
+    def test_smaller_margin_lets_one_point_win(self):
+        # الهامش نفسه قابل للضبط: فرق 1 يكفي عند margin=1.
+        hook, score, source = ab.best_hook(
+            self.TITLE, chat_fn=self._chat(self.WEAK_WIN), margin=1)
+        self.assertEqual(hook, self.WEAK_WIN)
+        self.assertEqual(source, "suggested")
+        self.assertEqual(score["total"], 3)
+
+    def test_empty_title_raises(self):
+        with self.assertRaises(ValueError):
+            ab.best_hook("   ")
+        with self.assertRaises(ValueError):
+            ab.best_hook("", margin=1)
+
+
 class TestCreateAb(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

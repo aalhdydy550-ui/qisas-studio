@@ -70,17 +70,18 @@ class _MainMixin(unittest.TestCase):
 
 
 class TestWiringSchema(_MainMixin):
-    def test_schema_lists_new_commands_and_count_138(self):
-        # جولة AlphaCLI (الدفعة ب): 134 + 4 أوامر جديدة = 138.
+    def test_schema_lists_new_commands_and_count_139(self):
+        # جولة AlphaCLI (الدفعة ب): 134 + 4 أوامر جديدة = 138؛
+        # وجولة يوتيوب للربح: + أمر واحد (subscribe-cta) = 139.
         with tempfile.TemporaryDirectory() as td:
             rc, out = self._main(td, ["studio.py", "schema"])
             self.assertEqual(rc, 0)
             doc = json.loads(out)
             names = [c["name"] for c in doc["commands"]]
-            self.assertEqual(len(names), 138)
+            self.assertEqual(len(names), 139)
             self.assertEqual(len(names), len(set(names)))
             for want in ("release-guard", "workflow-check",
-                         "dep-audit", "arabic-text"):
+                         "dep-audit", "arabic-text", "subscribe-cta"):
                 self.assertIn(want, names)
             guard = next(c for c in doc["commands"]
                          if c["name"] == "publish-guard")

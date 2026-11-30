@@ -420,6 +420,7 @@ class TestRealStudioSchema(unittest.TestCase):
     جولة AlphaCLI (الدفعة ب): 134 + 4 أوامر جديدة
     (release-guard وworkflow-check وdep-audit وarabic-text) = 138،
     والأمر الفرعي الرابع ``publish-guard matrix``.
+    جولة يوتيوب للربح: 138 + أمر واحد (subscribe-cta) = 139.
     """
 
     def _live_schema(self):
@@ -431,13 +432,13 @@ class TestRealStudioSchema(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
         return json.loads(proc.stdout)
 
-    def test_live_schema_lists_new_commands_and_count_138(self):
+    def test_live_schema_lists_new_commands_and_count_139(self):
         doc = self._live_schema()
         names = [c["name"] for c in doc["commands"]]
-        self.assertEqual(len(names), 138)
+        self.assertEqual(len(names), 139)
         self.assertEqual(len(names), len(set(names)))
         for want in ("release-guard", "workflow-check",
-                     "dep-audit", "arabic-text"):
+                     "dep-audit", "arabic-text", "subscribe-cta"):
             self.assertIn(want, names)
         guard = next(c for c in doc["commands"]
                      if c["name"] == "publish-guard")
