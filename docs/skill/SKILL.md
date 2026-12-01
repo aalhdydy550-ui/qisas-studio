@@ -3,7 +3,7 @@
 <!-- Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md. -->
 # مهارة وكيل قصص وعبر — توليد فيديو قصة كامل من جملة واحدة
 
-> نسخة الاستوديو: v0.1.67 — أوامر حقيقية فقط من `studio.py`.
+> نسخة الاستوديو: v0.1.68 — أوامر حقيقية فقط من `studio.py`.
 > كل أمر في هذا الملف موجود فعلًا في الاستوديو (تحقّق منه قبل
 > الاستخدام بـ `python3 studio.py help-ar`). لا تخترع أوامر ولا
 > وسائط غير مذكورة هنا.
@@ -21,13 +21,12 @@
   مثال: `python3 studio.py license`
 - `help-ar` — هذه المساعدة بالعربية — كل أمر ووظيفته ومثال عليه
   مثال: `python3 studio.py help-ar`
-- `doctor` — فحص بيئة studio كاملة (28 فحصًا) — PASS/FAIL صادق لكل فحص — ومع --accounts فحوصات الحسابات (فيسبوك/يوتيوب/Veo/TikTok/Instagram) في قسم منفصل، ومع --llm فحوصات سلسلة LLM (بوابة OmniRoute + مساعد Gemini + توفر Ollama المحلي) في قسم منفصل؛ وتوكن يوتيوب بقي له يومان أو أقل = خطأ يطلب إعادة الموافقة فورًا عبر youtube-reauth
+- `doctor` — فحص بيئة studio كاملة (34 فحصًا في --json: 30 أساسية + 4 فحوص مضيف تظهر في JSON فقط) — PASS/FAIL صادق لكل فحص — ومع --accounts فحوصات الحسابات (فيسبوك/يوتيوب/Veo/TikTok/Instagram) في قسم منفصل، ومع --llm فحوصات سلسلة LLM (بوابة OmniRoute + مساعد Gemini + توفر Ollama المحلي) في قسم منفصل؛ وتوكن يوتيوب بقي له يومان أو أقل = خطأ يطلب إعادة الموافقة فورًا عبر youtube-reauth
   مثال: `python3 studio.py doctor --accounts`
 - `llm-status` — حالة مزودي الذكاء: السلسلة المهيأة (OmniRoute (ddgw وGroq) ثم Gemini Flash-Lite ثم Gemini ثم Ollama المحلي كاحتياطي أخير) + أي مزود في تهدئة حصة + عدادات مكالمات اليوم + سطر توفر Ollama الحي (متاح/غير متاح) — قراءة فقط، بلا أي استدعاء توليد
   مثال: `python3 studio.py llm-status`
-- `debug-config` — الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py debug-config`
+- `debug-config` — الإعداد الفعّال ومصدر كل قيمة (قراءة فقط) — مع --profile render/publish/review لعرض بروفايل بعينه، ومع --set KEY=VALUE لتجاوز قيمة من سطر الأوامر
+  مثال: `python3 studio.py debug-config --profile render`
 - `protect` — فحص حماية المشروع — تقرير عربي واحد: سلامة الملفات + صلاحياتها + مسح الأسرار + آخر نسخة احتياطية (قراءة فقط، لا يحذف ولا يحجر)؛ ومعه فحص «حماية المشروع» داخل doctor
   مثال: `python3 studio.py protect`
 - `check` — فحص جودة فيديو قبل النشر (المدة والصمت والصوت والمقاس والشعار والنص والمنطقة الآمنة) — PASS/FAIL؛ وإن فشل الصمت فالإصلاح بأمر fix-audio؛ ومع --captions <مجلد ASS> يدقّق أيضًا تشكيل الكابشن العربي (حروف متصلة، RTL صحيح، بلا U+FFFD، والتفاف الكلمات الطويلة)؛ ومع بيان مصدر (<فيديو>.manifest.json) يضيف تأكيدات تغطية المشاهد وحدودها الآمنة (حد داخل كلمة منطوقة = فشل) وصوت كل عبارة، ويطبع حالة البيان؛ وكل فحص يستخرج عيّنة سلوكية (3 لقطات + معاينة 3ث في runs/samples/<الفيديو>/) بلا أثر على النجاح/الفشل؛ ومع --avatar-image <صورة> يقارن نسبة أبعاد الفيديو بنسبة صورة الأفاتار (تحذير فقط، بلا أثر في كود الخروج — و--aspect-policy native/crop/pad/rotate)
@@ -70,12 +69,10 @@
   مثال: `python3 studio.py whisper-ass --audio narration.wav --out captions.ass`
 - `run` — خط الإنتاج الكامل: قصة ← فيديو عمودي 720×1280 جاهز للنشر — ومع --backend openreel تجميع عبر الوضع التلقائي لـOpenReel (أبطأ ~3× بلا GPU)، ومع --grade PRESET تدرج لوني بعد الريندر وقبل الشعار
   مثال: `python3 studio.py run --story anza --project anza-part1 --out ~/workspace/videos/out.mp4`
-- `quick` — أمر واحد: عنوان قصة ← فيديو قصير كامل (بلا أسئلة — بلا نشر تلقائي)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py quick`
-- `expand-motion-prompts` — وسّع موجّهات حركة قصيرة من JSON إلى موجّهات مفصلة (أمر صريح — بلا إنتاج)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py expand-motion-prompts`
+- `quick` — أمر واحد: عنوان قصة ← فيديو قصير كامل بلا أسئلة وبلا نشر تلقائي — القصة تُولَّد عبر سلسلة LLM، ومع --publish يُنشر الفيديو بعد إنتاجه، ومع --allow-fallback تُستخدم قصة مدمجة من القوالب عند فشل LLM
+  مثال: `python3 studio.py quick "النجار الأمين" --dry-run`
+- `expand-motion-prompts` — وسّع موجّهات حركة قصيرة من ملف JSON إلى موجّهات مفصلة (أمر صريح — بلا إنتاج فيديو)
+  مثال: `python3 studio.py expand-motion-prompts --prompts prompts.json --out prompts-expanded.json`
 - `seo-check` — فحص SEO قبل النشر: العنوان (≤100 حرفًا) + أول سطرين من الوصف (يحملان الوعد — هما مقتطف البحث) + الوسوم (≤15 وسمًا، للتوضيح فقط) + اختبار 3 استعلامات بحث يجب أن يفوز بها الفيديو — خروج 1 عند أي ملاحظة و0 عند السلامة
   مثال: `python3 studio.py seo-check --title "النجار الأمين | قصة حقيقية" --description "قصة حقيقية عن نجار فقير وجد ذهبًا وأعاده لصاحبه." --tags "قصص وعبر،قصص واقعية"`
 - `title-lint` — تدقيق العنوان والمصغرة كوحدة واحدة: القطع عند 60 حرفًا (سطح مكتب) و40 (موبايل)، والمصغرة لا تكرّر العنوان، و3 كلمات كحد أقصى على المصغرة، والعنصر الملموس (رقم أو اسم أو مكان)، وإشارات السبام — ومع --titles-file يرتّب عناوين من ملف بالأقل مشكلات (استشاري — خروج 0 دائمًا عند النجاح)
@@ -100,8 +97,8 @@
   مثال: `python3 studio.py topic-brief --input brief-input.json --json`
 - `hook-title` — عنوان هوك كبير مكتوب في أول 3 ثوانٍ على شورت جاهز — التغيير الوحيد في ثوابت الصيغة بهذه الجولة (قرار 10:09): الكتلة في النطاق الأوسط فقط، أبدًا في الثلث العلوي أو منطقة الكابشنات؛ ومع --json يعرض المواصفة فقط بلا حرق
   مثال: `python3 studio.py hook-title --video short.mp4 --title "ظلم أخاه وسرق ميراثه — فماذا فعل الله به؟"`
-- `subscribe-cta` — دعوة اشتراك محروقة في آخر 3 ثوانٍ على شورت جاهز (النطاق الأوسط، لا الثلث العلوي أبدًا ولا تداخل مع الكابشنات)؛ والحارس يرفض التضاعف إن سُجّلت دعوة محروقة أصلًا في البيان الجانبي؛ ومع --json يعرض المواصفة فقط بلا حرق
-  مثال: `python3 studio.py subscribe-cta --video short.mp4`
+- `subscribe-cta` — دعوة اشتراك مكتوبة في آخر 3 ثوانٍ على شورت جاهز (النطاق الأوسط فقط) — ومع --json يعرض مواصفة الدعوة فقط بلا حرق، ومع --force تُطبَّق رغم وجود دعوة محروقة أصلًا
+  مثال: `python3 studio.py subscribe-cta --video ~/workspace/videos/out.mp4`
 - `reliability-report` — تقرير موثوقية من سجلات تشغيل: معدلات الفشل إجمالًا ولكل نوع والزمن الأحمر وMTBF وMTTR — خروج 0 عند النجاح و2 على مدخل فاسد
   مثال: `python3 studio.py reliability-report --runs-json runs.json --window-days 30 --json`
 - `failure-classify` — صنّف نص فشل إلى بيئة أو كود أو خارجي أو غير معروف مع إشارات واقتراح خطوة تالية — واحد من --text أو --file إلزامي
@@ -186,9 +183,8 @@
   مثال: `python3 studio.py instagram-auth`
 - `tiktok-bundle` — بناء حزمة رفع TikTok لمهمة متصفح: كابشن عربي + وسوم الترند + خطوات الرفع — بلا نشر من هنا
   مثال: `python3 studio.py tiktok-bundle --video ~/workspace/videos/out.mp4 --title "العنوان" --dry-run`
-- `tiktok-long` — دمج فيديوهين في النسخة الطويلة اليومية لـ TikTok (65–110 ث) + حزمة رفع
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py tiktok-long`
+- `tiktok-long` — دمج فيديوهين في النسخة الطويلة اليومية لـTikTok (65–110 ث) + حزمة رفع — --kind full لجزأي قصة واحدة («القصة كاملة») أو two لقصتين منفردتين، و--dry-run يفحص المدخلين ويطبع مجموع المدتين بلا دمج
+  مثال: `python3 studio.py tiktok-long --video-a part1.mp4 --video-b part2.mp4 --title "القصة كاملة" --dry-run`
 - `tiktok-status` — حالة إعداد TikTok: الحساب المضبوط وطريقة الرفع (مهمة متصفح) وربط API
   مثال: `python3 studio.py tiktok-status`
 - `ab` — اختبار A/B: هوكان ومصغرتان لفيديو واحد + سجل الزوج — فيسبوك ويوتيوب بلا A/B أصلي، فالأداة تولّد النسخ وتتتبع المقارنة؛ ومع --cost-per-video N يسجّل تقدير تكلفة وحدات Veo لكل بديل؛ ومع --variants N (افتراضي 3) يولّد N نسخة هوك مرتبة بدرجة DNA مع الفائز (الأعلى درجة)؛ وكل نسخة تطبع تقدير تكلفتها (وحدات Veo + وقت ريندر + $0) مع --engine fast/lite (بعد تقاعد Fast في 5 ديسمبر استخدم lite) وفحص كفاية الرصيد المسجَّل؛ ومع --eval-set يقترح هوكات بديلة لفيديوهات مجموعة التقييم الثابتة (بذرة 20261122) ويقارنها بدرجات الأساس
@@ -219,18 +215,16 @@
   مثال: `python3 studio.py shorts-cut --video long.mp4 --count 3`
 - `balance` — توقع رصيد Veo بالأيام: كم يوم يكفي + تاريخ النفاد + توصية — من الرصيد المسجَّل في الإعداد وليس حيًا من API — ويُعرض عمر الرقم دائمًا بجانب القيمة، ورصيد أقدم من 24 ساعة يُحذَّر منه، وعمر مجهول (بلا updated_at) أو أقدم من 7 أيام يُحذَّر منه صراحةً؛ ومع --record N --video NAME تسجيل إنفاق فعلي بعد توليد Flow (يسجَّل معه وقت التحديث)، و--history عرض السجل؛ ومع --cap N سقف إنفاق لكل توليد Veo (0 يلغي السقف) — أي توليد متوقع فوقه يُرفض تلقائيًا؛ ومع --set N ضبط الرصيد المسجَّل مع ختم وقت التحديث بتوقيت القاهرة الآن
   مثال: `python3 studio.py balance --cap 200`
-- `approval` — مستويات الموافقة: عرض أو ضبط
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py approval`
+- `approval` — مستويات الموافقة: approval show يعرض المستوى والوضع والمنح، وapproval set يضبط المستوى (ask/edits/auto/full/custom) أو الوضع (normal/read-and-draft)
+  مثال: `python3 studio.py approval show`
 - `approval show` — اعرض مستوى الموافقة والوضع والمنح
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py approval show`
 - `approval set` — اضبط مستوى الموافقة أو الوضع
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py approval set`
-- `team` — ملف الفريق الإعلاني: تطبيق/تصدير/فحص
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py team`
+- `team` — ملف الفريق الإعلاني: team apply يطبع الخطة ثم يطبّق ملف team.yaml (مع --dry-run للخطة فقط)، وteam check يفحص هل سيتغيّر شيء (خروج 6 إن نعم)، وteam export يصدّر الحالة المحفوظة للفريق
+  مثال: `python3 studio.py team export`
 - `team apply` — اطبع الخطة ثم طبّق ملف فريق
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py team apply`
@@ -240,18 +234,16 @@
 - `team export` — صدّر الحالة المحفوظة للفريق
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py team export`
-- `routines` — سجل وقوعات الروتينات
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py routines`
+- `routines` — سجل وقوعات الروتينات: routines ledger يعرض سطور السجل، وroutines missed يلخّص الوقوعات الفائتة
+  مثال: `python3 studio.py routines ledger`
 - `routines ledger` — اعرض سطور سجل الوقوعات
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py routines ledger`
 - `routines missed` — لخّص الوقوعات الفائتة
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py routines missed`
-- `check-back` — متابعة مؤجلة لمرة واحدة
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py check-back`
+- `check-back` — متابعة مؤجلة لمرة واحدة: check-back add يضيف متابعة معلَّقة (مع --run-id و--worker و--in-minutes)، وlist يسردها، وcancel يلغيها
+  مثال: `python3 studio.py check-back list`
 - `check-back add` — أضف check-back معلَّقًا
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py check-back add`
@@ -261,9 +253,8 @@
 - `check-back cancel` — ألغِ check-back معلَّقًا
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py check-back cancel`
-- `usage` — حدود الاستخدام
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py usage`
+- `usage` — حدود الاستخدام: usage caps show يعرض الحدود والمجاميع الجارية، وusage caps set يضبط حدًا أو أكثر (0 يمسح الحد)
+  مثال: `python3 studio.py usage caps show`
 - `usage caps` — حدود الاستخدام: عرض أو ضبط
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py usage caps`
@@ -273,18 +264,16 @@
 - `usage caps set` — اضبط حدًا أو أكثر (0 يمسح الحد)
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py usage caps set`
-- `models` — محركات النماذج: قائمة أو صحة
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py models`
+- `models` — محركات النماذج: models list يسرد المحركات المسجلة، وmodels health يعرض صحة كل محرك
+  مثال: `python3 studio.py models health`
 - `models list` — اسرد المحركات المسجلة
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py models list`
 - `models health` — اعرض صحة كل محرك
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py models health`
-- `round-pack` — حزم الجولات: تصدير/استيراد/مراجعة
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py round-pack`
+- `round-pack` — حزم الجولات: round-pack export يصدّر حزمة جولة إلى ملف .md واحد، وimport يستوردها بعد مراجعتها، وreview يراجع حزمة بلا كتابة
+  مثال: `python3 studio.py round-pack review --pack pack.md`
 - `round-pack export` — صدّر حزمة جولة إلى ملف .md واحد
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py round-pack export`
@@ -294,15 +283,13 @@
 - `round-pack review` — راجع حزمة بلا كتابة
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py round-pack review`
-- `handoffs` — تسليمات المنسّق
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py handoffs`
+- `handoffs` — تسليمات المنسّق: handoffs list يسرد التسليمات وحالاتها
+  مثال: `python3 studio.py handoffs list`
 - `handoffs list` — اسرد التسليمات وحالاتها
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py handoffs list`
-- `keys` — المفاتيح: كتابة فقط (ع12)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py keys`
+- `keys` — المفاتيح — كتابة فقط: keys set يحفظ مفتاحًا بعد اختبار واحد (من ملف عبر --token-file، وأبدًا --token)، وtest يختبر مفتاحًا بلا حفظه، وrotate يدوّر مفتاحًا محفوظًا، وlist يسرد الأسماء والوجود فقط
+  مثال: `python3 studio.py keys list`
 - `keys set` — احفظ مفتاحًا بعد اختبار واحد
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py keys set`
@@ -315,57 +302,44 @@
 - `keys list` — اسرد المفاتيح (أسماء ووجود فقط)
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py keys list`
-- `sentinel` — فاحص صحة يقرأ فقط (ع14)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py sentinel`
-- `control` — سطح تحكم محدود (بند 17)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py control`
-- `inspect` — قراءات محدودة: مهام أو تشغيلات
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py inspect`
+- `sentinel` — فاحص صحة يقرأ فقط: يقرأ مجلد البيانات ويكتب القضايا في مجلد إخراج منفصل (يرفض الكتابة داخل البيانات أو git) — فحص واحد مع --once، وملخص JSON مع --json
+  مثال: `python3 studio.py sentinel --once`
+- `control` — سطح تحكم محدود: أفعال قراءة (status/list/show/health...) بلا هدف، وأفعال تعديل (publish/stop/pause/approve...) ترفض بلا --target صريح
+  مثال: `python3 studio.py control status`
+- `inspect` — قراءات محدودة: inspect jobs يسرد مهام سجل التشغيل (مع تصفية --status و--limit)، وinspect runs يسرد مجلدات التشغيل في runs/
+  مثال: `python3 studio.py inspect jobs`
 - `inspect jobs` — اسرد مهام سجل التشغيل
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py inspect jobs`
 - `inspect runs` — اسرد مجلدات التشغيل في runs/
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py inspect runs`
-- `read-log` — اقرأ آخر مدخلات سجل (≤200)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py read-log`
-- `search-log` — ابحث في سجل (≤100 مطابقة)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py search-log`
-- `send-work` — سجّل تسليمًا جديدًا
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py send-work`
-- `wait-job` — انتظر مهمة حتى تنتهي
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py wait-job`
+- `read-log` — اقرأ آخر مدخلات سجل التشغيل (الافتراضي runs/studio.log، وأقصى 200 مدخل)
+  مثال: `python3 studio.py read-log --limit 50`
+- `search-log` — ابحث في سجل التشغيل عن عبارة (أقصى 100 مطابقة)
+  مثال: `python3 studio.py search-log --query "فشل"`
+- `send-work` — سجّل تسليمًا جديدًا (عنوان + نوع run/batch/assemble/schedule + مصدر)
+  مثال: `python3 studio.py send-work --title "تشغيل يومي" --kind run`
+- `wait-job` — انتظر مهمة حتى تنتهي (مهلة افتراضية 60 ثانية وفاصل استطلاع ثانيتان)
+  مثال: `python3 studio.py wait-job --job-id <JOB_ID>`
 - `interrupt-job` — قاطع مهمة وشجرتها
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py interrupt-job`
-- `switch-model` — تحقق من محرك نموذج قبل التبديل
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py switch-model`
-- `wait` — انتظر مهمة مع أحداثها
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py wait`
-- `events` — اقرأ أحداث مهمة
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py events`
-- `brief` — الموجز اليومي: عرض أو رفض صف
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py brief`
+  مثال: `python3 studio.py interrupt-job --job-id <JOB_ID>`
+- `switch-model` — تحقق من محرك نموذج قبل التبديل إليه
+  مثال: `python3 studio.py switch-model --model gemini`
+- `wait` — انتظر مهمة مع أحداثها (مثل wait-job مع عرض الأحداث حتى 200)
+  مثال: `python3 studio.py wait --job-id <JOB_ID>`
+- `events` — اقرأ أحداث مهمة (أقصى 200 حدث)
+  مثال: `python3 studio.py events --job-id <JOB_ID>`
+- `brief` — الموجز اليومي: brief show يعرض حالة الموجز، وbrief dismiss يرفض صفًا منه (للمالك فقط)
+  مثال: `python3 studio.py brief show`
 - `brief show` — اعرض حالة الموجز
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py brief show`
 - `brief dismiss` — ارفض صفًا من الموجز (للمالك فقط)
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py brief dismiss`
-- `workers` — إيقاف العمال: pause/resume/stop
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py workers`
+- `workers` — إيقاف العمال: workers pause/resume/stop لعامل واحد (--worker) أو لكل العمال (--all)
+  مثال: `python3 studio.py workers pause --all`
 - `workers pause` — عامل: pause
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py workers pause`
@@ -375,27 +349,23 @@
 - `workers stop` — عامل: stop
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py workers stop`
-- `export` — صدّر حزمة تشخيصية لمهمة
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py export`
-- `features` — مفاتيح المزايا: قائمة أو ضبط
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py features`
+- `export` — صدّر حزمة تشخيصية لمهمة إلى مجلد (مع --force للسماح بمجلد غير فارغ — يحذف فقط ما في manifest)
+  مثال: `python3 studio.py export --job <JOB_ID> --out diagnostics/`
+- `features` — مفاتيح المزايا: features list يسرد المفاتيح المعروفة وقيمها، وfeatures set يضبط مفتاحًا واحدًا (دمج لا استبدال)
+  مثال: `python3 studio.py features list`
 - `features list` — اسرد المفاتيح المعروفة وقيمها
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py features list`
 - `features set` — اضبط مفتاحًا واحدًا (دمج لا استبدال)
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py features set`
-- `triage` — فرز تعليقات/رسائل الصفحة
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py triage`
+- `triage` — فرز تعليقات/رسائل الصفحة: triage inbox يفرز عناصر من ملف JSON أو نص واحد
+  مثال: `python3 studio.py triage inbox --text "تعليق جديد على الفيديو"`
 - `triage inbox` — افرز عناصر بريد/تعليقات
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py triage inbox`
-- `recipe` — وصفات خطوات متكررة
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py recipe`
+- `recipe` — وصفات خطوات متكررة: recipe save يحفظ وصفة جديدة (خطوات بصيغة «الاسم: الأمر...»)، وrun ينفّذها بالترتيب بلا نموذج (مع --dry-run للسرد فقط)، وlist يسرد المحفوظ
+  مثال: `python3 studio.py recipe list`
 - `recipe save` — احفظ وصفة جديدة
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py recipe save`
@@ -405,30 +375,25 @@
 - `recipe list` — اسرد الوصفات المحفوظة
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py recipe list`
-- `webhook` — مستقبل webhooks (مطفأ افتراضيًا)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py webhook`
+- `webhook` — مستقبل webhooks (مطفأ افتراضيًا): webhook serve يشغّله على 127.0.0.1:8800، وwebhook token يصدر رمزًا يُعرض مرة واحدة
+  مثال: `python3 studio.py webhook token`
 - `webhook serve` — شغّل المستقبل على 127.0.0.1:8800
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py webhook serve`
 - `webhook token` — أصدر رمزًا (يُعرض مرة واحدة)
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py webhook token`
-- `setup` — إعداد أول تشغيل (مرة واحدة)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+- `setup` — إعداد أول تشغيل (مرة واحدة): يسجّل تاريخ أول تشغيل؛ وإعادة التشغيل ترجع التقرير نفسه بلا أي كتابة
   مثال: `python3 studio.py setup`
-- `router` — موجّه النماذج
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py router`
+- `router` — موجّه النماذج (القديم): router test اختبار توجيه واحد يرجع النموذج الافتراضي — أما الموجّه الحالي الكامل فهو model-router (توليد + ميزانيات + مراجعة ثانية + bakeoff)
+  مثال: `python3 studio.py router test --task "كتابة قصة"`
 - `router test` — اختبار توجيه واحد (يرجع الافتراضي)
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py router test`
-- `schema` — صدّر مخطط كل الأوامر JSON من المحلل الحي (الأوامر/الأعلام/رموز الخروج)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+- `schema` — صدّر مخطط كل الأوامر JSON من المحلل الحي (الأوامر والأعلام ورموز الخروج) — مصدر الحقيقة الذي تُولَّد منه SKILL.md وتُفحص به التغطية
   مثال: `python3 studio.py schema`
-- `registry` — سجل الإضافات: خلفيات/مزودون/قوالب (قائمة/عرض/صحة)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py registry`
+- `registry` — سجل الإضافات: registry list يسرد الخلفيات والمزودين والقوالب، وinfo يعرض إدخال إضافة واحدة، وhealth يفحص صحتها
+  مثال: `python3 studio.py registry list`
 - `registry list` — اسرد الإضافات (كل الأصناف أو صنف واحد)
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py registry list`
@@ -438,12 +403,10 @@
 - `registry health` — افحص صحة إضافة (أو كل الإضافات)
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py registry health`
-- `publish-meta` — ولّد بيانات نشر قصة (عنوان/وصف/وسوم)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py publish-meta`
-- `templates` — قوالب القصص: قائمة/عرض/مخطط
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py templates`
+- `publish-meta` — ولّد بيانات نشر قصة (عنوان + وصف + وسوم) — مع --part/--parts لأجزاء القصة
+  مثال: `python3 studio.py publish-meta --story "قصة النجار الأمين"`
+- `templates` — قوالب القصص: templates list يسردها، وshow يعرض قالبًا واحدًا، وoutline يبني مخطط مشاهد من قالب (عنوان + بطل + موقف)
+  مثال: `python3 studio.py templates list`
 - `templates list` — اسرد قوالب القصص
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py templates list`
@@ -453,24 +416,20 @@
 - `templates outline` — ابنِ مخطط مشاهد من قالب
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py templates outline`
-- `skillgen` — ولّد مرجع أوامر SKILL.md من المخطط الحي أو افحص انحرافه
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py skillgen`
-- `groups` — مجموعات الأوامر: فيديو/نمو/موثوقية/فريق (اكتشاف عبر المخطط)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py groups`
+- `skillgen` — ولّد مرجع أوامر SKILL.md من المخطط الحي (skillgen --write) أو افحص انحرافه بلا كتابة (skillgen --check — خروج 1 عند انحراف)
+  مثال: `python3 studio.py skillgen --check`
+- `groups` — مجموعات الأوامر: فيديو/نمو/موثوقية/فريق — groups list يسرد المجموعات الأربع وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)
+  مثال: `python3 studio.py groups list`
 - `groups list` — اسرد المجموعات الأربع وأوامرها الحاضرة في المخطط
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py groups list`
 - `groups show` — اعرض أوامر مجموعة واحدة
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py groups show`
-- `contract` — عقد اختبار مكشوف: مخطط + مجموعة تقييم + انحراف توثيق + doctor (بلا المجموعة الكاملة)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+- `contract` — عقد اختبار مكشوف: مخطط + مجموعة تقييم + انحراف توثيق + doctor — بلا المجموعة الكاملة (مهلة فحص doctor الافتراضية 120 ثانية)
   مثال: `python3 studio.py contract`
-- `capabilities` — ملف القدرات: حدود التشغيل الهشّة وحالتها
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py capabilities`
+- `capabilities` — ملف القدرات: حدود التشغيل الهشّة وحالتها — capabilities list يسرد كل القدرات، وshow يعرض قدرة واحدة، وcheck يتحقق أن أوامر القدرات موجودة في المخطط
+  مثال: `python3 studio.py capabilities list`
 - `capabilities list` — اسرد كل القدرات
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py capabilities list`
@@ -480,12 +439,10 @@
 - `capabilities check` — تحقق أن أوامر القدرات موجودة في المخطط
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py capabilities check`
-- `clip-rank` — رتّب مرشحات خط قص بمُقيّم المقاطع (هوك/اكتفاء ذاتي/ذروة قيمة)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py clip-rank`
-- `round-state` — ملف حالة جولة: إنشاء/تحديث/عرض/استئناف
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py round-state`
+- `clip-rank` — رتّب مرشحات خط قص بمُقيّم المقاطع (هوك/اكتفاء ذاتي/ذروة قيمة) من نوافذ ومشاهد وعبارات موقَّتة JSON — مع --top لأعلى N مقاطع و--compare لعرض الدرجة القديمة مقابل الجديدة
+  مثال: `python3 studio.py clip-rank --video long.mp4 --windows windows.json --top 3`
+- `round-state` — ملف حالة جولة: round-state init ينشئ ملف حالة جديدة، وupdate يحدّث مهمة واحدة (مسار الكتابة الوحيد)، وshow يعرض الحالة والمهام، وresume يطبع بقية DAG (المهام غير المنجزة بملفاتها واعتمادياتها)
+  مثال: `python3 studio.py round-state show`
 - `round-state init` — أنشئ ملف حالة جولة جديدة
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py round-state init`
@@ -498,12 +455,10 @@
 - `round-state resume` — اطبع بقية DAG: المهام غير المنجزة بملفاتها واعتمادياتها
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py round-state resume`
-- `caption-templates` — عاين قوالب الكابشن لكل منصة (فيسبوك/يوتيوب/TikTok)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py caption-templates`
-- `publish-guard` — حارس النشر: فحص قبل النشر / تحقق بعد النشر / ناظر مواعيد
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py publish-guard`
+- `caption-templates` — عاين قوالب الكابشن لكل منصة (فيسبوك/يوتيوب/TikTok) من عنوان ونص كابشن وعبرة — أو منصة واحدة مع --platform
+  مثال: `python3 studio.py caption-templates --title "الهوك" --caption "نص المقطع"`
+- `publish-guard` — حارس النشر: publish-guard check يفحص أصلًا قبل النشر، وverify يتحقق بعد النشر بإعادة قراءة المنشور، وwatch يراقب مواعيد النشر وينبّه على الفشل الجديد، وmatrix مصفوفة تغطية (أصل × منصة/فحص) وفجوات لم يُصَل إليها
+  مثال: `python3 studio.py publish-guard watch`
 - `publish-guard check` — افحص أصلًا قبل النشر
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py publish-guard check`
@@ -516,21 +471,16 @@
 - `publish-guard matrix` — مصفوفة تغطية (أصل × منصة/فحص) وفجوات لم يُصَل إليها
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py publish-guard matrix`
-- `release-guard` — حارس الإصدار: مسح الملفات المشحونة بحثًا عن هوية الباني وبيانات الإصدار
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py release-guard`
-- `workflow-check` — تحقق ذاتي من ملفات سير عمل GitHub Actions
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+- `release-guard` — حارس الإصدار: مسح الملفات المشحونة بحثًا عن هوية الباني وبيانات الإصدار (مع --identity لهوية إضافية و--aapt2 لفحص إصدار APK)
+  مثال: `python3 studio.py release-guard lib/`
+- `workflow-check` — تحقق ذاتي من ملفات سير عمل GitHub Actions (الافتراضي: .github/workflows/*)
   مثال: `python3 studio.py workflow-check`
-- `dep-audit` — تدقيق تبعيات بايثون مقابل requirements.txt
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+- `dep-audit` — تدقيق تبعيات بايثون مقابل requirements.txt (الملف الافتراضي requirements.txt)
   مثال: `python3 studio.py dep-audit`
-- `arabic-text` — محرك النص العربي: تطبيع وعزل BiDi واقتطاع آمن وفحص RTL
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py arabic-text`
-- `model-router` — موجّه النماذج: توليد واحد + ميزانيات + مراجعة ثانية + bakeoff
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py model-router`
+- `arabic-text` — محرك النص العربي: تطبيع وعزل BiDi واقتطاع آمن وفحص RTL — --normalize للطبع بعد التطبيع، و--isolate لعزل المقاطع اللاتينية، و--truncate للاقتطاع على حدود الغرافيم (افتراضي 100 حرف)، و--check لفحص قواعد RTL
+  مثال: `python3 studio.py arabic-text --check "قصة النجار الأمين"`
+- `model-router` — موجّه النماذج (الحالي): model-router generate يولّد نصًا عبر generate()، وbudget مخطط الميزانية قبل التنفيذ، وusage ملخص استخدام اليوم لكل مزود، وreview يراجع فصلًا بمزود ثانٍ في جولة واحدة، وbakeoff يقارن مهمة بطبقة تحقق وبدونها بحكم أعمى
+  مثال: `python3 studio.py model-router usage`
 - `model-router generate` — ولّد نصًا عبر generate()
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py model-router generate`
@@ -546,21 +496,16 @@
 - `model-router bakeoff` — قارن مهمة بطبقة تحقق وبدونها بحكم أعمى
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py model-router bakeoff`
-- `stock-dashboard` — لوحة مخزون المحتوى: مخزون + تاريخ نفاد + تنبيه دون 7 أيام
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py stock-dashboard`
-- `comment-triage` — فرز التعليقات: جلب + تصنيف + ملف مراجعة صباحي
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py comment-triage`
-- `trend-radar` — رادار ترندات يوتيوب + أفكار قصص (بحث واحد لكل تشغيل)
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py trend-radar`
-- `code-graph` — رسم الكود المعرفي: عقد وحواف من ast
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+- `stock-dashboard` — لوحة مخزون المحتوى: مخزون الروايات والفيديوهات والمقالات + تاريخ نفاد + تنبيه دون 7 أيام — ومع --providers قسم المزودين (استخدام النماذج + بطاقات الصحة)
+  مثال: `python3 studio.py stock-dashboard --providers`
+- `comment-triage` — فرز التعليقات: جلب + تصنيف + ملف مراجعة صباحي — من منشور فيسبوك (--post-id) أو فيديو يوتيوب (--video-id)
+  مثال: `python3 studio.py comment-triage --post-id 123`
+- `trend-radar` — رادار ترندات يوتيوب + أفكار قصص (بحث واحد لكل تشغيل) — ومع --ideas قائمة القصص فقط، ومع --top-n عدد المرشحين
+  مثال: `python3 studio.py trend-radar --ideas`
+- `code-graph` — رسم الكود المعرفي: عقد وحواف من ast لجذر الشجرة (الناتج الافتراضي runs/code-graph.json)
   مثال: `python3 studio.py code-graph`
-- `ops` — أدوات التشغيل: حالة / قرارات معلقة / تذكير قبل الموعد
-  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
-  مثال: `python3 studio.py ops`
+- `ops` — أدوات التشغيل: ops status يلخّص الجدول والمخزون والمعلّق، وops pending للقرارات المعلقة (سرد/إضافة/حلّ)، وops remind يذكّر قبل موعد بقائمة فحص المشاهد
+  مثال: `python3 studio.py ops status`
 - `ops status` — لخّص الجدول والمخزون والمعلّق
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py ops status`

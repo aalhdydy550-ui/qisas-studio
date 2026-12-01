@@ -344,9 +344,10 @@ DEFAULTS = {
     "schedule": {"morning": "09:00", "evening": "19:00"},
     "narration": {"voice": "piper"},
     # رصيد Veo مسجَّل يدويًا (ليس حيًا من API — لا واجهة رسمية
-    # لرصيد Flow): يُحدَّث بعد كل توليد في Flow. 750 وحدة
-    # تتجدد 13 ديسمبر؛ فيديو Veo اليومي 100–140 وحدة.
-    "veo": {"balance_units": 750, "renews": "2026-12-13",
+    # لرصيد Flow): يُحدَّث بعد كل توليد في Flow؛ والافتراضي
+    # «غير مضبوط» (None) لا رقمًا — فيديو Veo اليومي 100–140
+    # وحدة. (ن4 — 2026-12-01: بلا أرقام مالك كافتراضي.)
+    "veo": {"balance_units": None, "renews": None,
             "daily_cost_min": 100, "daily_cost_max": 140},
 }
 
@@ -5692,7 +5693,12 @@ def cmd_balance(cfg, balance=None, renew=None, cost_min=None,
                                       updated_at=veo.get("updated_at"),
                                       cap_units=veo.get("cap_units"))
     except (ValueError, TypeError) as e:
-        print("قيم غير صالحة: %s" % e)
+        if str(e) == balance_lib.UNSET_BALANCE_MSG:
+            # ن4: رصيد غير مضبوط — الرسالة وحدها بلا بادئة
+            # «قيم غير صالحة:»؛ فهي ليست قيمة فاسدة بل غياب قراءة.
+            print(balance_lib.UNSET_BALANCE_MSG)
+        else:
+            print("قيم غير صالحة: %s" % e)
         return 2
     print(balance_lib.format_forecast(result))
     return 0
@@ -10601,7 +10607,10 @@ def main():
                                   "(الافتراضي: ~/.qisas-studio/"
                                   "webhook-token.json)")
     sub.add_parser("setup", help="إعداد أول تشغيل (مرة واحدة)")
-    p = sub.add_parser("router", help="موجّه النماذج")
+    p = sub.add_parser("router",
+                       help="موجّه النماذج (القديم): اختبار توجيه "
+                            "واحد يرجع الافتراضي — والموجّه الحالي "
+                            "الكامل هو model-router")
     _sp = p.add_subparsers(dest="router_cmd", required=True)
     p = _sp.add_parser("test", help="اختبار توجيه واحد (يرجع الافتراضي)")
     p.add_argument("--task", default="اختبار توجيه", help="المهمة")
@@ -10853,8 +10862,8 @@ def main():
     p.add_argument("--ellipsis", default="",
                    help="لاحقة الاقتطاع مع --truncate (افتراضي بلا)")
     p = sub.add_parser("model-router",
-                       help="موجّه النماذج: توليد واحد + ميزانيات "
-                            "+ مراجعة ثانية + bakeoff")
+                       help="موجّه النماذج (الحالي): توليد واحد + "
+                            "ميزانيات + مراجعة ثانية + bakeoff")
     _sp = p.add_subparsers(dest="model_router_cmd", required=True)
     p = _sp.add_parser("generate", help="ولّد نصًا عبر generate()")
     p.add_argument("--prompt", required=True, help="نص الطلب")

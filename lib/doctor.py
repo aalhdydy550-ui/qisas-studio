@@ -654,12 +654,32 @@ def ensure_config(studio_dir=None):
     return True
 
 
-def format_report(checks):
-    """نص التقرير + (عدد الأخطاء، عدد التحذيرات)."""
+def format_report(checks, host_checks=None):
+    """نص التقرير + (عدد الأخطاء، عدد التحذيرات).
+
+    سطر النتيجة يحمل عدّادًا إجماليًا حقيقيًا: عدد الناجحة /
+    عدد المقيَّمة (ن8 — 2026-12-01). فحوص المضيف (شبكة،
+    مساحة قرص، melt، piper) قائمة منفصلة لا تدخل `checks`
+    في المسار البشري — فتُلحق هنا صراحةً: إن مُرّرت
+    `host_checks` تُستخدم كما هي، وإن غابت وكان `checks` هو
+    تقرير doctor الرئيسي (فيه فحص الترخيص) تُقيَّم عبر
+    `run_host_checks()` لتكون «34/34» حقيقية لا ادعاءً؛ أما
+    قسما --accounts و--llm (بلا فحص ترخيص) فيبقيان بعدّادهما
+    الخاص بلا فحوص مضيف. منطق PASS/FAIL لا يتغيّر: فحوص
+    المضيف تحذيرية فقط، فلا ترفع عدد الأخطاء ولا رمز الخروج.
+    """
+    all_checks = list(checks or [])
+    if host_checks is not None:
+        all_checks += list(host_checks)
+    elif any("الترخيص" in (c.get("name") or "")
+             for c in all_checks):
+        all_checks += run_host_checks()
     lines = []
     errors = warnings = 0
-    for c in checks:
+    passed = 0
+    for c in all_checks:
         if c["ok"]:
+            passed += 1
             lines.append("[PASS] %s — %s" % (c["name"], c["detail"]))
         elif c["level"] == "error":
             errors += 1
@@ -673,14 +693,18 @@ def format_report(checks):
             if c.get("fix"):
                 line += "  ← %s" % c["fix"]
             lines.append(line)
+    total = len(all_checks)
     if errors:
-        lines.append("النتيجة: %d خطأ أساسي، %d تحذير — أصلح الأخطاء "
-                     "قبل تشغيل التجربة" % (errors, warnings))
+        lines.append("النتيجة: %d/%d فحصًا سليمًا — %d خطأ أساسي، "
+                     "%d تحذير — أصلح الأخطاء قبل تشغيل التجربة"
+                     % (passed, total, errors, warnings))
     elif warnings:
-        lines.append("النتيجة: كل الفحوصات الأساسية سليمة، %d تحذير "
-                     "(اختياري) — التجربة جاهزة" % warnings)
+        lines.append("النتيجة: %d/%d فحصًا سليمًا — كل الفحوصات "
+                     "الأساسية سليمة، %d تحذير (اختياري) — التجربة "
+                     "جاهزة" % (passed, total, warnings))
     else:
-        lines.append("النتيجة: كل الفحوصات سليمة — النظام جاهز")
+        lines.append("النتيجة: %d/%d فحصًا سليمًا — النظام جاهز"
+                     % (passed, total))
     return "\n".join(lines), errors, warnings
 
 # ------------------------------------------------------------------

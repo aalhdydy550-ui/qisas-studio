@@ -18,11 +18,21 @@
 الرقم دائمًا بجانب القيمة. رصيد بلا `updated_at` (إعداد قديم)
 يُعامل كـ«غير معروف العمر» لا كخطأ؛ ورصيد أقدم من 24 ساعة
 يُعتبر قديمًا ويُحذَّر منه — فقد يكون تغيّر بعد آخر توليد.
+
+لا افتراضي لرقم المالك (ن4 — 2026-12-01): DEFAULT_BALANCE
+وDEFAULT_RENEWS هما None — «غير مضبوط» لا رقمًا. رصيد غير
+مضبوط لا يُحسب عليه أي توقع: `forecast` يرفع ValueError
+برسالة «لم تُسجَّل قراءة رصيد بعد» بدل الحساب على رقم وهمي،
+وتاريخ تجديد غير مضبوط يُعرض «غير مضبوط» بلا مقارنة معه.
 """
 import datetime
 
-DEFAULT_BALANCE = 750
-DEFAULT_RENEWS = "2026-12-13"
+DEFAULT_BALANCE = None
+DEFAULT_RENEWS = None
+# رسالة الرصيد غير المضبوط (ن4): تُستخدم حيثما يُطلب توقع
+# بلا قراءة رصيد مسجَّلة — بدل أي حساب على رقم وهمي.
+UNSET_BALANCE_MSG = ("لم تُسجَّل قراءة رصيد بعد — حدّث "
+                     "`veo.balance_units` بعد أول توليد في Flow")
 DEFAULT_COST_MIN = 100
 DEFAULT_COST_MAX = 140
 # رصيد أقدم من هذا يُعتبر قديمًا (الجولة 6): آخر توليد في Flow
@@ -84,9 +94,12 @@ def check_cap(expected_units, veo_cfg):
                          % expected_units)
     veo_cfg = veo_cfg or {}
     checked_anything = False
+    checked_cap = False
+    checked_balance = False
     cap = veo_cfg.get("cap_units")
     if cap is not None:
         checked_anything = True
+        checked_cap = True
         cap = _as_int(cap, "سقف الإنفاق")
         if cap <= 0:
             raise ValueError("سقف الإنفاق يجب أن يكون أكبر من صفر: %s"
@@ -99,6 +112,7 @@ def check_cap(expected_units, veo_cfg):
     balance = veo_cfg.get("balance_units")
     if balance is not None:
         checked_anything = True
+        checked_balance = True
         balance = _as_int(balance, "الرصيد")
         if expected > balance:
             return (False,
@@ -115,8 +129,18 @@ def check_cap(expected_units, veo_cfg):
                 "لا سقف مضبوط ولا رصيد مسجَّل — الإنفاق المتوقع "
                 "(%d وحدة) لم يُفحص مقابل شيء؛ سجّل الرصيد بـ "
                 "`balance --set N` قبل الاعتماد عليه" % expected)
-    return (True, "الإنفاق المتوقع (%d وحدة) ضمن السقف والرصيد"
-            % expected)
+    # ن4: الرسالة تذكر فقط ما فُحص فعلًا — بلا رصيد مضبوط لا
+    # تُدَّعى «ضمن الرصيد»، وبلا سقف لا تُدَّعى «ضمن السقف».
+    if checked_cap and checked_balance:
+        return (True, "الإنفاق المتوقع (%d وحدة) ضمن السقف والرصيد"
+                % expected)
+    if checked_cap:
+        return (True,
+                "الإنفاق المتوقع (%d وحدة) ضمن السقف (%d وحدة) — "
+                "الرصيد غير مضبوط فلم يُفحص مقابل الرصيد"
+                % (expected, cap))
+    return (True, "الإنفاق المتوقع (%d وحدة) ضمن الرصيد المسجَّل "
+                  "(%d وحدة)" % (expected, balance))
 
 
 def save_veo_value(key, value, config_path):
@@ -357,11 +381,17 @@ def forecast(balance_units, renews, cost_min, cost_max,
     مع تسمية عمره وعلامة القدم؛ وnow: لحظة «الآن» لحساب العمر
     (للاختبار؛ الافتراضي: الآن). cap_units: سقف الإنفاق لكل
     توليد (يُعرض فقط — لا يغيّر التوقع). يرجع قاموسًا بالأيام
-    (أسوأ/متوسط/أفضل حالة) وتواريخ النفاد والتوصية."""
+    (أسوأ/متوسط/أفضل حالة) وتواريخ النفاد والتوصية. رصيد غير
+    مضبوط (None) يرفع ValueError برسالة «لم تُسجَّل قراءة رصيد
+    بعد» — لا حساب على رقم وهمي؛ وتاريخ تجديد غير مضبوط
+    (None) يُقبل: تُحسب الأيام من الرصيد الحقيقي، و`renews`
+    و`days_to_renew` هما None، والتوصية تطلب ضبطه صراحةً."""
+    if balance_units is None:
+        raise ValueError(UNSET_BALANCE_MSG)
     balance_units = _as_int(balance_units, "الرصيد")
     cost_min = _as_int(cost_min, "أقل تكلفة")
     cost_max = _as_int(cost_max, "أعلى تكلفة")
-    if balance_units is None or balance_units < 0:
+    if balance_units < 0:
         raise ValueError("الرصيد غير صالح: %s" % balance_units)
     if balance_units > MAX_BALANCE:
         raise ValueError("الرصيد غير صالح (فوق الحد %d): %s"
@@ -372,11 +402,14 @@ def forecast(balance_units, renews, cost_min, cost_max,
     if cost_max > MAX_COST:
         raise ValueError("تكلفة الفيديو اليومي غير صالحة (فوق الحد %d): %s"
                          % (MAX_COST, cost_max))
-    try:
-        renews_date = datetime.date.fromisoformat(renews)
-    except (ValueError, TypeError, AttributeError):
-        raise ValueError("تاريخ التجديد غير صالح (YYYY-MM-DD): %s"
-                         % renews)
+    if renews is None:
+        renews_date = None
+    else:
+        try:
+            renews_date = datetime.date.fromisoformat(renews)
+        except (ValueError, TypeError, AttributeError):
+            raise ValueError("تاريخ التجديد غير صالح (YYYY-MM-DD): %s"
+                             % renews)
     today = today or datetime.date.today()
     age_text, age_hours, stale = balance_age(updated_at, now=now)
     avg_cost = (cost_min + cost_max) / 2.0
@@ -386,19 +419,28 @@ def forecast(balance_units, renews, cost_min, cost_max,
     depletion_avg = today + datetime.timedelta(days=int(days_avg))
     depletion_worst = today + datetime.timedelta(days=int(days_worst))
     depletion_best = today + datetime.timedelta(days=int(days_best))
-    days_to_renew = (renews_date - today).days
-    if depletion_avg < renews_date:
+    if renews_date is None:
+        days_to_renew = None
         recommendation = (
-            "الرصيد سيكفي حتى %s تقريبًا؛ بعدها الفيديوهان "
-            "OpenMontage بلا رصيد حتى التجديد في %s."
-            % (depletion_avg.isoformat(), renews_date.isoformat()))
+            "الرصيد يكفي %.1f يومًا في المتوسط (أسوأ حالة %.1f، "
+            "أفضل حالة %.1f)؛ تاريخ التجديد غير مضبوط — حدّث "
+            "`veo.renews` في config.yaml بعد معرفة موعد التجديد."
+            % (days_avg, days_worst, days_best))
     else:
-        recommendation = (
-            "الرصيد يكفي حتى موعد التجديد في %s — لا حاجة "
-            "لتغيير خطة النشر." % renews_date.isoformat())
+        days_to_renew = (renews_date - today).days
+        if depletion_avg < renews_date:
+            recommendation = (
+                "الرصيد سيكفي حتى %s تقريبًا؛ بعدها الفيديوهان "
+                "OpenMontage بلا رصيد حتى التجديد في %s."
+                % (depletion_avg.isoformat(), renews_date.isoformat()))
+        else:
+            recommendation = (
+                "الرصيد يكفي حتى موعد التجديد في %s — لا حاجة "
+                "لتغيير خطة النشر." % renews_date.isoformat())
     return {
         "balance_units": balance_units,
-        "renews": renews_date.isoformat(),
+        "renews": (renews_date.isoformat() if renews_date is not None
+                   else None),
         "cost_min": cost_min,
         "cost_max": cost_max,
         "cost_avg": round(avg_cost, 1),
@@ -422,15 +464,26 @@ def forecast(balance_units, renews, cost_min, cost_max,
 
 def format_forecast(result):
     """نص عربي للتوقع مع التنبيه الصريح أنه مسجَّل لا حي، وعمر
-    الرقم دائمًا بجانب القيمة (الجولة 6)."""
+    الرقم دائمًا بجانب القيمة (الجولة 6). رصيد غير مضبوط
+    (None) يرجع رسالة «لم تُسجَّل قراءة رصيد بعد» بلا أي
+    حساب؛ وتاريخ تجديد غير مضبوط يُعرض «غير مضبوط»."""
+    if result.get("balance_units") is None:
+        return ("== توقع رصيد Veo ==\n%s\n" % UNSET_BALANCE_MSG)
     age_text = result.get("age_label")
     if age_text is None:
         age_text, _, _ = balance_age(result.get("updated_at"))
+    if result.get("renews") is None:
+        balance_line = ("الرصيد المسجَّل: %d وحدة "
+                        "(تاريخ التجديد: غير مضبوط)"
+                        % result["balance_units"])
+    else:
+        balance_line = ("الرصيد المسجَّل: %d وحدة (يتجدد في %s — بعد "
+                        "%d يومًا)"
+                        % (result["balance_units"], result["renews"],
+                           result["days_to_renew"]))
     lines = [
         "== توقع رصيد Veo ==",
-        "الرصيد المسجَّل: %d وحدة (يتجدد في %s — بعد %d يومًا)"
-        % (result["balance_units"], result["renews"],
-           result["days_to_renew"]),
+        balance_line,
         "عمر الرقم: %s" % age_text,
     ]
     if result.get("cap_units") is not None:

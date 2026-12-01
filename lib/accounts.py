@@ -168,6 +168,14 @@ def check_veo_balance(cfg, today=None, now=None):
                       "رصيد Veo غير مسجَّل في الإعداد",
                       "حدّث veo.balance_units في config.yaml بعد كل "
                       "توليد في Flow")
+    if veo.get("balance_units") is None:
+        # ن4: مفتاح حاضر بقيمة فارغة = «غير مضبوط» — لا رقم
+        # افتراضيًا ولا حساب على رقم وهمي.
+        return _check(name, False, "warn",
+                      "رصيد Veo غير مضبوط — %s"
+                      % balance_lib.UNSET_BALANCE_MSG,
+                      "حدّث veo.balance_units في config.yaml بعد كل "
+                      "توليد في Flow")
     try:
         result = balance_lib.forecast(
             veo.get("balance_units", balance_lib.DEFAULT_BALANCE),
@@ -181,10 +189,13 @@ def check_veo_balance(cfg, today=None, now=None):
                       "صحّح قسم veo في config.yaml")
     balance = result["balance_units"]
     age_text = result["age_label"]
+    # ن4: تاريخ تجديد غير مضبوط (None) يُعرض «غير مضبوط»
+    # بدل أي تاريخ افتراضي.
+    renews_text = result["renews"] or "غير مضبوط"
     detail = ("%d وحدة (عمر الرقم: %s) — تكفي %.1f يومًا في "
               "المتوسط؛ التجديد %s"
               % (balance, age_text, result["days_avg"],
-                 result["renews"]))
+                 renews_text))
     problems = []
     if result["stale"]:
         problems.append(
