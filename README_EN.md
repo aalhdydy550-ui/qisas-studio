@@ -36,6 +36,14 @@ Vertical 720×1280 video ready to publish
 
 ```bash
 python3 studio.py status
+python3 studio.py --noncommercial run --demo --out runs/demo-first.mp4
+```
+
+After preparing an OpenMontage project, the full pipeline for a story
+from a ready project (external example — the `anza` project is not in
+this repository; use your own story name and project):
+
+```bash
 python3 studio.py run --story anza --project anza-part1 \
     --out ~/workspace/videos/studio-test.mp4 --allow-fallback
 ```

@@ -21,6 +21,16 @@
 # عبر ~/workspace/protection/restore-gitleaks.sh إن غاب ثنائيه.
 set -u
 
+# حارس (ن10 — 2026-12-01): هذا السكربت خاص باستعادة VM المالك
+# فقط — لا تشغّله على أي جهاز آخر؛ المثبّت هو setup.sh. يتحقق
+# من ملف علامة ~/.studio-owner-vm، ويرفض بلا أي تغيير إن غاب
+# (الملف موجود على VM المالك؛ ويُستدعى السكربت من ensure-env.sh).
+if [ ! -f "${HOME:-}/.studio-owner-vm" ]; then
+    echo "هذا السكربت خاص باستعادة VM المالك فقط — لا تشغّله. المثبّت هو setup.sh"
+    echo "This script restores the owner's VM only — do not run it. The installer is setup.sh"
+    exit 2
+fi
+
 HOME_BIN="$HOME/.local/bin"
 NPM_GLOBAL="$HOME/.npm-global"
 MLT_HOME="$HOME/opt/mlt"

@@ -58,6 +58,8 @@ bash setup.sh
 والخادم — وينشئ `config.yaml` من `config.example.yaml` إن غاب.
 آمن لإعادة التشغيل: شغّله مرة أخرى في أي وقت.
 
+لا تشغّل `setup-env.sh` — خاص باستعادة VM المالك فقط؛ المثبّت هو `setup.sh`.
+
 ثم افحص الحالة فقط (بلا إصلاح):
 
 ```bash
@@ -223,7 +225,7 @@ python3 studio.py batch --count 3 --source openmontage
 | الأمر | ماذا يفعل |
 |---|---|
 | `python3 studio.py status` | حالة الخادم والثنائيات |
-| `python3 studio.py doctor` | 28 فحصًا للنظام |
+| `python3 studio.py doctor` | 34 فحصًا للنظام |
 | `python3 studio.py doctor --llm` | حالة أركنة الذكاء الخمسة |
 | `python3 studio.py llm-status` | الأركنة بالترتيب والتاريخ |
 | `python3 studio.py version` | الإصدار وحالة البعيد |
@@ -232,9 +234,9 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py scene-plan --story 4` | خطة مشاهد قبل إنفاق أي رصيد |
 | `python3 studio.py balance --cap 600` | سقف إنفاق Veo |
 
-### اكتشاف الأوامر — خريطة الـ138 أمرًا
+### اكتشاف الأوامر — خريطة الـ139 أمرًا
 
-الأداة فيها 138 أمرًا؛ هذه الثلاثة تكشف خريطتها:
+الأداة فيها 139 أمرًا؛ هذه الثلاثة تكشف خريطتها:
 
 | الأمر | ماذا يفعل |
 |---|---|

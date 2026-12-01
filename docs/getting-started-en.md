@@ -59,13 +59,16 @@ The installer checks everything — tools, models, fonts, logo, server —
 and creates `config.yaml` from `config.example.yaml` if missing. It is
 safe to re-run at any time.
 
+Do not run `setup-env.sh` — it is for restoring the owner's VM only;
+the installer is `setup.sh`.
+
 Then check status only (no repairs):
 
 ```bash
 python3 studio.py doctor
 ```
 
-You should see **28/28** checks passing. If a check fails, read its
+You should see **34/34** checks passing. If a check fails, read its
 message — it tells you exactly what is missing and how to fix it.
 
 ### Installing the three tools
@@ -241,9 +244,9 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py scene-plan --story 4` | Scene plan before spending any credits |
 | `python3 studio.py balance --cap 600` | Veo spend cap |
 
-### Discovering commands — a map of the 138 commands
+### Discovering commands — a map of the 139 commands
 
-The tool has 138 commands; these three reveal the map:
+The tool has 139 commands; these three reveal the map:
 
 | Command | What it does |
 |---|---|

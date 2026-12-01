@@ -53,7 +53,7 @@ Vertical 720×1280 video ready to publish
 - **Developers** who want a tested, self-healing CLI pipeline they can extend
   (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-## Highlights (v0.1.67)
+## Highlights (v0.1.68)
 
 **Production — from text to a finished video**
 - One command (`python3 studio.py run`) turns a story into a 720×1280
@@ -85,7 +85,7 @@ Vertical 720×1280 video ready to publish
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **4941/4941 automated tests green** (v0.1.67), `doctor` 34/34 checks,
+- **5051/5051 automated tests green** (v0.1.68), `doctor` 34/34 checks,
   CI on GitHub.
 - A provenance manifest (`<video>.manifest.json`) with every video: title,
   hook, story, moral, source, scenes, word-timed phrases, sha256 fingerprint.
@@ -139,10 +139,8 @@ python3 studio.py doctor
 #    30-day trial clock from starting.
 python3 studio.py --noncommercial run --demo
 
-# 3) The full pipeline for a story (example: the goat, from a ready
-#    OpenMontage project)
-python3 studio.py run --story anza --project anza-part1 \
-    --out ~/workspace/videos/studio-test.mp4 --allow-fallback
+# 3) The next step after the demo — the same demo story, saved to a file
+python3 studio.py --noncommercial run --demo --out runs/demo-first.mp4
 
 # 4) Publish (dry-run shows the exact payload before anything goes live)
 python3 studio.py publish --video ~/workspace/videos/demo-*.mp4 \
@@ -156,15 +154,26 @@ the upload from the steps; see `README-AR.md`. A CLI uploader (autotok) was
 evaluated 2026-11-26 and is NOT usable on this VM: its signing browser
 (Chromium) cannot reach the internet through the VM egress proxy, so the
 browser-task path stays primary. Full evaluation:
-`~/workspace/studio-work/tiktok-publish/AUTOTOK-EVAL-AR.md`.
+[`docs/autotok-eval-ar.md`](docs/autotok-eval-ar.md).
 
 New here? Follow **[docs/getting-started.md](docs/getting-started.md)**
 (also in English: [docs/getting-started-en.md](docs/getting-started-en.md)) —
 from install to your first video, step by step.
 
+### After preparing an OpenMontage project
+
+The full pipeline for a story from a ready OpenMontage project
+(external example — the `anza` project is not in this repository;
+use your own story name and project):
+
+```bash
+python3 studio.py run --story anza --project anza-part1 \
+    --out ~/workspace/videos/studio-test.mp4 --allow-fallback
+```
+
 ### Discovering commands
 
-The tool has **138 top-level commands**; these three reveal the map:
+The tool has **139 top-level commands**; these three reveal the map:
 
 | Command | What it does |
 |---|---|
@@ -211,7 +220,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 1896 automated tests (standard library only)
+├── tests/               # 5051 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -392,7 +401,7 @@ log and run record. `--motion still` uses still images only.
 `--motion youtube-long` is like `clips` for resolved motion clips,
 but its still-image fallback cuts every 2.5s instead of 5s (the
 fast-cut rhythm measured in long YouTube story videos — see
-`~/workspace/flow-eval/youtube-motion/REPORT-AR.md`) and never uses
+[`docs/youtube-motion-report-ar.md`](docs/youtube-motion-report-ar.md)) and never uses
 Ken Burns. Since 0.1.46 the time left over after the motion clips in
 a chapter is also split into alternating stills at the mode's pace
 (2.5s in youtube-long, 5s in clips) instead of one long frozen image.
@@ -432,9 +441,11 @@ python3 studio.py assemble --run <RUN_ID> --out out.mp4 \
 - `--sfx NAME@SECONDS` (repeatable), `--overlay burn|grain`
   (repeatable), `--assets-dir PATH` (overrides `QISAS_ASSETS_DIR`
   and the default folder).
-- The assets live **outside** the repo in
-  `~/workspace/studio-work/drive-assets/adapted/` (Mixkit Free License
-  + one Freesound CC0 file, documented in `ADAPTED-AR.md`) — they are
+- The assets live **outside** the repo in a local assets folder of
+  your choice (e.g. `assets/` — Mixkit Free License sound effects
+  + one Freesound CC0 file; how to build such a folder from free
+  sources is documented in
+  [`docs/adapted-assets-ar.md`](docs/adapted-assets-ar.md)) — they are
   never copied into the repo and never shipped with studio copies, per
   their license. A missing assets folder or a missing asset is skipped
   with a warning, never an error.
@@ -461,8 +472,12 @@ does not change the license: personal use stays free.
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.67 (2026-11-29)**.
+See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.68 (2026-11-30)**.
 
+- **0.1.68** — FCC round: ordered model fallback chain with failure
+  classification, admission policy and capacity ledger, estimated
+  tokens, truncated-text resume, and provider health cards in the
+  stock dashboard (`stock-dashboard --providers`).
 - **0.1.67** — Ibrahim round: publish guard (`publish-guard`
   check/verify/watch), model router with daily budgets (Gemini 20/day,
   Ernie 50/day, Lite ~500/day; a 429 stops immediately with no second
@@ -479,5 +494,5 @@ See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.67 (2026-11-29)**.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **4941/4941**, `doctor` 34/34. The tool has **138
+Full test suite **5051/5051**, `doctor` 34/34. The tool has **139
 top-level commands** (verified with `python3 studio.py --help`).

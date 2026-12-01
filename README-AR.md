@@ -110,11 +110,11 @@ Concat     — التجميع النهائي: مشروع حقيقي قابل ل�
 - جسر OpenCut: `Bearer` فقط (لا `?token=` في URL أبدًا) + روابط وسائط موقّعة HMAC قصيرة الأجل (10 دقائق) + `/api/assets` محصور في مجلدات الأصول المعروفة ومجلدات المشاريع + CORS لأصول loopback فقط.
 - طلبات العملاء: واتساب بصيغة مصرية صارمة، وكتابة ذرية مقفلة لملف الطلبات، ورفض الروابط في نصوص القصص المولّدة، وشعار العميل محصور داخل مجلد طلبه؛ وصفحة «طلب فيديو»: عمليتا المالك للمالك فقط، و`get_order` برقم الطلب + رمز وصول، وحدّ 3 طلبات/ساعة.
 - الأسرار (`client_secrets.json` و`youtube-token.json` و`.env` وملفات التوكنات) بصلاحيات 600 وفي `.gitignore` — وقبل أي رفع إلى GitHub تحقق أولًا: `git check-ignore client_secrets.json youtube-token.json config.yaml .env` (يجب أن تظهر كلها كمُتجاهَلة)؛ تذكير: الرفع عبر Contents API يتجاوز `.gitignore`، فالتحقق اليدوي قبل الرفع إلزامي.
-- 4941 اختبارًا آليًا ناجحًا (v0.1.67)، منها 44 اختبار انحدار أمني (`tests/test_pentest_fixes.py`).
+- 5051 اختبارًا آليًا ناجحًا (v0.1.68)، منها 44 اختبار انحدار أمني (`tests/test_pentest_fixes.py`).
 **للمستخدم الجديد**
 - مثبّت واحد (`bash setup.sh`): يفحص كل شيء — الأدوات، والموديلات، والخطوط، والشعار، والخادم — ويطبع PASS/FAIL صادقًا لكل فحص، وينشئ `config.yaml` من المثال إن غاب؛ آمن لإعادة التشغيل. أو فحص الحالة فقط: `studio.py doctor`.
 - قصة تجريبية مدمجة (`run --demo`): فيديو عمودي حقيقي 720×1280 في ~دقيقة بالمسار المجاني فقط (Piper + خلفيات مولّدة + شعار) — بلا مفاتيح ولا رصيد؛ والديمو نفسه بلا إنترنت بعد اكتمال الإعداد — والتثبيت الأول ينزّل ~1 غيغابايت.
-- 4941 اختبارًا آليًا ناجحًا (v0.1.67)، وCI على GitHub، ومحرر OpenCut من المتصفح بخادم MCP.
+- 5051 اختبارًا آليًا ناجحًا (v0.1.68)، وCI على GitHub، ومحرر OpenCut من المتصفح بخادم MCP.
 - المسار المجاني (OpenMontage) يعمل بلا رصيد؛ ومقاطع Veo الواقعية تحتاج حساب Google AI Pro الخاص بالمستخدم.
 - المنصات: النظام مبني على لينكس (أوبونتو). على ويندوز استخدم WSL2 + أوبونتو — هذه هي الطريقة المدعومة. على macOS يعمل عمومًا، لكن طبقة الاستعادة التلقائية (`setup-env.sh`) لينكس فقط: تستعيد الأدوات أساسًا من الـhome (إغلاق melt الكامل وvenv لـpiper وClamAV وأدوات الحماية) وتعيد روابط `/usr/local/bin`، وapt شبكة أمان أخيرة فقط، فعلى macOS ثبّت مكافئاتها يدويًا (مثلًا عبر Homebrew) ولا تعمل الاستعادة التلقائية؛ ورسالة `setup.sh` عند غياب python3 تقترح `apt-get` (دبيان/أوبونتو).
 
@@ -124,7 +124,16 @@ Concat     — التجميع النهائي: مشروع حقيقي قابل ل�
 # 1) تأكد أن الخادم والثنائيات جاهزة
 python3 studio.py status
 
-# 2) خط الإنتاج الكامل لقصة (مثال: العنزة من مشروع OpenMontage الجاهز)
+# 2) الخطوة التالية بعد الديمو — قصة الديمو نفسها، محفوظة في ملف
+python3 studio.py --noncommercial run --demo --out runs/demo-first.mp4
+```
+
+### بعد تجهيز مشروع OpenMontage
+
+خط الإنتاج الكامل لقصة من مشروع OpenMontage جاهز (مثال خارجي —
+مشروع `anza` ليس في المستودع؛ استخدم اسم قصتك ومشروعك):
+
+```bash
 python3 studio.py run --story anza --project anza-part1 \
     --out ~/workspace/videos/studio-test.mp4 --allow-fallback
 ```
@@ -149,9 +158,9 @@ python3 studio.py assemble --run <RUN_ID> --out ~/workspace/videos/out.mp4 \
 python3 studio.py assemble --run <RUN_ID> --out ~/workspace/videos/out.mp4 \
     --grade warm
 # وأصول اختيارية (مؤثرات + تراكبان — جولة 0.1.50، والموسيقى أُزيلت في 0.1.51):
-# المؤثرات والتراكبات من مجلد محلي خارج المستودع
-# (~/workspace/studio-work/drive-assets/adapted/ — Mixkit + CC0)،
-# ولا تُنسخ إلى المستودع أبدًا؛ وغيابها يُتخطى بتحذير لا بخطأ.
+# المؤثرات والتراكبات من مجلد أصول محلي من اختيارك (مثلًا `assets/` — Mixkit + CC0)،
+# ولا تُنسخ إلى المستودع أبدًا؛ وغيابها يُتخطى بتحذير لا بخطأ. كيف تبني مجلدًا كهذا
+# من مصادر مجانية موثقة: `docs/adapted-assets-ar.md`.
 python3 studio.py assemble --run <RUN_ID> --out ~/workspace/videos/out.mp4 \
     --sfx impact@5.0 --overlay burn
 # --sfx قابل للتكرار بصيغة NAME@SECONDS، و--overlay يقبل burn/grain،
@@ -186,11 +195,11 @@ python3 studio.py long-video --out ~/workspace/videos/long-week.mp4 \
     --title "5 قصص مؤثرة | القصة الكاملة" \
     --hook "5 قصص هزّت الأسبوع ده… اسمعهم كاملين" \
     --project anza-part1 \
-    --chapter-dir ~/workspace/studio/runs/long-video-test/chapters/hamati \
-    --chapter-dir ~/workspace/studio/runs/long-video-test/chapters/najjar
+    --chapter-dir runs/long-video/chapters/hamati \
+    --chapter-dir runs/long-video/chapters/najjar
 # أو بملف فصول JSON (نفس الخيارات: story/project/run/chapter-dir/text)
 python3 studio.py long-video --out ~/workspace/videos/long-week.mp4 \
-    --chapters-file ~/workspace/studio/runs/long-video-test/chapters.json
+    --chapters-file runs/long-video/chapters.json
 # مصادر الفصول: --story (قصة من الطابور بمشروع جاهز)، --project (مشروع
 # OpenMontage)، --run (تشغيل سابق)، --chapter-dir (مجلد فصل مُعدّ:
 # title.txt + narration.wav/scene*.wav + phrases.ass/scene*.ass +
@@ -251,10 +260,10 @@ python3 studio.py tiktok-bundle --video ~/workspace/videos/sadaqa-full.mp4 \
     --title "عجائب الصدقة" --caption "نص القصة" --moral "العبرة" --next-part
 python3 studio.py tiktok-bundle --video <ملف> --title "..." --dry-run  # عرض فقط بلا كتابة
 python3 studio.py tiktok-status  # حالة إعداد TikTok
-# الرفع نفسه تنفذه مهمة متصفح من steps.txt (الكرون اليومي qisas-tiktok-daily — المواصفة في
-# ~/workspace/studio-work/tiktok-publish/CRON-SPEC-AR.md). مسار API الرسمي ما زال غير مربوط.
+# الرفع نفسه تنفذه مهمة متصفح من steps.txt (الكرون اليومي qisas-tiktok-daily — يرفع
+# شورتات اليوم بعد نشرها على المنصتين). مسار API الرسمي ما زال غير مربوط.
 # بديل autotok قُيّم 2026-11-26 ولا يعمل على هذه الـVM (متصفح Chromium لا يصل للإنترنت عبر
-# بروكسي الخروج) — التقييم الكامل في ~/workspace/studio-work/tiktok-publish/AUTOTOK-EVAL-AR.md.
+# بروكسي الخروج) — التقييم الكامل في `docs/autotok-eval-ar.md`.
 # تحليل DNA الفيروسي لفيديو (هوك 0–10 + إيقاع + صمت + كثافة كلمات + حكم):
 python3 studio.py analyze --dna --video ~/workspace/videos/najjar-full.mp4
 # سقف إنفاق Veo بالوحدات (الرفض فوق السقف برسالة عربية قبل أي إنفاق):
@@ -368,7 +377,7 @@ python3 -m unittest discover -s tests -v
   ~119 ثانية. تجميع مقاطع Veo بـ ffmpeg أسرع، لكن Concat يبقي
   المشروع قابلًا للتعديل اللاحق.
 - **خلفية تجميع بديلة — headless-editor** (`--backend headless`):
-  نواة محرر مستقلة في `~/workspace/headless-editor/` (نموذج مشروع
+  نواة محرر مستقلة خارج المستودع (بُنيت خاصة بالمشروع — نموذج مشروع
   JSON + ريندر ffmpeg + خادم MCP) — نفس أصول Concat ونفس الناتج
   (55.4 ث، 720×1280، هوك + كابشنات متزامنة) لكن أسرع (25 ث ريندر
   مقابل 35 ث تصدير Concat) وبلا حاجة لـVulkan. الفرق الوحيد: لا
@@ -393,7 +402,7 @@ python3 -m unittest discover -s tests -v
   السكربت تلقائيًا عند بدء التشغيل إن غابت أداة أو غاب الملف،
   وخطاف في `~/.bashrc` و`~/.profile` يعيد تثبيته عند تسجيل الدخول.
 - **خلفية تجميع بديلة — OpenReel** (`--backend openreel`، v0.1.36):
-  الوضع التلقائي لمحرر OpenReel Video في `~/workspace/openreel-auto/`
+  الوضع التلقائي لمحرر OpenReel Video ([المستودع](https://github.com/Augani/openreel-video))
   (ترجمة مشروع JSON إلى ffmpeg بلا متصفح وبلا GPU) — نفس أصول
   Concat (صور + سرد + هوك وكابشنات متزامنة) لكن أبطأ (~3× الزمن
   الحقيقي بلا GPU: فيديو 50ث يحتاج ~3 دقائق). ميزته: يقبل مشاريع
@@ -406,7 +415,7 @@ python3 -m unittest discover -s tests -v
   و`cinematic`، و`soft`. تُطبَّق بعد الريندر وقبل الشعار.
   الدخول التفاعلي — التفاصيل في CHANGELOG.
   التفاصيل في MLT-TEST.md.
-- **الجهاز محدود** (1.5 وحدة CPU و~6 جيجا رام): الخطوات تعمل
+- **الجهاز محدود** (1.5 وحدة CPU و~6 جيجا رام) (مواصفات جهاز المطوّر — ليست متطلبات): الخطوات تعمل
   بالتتابع لا بالتوازي، ولا تُترك خوادم شغالة بعد الانتهاء.
 - **تحليل فيديو مرجعي (`analyze-ref`) — تحليل خاص فقط**: الأمر
   يحلل أسلوب فيديو منافس (هوك أول 10 ثوانٍ، سرعة السرد، سؤال
@@ -465,7 +474,7 @@ python3 studio.py --json capabilities list           # ملف القدرات: ح
 python3 studio.py --json capabilities check          # تحقق أن أوامر القدرات في المخطط
 ```
 
-الأداة فيها 138 أمرًا؛ هذه الثلاثة تكشف خريطتها:
+الأداة فيها 139 أمرًا؛ هذه الثلاثة تكشف خريطتها:
 
 | الأمر | ماذا يفعل |
 |---|---|
@@ -499,7 +508,17 @@ python3 studio.py --json ops pending                                            
 python3 studio.py --json ops remind                                                                        # تذكير ما قبل الموعد بقائمة فحص المشاهدين العشر
 ```
 
+### أوامر جولة FCC (0.1.68)
+
+```bash
+python3 studio.py --json model-router usage                                                             # ملخص استخدام اليوم لكل مزود + الرموز التقديرية (~N رمزًا تقديريًا)
+python3 studio.py --json model-router generate --prompt … --task … [--provider gemini|ernie|gemini-lite]    # توليد واحد بسلسلة رجوع مرتبة + تصنيف الأعطال (quota/auth توقف، وserver/not_found رجوع) + سياسة قبول وسجل سعة + استئناف النص المقطوع؛ و429 توقف فوري بلا مزود ثانٍ
+python3 studio.py --json stock-dashboard --providers                                                     # لوحة المخزون + بطاقات صحة المزودين (متاح؟/السبب/زمن الفحص الخفيف)
+```
+
 الأسماء القديمة كلها تبقى أوامر تنفيذ كما هي — المجموعات اكتشاف إضافي فقط لا تستبدل شيئًا. و`docs/skill/SKILL.md` مولّد من المخطط الحي (`skillgen --write`) فلا أمر موثق غير موجود فعلًا.
+
+> الفرق بين `router` و`model-router`: الأول أمر قديم مختصر — `router test` فقط يختبر توجيه مهمة واحدة ويرجع النموذج الافتراضي بلا اتصال؛ والثاني هو الموجّه الحالي الكامل (`generate`/`budget`/`usage`/`review`/`bakeoff`).
 
 ## بنية المشروع
 
@@ -515,7 +534,7 @@ studio/
 │   ├── whisper_captions.py   # كابشنات ASS من faster-whisper (خيار تجريبي)
 │   └── ref_analyzer.py       # تحليل فيديو مرجعي: yt-dlp + تفريغ + مقاييس
 ├── tests/
-│   └── test_studio.py   # 39 اختبارًا آليًا (مكتبة قياسية فقط)
+│   └── test_studio.py   # 117 اختبارًا آليًا (مكتبة قياسية فقط)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + اختبارات عند كل push
 ├── runs/                # مخرجات التشغيل (مستثناة من النشر)
