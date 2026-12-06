@@ -1,0 +1,39 @@
+# Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
+# Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
+# Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
+# مثال قائمة أصوات (voice roster) — انسخها إلى voice-roster.yaml وعدّلها.
+# تحقّق منها بـ: python3 studio.py voice-roster validate --file voice-roster.yaml
+#
+# القواعد (lib/voice_roster.py):
+# - صوت واحد scope: narrator فقط، ويجب أن يكون provider: piper
+#   (الراوي الافتراضي Piper ar_JO-kareem-medium دائمًا — لا يتبدّل).
+# - كل شخصية لها صوت واحد (scope = اسم الشخصية كما يظهر في النص).
+# - provider واحد من: piper أو gtts أو supertonic-M1 فقط.
+# - reference_clip مقطع WAV مرجعي من 15 إلى 30 ثانية؛ المسار النسبي
+#   يُحلّ بالنسبة لمجلد هذا الملف.
+# - المتحدث غير الموجود في القائمة يُسند إلى صوت الراوي مع تحذير.
+#
+# الأصوات أدناه — عدا الراوي — أمثلة موضحة فقط (معلّقة، غير مفعّلة):
+# أزل علامة # عن مدخل شخصية لتفعيله، أو اكتب مدخلاتك الخاصة.
+
+voices:
+  - id: narrator
+    name: "الراوي"
+    provider: piper
+    model: ar_JO-kareem-medium
+    scope: narrator
+    notes: "الراوي الافتراضي — Piper العربي الرجالي (لا يتبدّل)."
+
+  # --- أمثلة شخصيات (غير مفعّلة — أزل # للتفعيل) ---
+  # - id: hatem
+  #   name: "حاتم النحّات"
+  #   provider: piper
+  #   model: ar_JO-kareem-medium
+  #   scope: حاتم
+  #   notes: "مثال — شخصية حاتم من «كهف الأسرار» (غير مفعّل)."
+  # - id: amina
+  #   name: "آمنة"
+  #   provider: gtts
+  #   reference_clip: clips/amina-reference.wav
+  #   scope: آمنة
+  #   notes: "مثال — مقطع مرجعي WAV من 15 إلى 30 ثانية (غير مفعّل)."

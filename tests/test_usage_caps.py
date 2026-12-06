@@ -7,15 +7,20 @@
 بلا شبكة حقيقية: دفتر التكلفة يُبنى في مجلد مؤقت
 بسطور JSONL، والإشعارات تُحقن كوحدة وهمية.
 """
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
 from datetime import datetime
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from lib import omniroute_client
+from lib import request_flow
 from lib import usage_caps as uc
 
 NOW = datetime(2026, 11, 27, 12, 0, 0)
@@ -341,6 +346,136 @@ class TestReset(UsageCapsTestCase):
         self.assertIn("الحد اليومي بالدولار: 10", text)
         self.assertIn("بلا حد", text)
         self.assertIn("3 دولار اليوم", text)
+
+
+class TestFailOpenReporting(UsageCapsTestCase):
+    """تجاوز فحص الحدود مسموع وموثق (جولة v0.1.68).
+
+    وحدة حدود ترفع استثناءً عند الاستيراد أو القراءة ←
+    يمضي العمل (None) مع تحذير stderr صريح وسطر في سجل
+    الحدود — في الموضعين معًا (omniroute_client وrequest_flow).
+    """
+
+    def _log_path(self):
+        return os.path.join(self.root, "runs", "usage-caps.log")
+
+    def _read_log(self):
+        path = self._log_path()
+        if not os.path.isfile(path):
+            return ""
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+
+    @contextlib.contextmanager
+    def _broken_import(self):
+        """محاكاة فشل استيراد lib.usage_caps.
+
+        حذف سمة الحزمة وNone في sys.modules معًا: مجرد
+        None في sys.modules لا يكفي لأن `from lib import
+        usage_caps` يجد السمة موجودة على الحزمة فيتجاوز
+        الاستيراد.
+        """
+        import lib as lib_pkg
+        saved = lib_pkg.usage_caps
+        try:
+            del lib_pkg.usage_caps
+            with mock.patch.dict(
+                    sys.modules, {"lib.usage_caps": None}):
+                yield
+        finally:
+            lib_pkg.usage_caps = saved
+
+    def _check_reports(self, module, kind, stage):
+        """شغّل _check_usage_caps والتقط stderr والسجل."""
+        err = io.StringIO()
+        with mock.patch.object(
+                module, "_caps_log_path",
+                return_value=self._log_path()):
+            with contextlib.redirect_stderr(err):
+                if stage == "استيراد":
+                    with self._broken_import():
+                        result = module._check_usage_caps(kind)
+                else:
+                    with mock.patch.object(
+                            uc, "check",
+                            side_effect=RuntimeError(
+                                "تعطلت قراءة الحدود")):
+                        result = module._check_usage_caps(kind)
+        return result, err.getvalue(), self._read_log()
+
+    def test_omniroute_import_failure_reports_and_logs(self):
+        result, stderr, log = self._check_reports(
+            omniroute_client, "unattended", "استيراد")
+        self.assertIsNone(result)
+        self.assertIn("استيراد", stderr)
+        self.assertIn("unattended", stderr)
+        self.assertIn("fail-open", stderr)
+        self.assertIn("ModuleNotFoundError", stderr)
+        self.assertIn("استيراد", log)
+        self.assertIn("unattended", log)
+        self.assertIn("fail-open", log)
+
+    def test_omniroute_check_failure_reports_and_logs(self):
+        result, stderr, log = self._check_reports(
+            omniroute_client, "direct", "قراءة")
+        self.assertIsNone(result)
+        self.assertIn("قراءة", stderr)
+        self.assertIn("direct", stderr)
+        self.assertIn("RuntimeError", stderr)
+        self.assertIn("قراءة", log)
+        self.assertIn("direct", log)
+
+    def test_request_flow_import_failure_reports_and_logs(self):
+        result, stderr, log = self._check_reports(
+            request_flow, "direct", "استيراد")
+        self.assertIsNone(result)
+        self.assertIn("استيراد", stderr)
+        self.assertIn("direct", stderr)
+        self.assertIn("استيراد", log)
+
+    def test_request_flow_check_failure_reports_and_logs(self):
+        result, stderr, log = self._check_reports(
+            request_flow, "unattended", "قراءة")
+        self.assertIsNone(result)
+        self.assertIn("قراءة", stderr)
+        self.assertIn("unattended", stderr)
+        self.assertIn("قراءة", log)
+
+    def test_healthy_check_is_silent(self):
+        # الفحص السليم لا تحذير فيه ولا سطر سجل.
+        allowed = {"allowed": True, "reason": "ضمن الحدود",
+                   "code": None, "status": None}
+        err = io.StringIO()
+        with mock.patch.object(uc, "check",
+                               return_value=allowed):
+            with mock.patch.object(
+                    omniroute_client, "_caps_log_path",
+                    return_value=self._log_path()):
+                with mock.patch.object(
+                        request_flow, "_caps_log_path",
+                        return_value=self._log_path()):
+                    with contextlib.redirect_stderr(err):
+                        first = omniroute_client._check_usage_caps(
+                            "unattended")
+                        second = request_flow._check_usage_caps(
+                            "direct")
+        self.assertEqual(first, allowed)
+        self.assertEqual(second, allowed)
+        self.assertEqual(err.getvalue(), "")
+        self.assertFalse(os.path.isfile(self._log_path()))
+
+    def test_log_failure_never_breaks_fail_open(self):
+        # تعطل السجل نفسه لا يكسر العمل ولا يكتم التحذير.
+        err = io.StringIO()
+        with mock.patch.object(
+                omniroute_client, "_caps_log_path",
+                side_effect=OSError("القرص ممتلئ")):
+            with contextlib.redirect_stderr(err):
+                with self._broken_import():
+                    result = omniroute_client._check_usage_caps(
+                        "unattended")
+        self.assertIsNone(result)
+        self.assertIn("استيراد", err.getvalue())
 
 
 if __name__ == "__main__":

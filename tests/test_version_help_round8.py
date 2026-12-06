@@ -102,7 +102,11 @@ class TestHelpArRound8(unittest.TestCase):
         text = help_ar.help_text()
         self.assertIn("بداية سريعة", text)
         self.assertIn("python3 studio.py init", text)
-        self.assertIn("python3 studio.py run --demo", text)
+        # الصيغة الصحيحة للأمر: --noncommercial قبل الأمر الفرعي
+        # (جولة 2026-12-01، F5 — الصيغة بلا --noncommercial أولًا
+        # تفشل بخروج 2؛ فالاختبار يثبّت الصيغة الصحيحة لا القديمة).
+        self.assertIn("python3 studio.py --noncommercial run --demo",
+                      text)
         self.assertIn("python3 studio.py daily --dry-run", text)
         self.assertIn("لا ينفّذ شيئًا", text)
         self.assertIn("افتراضيًا وضع تجريبي", text)

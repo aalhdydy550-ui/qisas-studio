@@ -22,7 +22,7 @@ your machine:
 | Production | OpenMontage | Script, narration, images, assembly |
 | Assembly | Concat | Editable project + video export |
 
-Result: a vertical **720×1280** video, **40–60 seconds** long, Arabic
+Result: a vertical **720×1280** video, **50–60 seconds** long, Arabic
 narration in a male voice (Piper), with on-screen writing synced to the
 speech **below the picture only**.
 
@@ -68,7 +68,7 @@ Then check status only (no repairs):
 python3 studio.py doctor
 ```
 
-You should see **34/34** checks passing. If a check fails, read its
+You should see **40/40** checks passing. If a check fails, read its
 message — it tells you exactly what is missing and how to fix it.
 
 ### Installing the three tools
@@ -235,7 +235,7 @@ python3 studio.py batch --count 3 --source openmontage
 | Command | What it does |
 |---|---|
 | `python3 studio.py status` | Server and binaries status |
-| `python3 studio.py doctor` | 28 system checks |
+| `python3 studio.py doctor` | 40 system checks |
 | `python3 studio.py doctor --llm` | Status of the five LLM legs |
 | `python3 studio.py llm-status` | The legs in order, with the date |
 | `python3 studio.py version` | Version and remote status |
@@ -244,9 +244,11 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py scene-plan --story 4` | Scene plan before spending any credits |
 | `python3 studio.py balance --cap 600` | Veo spend cap |
 
-### Discovering commands — a map of the 139 commands
+### Discovering commands — a map of the 152 commands
+Current version: **0.1.69**.
+Automated tests green: **5777**.
 
-The tool has 139 commands; these three reveal the map:
+The tool has 152 commands; these three reveal the map:
 
 | Command | What it does |
 |---|---|
@@ -261,7 +263,7 @@ The tool has 139 commands; these three reveal the map:
 2. **Try `--dry-run` before any real run** — especially `publish`,
    `batch`, and `daily`.
 3. **On-screen writing goes below only** — never any text at the top;
-   the narrator is always a man; the vertical video is 40–60 seconds.
+   the narrator is always a man; the vertical video is 50–60 seconds.
 4. **Do not touch the real queue or published videos in your
    experiments** — test data only.
 5. Before any upload to GitHub, verify:

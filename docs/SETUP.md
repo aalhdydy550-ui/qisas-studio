@@ -216,18 +216,19 @@ ffmpeg في النظام — تقليلها يحتاج تغيير اعتماد m
     (اختبار مخصص: `bin/pip --version` يعمل).
 - **الشجرة الحية لم تُمس:** لا تعديل في `~/.local/bin` ولا
   `~/.bashrc` ولا `~/.profile` ولا البيئات الخمس ولا `runs/`.
-  المجموعة الكاملة (4941) يشغّلها المنسق.
+  المجموعة الكاملة يشغّلها المنسق.
 
 ## استكشاف الأخطاء
 
-- `doctor` يفشل على **موديل صوت Piper** أو **headless-editor**:
+- `doctor` يُحذّر (لا يفشل) على **موديل صوت Piper** أو **headless-editor**:
   ملفان خارج المستودع. موديل Piper يُنزَّل من HuggingFace
   (<https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx>
   + ملف `ar_JO-kareem-medium.onnx.json` بجانبه)؛ أما
   `headless-editor` فهو نواة خاصة بالمالك بلا مستودع عام — والبديل
   مع `run` هو `--backend mlt` أو `--backend concat` (انظر
   [`getting-started.md`](getting-started.md) §3، «تثبيت الأدوات
-  الثلاث»). هذا سلوك قائم قبل هذه الحزمة وليس منها.
+  الثلاث»). بلا هاتين الأداتين يبقى `doctor` أخضر مع تحذير،
+  وتفشل الأوامر التي تحتاجهما برسالة صريحة عند الاستدعاء.
 - `doctor` يفشل على **حماية المشروع (protect)** بعد تثبيت جديد:
   يجب ألا يحدث مع التسمية الحالية (المشتركة في `.venv-youtube`
   مستثناة). إن حدث، أبلغ المنسق — لا تحذف ملفات يدويًا.
