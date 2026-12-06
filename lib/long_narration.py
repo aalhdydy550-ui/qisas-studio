@@ -33,6 +33,7 @@ import tempfile
 from . import gtts_voice
 from . import i18n
 from . import supertonic_voice
+from .arabic_text import spoken_form
 
 PIPER_BIN = os.path.expanduser("~/.local/bin/piper")
 PIPER_MODEL = os.path.expanduser(
@@ -324,6 +325,9 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
     يرجع {"output": مسار WAV، "duration": المدة بالثواني،
     "chunks": [{"text": نص الجملة، "start": بداية النطق،
     "end": نهايته}]} — أزمنة الجمل بدقة بعد الدمج والسرعة.
+    المنطوق للنص غير الإنجليزي هو الصيغة المنطوقة
+    (``spoken_form`` — الأرقام والأوقات كلمات)؛ و"text" في
+    المقاطع المرجعة يبقى النص المكتوب بالأرقام للكابشن.
     """
     if voice not in ("piper", "gtts", "supertonic-M1"):
         raise LongNarrationError(
@@ -353,7 +357,14 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
         wav_paths = []
         for i, chunk_text in enumerate(chunks):
             raw = os.path.join(tmp, "chunk%03d.wav" % i)
-            synthesize_chunk(chunk_text, raw, piper_bin, model,
+            # H3: Piper يقرأ الأرقام حرفيًا، فالمنطوق هو الصيغة
+            # المنطوقة (say) للنص غير الإنجليزي — بينما يبقى
+            # chunks[].text بالنص المكتوب (الكابشن يُبنى منه
+            # فيبقى بالأرقام). بلا أرقام يرجع spoken_form النص
+            # كما هو، والإنجليزي (lang="en") يمرّ دون تغيير.
+            spoken = (chunk_text if lang == "en"
+                      else spoken_form(chunk_text))
+            synthesize_chunk(spoken, raw, piper_bin, model,
                              voice=voice, lang=lang)
             wav = apply_atempo(raw, effective_atempo, tmp)
             wav_paths.append(wav)

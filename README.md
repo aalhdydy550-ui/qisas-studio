@@ -85,7 +85,7 @@ Vertical 720×1280 video ready to publish
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **5777/5777 automated tests green** (v0.1.69), `doctor` 40/40 checks,
+- **5790/5790 automated tests green** (v0.1.70), `doctor` 40/40 checks,
   CI on GitHub.
 - A provenance manifest (`<video>.manifest.json`) with every video: title,
   hook, story, moral, source, scenes, word-timed phrases, sha256 fingerprint.
@@ -220,7 +220,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 5777 automated tests (standard library only)
+├── tests/               # 5790 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -472,7 +472,7 @@ does not change the license: personal use stays free.
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.69 (2026-12-06)**.
+See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.70 (2026-12-06)**.
 
 - **0.1.69** — Duration round (50–60s shorts, one-story TikTok
   longs), code-motion round (animated hook title with 3-line autofit,
@@ -499,5 +499,5 @@ See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.69 (2026-12-06)**.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **5777/5777**, `doctor` 40/40. The tool has **152
+Full test suite **5790/5790**, `doctor` 40/40. The tool has **152
 top-level commands** (verified with `python3 studio.py --help`).

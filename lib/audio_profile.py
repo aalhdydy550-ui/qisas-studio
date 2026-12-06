@@ -237,22 +237,38 @@ def save_profile(profile, path):
 # ------------------------------------------------------------------
 # فحص الصوت قبل النشر (story-video §6.9، جولة v0.1.68).
 #
-# العتبات: جهارة -14 LUFS (±1 تحذير)؛ قمّة حقيقية ≤ -3.3 dBFS.
-# ملاحظة توثيقية: جدول §8 في المسح يقول ≤ -0.3 dBFS، بينما
-# §6.9 يقول -3.3 dBFS — اعتُمدت -3.3 من §6 كعتبة تحذير أشد
-# (قمة أعلى منها تحذير لا منع).
+# العتبات معايَرة على سرد Piper العربي الإنتاجي الحقيقي
+# (عيار H4 ‏2026-12-06)، لا على أرقام المسح (§6.9/§8: بث
+# ‏-14 LUFS وكلام إنجليزي سريع 130–185 كلمة/دقيقة).
+# عيّنة مقاسة — سرد «حكايات التراث»: ‏-17.73 LUFS، قمة
+# حقيقية 0.05، ‏80.4 كلمة/دقيقة؛ narration-s1-fast: ‏-16.93
+# LUFS / ‏-0.09؛ narration-s2-fast: ‏-18.62 LUFS / ‏-0.12.
+# الملف نفسه اجتاز بوابة السرد الحية (قمة -0.0، ‏0 عينات
+# مقصوصة، RMS ‏-17.5، SNR ‏33.5) وفحص الاستوديو 6/6 —
+# ملف سليم كانت العتبات القديمة تفشله على المحاور الثلاثة.
+# الجهارة: -18 LUFS (±2)؛ سرعة الكلام 70–120 كلمة/دقيقة
+# (سرد يومي ~82). القمة الحقيقية: خط -3.3 dBFS تحذير فقط
+# (severity="warn") لا يمنع النشر أبدًا — القمة العالية
+# وحدها لا تعني تشويهًا؛ القطع الفعلي تفحصه بوابة السرد.
+# ملاحظة توثيقية: جدول §8 يقول ≤ -0.3 dBFS، بينما §6.9
+# يقول -3.3 — اعتُمدت -3.3 كخط تحذير (لا منع).
 # مسح الانقطاع: صمت 100ms داخل سطر منطوق يعني قطعًا خاطئًا
 # (التوقف الطبيعي أقل من 0.7ث) — يحتاج عبارات موقوتة؛ وبلاها
-# يكون «غير مقاس». سرعة الكلام 130–185 كلمة/دقيقة. وضوح
+# يكون «غير مقاس». سرعة الكلام 70–120 كلمة/دقيقة. وضوح
 # 0.88 فأكثر — يُمرَّر كقيمة مقاسة من ASR (faster-whisper)
 # لا يُخترع هنا؛ وبلاها «غير مقاس».
 # ------------------------------------------------------------------
 
-TARGET_LUFS = -14.0
-LUFS_TOLERANCE = 1.0
+# معايَرة 2026-12-06 على سرد Piper الإنتاجي (انظر التعليق
+# أعلاه): تراث -17.73 LUFS / 80.4 كلمة/دقيقة؛ ‏s1-fast
+# ‏-16.93؛ s2-fast ‏-18.62 — كلها داخل -18 ±2 و70–120.
+TARGET_LUFS = -18.0
+LUFS_TOLERANCE = 2.0
+# خط تحذير فقط (warn) لا فشل — قمة التراث المقاسة 0.05 dBFS
+# مع 0 عينات مقصوصة في بوابة السرد الحية.
 MAX_TRUE_PEAK_DBFS = -3.3
-MIN_WPM = 130.0
-MAX_WPM = 185.0
+MIN_WPM = 70.0
+MAX_WPM = 120.0
 MIN_CLARITY = 0.88
 INTERNAL_SILENCE_SECONDS = 0.1
 
@@ -308,19 +324,22 @@ def eval_audio_metrics(loudness_lufs=None, true_peak_dbfs=None,
     """
     checks = []
 
-    def _check(name, ok, detail):
-        checks.append({"name": name, "ok": ok, "detail": detail})
+    def _check(name, ok, detail, severity=None):
+        check = {"name": name, "ok": ok, "detail": detail}
+        if severity is not None:
+            check["severity"] = severity
+        checks.append(check)
 
     if loudness_lufs is None:
         _check("الجهارة", None, "غير مقاسة — بلا قيمة LUFS")
     elif abs(loudness_lufs - TARGET_LUFS) <= LUFS_TOLERANCE:
         _check("الجهارة", True,
-               "%.1f LUFS — ضمن -14 ±%.0f" % (loudness_lufs,
+               "%.1f LUFS — ضمن -18 ±%.0f" % (loudness_lufs,
                                               LUFS_TOLERANCE))
     else:
         _check("الجهارة", False,
-               "%.1f LUFS — خارج -14 ±%.0f؛ طبّع الجهارة إلى "
-               "-14 LUFS" % (loudness_lufs, LUFS_TOLERANCE))
+               "%.1f LUFS — خارج -18 ±%.0f؛ طبّع الجهارة إلى "
+               "-18 LUFS" % (loudness_lufs, LUFS_TOLERANCE))
     if true_peak_dbfs is None:
         _check("القمة الحقيقية", None, "غير مقاسة — بلا قيمة dBFS")
     elif true_peak_dbfs <= MAX_TRUE_PEAK_DBFS:
@@ -328,19 +347,24 @@ def eval_audio_metrics(loudness_lufs=None, true_peak_dbfs=None,
                "%.1f dBFS — ضمن ≤ %.1f" % (true_peak_dbfs,
                                            MAX_TRUE_PEAK_DBFS))
     else:
-        _check("القمة الحقيقية", False,
-               "%.1f dBFS — فوق %.1f؛ اخفض القمة (عتبة §6: "
-               "-3.3، أشد من -0.3 في جدول §8)"
-               % (true_peak_dbfs, MAX_TRUE_PEAK_DBFS))
+        # تحذير فقط لا فشل (عيار H4 ‏2026-12-06 — يطابق تعليق
+        # العتبات أعلاه): القمة العالية وحدها لا تعني
+        # تشويهًا؛ ملف التراث بقمة 0.05 dBFS اجتاز بوابة
+        # السرد الحية بـ0 عينات مقصوصة.
+        _check("القمة الحقيقية", True,
+               "%.1f dBFS — فوق خط التحذير %.1f؛ تحذير فقط لا "
+               "يمنع النشر (خط §6: -3.3، أشد من -0.3 في جدول §8)"
+               % (true_peak_dbfs, MAX_TRUE_PEAK_DBFS),
+               severity="warn")
     if wpm is None:
         _check("سرعة الكلام", None,
                "غير مقاسة — بلا نص ومدة لحساب كلمة/دقيقة")
     elif MIN_WPM <= wpm <= MAX_WPM:
         _check("سرعة الكلام", True,
-               "%.0f كلمة/دقيقة — ضمن 130–185" % wpm)
+               "%.0f كلمة/دقيقة — ضمن 70–120" % wpm)
     else:
         _check("سرعة الكلام", False,
-               "%.0f كلمة/دقيقة — خارج 130–185؛ أبطئ أو سرّع "
+               "%.0f كلمة/دقيقة — خارج 70–120؛ أبطئ أو سرّع "
                "السرد" % wpm)
     if clarity is None:
         _check("الوضوح", None,

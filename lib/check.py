@@ -35,6 +35,14 @@
 أبدًا؛ والعبارة الوامضة (>17 حرف/ث) تُذكر بنصها وسرعتها.
 بلا ملف ASS شقيق يُتخطى الفحص بصمت.
 
+إضافة (جولة v0.1.69 — عيب H1): الإيقاع — أزمنة القطع عبر
+`dna.detect_cuts` (قطعة/10ث + أطول فجوة + فترات ثابتة).
+معلومة تحذيرية فقط في التقرير (`pacing`)، ليست فحصًا سابعًا
+ولا تؤثر في `passed` أو كود الخروج أبدًا — عتبة 3.3 قطعة/10ث
+أسرع من إيقاع الإنتاج الفعلي (قياس حي على تراث ح1: 0.87
+قطعة/10ث، أطول فجوة 11.9ث). تعذّر القياس يرجع
+`{"ok": None, ...}` لا استثناء.
+
 يُستخدم أيضًا كفحص مسبق افتراضي في `studio.py publish`
 (مع --skip-check للتجاوز).
 """
@@ -1085,7 +1093,9 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None):
     {"path", "long", "duration", "width", "height",
      "checks": [{"name", "ok", "detail", "id", "severity",
                  "fix"}], "passed": bool,
-     "caption_readability": ملخص المقروئية أو None بلا ASS}
+     "caption_readability": ملخص المقروئية أو None بلا ASS,
+     "pacing": ملخص الإيقاع (تحذير فقط — "ok" قد تكون None
+              عند تعذّر القياس)}
     long_mode يُستنتج تلقائيًا من المقاس الأفقي إن لم يُمرَّر.
     cut_mode يفحص المدة بنطاق الشورت المقطوع (60–100ث) بدل
     نطاق العمودي اليومي (50–60ث) — للشورتات المقطوعة من
@@ -1097,6 +1107,8 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None):
     (CHK-…) وخطورة ورسالة إصلاح (جولة الأنماط W8).
     مقروئية الكابشن معلومة تحذيرية خارج قائمة "checks" —
     لا تؤثر في "passed" أبدًا.
+    الإيقاع معلومة تحذيرية خارج قائمة "checks" أيضًا —
+    لا يؤثر في "passed" أبدًا (جولة v0.1.69 — عيب H1).
     """
     # مسار مطلق: ملف اسمه يبدأ بشرطة (-test.mp4) كان يُفسَّر
     # كخيار من ffprobe/ffmpeg فيفشل الفحص (اختراق 2026-11-22).
@@ -1142,6 +1154,22 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None):
     # قائمة الفحوصات، فلا تؤثر في "passed" أو كود الخروج أبدًا.
     readability = check_caption_readability(path, ass_path=ass_path)
 
+    # الإيقاع (جولة v0.1.69 — عيب H1): تحذير + تقرير فقط — خارج
+    # قائمة الفحوصات، فلا يؤثر في "passed" أو كود الخروج أبدًا.
+    # عتبة 3.3 قطعة/10ث أسرع من إيقاع الإنتاج الفعلي (قياس حي
+    # على تراث ح1: 0.87 قطعة/10ث) — معلومة للمشاهدة لا بوابة.
+    # تعذّر القياس يرجع {"ok": None, ...} لا استثناء — بنفس
+    # اتفاق مقروئية الكابشن عند تعذّر الفحص.
+    try:
+        pacing_ok, pacing_detail, pacing_info = check_pacing(path)
+        pacing = {"ok": pacing_ok, "detail": pacing_detail}
+        pacing.update(pacing_info)
+    except CheckError as e:
+        pacing = {"ok": None,
+                  "detail": "تعذّر قياس الإيقاع (%s)" % e,
+                  "cuts_per_10s": None, "max_gap": None,
+                  "static_periods": []}
+
     return {"path": os.path.abspath(path),
             "long": long_mode,
             "duration": round(duration, 1),
@@ -1149,7 +1177,8 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None):
             "height": height,
             "checks": checks,
             "passed": all(c["ok"] for c in checks),
-            "caption_readability": readability}
+            "caption_readability": readability,
+            "pacing": pacing}
 
 
 def format_report(result):
@@ -1180,6 +1209,13 @@ def format_report(result):
         else:
             for line in readability["report"].splitlines():
                 lines.append("  " + line)
+        lines.append("")
+    # الإيقاع (جولة v0.1.69 — عيب H1): معلومة تحذيرية فقط —
+    # تفصيله لا أثر له في سطر النتيجة.
+    pacing = result.get("pacing")
+    if pacing is not None:
+        lines.append("إيقاع الفيديو:")
+        lines.append("  %s" % pacing.get("detail", ""))
         lines.append("")
     failed = [c["name"] for c in result["checks"] if not c["ok"]]
     if not failed:

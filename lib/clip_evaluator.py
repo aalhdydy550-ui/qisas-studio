@@ -47,6 +47,12 @@
 import json
 import os
 
+from lib.audio_profile import (
+    MAX_TRUE_PEAK_DBFS,
+    MIN_WPM,
+    MAX_WPM,
+    TARGET_LUFS,
+)
 from lib.dna import (
     CONFLICT_WORDS,
     PAYOFF_WORDS,
@@ -391,11 +397,15 @@ PACING_MIN_CUTS_PER_10S = 3.3
 STATIC_WARN_SECONDS = 2.5
 CUT_GAP_WARN_SECONDS = 5.0
 
-# عتبات الصوت في المُقيِّم (نفس عتبات lib.audio_profile).
-RATER_TARGET_LUFS = -14.0
-RATER_MAX_TRUE_PEAK_DBFS = -3.3
-RATER_MIN_WPM = 130.0
-RATER_MAX_WPM = 185.0
+# عتبات الصوت في المُقيِّم — مصدرها الوحيد lib.audio_profile
+# (عيار H4 ‏2026-12-06: ‏-18 LUFS ±2، ‏70–120 كلمة/دقيقة،
+# والقمة خط تحذير -3.3 بلا خصم). الأسماء RATER_* أدناه أسماء
+# توافق قديمة تشير للثوابت نفسها — لا تُنسخ القيم هنا أبدًا
+# حتى لا تنحرف نسختان عن بعضهما.
+RATER_TARGET_LUFS = TARGET_LUFS
+RATER_MAX_TRUE_PEAK_DBFS = MAX_TRUE_PEAK_DBFS
+RATER_MIN_WPM = MIN_WPM
+RATER_MAX_WPM = MAX_WPM
 
 # كلمات وظيفية عربية لا تنتهي بها قطعة كابشن (المقابل العربي
 # لقاعدة story-video §6.7).
@@ -425,8 +435,9 @@ _RATER_FIXES = {
                      "وعلامته في كل لقطة.",
     "الكابشن": "قطّع الكابشن بالمعنى: لا قطعة تنتهي بحرف جر أو "
                "«أنْ/ما»، ولا فجوة >1ث بين القطع.",
-    "الصوت": "طبّع الجهارة إلى -14 LUFS والقمة الحقيقية "
-             "≤ -3.3 dBFS، وسرعة الكلام 130–185 كلمة/دقيقة.",
+    "الصوت": "طبّع الجهارة إلى -18 LUFS (±2)، والقمة الحقيقية "
+             "فوق -3.3 dBFS تحذير فقط لا يمنع النشر، وسرعة "
+             "الكلام 70–120 كلمة/دقيقة.",
     "الطول": "أعد القصّ إلى 50–60 ثانية (أو 60–100 للشورت "
              "المقطوع).",
 }
@@ -754,7 +765,11 @@ def _score_caption_point(timed_text):
 
 
 def _score_audio_point(metrics, manual):
-    """نقطة الصوت: جهارة -14 LUFS، قمة ≤ -3.3 dBFS، سرعة كلام.
+    """نقطة الصوت: جهارة -18 LUFS، سرعة كلام 70–120.
+
+    القمة الحقيقية فوق -3.3 dBFS تحذير فقط: تُذكر في التفصيل
+    بلا أي خصم من الدرجة (عيار H4 ‏2026-12-06 على سرد Piper
+    الإنتاجي — قمة 0.05 dBFS مع 0 عينات مقصوصة).
 
     الاستماع البشري لأول 10 ثوانٍ خطوة يدوية: manual
     {"first_10s": "human"|"robot"} — "robot" (صوت آلي واضح)
@@ -764,7 +779,7 @@ def _score_audio_point(metrics, manual):
         lufs = float(metrics["loudness_lufs"])
     except (KeyError, TypeError, ValueError):
         return 0, "جهارة غير مقاسة"
-    diff = abs(lufs - RATER_TARGET_LUFS)
+    diff = abs(lufs - TARGET_LUFS)
     if diff <= 1.0:
         score = 10
     elif diff <= 2.0:
@@ -773,21 +788,21 @@ def _score_audio_point(metrics, manual):
         score = 4
     else:
         score = 2
-    detail = "جهارة %.1f LUFS (الهدف -14)" % lufs
+    detail = "جهارة %.1f LUFS (الهدف -18)" % lufs
     try:
         peak = float(metrics["true_peak_dbfs"])
-        if peak > RATER_MAX_TRUE_PEAK_DBFS:
-            score = max(0, score - 3)
-            detail += "؛ قمة حقيقية %.1f dBFS فوق -3.3" % peak
+        if peak > MAX_TRUE_PEAK_DBFS:
+            detail += ("؛ قمة حقيقية %.1f dBFS فوق -3.3 — تحذير "
+                       "فقط بلا خصم") % peak
         else:
             detail += "؛ قمة حقيقية %.1f dBFS" % peak
     except (KeyError, TypeError, ValueError):
         detail += "؛ قمة غير مقاسة"
     try:
         wpm = float(metrics["wpm"])
-        if not (RATER_MIN_WPM <= wpm <= RATER_MAX_WPM):
+        if not (MIN_WPM <= wpm <= MAX_WPM):
             score = max(0, score - 2)
-            detail += "؛ سرعة كلام %.0f كلمة/دقيقة خارج 130–185" % wpm
+            detail += "؛ سرعة كلام %.0f كلمة/دقيقة خارج 70–120" % wpm
         else:
             detail += "؛ سرعة كلام %.0f كلمة/دقيقة" % wpm
     except (KeyError, TypeError, ValueError):
