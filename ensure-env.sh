@@ -181,6 +181,22 @@ omniroute_bind_address() {
     echo ""
 }
 
+# قفل إقلاع ذري لخادم OmniRoute (2026-12-01): إقلاعان متزامنان
+# لـ`serve --daemon` عطّلا الخادم ~دقيقتين في محاكاة المسح —
+# القفل (mkdir ذري في /tmp) يضمن مُقلِعًا واحدًا؛ الآخر ينتظر
+# الصحة فقط ولا يُطلق ثانيًا. القفل يُمسح مع الريستارت؛ وإن مات
+# صاحبه أثناء الإقلاع يُزال بعد دقيقتين (الإقلاع يستغرق ≤ ~40ث).
+# يُرجع 0 إن أمسكنا القفل (نُقلع ثم نحرره)، و1 إن أمسكه مُقلِع آخر.
+omniroute_start_lock_acquire() {
+    if mkdir /tmp/omniroute-start.lock.d 2>/dev/null; then return 0; fi
+    if [ -n "$(find /tmp/omniroute-start.lock.d -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
+        rm -rf /tmp/omniroute-start.lock.d 2>/dev/null || true
+        mkdir /tmp/omniroute-start.lock.d 2>/dev/null && return 0
+    fi
+    return 1
+}
+omniroute_start_lock_release() { rmdir /tmp/omniroute-start.lock.d 2>/dev/null || true; }
+
 HOME_TOOLS=(ffmpeg melt yt-dlp omniroute ollama piper zstd)
 PROTECT_TOOLS=(lynis clamscan rkhunter chkrootkit fail2ban-client ufw)
 # مسارات أدوات الحماية المنزلية (جولة الدوام 2026-11-29): كل أداة
@@ -199,7 +215,7 @@ protect_tool_path() { # protect_tool_path <tool> — المسار المطلق �
 }
 # روابط /usr/local/bin المتوقعة: الأداة -> هدفها في الـhome.
 # (ffmpeg ثنائي apt في /usr/bin فلا رابط له هنا.)
-LINK_TOOLS=(melt yt-dlp omniroute ollama piper zstd)
+LINK_TOOLS=(melt yt-dlp omniroute ollama piper zstd clamscan)
 
 melt_home_ok() { # نسخة home موجودة وتحمّل وحداتها بلا أخطاء dlopen (كما في setup-env.sh)
     [ -x "$HOME_DIR/opt/mlt/bin/melt" ] || return 1
@@ -223,11 +239,13 @@ link_target() { # link_target <tool> — الهدف المتوقع لرابط ا
         ollama) echo "$HOME_DIR/opt/ollama/bin/ollama" ;;
         piper) echo "$HOME_DIR/.local/bin/piper" ;;
         zstd) echo "$HOME_DIR/.local/bin/zstd" ;;
+        clamscan) echo "$HOME_DIR/opt/clamav/usr/bin/clamscan" ;;
     esac
 }
 
 missing_home=()
 missing_links=()
+missing_clamav_paths=()
 missing_protect=()
 db_missing=0
 unit_missing=0
@@ -250,15 +268,35 @@ if [ "$APT_ONLY" -eq 0 ]; then
             missing_links+=("$t")
         fi
     done
+    # 2أ) مسارات تشغيل ClamAV — الروابط التي يحتاجها clamscan فعليًا
+    # (قاعدة البيانات + شهادات توقيع CVD)؛ وجود الثنائي المنزلي وحده
+    # لا يكفي (فشل 2026-12-01: الثنائي موجود و`command -v clamscan`
+    # غائب و/var/lib/clamav و/etc/clamav/certs ممسوحان بعد الريستارت).
+    for _cp in "/var/lib/clamav|$HOME_DIR/opt/clamav/db" "/etc/clamav/certs|$HOME_DIR/opt/clamav/etc/clamav/certs"; do
+        _dst="${_cp%%|*}"; _src="${_cp#*|}"
+        if [ "$(readlink "$_dst" 2>/dev/null)" = "$_src" ]; then
+            continue
+        fi
+        # /etc/clamav/certs فقط: مجلد حقيقي من حزمة apt فيه clamav.crt
+        # نفسه الذي يحتاجه المحرك يُقبل (بعد كل ريستارت تعيد حزم apt
+        # إنشاءه مجلدًا حقيقيًا لا رابطًا) — أما /var/lib/clamav فلا
+        # يقبل إلا الرابط إلى قاعدة الـhome؛ مجلد حقيقي هناك يعني
+        # قاعدتين منفصلتين وfreshclam يحدّث عبر الرابط إلى الـhome.
+        if [ "$_dst" = "/etc/clamav/certs" ] && [ -d "$_dst" ] && [ ! -L "$_dst" ] \
+            && [ -f "$_dst/clamav.crt" ]; then
+            continue
+        fi
+        missing_clamav_paths+=("$_cp")
+    done
     # 2ب) fc-list (fontconfig — حزمة apt تُمسح مع الريستارت)
     command -v fc-list >/dev/null 2>&1 || fclist_missing=1
     # 2ج) مكتبتا بايثون النظاميتان PyYAML وPillow (حزمتا apt)
     python3 -c "import yaml, PIL" 2>/dev/null || py_missing=1
-    # 5) خادم OmniRoute (فقط إن كان الثنائي موجودًا)
-    if command -v omniroute >/dev/null 2>&1; then
-        curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 \
-            || server_down=1
-    fi
+    # 5) خادم OmniRoute — الفحص دائمًا عبر نقطة الصحة لا عبر وجود
+    # الثنائي: غيابه لا يعني أن الخادم شغال، والرابط يُمسح مع الريستارت
+    # والبحث في PATH يفشل في cron بمساره المختصر حتى والرابط موجود.
+    curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 \
+        || server_down=1
 fi
 
 # 3) أدوات الحماية المنزلية (جولة الدوام 2026-11-29) — مسارات home
@@ -307,6 +345,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     say "python-libs yaml/PIL: $([ "$py_missing" -eq 1 ] && echo MISSING || echo OK)"
     say "protect-tools missing: ${missing_protect[*]:-none}"
     say "clamav-db: $([ "$db_missing" -eq 1 ] && echo MISSING || echo OK)"
+    say "clamav-paths: $([ "${#missing_clamav_paths[@]}" -eq 0 ] && echo OK || echo "MISSING: ${missing_clamav_paths[*]%%|*}")"
     say "gitleaks: $([ "$gitleaks_missing" -eq 1 ] && echo MISSING || echo OK)"
     say "protect-scripts missing: ${missing_protect_scripts[*]:-none}"
     say "integrity-baseline: $([ "$baseline_missing" -eq 1 ] && echo MISSING || echo OK)"
@@ -336,23 +375,59 @@ fi
 
 # --- إصلاح سريع متزامن: خادم OmniRoute المتوقف ---
 if [ "$server_down" -eq 1 ]; then
-    # نفس أمر الإقلاع في setup-env.sh خطوة 10: loopback فقط + مفتاح إلزامي.
-    # H2: المتغير الفعّال HOSTNAME (الحزمة تتجاهل OMNIROUTE_SERVER_HOST).
-    REQUIRE_API_KEY=true HOSTNAME=127.0.0.1 OMNIROUTE_SERVER_HOST=127.0.0.1 \
-        omniroute serve --no-open --daemon --port 20128 >/dev/null 2>&1 || true
-    # H2: انتظر الصحة ثم أكّد الربط الفعلي — إقلاع ناجح على 0.0.0.0 كان
-    # سيُسجَّل «أُعيد التشغيل» بلا أي تحذير.
+    # Race-safe (2026-12-01): قد يكون مُقلِع آخر (إصلاح خلفي من
+    # استدعاء سابق، أو setup-env.sh) قد أطلق الخادم قبل ثوانٍ وهو
+    # ما زال يُهيَّأ — الربط يظهر قبل جاهزية HTTP — فانتظر الصحة
+    # حتى 30ث أولًا؛ إطلاق نسخة ثانية حينها عطّل الخادم ~دقيقتين
+    # في محاكاة المسح (إطلاقا الحارس والخلفية معًا).
     for i in $(seq 1 30); do
         curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
         sleep 1
     done
-    _bind="$(omniroute_bind_address)"
-    if [ "$_bind" = "127.0.0.1" ]; then
-        log "server: أُعيد تشغيل خادم OmniRoute على 127.0.0.1:20128 (الربط مؤكد: $_bind)"
-    elif [ -n "$_bind" ]; then
-        log "server: تحذير — خادم OmniRoute يربط $_bind وليس loopback فقط!"
+    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
+        log "server: صار شغالًا أثناء انتظار الصحة (كان يُقلع من مُقلِع آخر)"
+    elif [ -n "$(omniroute_bind_address)" ]; then
+        log "server: تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد 30ث؛ لا يُطلق ثانٍ"
     else
-        log "server: أُعيد تشغيل خادم OmniRoute (تعذّر تأكيد الربط — الخادم لا يرد؟)"
+        if omniroute_start_lock_acquire; then
+            # نفس أمر الإقلاع في setup-env.sh خطوة 10: loopback فقط + مفتاح إلزامي.
+            # H2: المتغير الفعّال HOSTNAME (الحزمة تتجاهل OMNIROUTE_SERVER_HOST).
+            # الثنائي في الـhome فينجو من الريستارت: مساره المطلق أولًا، وإلا
+            # فالاسم كما يُحلّ عبر PATH (البحث في PATH يفشل في cron بمساره
+            # المختصر حتى والرابط موجود، فالمسار المطلق هو الأساس).
+            OMNIROUTE_BIN="$HOME_DIR/.npm-global/bin/omniroute"
+            [ -x "$OMNIROUTE_BIN" ] || OMNIROUTE_BIN="omniroute"
+            REQUIRE_API_KEY=true HOSTNAME=127.0.0.1 OMNIROUTE_SERVER_HOST=127.0.0.1 \
+                "$OMNIROUTE_BIN" serve --no-open --daemon --port 20128 >/dev/null 2>&1 || true
+            # H2: انتظر الصحة ثم أكّد الربط الفعلي — إقلاع ناجح على 0.0.0.0 كان
+            # سيُسجَّل «أُعيد التشغيل» بلا أي تحذير. القفل يُحرَّر بعد
+            # تأكيد الربط (لا بعد أمر الإقلاع وحده) لأن الربط قد
+            # يتأخر عن رجوع أمر `serve --daemon`.
+            for i in $(seq 1 30); do
+                curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
+                sleep 1
+            done
+            _bind="$(omniroute_bind_address)"
+            omniroute_start_lock_release
+            if [ "$_bind" = "127.0.0.1" ]; then
+                log "server: أُعيد تشغيل خادم OmniRoute على 127.0.0.1:20128 (الربط مؤكد: $_bind)"
+            elif [ -n "$_bind" ]; then
+                log "server: تحذير — خادم OmniRoute يربط $_bind وليس loopback فقط!"
+            else
+                log "server: أُعيد تشغيل خادم OmniRoute (تعذّر تأكيد الربط — الخادم لا يرد؟)"
+            fi
+        else
+            # مُقلِع آخر يُقلع الآن — انتظر صحته حتى 30ث ولا تُطلق ثانيًا.
+            for i in $(seq 1 30); do
+                curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
+                sleep 1
+            done
+            if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
+                log "server: صار شغالًا (أطلقه مُقلِع آخر أثناء انتظار القفل)"
+            else
+                log "server: تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر 30ث"
+            fi
+        fi
     fi
 fi
 
@@ -365,6 +440,57 @@ for _lt in "${missing_links[@]}"; do
         log "links: أُعيد إنشاء رابط /usr/local/bin/$_lt -> $(link_target "$_lt")"
     else
         log "links: تحذير — تعذّر إعادة إنشاء رابط /usr/local/bin/$_lt"
+    fi
+done
+
+# --- إصلاح سريع متزامن: مسارات تشغيل ClamAV الغائبة أو الخاطئة ---
+# (فشل 2026-12-01: بلا هذين الرابطين يفشل clamscan بلا قاعدة بيانات
+# وبلا شهادات توقيع CVD رغم وجود الثنائي المنزلي وقاعدته.)
+# تنظيف الرابط المتداخل الزائد حتى عندما يُقبل المجلد الحقيقي: الفحص
+# يعدّ /etc/clamav/certs سليمًا إن كان مجلدًا حقيقيًا فيه clamav.crt
+# فلا يدخل missing_clamav_paths، لكن الإصلاح القديم ترك فيه رابطًا
+# زائدًا certs/certs (صُنع بـ`ln -sfn` على مجلد موجود) — يُحذف هنا
+# (رابط فقط، لا ملفات)، ويُقبل المجلد نفسه بلا رابط.
+if [ -d /etc/clamav/certs ] && [ ! -L /etc/clamav/certs ] \
+    && [ -f /etc/clamav/certs/clamav.crt ] && [ -L /etc/clamav/certs/certs ]; then
+    if $SUDO rm /etc/clamav/certs/certs 2>/dev/null; then
+        log "clamav-paths: حُذف الرابط المتداخل الزائد /etc/clamav/certs/certs (المجلد الحقيقي فيه clamav.crt يُقبل بلا رابط)"
+    else
+        log "clamav-paths: تحذير — تعذّر حذف الرابط المتداخل الزائد /etc/clamav/certs/certs"
+    fi
+fi
+
+for _cp in "${missing_clamav_paths[@]}"; do
+    _dst="${_cp%%|*}"; _src="${_cp#*|}"
+    $SUDO mkdir -p "$(dirname "$_dst")" 2>/dev/null || true
+    # لا يُشغَّل `ln -sfn` أبدًا على وجهة موجودة كمجلد غير رابط:
+    # الإصلاح القديم فعل ذلك فأنشأ رابطًا متداخلًا زائدًا
+    # /etc/clamav/certs/certs بدل استبدال المجلد (فشل 2026-12-01).
+    if [ -d "$_dst" ] && [ ! -L "$_dst" ]; then
+        # احذف الرابط المتداخل الزائد أولًا إن وُجد (رابط فقط، لا ملفات).
+        if [ -L "$_dst/certs" ]; then $SUDO rm "$_dst/certs" 2>/dev/null || true; fi
+        if [ "$_dst" = "/etc/clamav/certs" ] && [ -f "$_dst/clamav.crt" ]; then
+            # مجلد حزمة حقيقي فيه clamav.crt نفسه الذي يحتاجه المحرك:
+            # يُقبل كما هو، بلا رابط.
+            log "clamav-paths: $_dst مجلد حزمة حقيقي فيه clamav.crt — يُقبل بلا رابط"
+            continue
+        fi
+        # مجلد حقيقي بلا clamav.crt (شهادات) أو مسار القاعدة: لا
+        # يُحذف محتواه أبدًا؛ يُزال فقط إن صار فارغًا بعد تنظيف الزائد.
+        if $SUDO rmdir "$_dst" 2>/dev/null; then
+            : # صار فارغًا فأُزيل؛ يُنشأ الرابط أدناه
+        else
+            _contents="$(ls -A "$_dst" 2>/dev/null | tr '\n' ' ')"
+            log "clamav-paths: تحذير — $_dst مجلد حقيقي غير فارغ فلا يُستبدل برابط؛ محتوياته: ${_contents:-لا شيء}"
+            continue
+        fi
+    fi
+    # هنا الوجهة غائبة أو رابط خاطئ أو مجلد أُزيل للتو: آمن إنشاء الرابط.
+    $SUDO ln -sfn "$_src" "$_dst" 2>/dev/null || true
+    if [ "$(readlink "$_dst" 2>/dev/null)" = "$_src" ]; then
+        log "clamav-paths: أُعيد إنشاء رابط $_dst -> $_src"
+    else
+        log "clamav-paths: تحذير — تعذّر إعادة إنشاء رابط $_dst"
     fi
 done
 

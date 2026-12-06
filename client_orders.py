@@ -61,7 +61,7 @@ PIPER_MODEL = os.path.join(os.path.expanduser("~"), "workspace",
 ATEMPO = 1.25          # سرعة السرد (إيقاع Kwai ~109 كلمة/دقيقة)
 SILENCE_GAP = 0.3      # ثواني صمت بين المشاهد
 SECONDS_PER_WORD = 0.56  # تقدير مدة الكلمة بعد atempo (كريم ~0.7 ث طبيعي)
-DURATION_TARGETS = {"30-40": 35, "40-60": 50, "60-90": 75}
+DURATION_TARGETS = {"30-40": 35, "50-60": 55, "60-90": 75}
 WIKIMEDIA_API = "https://commons.wikimedia.org/w/api.php"
 UA = {"User-Agent": "qisas-studio-client-orders/0.1 (contact: studio local)"}
 
@@ -1006,7 +1006,7 @@ def cmd_client_run(cfg, order_id):
         return 3
     try:
         update_order(order_id, status="processing")
-        target = DURATION_TARGETS.get(order.get("duration") or "40-60", 50)
+        target = DURATION_TARGETS.get(order.get("duration") or "50-60", 55)
         story = expand_story(cfg, order["description"], target)
         audio_dir = os.path.join(order_dir, "audio")
         narration_full, total, spans = narrate_scenes(story, audio_dir)

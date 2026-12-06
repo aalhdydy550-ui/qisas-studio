@@ -46,7 +46,7 @@ Vertical 720×1280 video ready to publish
 
 ## Who it is for
 
-- **Arabic story-page owners** who publish short moral stories (40–60 s,
+- **Arabic story-page owners** who publish short moral stories (50–60 s,
   vertical 9:16) twice a day on Facebook and YouTube Shorts.
 - **Anyone who wants a $0 daily video line**: the free path (Piper narration +
   stock images + local assembly) costs nothing per video.
@@ -85,7 +85,7 @@ Vertical 720×1280 video ready to publish
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **5051/5051 automated tests green** (v0.1.68), `doctor` 34/34 checks,
+- **5777/5777 automated tests green** (v0.1.69), `doctor` 40/40 checks,
   CI on GitHub.
 - A provenance manifest (`<video>.manifest.json`) with every video: title,
   hook, story, moral, source, scenes, word-timed phrases, sha256 fingerprint.
@@ -173,7 +173,7 @@ python3 studio.py run --story anza --project anza-part1 \
 
 ### Discovering commands
 
-The tool has **139 top-level commands**; these three reveal the map:
+The tool has **152 top-level commands**; these three reveal the map:
 
 | Command | What it does |
 |---|---|
@@ -220,7 +220,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 5051 automated tests (standard library only)
+├── tests/               # 5777 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -472,8 +472,13 @@ does not change the license: personal use stays free.
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.68 (2026-11-30)**.
+See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.69 (2026-12-06)**.
 
+- **0.1.69** — Duration round (50–60s shorts, one-story TikTok
+  longs), code-motion round (animated hook title with 3-line autofit,
+  scene motion fields, kinetic moral cards, export-verify gate, 19-card
+  prompt library), and Mimvox-patterns round (narration quality gate,
+  voice roster, audiobook mode, redub, 7 new commands, 152 total).
 - **0.1.68** — FCC round: ordered model fallback chain with failure
   classification, admission policy and capacity ledger, estimated
   tokens, truncated-text resume, and provider health cards in the
@@ -494,5 +499,5 @@ See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.68 (2026-11-30)**.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **5051/5051**, `doctor` 34/34. The tool has **139
+Full test suite **5777/5777**, `doctor` 40/40. The tool has **152
 top-level commands** (verified with `python3 studio.py --help`).

@@ -8,6 +8,13 @@ installed on the same machine into one pipeline for short moral-story
 videos (Facebook + YouTube Shorts). It contains no code from any of
 the three tools and does not modify them.
 
+## Current status (v0.1.69)
+
+- Version: **0.1.69**
+- Commands: 152 top-level commands
+- Automated tests: **5777/5777 green**
+- Doctor: **40/40** checks passing
+
 ## Architecture
 
 ```
@@ -88,7 +95,7 @@ and its python3-missing hint suggests `apt-get` (Debian/Ubuntu).
   `mesa-vulkan-drivers` on headless machines). ffmpeg is faster for
   stitching Veo clips, but Concat keeps the project editable.
 
-See `README.md` (Arabic) for full documentation.
+See `README-AR.md` (Arabic) for full documentation.
 
 ## v0.1.38 — LLM fallback chain + talking-avatar prep
 

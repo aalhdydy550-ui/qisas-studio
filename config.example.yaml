@@ -62,15 +62,19 @@ concat:
 
 headless:
   # نواة المحرر المستقلة (خلفية تجميع بديلة عبر --backend headless)
-  root: "~/workspace/headless-editor"
-  editor: "~/workspace/headless-editor/editor.py"
+  # — أداة خاصة بالمالك خارج المستودع: بلا مسار افتراضي (null).
+  # إن كانت عندك ضع مسارها هنا؛ وإلا استخدم --backend mlt أو concat.
+  root: null
+  editor: null
 
 openreel:
   # الوضع التلقائي لـOpenReel (خلفية تجميع بديلة ثالثة عبر
   # --backend openreel) — render.py يُستدعى كعملية فرعية،
   # والكود الأصلي للمحرر لا يُنسخ ولا يُعدَّل
-  root: "~/workspace/openreel-auto"
-  render: "~/workspace/openreel-auto/render.py"
+  # — أداة خاصة بالمالك خارج المستودع: بلا مسار افتراضي (null).
+  # إن كانت عندك ضع مسارها هنا؛ وإلا استخدم --backend mlt أو concat.
+  root: null
+  render: null
 
 video:
   width: 720
@@ -113,6 +117,42 @@ long_video:
   # الموسيقى الخلفية الافتراضية للفيديو الطويل: فارغ = الملف المدمج
   # (شوبان — ملكية عامة، assets/music/)؛ "none" = بلا موسيقى.
   default_music: ""
+
+# توليد الفيديو — جدول موحد واحد (جولة أنماط v0.1.68،
+# google-flow-mcp §9.6.2): كل متغيرات بيئة التوليد هنا
+# (لا ملف إعدادات جديد) مع قيمة افتراضية موثقة لكل متغير.
+# سقف الكريدت نفسه ليس هنا: يعيش في config/veo-budget.yaml
+# (ينشئه عامل آخر في الجولة نفسها — سقف يومي + سقف لكل
+# مهمة + عتبة تنبيه 80%)، وهذا القسم يشير إليه فقط.
+generation:
+  # النموذج الافتراضي لتوليد الفيديو (Veo 3.1 Fast: كليب
+  # 8 ثوانٍ = 20 وحدة). ملاحظة: Fast يتقاعد 5 ديسمبر 2026
+  # (صفحة مساعدة Flow) — فجدول الأسعار في lib/cost_ledger.py
+  # وconfig/veo-budget.yaml هو المرجع عند التقاعد لا هذا السطر.
+  default_model: "veo-3.1-fast"
+  # مجلد الإخراج الافتراضي للمقاطع المولدة (يطابق
+  # paths.videos_dir — لا مسارين مختلفين).
+  output_dir: "~/workspace/videos"
+  # مسار قاعدة بيانات التوليد/التكلفة (نسبي لجذر الاستوديو):
+  # سجل lib.cost_ledger (runs/cost-ledger.jsonl).
+  database_path: "runs/cost-ledger.jsonl"
+  # ملف سقف الكريدت (سقف يومي + سقف لكل مهمة + عتبة تنبيه):
+  # config/veo-budget.yaml — القيم هناك لا هنا.
+  credit_cap_file: "config/veo-budget.yaml"
+
+# دفعات الإنتاج — حدود التوازي (جولة أنماط v0.1.68،
+# shorts-studio §6.11 + flow-agent §9.4.5).
+batch:
+  # حد تزامن طابور الدفعات: 1 = طلب واحد قيد التنفيذ + التالي
+  # عند اكتماله (الافتراضي — يمنع صرفًا متزامنًا يفاجئ الميزانية).
+  max_concurrency: 1
+  # أقصى طلبات متزامنة لكل مزود توليد.
+  max_provider_concurrent: 3
+  # فتحات الريندر المتزامنة: ريندر واحد لكل 8 جيجا ذاكرة —
+  # مقاسة على هذه الـVM في 2026-12-01 (الذاكرة الكلية
+  # 7934 ميجابايت → فتحة واحدة). lib.batch.max_render_slots
+  # يحسبها من الذاكرة الفعلية؛ وهذه القيمة توثيق لا تجاوز.
+  max_render_slots: 1
 
 schedule:
   # موعدا النشر اليومي (HH:MM، بتوقيت القاهرة) — يكتبهما

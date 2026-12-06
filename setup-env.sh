@@ -131,9 +131,14 @@ apt_install() { # apt_install pkg... (إعادة حتى 3 مرات عند فشل
     while [ "$attempt" -le 3 ]; do
         if [ "$NEED_APT_UPDATE" -eq 0 ]; then
             ensure_apt_proxy
-            $SUDO apt-get update -qq && NEED_APT_UPDATE=1
+            # (2026-12-01): مهلة 300ث على apt-get update — تعليق شبكي واحد
+            # بلا مهلة كان يجمّد السكربت كله بلا نهاية (علق فجر 2026-12-01
+            # بصفر CPU فبقي الخادم DOWN حتى 04:52). فشل المهلة يُعامل
+            # كأي فشل عادي: إعادة المحاولة 3 مرات ثم الانتقال للخطوة التالية.
+            $SUDO timeout 300 apt-get update -qq && NEED_APT_UPDATE=1
         fi
-        if $SUDO apt-get install -y "$@"; then return 0; fi
+        # مهلة 600ث على التثبيت للسبب نفسه.
+        if $SUDO timeout 600 apt-get install -y "$@"; then return 0; fi
         echo "apt_install: فشلت المحاولة $attempt/3 ($*) — إعادة بعد $((attempt * 10)) ثوانٍ" >&2
         sleep $((attempt * 10))
         attempt=$((attempt + 1))
@@ -200,6 +205,22 @@ omniroute_bind_address() {
     echo ""
 }
 
+# قفل إقلاع ذري لخادم OmniRoute (2026-12-01): إقلاعان متزامنان
+# لـ`serve --daemon` عطّلا الخادم ~دقيقتين في محاكاة المسح —
+# القفل (mkdir ذري في /tmp) يضمن مُقلِعًا واحدًا؛ الآخر ينتظر
+# الصحة فقط ولا يُطلق ثانيًا. القفل يُمسح مع الريستارت؛ وإن مات
+# صاحبه أثناء الإقلاع يُزال بعد دقيقتين (الإقلاع يستغرق ≤ ~40ث).
+# يُرجع 0 إن أمسكنا القفل (نُقلع ثم نحرره)، و1 إن أمسكه مُقلِع آخر.
+omniroute_start_lock_acquire() {
+    if mkdir /tmp/omniroute-start.lock.d 2>/dev/null; then return 0; fi
+    if [ -n "$(find /tmp/omniroute-start.lock.d -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
+        rm -rf /tmp/omniroute-start.lock.d 2>/dev/null || true
+        mkdir /tmp/omniroute-start.lock.d 2>/dev/null && return 0
+    fi
+    return 1
+}
+omniroute_start_lock_release() { rmdir /tmp/omniroute-start.lock.d 2>/dev/null || true; }
+
 echo "== 0) ملف خدمة systemd (إصلاح ذاتي من نسخة الـhome) =="
 if [ -f "$UNIT_SRC" ]; then
     if [ ! -f "$UNIT_DST" ] || ! cmp -s "$UNIT_SRC" "$UNIT_DST"; then
@@ -224,6 +245,63 @@ for f in ~/.bashrc ~/.profile; do
 done
 export PATH="$HOME_BIN:$NPM_GLOBAL/bin:$PATH"
 
+# إقلاع مبكر لخادم OmniRoute (جولة «حل دائم لمشكلة مسح الأدوات»، 2026-12-01):
+# خطوة 8 (apt) قد تعلق — apt-get update علق فجر 2026-12-01 بصفر CPU
+# فجمّد السكربت كله وبقي الخادم DOWN حتى 04:52 — فلا يجوز أن ينتظر
+# الخادم apt؛ يُقلع هنا مباشرة بعد خطوة 1، وخطوة 10 تبقى تحققًا نهائيًا
+# (idempotent: تعيد الإقلاع فقط إن كان الخادم متوقفًا).
+# Race-safe: الحارس نفسه قد يكون قد أطلق الخادم قبل ثوانٍ وهو ما زال
+# يُهيَّأ (الربط يظهر قبل جاهزية HTTP) — فانتظر الصحة حتى 30ث أولًا؛
+# إطلاق نسخة ثانية حينها عطّل الخادم ~دقيقتين في محاكاة المسح.
+if ! curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
+    for i in $(seq 1 30); do
+        if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
+        sleep 1
+    done
+    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
+        echo "omniroute  : الخادم صار شغالًا أثناء الانتظار (كان يُقلع من الحارس)"
+    elif [ -n "$(omniroute_bind_address)" ]; then
+        echo "omniroute  : تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد 30ث؛ لا يُطلق ثانٍ"
+    else
+        _omniroute_bin="$NPM_GLOBAL/bin/omniroute"
+        [ -x "$_omniroute_bin" ] || _omniroute_bin="$(command -v omniroute 2>/dev/null || true)"
+        if [ -n "$_omniroute_bin" ] && [ -x "$_omniroute_bin" ]; then
+            if omniroute_start_lock_acquire; then
+                REQUIRE_API_KEY=true HOSTNAME=127.0.0.1 OMNIROUTE_SERVER_HOST=127.0.0.1 "$_omniroute_bin" serve --no-open --daemon --port 20128 >/dev/null 2>&1 || true
+                for i in $(seq 1 30); do
+                    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
+                    sleep 1
+                done
+                if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
+                    _bind="$(omniroute_bind_address)"
+                    if [ "$_bind" = "127.0.0.1" ]; then
+                        echo "omniroute  : الخادم شُغّل مبكرًا على 127.0.0.1:20128 (الربط مؤكد: $_bind)"
+                    elif [ -n "$_bind" ]; then
+                        echo "omniroute  : تحذير — الخادم شُغّل مبكرًا لكنه يربط $_bind وليس loopback فقط!"
+                    else
+                        echo "omniroute  : الخادم شُغّل مبكرًا على 127.0.0.1:20128 (تعذّر تأكيد الربط)"
+                    fi
+                else
+                    echo "omniroute  : تحذير — الخادم المبكر لم يرد (ستعيد خطوة 10 المحاولة)"
+                fi
+                omniroute_start_lock_release
+            else
+                # مُقلِع آخر يُقلع الآن — انتظر صحته حتى 30ث ولا تُطلق ثانيًا.
+                for i in $(seq 1 30); do
+                    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
+                    sleep 1
+                done
+                if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
+                    echo "omniroute  : الخادم صار شغالًا (أطلقه مُقلِع آخر أثناء انتظار القفل)"
+                else
+                    echo "omniroute  : تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر 30ث"
+                fi
+            fi
+            unset _omniroute_bin _bind
+        fi
+    fi
+fi
+
 echo "== 2) yt-dlp (ثنائي مستقل في ~/.local/bin) =="
 if [ ! -x "$HOME_BIN/yt-dlp" ]; then
     # M7: --fail وhttps فقط و3 إعادة توجيه كحد أقصى ومهلة 60ث + تحقق SHA256
@@ -242,7 +320,7 @@ fi
 echo "== 3) zstd (ثنائي مستقل في ~/.local/bin من حزمة .deb) =="
 if [ ! -x "$HOME_BIN/zstd" ]; then
     tmpd="$(mktemp -d)"
-    if (cd "$tmpd" && apt-get download zstd >/dev/null 2>&1 \
+    if (cd "$tmpd" && timeout 300 apt-get download zstd >/dev/null 2>&1 \
          && dpkg-deb -x zstd_*.deb "$tmpd/x" >/dev/null 2>&1 \
          && cp "$tmpd/x/usr/bin/zstd" "$HOME_BIN/zstd"); then
         chmod +x "$HOME_BIN/zstd"
@@ -523,7 +601,7 @@ extract_melt_closure() { # استخراج الإغلاق الكامل إلى $ML
     done
     if [ "$found" -lt 130 ]; then
         tmpd="$(mktemp -d)"
-        if (cd "$tmpd" && apt-get download $MLT_CLOSURE_PKGS >/dev/null 2>&1); then
+        if (cd "$tmpd" && timeout 300 apt-get download $MLT_CLOSURE_PKGS >/dev/null 2>&1); then
             for d in "$tmpd"/*.deb; do dpkg-deb -x "$d" "$MLT_HOME" >/dev/null 2>&1; done
         fi
         rm -rf "$tmpd"
@@ -555,9 +633,11 @@ else
     fi
 fi
 
-echo "== 8) حزم apt المساندة (xvfb وmesa-vulkan-drivers وffmpeg وfontconfig وpython3-yaml وpython3-pil — شبكة أمان) =="
+echo "== 8) حزم apt المساندة (xvfb وffmpeg وfontconfig وpython3-yaml وpython3-pil — شبكة أمان) =="
 command -v xvfb-run >/dev/null 2>&1 || apt_install xvfb
-dpkg -s mesa-vulkan-drivers >/dev/null 2>&1 || apt_install mesa-vulkan-drivers
+# (2026-12-01 — جولة «حل دائم لمشكلة مسح الأدوات»): mesa-vulkan-drivers
+# (lavapipe) حُذفت عمدًا — melt لا يحتاج lavapipe إطلاقًا (اختبار T2
+# في melt-ldd-report.md §4)، فتثبيتها كل ريستارت بلا فائدة.
 command -v ffmpeg >/dev/null 2>&1 || apt_install ffmpeg
 command -v fc-list >/dev/null 2>&1 || apt_install fontconfig
 python3 -c "import yaml" 2>/dev/null || apt_install python3-yaml
@@ -588,32 +668,59 @@ if command -v omniroute >/dev/null 2>&1; then
     if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
         echo "omniroute  : الخادم شغال على 127.0.0.1:20128"
     else
-        # H2: المتغير الفعّال HOSTNAME (الحزمة تتجاهل OMNIROUTE_SERVER_HOST).
-        REQUIRE_API_KEY=true HOSTNAME=127.0.0.1 OMNIROUTE_SERVER_HOST=127.0.0.1 omniroute serve --no-open --daemon --port 20128 >/dev/null 2>&1 || true
-        # إصلاح 2026-11-21 (اختبار اختراق): REQUIRE_API_KEY=true إلزامي —
-        # الافتراضي في حزمة omniroute هو false، وبدونه تقبل
-        # /v1/chat/completions طلبات بلا مفتاح. القيمة في ~/.omniroute/.env
-        # أيضًا (تُحمَّل أولًا وتغلب على افتراضي الحزمة).
-        # إصلاح 2026-11-21: إقلاع الخادم يستغرق أكثر من 5 ثوانٍ أحيانًا
-        # (لوحظ بعد ريستارت VM: الخادم قام بعد انتهاء مهلة الـ5 ثوانٍ
-        # فأبلغ السكربت تحذيرًا كاذبًا) — نفحص الصحة حتى 30 ثانية.
+        # Race-safe (2026-12-01): كما في الكتلة المبكرة — انتظر الصحة
+        # حتى 30ث أولًا (قد يكون مُقلِع آخر قد أطلقه قبل ثوانٍ وهو ما
+        # زال يُهيَّأ)، ولا تُطلق ثانيًا إن كان شيء يستمع على المنفذ.
         for i in $(seq 1 30); do
             if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
             sleep 1
         done
         if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
-            # H2: أكّد الربط الفعلي بعد الإقلاع — صحة HTTP وحدها لا تثبت
-            # أن الخادم على loopback فقط.
-            _bind="$(omniroute_bind_address)"
-            if [ "$_bind" = "127.0.0.1" ]; then
-                echo "omniroute  : الخادم شُغّل على 127.0.0.1:20128 (الربط مؤكد: $_bind)"
-            elif [ -n "$_bind" ]; then
-                echo "omniroute  : تحذير — الخادم شُغّل لكنه يربط $_bind وليس loopback فقط!"
-            else
-                echo "omniroute  : الخادم شُغّل على 127.0.0.1:20128 (تعذّر تأكيد الربط)"
-            fi
+            echo "omniroute  : الخادم صار شغالًا أثناء الانتظار (كان يُقلع من مُقلِع آخر)"
+        elif [ -n "$(omniroute_bind_address)" ]; then
+            echo "omniroute  : تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد 30ث؛ لا يُطلق ثانٍ"
         else
-            echo "omniroute  : تحذير — الخادم لم يرد (سيحاول studio تشغيله)"
+            if omniroute_start_lock_acquire; then
+                # H2: المتغير الفعّال HOSTNAME (الحزمة تتجاهل OMNIROUTE_SERVER_HOST).
+                REQUIRE_API_KEY=true HOSTNAME=127.0.0.1 OMNIROUTE_SERVER_HOST=127.0.0.1 omniroute serve --no-open --daemon --port 20128 >/dev/null 2>&1 || true
+                # إصلاح 2026-11-21 (اختبار اختراق): REQUIRE_API_KEY=true إلزامي —
+                # الافتراضي في حزمة omniroute هو false، وبدونه تقبل
+                # /v1/chat/completions طلبات بلا مفتاح. القيمة في ~/.omniroute/.env
+                # أيضًا (تُحمَّل أولًا وتغلب على افتراضي الحزمة).
+                # إصلاح 2026-11-21: إقلاع الخادم يستغرق أكثر من 5 ثوانٍ أحيانًا
+                # (لوحظ بعد ريستارت VM: الخادم قام بعد انتهاء مهلة الـ5 ثوانٍ
+                # فأبلغ السكربت تحذيرًا كاذبًا) — نفحص الصحة حتى 30 ثانية.
+                for i in $(seq 1 30); do
+                    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
+                    sleep 1
+                done
+                if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
+                    # H2: أكّد الربط الفعلي بعد الإقلاع — صحة HTTP وحدها لا تثبت
+                    # أن الخادم على loopback فقط.
+                    _bind="$(omniroute_bind_address)"
+                    if [ "$_bind" = "127.0.0.1" ]; then
+                        echo "omniroute  : الخادم شُغّل على 127.0.0.1:20128 (الربط مؤكد: $_bind)"
+                    elif [ -n "$_bind" ]; then
+                        echo "omniroute  : تحذير — الخادم شُغّل لكنه يربط $_bind وليس loopback فقط!"
+                    else
+                        echo "omniroute  : الخادم شُغّل على 127.0.0.1:20128 (تعذّر تأكيد الربط)"
+                    fi
+                else
+                    echo "omniroute  : تحذير — الخادم لم يرد (سيحاول studio تشغيله)"
+                fi
+                omniroute_start_lock_release
+            else
+                # مُقلِع آخر يُقلع الآن — انتظر صحته حتى 30ث ولا تُطلق ثانيًا.
+                for i in $(seq 1 30); do
+                    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
+                    sleep 1
+                done
+                if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
+                    echo "omniroute  : الخادم صار شغالًا (أطلقه مُقلِع آخر أثناء انتظار القفل)"
+                else
+                    echo "omniroute  : تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر 30ث"
+                fi
+            fi
         fi
     fi
 fi
