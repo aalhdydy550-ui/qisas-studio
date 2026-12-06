@@ -20,10 +20,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STUDIO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _run_cli(*args):
+def _run_cli(*args, env=None):
+    run_env = dict(os.environ)
+    if env:
+        run_env.update(env)
     return subprocess.run(
         [sys.executable, "studio.py"] + list(args), cwd=STUDIO_DIR,
-        capture_output=True, text=True, timeout=600)
+        capture_output=True, text=True, timeout=600, env=run_env)
 
 
 def _make_video(out, duration=3):
@@ -51,14 +54,46 @@ class TestBackendHelp(unittest.TestCase):
         self.assertIn("--grade", proc.stdout)
 
     def test_run_dry_run_openreel(self):
-        proc = _run_cli("run", "--story", "anza", "--project",
-                        "anza-part1", "--out", "/tmp/dry-openreel.mp4",
-                        "--dry-run", "--backend", "openreel",
-                        "--grade", "warm")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("openreel", proc.stdout)
-        self.assertIn("render.py", proc.stdout)
-        self.assertIn("warm", proc.stdout)
+        # عيب CI #363: الاختبار كان يعتمد على config.yaml الخاص
+        # بالمالك (openreel.render) الغائب في أي نسخة جديدة —
+        # فصار الإعداد من ملف مؤقت عبر STUDIO_CONFIG، والاختبار
+        # مكتفٍ بذاته ولا يلمس config.yaml الحقيقي.
+        with tempfile.TemporaryDirectory() as td:
+            render_py = os.path.join(td, "render.py")
+            with open(render_py, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\n")
+            cfg_path = os.path.join(td, "config.yaml")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write("openreel:\n  render: %s\n" % render_py)
+            proc = _run_cli("run", "--story", "anza", "--project",
+                            "anza-part1", "--out", "/tmp/dry-openreel.mp4",
+                            "--dry-run", "--backend", "openreel",
+                            "--grade", "warm",
+                            env={"STUDIO_CONFIG": cfg_path})
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("openreel", proc.stdout)
+            self.assertIn("render.py", proc.stdout)
+            self.assertIn("warm", proc.stdout)
+
+    def test_load_config_studio_config_override(self):
+        # STUDIO_CONFIG يحدد ملف إعداد بديل؛ بلا المتغير يُستخدم
+        # config.yaml بجانب studio.py كما قبل.
+        import studio
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = os.path.join(td, "custom.yaml")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write("openreel:\n  render: /tmp/fake-render.py\n")
+            with mock.patch.dict(os.environ,
+                                 {"STUDIO_CONFIG": cfg_path}):
+                cfg = studio.load_config()
+            self.assertEqual(cfg["openreel"]["render"],
+                             "/tmp/fake-render.py")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("STUDIO_CONFIG", None)
+                cfg = studio.load_config()
+            self.assertNotEqual(cfg["openreel"]["render"],
+                                "/tmp/fake-render.py")
 
     def test_run_dry_run_bad_backend_rejected(self):
         proc = _run_cli("run", "--story", "anza", "--project",

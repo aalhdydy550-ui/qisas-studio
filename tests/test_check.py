@@ -68,6 +68,29 @@ def _make_video(out, duration=10, size="720x1280", audio=True,
     _ffmpeg(*args)
 
 
+def _make_cuts_video(out, colors=("red", "blue", "green", "yellow",
+                                  "purple"), segment=1.5):
+    """ولّد مقطعًا بقطع مشهد حقيقية: لون ثابت لكل مقطع.
+
+    5 ألوان × 1.5ث = 7.5ث، 4 قطع — إيقاع 5.33 قطعة/10ث
+    (فوق عتبة 3.3). بلا صوت: فحص الصوت والمدة يفشلان،
+    والمطلوب هنا مقاييس الإيقاع وحدها.
+    """
+    inputs = []
+    for color in colors:
+        inputs += ["-f", "lavfi", "-i",
+                   "color=c=%s:s=720x1280:r=30:d=%s"
+                   % (color, segment)]
+    n = len(colors)
+    filt = "".join("[%d:v]" % i for i in range(n))
+    filt += "concat=n=%d:v=1:a=0" % n
+    cmd = inputs + ["-filter_complex", filt,
+                    "-t", str(segment * n), "-c:v", "libx264",
+                    "-preset", "veryfast", "-crf", "28",
+                    "-pix_fmt", "yuv420p", out]
+    _ffmpeg(*cmd)
+
+
 ASS_HEAD = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 720
@@ -546,6 +569,77 @@ class TestQaSafeAreaVideo(unittest.TestCase):
         c = _check_by_name(result, check_lib.QA_NAME)
         self.assertFalse(c["ok"], c)
         self.assertIn("علوية", c["detail"])
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
+                     "ffmpeg/ffprobe غير متاحين")
+class TestPacingInReport(unittest.TestCase):
+    """الإيقاع في تقرير run_checks (جولة v0.1.69 — عيب H1):
+    معلومة تحذيرية خارج قائمة الفحوصات الستة — لا تؤثر في
+    "passed" أبدًا، حتى حين يكون الإيقاع بطيئًا."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.td = tempfile.mkdtemp(prefix="pacing-report-")
+        # لون ثابت 55ث بلا أي قطع: إيقاع 0.0، وفيديو سليم
+        # يجتاز الفحوصات الستة كلها.
+        cls.slow = os.path.join(cls.td, "slow.mp4")
+        _make_video(cls.slow, duration=55, gold=True)
+        cls.fast = os.path.join(cls.td, "fast.mp4")
+        _make_cuts_video(cls.fast)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.td, ignore_errors=True)
+
+    def test_run_checks_report_includes_pacing_metrics(self):
+        # فيديو بطيء: مقاييس حقيقية (0 قطع، فجوة بطول الفيديو).
+        result = check_lib.run_checks(self.slow)
+        pacing = result["pacing"]
+        self.assertEqual(pacing["cuts_per_10s"], 0.0)
+        self.assertEqual(pacing["max_gap"], 55.0)
+        self.assertEqual(len(pacing["static_periods"]), 1)
+        self.assertEqual(pacing["static_periods"][0]["duration"],
+                         55.0)
+        self.assertFalse(pacing["ok"])
+        # فيديو سريع القطع: الإيقاع ناجح بمقاييس حقيقية.
+        result = check_lib.run_checks(self.fast)
+        pacing = result["pacing"]
+        self.assertTrue(pacing["ok"], pacing)
+        self.assertGreaterEqual(pacing["cuts_per_10s"], 3.3)
+        self.assertEqual(pacing["static_periods"], [])
+
+    def test_slow_pacing_does_not_change_passed(self):
+        # فيديو سليم الإيقاع فيه بطيء (ok=False) — مع ذلك
+        # يجتاز التقرير: الإيقاع تحذير فقط لا فحص سابع.
+        result = check_lib.run_checks(self.slow)
+        self.assertFalse(result["pacing"]["ok"])
+        self.assertTrue(result["passed"],
+                        check_lib.format_report(result))
+        self.assertEqual(len(result["checks"]), 6)
+        names = [c["name"] for c in result["checks"]]
+        self.assertNotIn("الإيقاع", names)
+
+    def test_pacing_unmeasurable_reports_ok_none(self):
+        # تعذّر القياس: {"ok": None, ...} لا استثناء، والتقرير
+        # سليم والفحوصات الستة كما هي.
+        orig = check_lib.check_pacing
+
+        def _boom(_path):
+            raise check_lib.CheckError("كشف القطع تعذّر")
+
+        check_lib.check_pacing = _boom
+        try:
+            result = check_lib.run_checks(self.slow)
+        finally:
+            check_lib.check_pacing = orig
+        pacing = result["pacing"]
+        self.assertIsNone(pacing["ok"])
+        self.assertIsNone(pacing["cuts_per_10s"])
+        self.assertIsNone(pacing["max_gap"])
+        self.assertEqual(pacing["static_periods"], [])
+        self.assertEqual(len(result["checks"]), 6)
+        self.assertTrue(result["passed"])
 
 
 class TestResultTemplate(unittest.TestCase):

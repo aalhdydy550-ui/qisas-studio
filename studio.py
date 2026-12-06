@@ -259,7 +259,7 @@ def _print_translated(prefix, exc, context, lang="ar"):
     else:
         print(errors_lib.format_error(explained))
 
-VERSION = "0.1.69"
+VERSION = "0.1.70"
 # قيد ترخيص الصوت الإنجليزي (الموجة الأولى — W3، مقروء من بطاقة
 # الموديل en_US-ryan-medium: CC BY-NC-SA 4.0، انظر docs/voices.md):
 # يظهر حرفيًا في نص مساعدة --lang في أوامر run/long-video/
@@ -368,11 +368,24 @@ KNOWN_PROJECTS = {
 
 
 def load_config():
+    # تجاوز مسار الإعداد من البيئة (STUDIO_CONFIG) — للاختبارات
+    # وللتشغيل بإعداد مخصص بلا لمس config.yaml الافتراضي؛ بلا
+    # المتغير يُستخدم config.yaml بجانب studio.py كما قبل.
+    # (عيب CI #363: سلوك يعتمد على config.yaml الخاص بالمالك
+    # لا يمكن اختباره في نسخة جديدة بلا هذا التجاوز.)
     cfg = json.loads(json.dumps(DEFAULTS))  # نسخة عميقة
     here = os.path.dirname(os.path.abspath(__file__))
-    for name in ("config.yaml", "config.yml"):
-        path = os.path.join(here, name)
+    override = os.environ.get("STUDIO_CONFIG")
+    if override:
+        candidates = [os.path.expanduser(override)]
+    else:
+        candidates = [os.path.join(here, name)
+                      for name in ("config.yaml", "config.yml")]
+    for path in candidates:
         if not os.path.isfile(path):
+            if override:
+                print("تحذير: ملف الإعداد STUDIO_CONFIG غير موجود: %s — "
+                      "يُستخدم الافتراضي" % path, file=sys.stderr)
             continue
         try:
             import yaml
@@ -688,7 +701,10 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
                  # أوامر قراءة فقط من الأدوات الداخلية الصغيرة
                  # (جولة أنماط v0.1.68): بلا استرداد بيئة وبلا خادم.
                  "check-job", "show-latest", "rank-ideas")
-_READONLY_COMMANDS = ("version",) + _NEW_COMMANDS
+_READONLY_COMMANDS = ("version", "schema") + _NEW_COMMANDS
+# "schema" قراءة فقط: يبني المحلل ويطبع JSON — بلا استرداد بيئة
+# ولا فحص أدوات حماية ولا تشغيل خادم؛ وإلا كسر تحذير البيئة
+# في حاوية نظيفة JSONَ المخطط (عيب CI #363 على v0.1.69).
 
 
 def _ensure_environment(read_only=False):
@@ -4424,6 +4440,13 @@ def cmd_run_queue(cfg, limit=None, continue_on_error=False, dry_run=False,
         print("وضع تجريبي — لم يُشغَّل شيء ولم يُكتب أي ملف")
         return _emit_ok(out, {"dry_run": True,
                               "queue_file": queue_path, "plan": plan})
+    # بوابة doctor (flow-agent §6.8): أي خطأ أساسي يوقف
+    # الدفعة قبل أي إنفاق — بعد التخطيط وقبل التنفيذ.
+    _gate_errors = _doctor_gate(cfg)
+    if _gate_errors:
+        return _emit_err(out, _doctor_gate_error(_gate_errors),
+                         hint="أصلح الأخطاء ثم أعد `run-queue`",
+                         code=doctor.DOCTOR_FAIL_EXIT)
     runs_dir = expand(cfg["paths"]["runs_dir"])
     os.makedirs(runs_dir, exist_ok=True)
     date = time.strftime("%Y%m%d")

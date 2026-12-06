@@ -242,6 +242,30 @@ class TestSynthesizeLongLang(unittest.TestCase):
                 call["model"])
             self.assertEqual(call["lang"], "ar")
 
+    def test_arabic_digits_synthesized_as_spoken_form(self):
+        # H3: Piper يقرأ الأرقام حرفيًا — المنطوق الصيغة
+        # المنطوقة (say)، بينما يبقى text المرجع مكتوبًا
+        # بالأرقام للكابشن. نص بلا أرقام يمرّ كما هو.
+        record, result = self._run_mocked(
+            "وصل في 11:58 م. نص بلا أرقام.")
+        self.assertEqual(len(record), 2)
+        self.assertEqual(
+            record[0]["text"],
+            "وصل في الحادية عشرة وثمانٍ وخمسون دقيقة مساءً.")
+        self.assertNotIn("11:58", record[0]["text"])
+        self.assertEqual(record[1]["text"], "نص بلا أرقام.")
+        self.assertEqual(result["chunks"][0]["text"], "وصل في 11:58 م.")
+        self.assertEqual(result["chunks"][1]["text"], "نص بلا أرقام.")
+
+    def test_english_text_passed_through_unchanged(self):
+        # H3: lang="en" لا يمسّ النص — لا تحويل منطوق.
+        record, result = self._run_mocked(
+            "He won 20 dollars.", lang="en")
+        self.assertEqual(len(record), 1)
+        self.assertEqual(record[0]["text"], "He won 20 dollars.")
+        self.assertEqual(result["chunks"][0]["text"],
+                         "He won 20 dollars.")
+
     def test_unknown_lang_falls_back_to_arabic(self):
         record, _ = self._run_mocked("Hello world.", lang="xx")
         self.assertEqual(len(record), 1)

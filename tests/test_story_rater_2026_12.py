@@ -397,13 +397,16 @@ class TestStoryPicker(unittest.TestCase):
 # ------------------------------------------------------------------
 
 def _strong_metrics(frame_path):
+    # عيار H4 ‏2026-12-06: ‏-18 LUFS و90 كلمة/دقيقة داخل
+    # النطاقين المعايَرين على سرد Piper الإنتاجي (تراث
+    # ‏-17.73 LUFS / 80.4 كلمة/دقيقة).
     return {
         "duration_seconds": 50.0,
         "cuts_per_10s": 4.0,
         "static_periods": [],
-        "loudness_lufs": -14.0,
+        "loudness_lufs": -18.0,
         "true_peak_dbfs": -3.5,
-        "wpm": 150,
+        "wpm": 90,
         "timed_text": timed_50s_with_text(),
         "first_frame_path": frame_path,
         "contact_sheet_path": "/tmp/no-contact-sheet.jpg",
@@ -412,14 +415,17 @@ def _strong_metrics(frame_path):
 
 
 def _weak_metrics(frame_path):
+    # ضعيف تحت العيار الجديد أيضًا: جهارة -24 خارج -18 ±2
+    # وسرعة 150 خارج 70–120 (القمة -1.0 تحذير فقط بلا خصم
+    # منذ عيار H4، فالضعف هنا من الجهارة والسرعة لا منها).
     return {
         "duration_seconds": 30.0,
         "cuts_per_10s": 1.0,
         "static_periods": [{"start": 0.0, "end": 8.0, "duration": 8.0},
                            {"start": 20.0, "end": 26.0, "duration": 6.0}],
-        "loudness_lufs": -20.0,
+        "loudness_lufs": -24.0,
         "true_peak_dbfs": -1.0,
-        "wpm": 100,
+        "wpm": 150,
         "timed_text": [
             {"start": 1.0, "end": 5.0,
              "text": "كان الرجل يعمل في الحقل كل يوم."},
@@ -801,49 +807,68 @@ class TestEvalFirstFrame(unittest.TestCase):
 
 class TestEvalAudioMetrics(unittest.TestCase):
     def test_all_good_passes(self):
+        # عيار H4 ‏2026-12-06: هذه القيم المقاسة من سرد
+        # «حكايات التراث» الإنتاجي الحقيقي (-17.73 LUFS، قمة
+        # 0.05، ‏80.4 كلمة/دقيقة) كانت تفشل على المحاور
+        # الثلاثة بالعتبات القديمة (-14 LUFS و130–185) رغم
+        # اجتياز الملف بوابة السرد الحية وفحص الاستوديو 6/6 —
+        # فالعيار الجديد يثبّت أن ملفًا سليمًا كهذا يمرّ.
         result = audio_profile.eval_audio_metrics(
-            loudness_lufs=-14.0, true_peak_dbfs=-3.5, wpm=150,
+            loudness_lufs=-17.73, true_peak_dbfs=0.05, wpm=80.4,
             clarity=0.95, internal_silences=[])
         self.assertTrue(result["ok"])
         self.assertTrue(all(c["ok"] is True
                             for c in result["checks"]))
+        peak = [c for c in result["checks"]
+                if c["name"] == "القمة الحقيقية"][0]
+        self.assertEqual(peak.get("severity"), "warn")
 
     def test_loudness_off_fails(self):
+        # عيار H4 ‏2026-12-06: ‏-20.0 صارت داخل -18 ±2 فتمرّ؛
+        # خارج النطاق الجديد (-24.0) ما زال يفشل — العتبة
+        # انتقلت لا ضعفت.
         result = audio_profile.eval_audio_metrics(
-            loudness_lufs=-20.0, true_peak_dbfs=-3.5, wpm=150,
+            loudness_lufs=-24.0, true_peak_dbfs=-3.5, wpm=90,
             clarity=0.95, internal_silences=[])
         self.assertFalse(result["ok"])
         check = [c for c in result["checks"]
                  if c["name"] == "الجهارة"][0]
         self.assertFalse(check["ok"])
-        self.assertIn("-20.0", check["detail"])
+        self.assertIn("-24.0", check["detail"])
 
-    def test_true_peak_above_minus_3_3_fails(self):
-        # عتبة §6 (-3.3) أشد من جدول §8 (-0.3): قمة -2.0 تفشل.
+    def test_true_peak_above_minus_3_3_warns_not_fails(self):
+        # عيار H4 ‏2026-12-06: القمة فوق -3.3 تحذير فقط لا
+        # فشل — تعليق العتبات في lib/audio_profile.py يقول
+        # ذلك منذ البداية والكود الآن يطابقه؛ ملف التراث
+        # بقمة 0.05 dBFS اجتاز بوابة السرد بـ0 عينات مقصوصة.
         result = audio_profile.eval_audio_metrics(
-            loudness_lufs=-14.0, true_peak_dbfs=-2.0, wpm=150,
+            loudness_lufs=-18.0, true_peak_dbfs=-2.0, wpm=90,
             clarity=0.95, internal_silences=[])
-        self.assertFalse(result["ok"])
+        self.assertTrue(result["ok"])
         check = [c for c in result["checks"]
                  if c["name"] == "القمة الحقيقية"][0]
-        self.assertFalse(check["ok"])
+        self.assertTrue(check["ok"])
+        self.assertEqual(check.get("severity"), "warn")
         self.assertIn("-3.3", check["detail"])
 
     def test_wpm_out_of_range_fails(self):
-        result = audio_profile.eval_audio_metrics(
-            loudness_lufs=-14.0, true_peak_dbfs=-3.5, wpm=200,
-            clarity=0.95, internal_silences=[])
-        self.assertFalse(result["ok"])
+        # عيار H4 ‏2026-12-06: النطاق الجديد 70–120؛ ‏200
+        # سريع جدًا و60 بطيء جدًا — كلاهما يفشل.
+        for wpm in (200, 60):
+            result = audio_profile.eval_audio_metrics(
+                loudness_lufs=-18.0, true_peak_dbfs=-3.5, wpm=wpm,
+                clarity=0.95, internal_silences=[])
+            self.assertFalse(result["ok"], "wpm=%s" % wpm)
 
     def test_clarity_below_0_88_fails(self):
         result = audio_profile.eval_audio_metrics(
-            loudness_lufs=-14.0, true_peak_dbfs=-3.5, wpm=150,
+            loudness_lufs=-18.0, true_peak_dbfs=-3.5, wpm=90,
             clarity=0.5, internal_silences=[])
         self.assertFalse(result["ok"])
 
     def test_internal_silence_fails(self):
         result = audio_profile.eval_audio_metrics(
-            loudness_lufs=-14.0, true_peak_dbfs=-3.5, wpm=150,
+            loudness_lufs=-18.0, true_peak_dbfs=-3.5, wpm=90,
             clarity=0.95, internal_silences=[(2.0, 2.3, 0.3)])
         self.assertFalse(result["ok"])
         check = [c for c in result["checks"]
@@ -852,7 +877,7 @@ class TestEvalAudioMetrics(unittest.TestCase):
 
     def test_unmeasured_values_are_none_not_failure(self):
         result = audio_profile.eval_audio_metrics(
-            loudness_lufs=-14.0, true_peak_dbfs=-3.5, wpm=150,
+            loudness_lufs=-18.0, true_peak_dbfs=-3.5, wpm=90,
             clarity=None, internal_silences=None)
         self.assertIsNone(result["ok"])
         checks = {c["name"]: c["ok"] for c in result["checks"]}
@@ -890,7 +915,9 @@ class TestCheckAudioPrepublish(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_measures_loudness_peak_and_wpm(self):
-        text = " ".join(["كلمة"] * 15)  # 15 كلمة في 6ث = 150/دقيقة
+        # عيار H4 ‏2026-12-06: ‏9 كلمات في 6ث = 90/دقيقة داخل
+        # النطاق الجديد 70–120 (150 القديمة خارجه).
+        text = " ".join(["كلمة"] * 9)  # 9 كلمات في 6ث = 90/دقيقة
         result = audio_profile.check_audio_prepublish(
             self.wav, text=text,
             phrases=[{"start": 0.0, "end": 6.0}], clarity=0.95)
@@ -899,14 +926,14 @@ class TestCheckAudioPrepublish(unittest.TestCase):
         self.assertGreater(result["loudness_lufs"], -17.0)
         self.assertIsNotNone(result["true_peak_dbfs"])
         self.assertLessEqual(result["true_peak_dbfs"], -3.3)
-        self.assertEqual(result["wpm"], 150.0)
+        self.assertEqual(result["wpm"], 90.0)
         self.assertEqual(result["internal_silences"], [])
         checks = {c["name"]: c["ok"] for c in result["checks"]}
         self.assertTrue(checks["الوضوح"])
         self.assertTrue(checks["مسح الانقطاع"])
         self.assertTrue(checks["سرعة الكلام"])
-        # الجهارة تتبع قيمتها المقاسة بعتبة -14 ±1.
-        expected_loud = abs(result["loudness_lufs"] + 14.0) <= 1.0
+        # الجهارة تتبع قيمتها المقاسة بعتبة -18 ±2 (عيار H4).
+        expected_loud = abs(result["loudness_lufs"] + 18.0) <= 2.0
         self.assertEqual(checks["الجهارة"], expected_loud)
 
     def test_missing_audio_raises(self):

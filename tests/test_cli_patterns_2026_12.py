@@ -46,8 +46,15 @@ def _capture(fn, *args, **kwargs):
     return rc, buf.getvalue()
 
 
-def _run_main(argv):
-    """شغّل studio.main() بالوسائط المعطاة؛ ارجع (رمز الخروج، المخرجات)."""
+def _run_main_split(argv):
+    """شغّل studio.main()؛ ارجع (رمز الخروج، stdout، stderr) منفصلين.
+
+    فصل القناتين مقصود: stdout قناة الآلة (JSON في `schema`)،
+    وstderr قناة التشخيص (تحذيرات البيئة — انظر docstring لـ
+    _ensure_environment)، فدمجهما يكسر قراءة JSON في بيئة
+    متدهورة (عيب CI #363 على v0.1.69: تحذير أدوات الحماية
+    الغائبة في حاوية CI أُلحق بـJSON فكسر json.loads).
+    """
     buf = io.StringIO()
     err = io.StringIO()
     with mock.patch.object(sys, "argv", argv), \
@@ -61,8 +68,14 @@ def _run_main(argv):
         try:
             rc = studio.main()
         except SystemExit as e:
-            return e.code, buf.getvalue() + err.getvalue()
-    return rc, buf.getvalue() + err.getvalue()
+            return e.code, buf.getvalue(), err.getvalue()
+    return rc, buf.getvalue(), err.getvalue()
+
+
+def _run_main(argv):
+    """شغّل studio.main() بالوسائط المعطاة؛ ارجع (رمز الخروج، المخرجات)."""
+    rc, out, err = _run_main_split(argv)
+    return rc, out + err
 
 
 def _quick_cfg(td):
@@ -314,7 +327,7 @@ class TestDoctorCoverage(unittest.TestCase):
     def test_version_check_ok_and_bad(self):
         check = doctor._version_check()
         self.assertTrue(check["ok"])
-        self.assertIn("0.1.69", check["detail"])
+        self.assertIn("0.1.70", check["detail"])
         with tempfile.NamedTemporaryFile(
                 "w", suffix=".py", delete=False,
                 encoding="utf-8") as f:
@@ -547,6 +560,63 @@ class TestDoctorGate(unittest.TestCase):
                 rc, _out = _capture(studio.cmd_batch, cfg)
             self.assertEqual(rc, 0)
 
+    def _run_queue_cfg(self, td):
+        """طابور فيه قصة جاهزة واحدة (العنزة — مشروع anza-part1)."""
+        cfg = self._daily_cfg(td)
+        cfg["openmontage"] = {"projects_dir":
+                              os.path.join(td, "projects")}
+        with open(cfg["paths"]["queue_file"], "w",
+                  encoding="utf-8") as f:
+            f.write("## في الانتظار\n\n"
+                    "4. **العنزة المباركة** — أولى.\n")
+        os.makedirs(os.path.join(td, "projects", "anza-part1"))
+        return cfg
+
+    def test_run_queue_stopped_by_gate(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = self._run_queue_cfg(td)
+            with mock.patch.object(
+                    doctor, "run_checks",
+                    return_value=[self._err_check()]), \
+                 mock.patch.object(studio.license_lib, "doctor_check",
+                                   return_value=self._ok_check("الترخيص")), \
+                 mock.patch.object(studio, "cmd_run",
+                                   return_value=0) as run:
+                rc, out = _capture(studio.cmd_run_queue, cfg)
+            self.assertEqual(rc, doctor.DOCTOR_FAIL_EXIT)
+            self.assertIn("توقفت الدفعة", out)
+            self.assertIn("ffmpeg", out)
+            run.assert_not_called()
+            self.assertFalse(os.path.exists(
+                os.path.join(td, "runs")))
+
+    def test_run_queue_proceeds_when_gate_open(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = self._run_queue_cfg(td)
+            with mock.patch.object(
+                    doctor, "run_checks",
+                    return_value=[self._ok_check()]), \
+                 mock.patch.object(studio.license_lib, "doctor_check",
+                                   return_value=self._ok_check("الترخيص")), \
+                 mock.patch.object(studio, "cmd_run",
+                                   return_value=0) as run:
+                rc, _out = _capture(studio.cmd_run_queue, cfg)
+            self.assertEqual(rc, 0)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[1:3],
+                             ("anza", "anza-part1"))
+
+    def test_run_queue_dry_run_not_gated(self):
+        # الوضع التجريبي بلا تنفيذ: البوابة لا تُفحص أصلًا.
+        with tempfile.TemporaryDirectory() as td:
+            cfg = self._run_queue_cfg(td)
+            with mock.patch.object(
+                    doctor, "run_checks",
+                    side_effect=AssertionError("must not run")):
+                rc, _out = _capture(studio.cmd_run_queue, cfg,
+                                    dry_run=True)
+            self.assertEqual(rc, 0)
+
 
 class TestInternalTools(unittest.TestCase):
     """الأدوات الداخلية الست: العقود والربط بدوال العمال."""
@@ -706,12 +776,21 @@ class TestSmallVerbCommands(unittest.TestCase):
     """أوامر CLI الستة: تحليل الوسائط + المخرجات."""
 
     def test_commands_in_schema(self):
-        _rc, out = _run_main(["studio.py", "schema"])
+        # عقد `schema`: JSON على stdout فقط؛ تحذيرات البيئة على
+        # stderr لا تُقرأ ضمنه (عيب CI #363: تحذير أدوات الحماية
+        # الغائبة في حاوية CI كان يُلحق بـJSON فيكسر json.loads).
+        _rc, out, _err = _run_main_split(["studio.py", "schema"])
         doc = json.loads(out)
         names = [c["name"] for c in doc["commands"]]
         for want in ("generate-clip", "check-job", "show-latest",
                      "build-storyboard", "rank-ideas", "review-draft"):
             self.assertIn(want, names)
+
+    def test_schema_is_readonly_command(self):
+        # `schema` قراءة فقط: بلا استرداد بيئة ولا فحص أدوات حماية
+        # ولا تشغيل خادم — وإلا كسر تحذير البيئة JSON في حاوية
+        # نظيفة (عيب CI #363).
+        self.assertIn("schema", studio._READONLY_COMMANDS)
 
     def test_help_lists_each_commands_flags(self):
         cases = [
