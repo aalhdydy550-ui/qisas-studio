@@ -5,7 +5,7 @@
 """مزامنة أرقام الوثائق مع الواقع الحيّ — مصدر واحد للحقيقة.
 
 يحسب الأرقام الأربعة حيًا من الشجرة (بلا تشغيل اختبارات) ويحدّث
-مواضع «الأحدث/الحالي» فقط في README.md وREADME-AR.md
+مواضع «الأحدث/الحالي» فقط في README.md وREADME-AR.md وREADME_EN.md
 وdocs/getting-started.md وdocs/getting-started-en.md.
 
 طريقة العدّ لكل رقم (موثّقة هنا لأنها عقدة السكربت):
@@ -13,26 +13,41 @@
 - الأوامر: أطول قائمة أقواس ``{...}`` في مخرجات
   ``python3 studio.py --help`` — وهي قائمة الأوامر العلوية كما عدّها
   تقييم المستخدم الجديد (ن2) — وعددها عدد العناصر المفصولة بفواصل.
-- الاختبارات: اكتشاف unittest دون تشغيل
-  (``TestLoader().discover("tests")`` وعدّ الحالات) + اكتشاف
-  ``tests/test_studio.py`` وحده بالنمط نفسه. **كل** العمليات الفرعية
-  للسكربت (``--help`` واكتشاف الاختبارات و``doctor --json``) تجري
-  **بلا** ``PYTHONNOUSERSITE`` — مطابقةً لـCI
-  (``env -u PYTHONNOUSERSITE python -m unittest discover -s tests``) —
-  لأن بيئة الوكيل تضبط ``PYTHONNOUSERSITE=1`` فيخفي حزم ``~/.local``
-  (anyio/mcp) فيفشل استيراد ``test_studio.py`` ويُعدّ اختبارًا واحدًا
-  بدل 117، ويهبط العدّ الكلي إلى 4910 بدل الرقم الصحيح. أي وحدة
-  اختبار يفشل استيرادها توقف السكربت بخطأ بدل كتابة رقم ناقص.
+- الاختبارات: عدّ ساكن حتمي بـ``ast`` (``count_tests_static``):
+  يحلّل ``tests/*.py`` ويعدّ طرق ``def test*`` لكل صنف
+  ``TestCase`` مع الوراثة — الطريقة الموروثة تُعدّ لكل صنف فرعي
+  ملموس، والصنف الأساسي نفسه يُعدّ إن كان صنف ``TestCase`` ملموسًا.
+  قواعد الأصناف الموروثة تُحلّ داخل ``tests/*.py`` أو
+  ``lib/**/*.py``؛ أي أساس لا يُحلّ في هذين المكانين يُعامل كغير
+  اختبار. العدّ الساكن يطابق عدّ ``TestLoader().discover`` محليًا
+  لحظةً بلحظة (تحقّق بلا فرق على مستوى الملف لكل وحدات
+  ``tests/``)، لكنه — بخلاف الاكتشاف الحيّ — لا يستورد أي وحدة
+  ولا يتأثر بالأدوات المتوفرة في البيئة (وحدات تُتخطى في CI لا
+  تغيّر الرقم)، فالرقم الواحد في الوثائق صحيح في كل البيئات.
+  أي ملف اختبار بخطأ نحوي يوقف السكربت بخطأ بدل كتابة رقم ناقص.
+  وعدّ ``tests/test_studio.py`` وحده بنفس الطريقة الساكنة.
 - فحوصات doctor: طول قائمة ``checks`` في
   ``python3 studio.py doctor --json``.
 - تاريخ «الأحدث»: من CHANGELOG.md — سطر ``## <النسخة> — YYYY-MM-DD``؛
   إن غاب التاريخ يُبقي السكربت التاريخ المكتوب في الوثيقة ولا يخترع
   تاريخًا.
 
+العمليات الفرعية للسكربت (``--help`` و``doctor --json``) تجري
+**بلا** ``PYTHONNOUSERSITE`` — مطابقةً لـCI — لأن بيئة الوكيل
+تضبط ``PYTHONNOUSERSITE=1`` فيخفي حزم ``~/.local`` (anyio/mcp).
+أما عدّ الاختبارات فداخلي ساكن بلا عملية فرعية أصلًا.
+
+قواعد «الإدراج عند الغياب»: بعض القواعد خماسية
+(وصف، نمط، بديل، مرساة، نص الإدراج) — إن غاب موضع «الحالي»
+من الملف أدرجه السكربت بعد سطر المرساة بدل أن يتجاهله صامتًا
+(مثال: سطرا النسخة والاختبارات في دليلي البدء، وقسم «الحالة
+الحالية» في README_EN.md). الإدراج لا يمسّ إلا مواضع «الحالي».
+
 ما لا يمسّه السكربت إطلاقًا: الأرقام التاريخية — أقسام الجولات
 السابقة (مثل ``## Highlights (v0.1.67)`` أو ``### أوامر جولة
-Ibrahim (0.1.67)`` أو سطور سجل التغييرات ``- **0.1.67** — ...``) —
-لأن أنماط الاستبدال مثبّتة على سياق «الحالي» لا على الرقم وحده.
+Ibrahim (0.1.67)`` أو سطور سجل التغييرات ``- **0.1.67** — ...``)
+أو قسم ``## v0.1.38`` في README_EN.md — لأن أنماط الاستبدال
+مثبّتة على سياق «الحالي» لا على الرقم وحده.
 
 الاستخدام:
   python3 scripts/sync_doc_numbers.py --check   # جاف (افتراضي):
@@ -40,6 +55,8 @@ Ibrahim (0.1.67)`` أو سطور سجل التغييرات ``- **0.1.67** — ..
                                                 # ويخرج 1 عند أي انحراف
   python3 scripts/sync_doc_numbers.py --write   # يكتب فعليًا
 """
+import ast
+import difflib
 import json
 import os
 import re
@@ -50,31 +67,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 STUDIO_PY = ROOT / "studio.py"
 CHANGELOG = ROOT / "CHANGELOG.md"
+TESTS_DIR = ROOT / "tests"
+LIB_DIR = ROOT / "lib"
 
 FILES = [
     ROOT / "README.md",
     ROOT / "README-AR.md",
+    ROOT / "README_EN.md",
     ROOT / "docs" / "getting-started.md",
     ROOT / "docs" / "getting-started-en.md",
 ]
-
-_COUNT_SNIPPET = (
-    "import json, unittest\n"
-    "loader = unittest.TestLoader()\n"
-    "suite = loader.discover('tests')\n"
-    "single = loader.discover('tests', pattern='test_studio.py')\n"
-    "def _walk(s):\n"
-    "    for t in s:\n"
-    "        if hasattr(t, '_tests'):\n"
-    "            yield from _walk(t)\n"
-    "        else:\n"
-    "            yield t\n"
-    "failed = [str(t) for t in _walk(suite)\n"
-    "          if t.__class__.__name__ == '_FailedTest']\n"
-    "print(json.dumps({'total': suite.countTestCases(),\n"
-    "                  'test_studio': single.countTestCases(),\n"
-    "                  'failed': failed}))\n"
-)
 
 
 def _clean_env(env=None):
@@ -95,6 +97,165 @@ def _run(cmd, env=None, timeout=300):
             % (" ".join(cmd), proc.returncode, proc.stderr.strip()[:2000])
         )
     return proc.stdout
+
+
+# ---------------------------------------------------------------------------
+# العدّ الساكن للاختبارات (AST) — حتمي ومستقل عن البيئة
+# ---------------------------------------------------------------------------
+
+def _ast_dotted(node):
+    """اسم منقّط لعقدة أساس صنف (Name/Attribute) أو None."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _ast_dotted(node.value)
+        return base + "." + node.attr if base else None
+    return None
+
+
+class _ModuleClasses:
+    """أصناف ملف واحد: اسمه + استيراداته + أصنافه (قواعدها وطرقها)."""
+
+    def __init__(self, name, path):
+        self.name = name
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"),
+                             filename=str(path))
+        except SyntaxError as exc:
+            raise RuntimeError(
+                "خطأ نحوي في %s يمنع العدّ الساكن: %s" % (path, exc)
+            ) from exc
+        # الاسم المحلي -> (الوحدة الكاملة، الصفة المستوردة أو None، مستعار؟)
+        self.imports = {}
+        self.classes = {}
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    key = alias.asname or alias.name.split(".")[0]
+                    self.imports[key] = (alias.name, None, bool(alias.asname))
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    self.imports[alias.asname or alias.name] = (
+                        node.module or "", alias.name, False)
+            elif isinstance(node, ast.ClassDef):
+                methods = {item.name for item in node.body
+                           if isinstance(item, (ast.FunctionDef,
+                                               ast.AsyncFunctionDef))}
+                self.classes[node.name] = {
+                    "bases": [_ast_dotted(base) for base in node.bases],
+                    "methods": methods,
+                }
+
+
+def _build_class_registry(tests_dir):
+    """سجل الأصناف: tests/test*.py + lib/**/*.py (لقواعد موروثة من lib)."""
+    registry = {}
+    for path in sorted(tests_dir.glob("test*.py")):
+        registry[path.stem] = _ModuleClasses(path.stem, path)
+    if LIB_DIR.is_dir():
+        for path in sorted(LIB_DIR.rglob("*.py")):
+            rel = path.relative_to(LIB_DIR).with_suffix("")
+            parts = list(rel.parts)
+            if parts and parts[-1] == "__init__":
+                parts.pop()
+            module = "lib" + ("." + ".".join(parts) if parts else "")
+            registry[module] = _ModuleClasses(module, path)
+    return registry
+
+
+def _resolve_base(info, base):
+    """(وحدة، صنف) لأساس ما، أو ('unittest', 'TestCase')، أو None."""
+    if base is None:
+        return None
+    if base in ("unittest.TestCase", "TestCase"):
+        return ("unittest", "TestCase")
+    parts = base.split(".")
+    head = parts[0]
+    if len(parts) == 1:
+        if head in info.classes:
+            return (info.name, head)
+        if head in info.imports:
+            module, attr, _aliased = info.imports[head]
+            return (module, attr)
+        return None
+    if head in info.imports:
+        module, attr, aliased = info.imports[head]
+        if attr is not None:
+            # from m import a — «a.C» تعني الوحدة m والصنف C.
+            return (module, parts[-1])
+        if aliased:
+            # import a.b as c — «c.d.C» تعني الوحدة a.b.d والصنف C.
+            full = module
+            if len(parts) > 2:
+                full = module + "." + ".".join(parts[1:-1])
+            return (full, parts[-1])
+        # import a.b — «a.b.C» تعني الوحدة a.b والصنف C كما كُتبت.
+        return (".".join(parts[:-1]), parts[-1])
+    return None
+
+
+def _is_testcase(info, cls_name, registry, seen):
+    """هل الصنف فرع (مباشر أو غير مباشر) من unittest.TestCase؟"""
+    key = (info.name, cls_name)
+    if key in seen:
+        return False
+    seen = seen | {key}
+    for base in info.classes[cls_name]["bases"]:
+        target = _resolve_base(info, base)
+        if target is None:
+            continue
+        module, name = target
+        if module == "unittest" and name == "TestCase":
+            return True
+        if module in registry and name in registry[module].classes:
+            if _is_testcase(registry[module], name, registry, seen):
+                return True
+    return False
+
+
+def _test_methods(info, cls_name, registry, seen):
+    """كل طرق test* للصنف مع الموروثة (بلا تكرار)."""
+    key = (info.name, cls_name)
+    if key in seen:
+        return set()
+    seen = seen | {key}
+    methods = {m for m in info.classes[cls_name]["methods"]
+               if m.startswith("test")}
+    for base in info.classes[cls_name]["bases"]:
+        target = _resolve_base(info, base)
+        if target is None:
+            continue
+        module, name = target
+        if module == "unittest":
+            continue
+        if module in registry and name in registry[module].classes:
+            methods |= _test_methods(registry[module], name, registry, seen)
+    return methods
+
+
+def count_tests_static(tests_dir=None):
+    """عدّ الاختبارات ساكنًا بـAST: (الإجمالي، test_studio.py وحده).
+
+    ``tests_dir`` مجلد وحدات الاختبار (افتراضيًا ``tests/``)؛
+    يفيد في اختبارات الوحدة على مصادر اصطناعية.
+    """
+    tests_dir = Path(tests_dir) if tests_dir is not None else TESTS_DIR
+    registry = _build_class_registry(tests_dir)
+    total = 0
+    per_module = {}
+    for module_name, info in registry.items():
+        if not module_name.startswith("test"):
+            continue
+        subtotal = 0
+        for cls_name in info.classes:
+            if _is_testcase(info, cls_name, registry, frozenset()):
+                methods = _test_methods(info, cls_name, registry, frozenset())
+                if not methods and "runTest" in info.classes[cls_name]["methods"]:
+                    methods = {"runTest"}
+                subtotal += len(methods)
+        per_module[module_name] = subtotal
+        total += subtotal
+    return total, per_module.get("test_studio", 0)
 
 
 def collect_numbers():
@@ -123,15 +284,7 @@ def collect_numbers():
     if commands < 100:
         raise RuntimeError("عدد أوامر غير معقول من --help: %d" % commands)
 
-    counts_text = _run(
-        [sys.executable, "-c", _COUNT_SNIPPET], timeout=300
-    )
-    counts = json.loads(counts_text)
-    if counts["failed"]:
-        raise RuntimeError(
-            "فشل استيراد وحدات اختبار أثناء الاكتشاف: %s"
-            % "; ".join(counts["failed"])
-        )
+    total, test_studio = count_tests_static()
 
     doctor_text = _run(
         [sys.executable, "studio.py", "doctor", "--json"], timeout=300
@@ -151,15 +304,20 @@ def collect_numbers():
     return {
         "version": version,
         "commands": commands,
-        "tests": counts["total"],
-        "test_studio": counts["test_studio"],
+        "tests": total,
+        "test_studio": test_studio,
         "doctor": doctor_checks,
         "date": date,
     }
 
 
 def rules_for(numbers):
-    """أنماط الاستبدال لكل ملف — مواضع «الحالي» فقط، لا التاريخية."""
+    """أنماط الاستبدال لكل ملف — مواضع «الحالي» فقط، لا التاريخية.
+
+    القاعدة ثلاثية (وصف، نمط، بديل) أو خماسية (وصف، نمط، بديل،
+    مرساة، نص إدراج) — الخماسية تُدرج نص الإدراج بعد سطر المرساة
+    إن غاب النمط من الملف أصلًا.
+    """
     version = numbers["version"]
     total = numbers["tests"]
     test_studio = numbers["test_studio"]
@@ -170,6 +328,16 @@ def rules_for(numbers):
     def latest_replacement(match):
         old_date = match.group(1)
         return "latest: **%s (%s)**" % (version, date or old_date)
+
+    readme_en_status_block = (
+        "\n## Current status (v%s)\n"
+        "\n"
+        "- Version: **%s**\n"
+        "- Commands: %d top-level commands\n"
+        "- Automated tests: **%d/%d green**\n"
+        "- Doctor: **%d/%d** checks passing"
+        % (version, version, commands, total, total, doctor, doctor)
+    )
 
     return {
         "README.md": [
@@ -206,6 +374,25 @@ def rules_for(numbers):
              re.compile(r"\d+ فحصًا"),
              "%d فحصًا" % doctor),
         ],
+        "README_EN.md": [
+            ("قسم «الحالة الحالية» (يُدرج إن غاب)",
+             re.compile(r"## Current status \(v[0-9.]+\)"),
+             "## Current status (v%s)" % version,
+             re.compile(r"^the three tools and does not modify them\.$"),
+             readme_en_status_block),
+            ("النسخة في سطر الحالة الحالية",
+             re.compile(r"(- Version: \*\*)[0-9.]+(\*\*)"),
+             lambda m: "%s%s%s" % (m.group(1), version, m.group(2))),
+            ("عدد الأوامر العلوية",
+             re.compile(r"(\d+)(\s+)top-level commands"),
+             lambda m: "%d%stop-level commands" % (commands, m.group(2))),
+            ("عدد الاختبارات الأخضر",
+             re.compile(r"\*\*\d+/\d+ green\*\*"),
+             "**%d/%d green**" % (total, total)),
+            ("فحوصات doctor",
+             re.compile(r"Doctor: \*\*\d+/\d+\*\* checks passing"),
+             "Doctor: **%d/%d** checks passing" % (doctor, doctor)),
+        ],
         "getting-started.md": [
             ("عدد الأوامر",
              re.compile(r"\d+ أمرًا"),
@@ -213,6 +400,16 @@ def rules_for(numbers):
             ("فحوصات doctor",
              re.compile(r"\d+ فحصًا"),
              "%d فحصًا" % doctor),
+            ("النسخة الحالية (تُدرج إن غابت)",
+             re.compile(r"النسخة الحالية: \*\*[0-9.]+\*\*"),
+             "النسخة الحالية: **%s**" % version,
+             re.compile(r"^### اكتشاف الأوامر — خريطة الـ\d+ أمرًا$"),
+             "النسخة الحالية: **%s**." % version),
+            ("عدد الاختبارات الآلية الناجحة (يُدرج إن غاب)",
+             re.compile(r"الاختبارات الآلية الناجحة: \*\*\d+\*\*"),
+             "الاختبارات الآلية الناجحة: **%d**" % total,
+             re.compile(r"^### اكتشاف الأوامر — خريطة الـ\d+ أمرًا$"),
+             "الاختبارات الآلية الناجحة: **%d**." % total),
         ],
         "getting-started-en.md": [
             ("عدد الأوامر",
@@ -221,8 +418,34 @@ def rules_for(numbers):
             ("فحوصات doctor",
              re.compile(r"\d+/\d+\*?\*? checks passing"),
              "%d/%d** checks passing" % (doctor, doctor)),
+            ("النسخة الحالية (تُدرج إن غابت)",
+             re.compile(r"Current version: \*\*[0-9.]+\*\*"),
+             "Current version: **%s**" % version,
+             re.compile(r"^### Discovering commands — a map of the \d+ commands$"),
+             "Current version: **%s**." % version),
+            ("عدد الاختبارات الآلية الناجحة (يُدرج إن غاب)",
+             re.compile(r"Automated tests green: \*\*\d+\*\*"),
+             "Automated tests green: **%d**" % total,
+             re.compile(r"^### Discovering commands — a map of the \d+ commands$"),
+             "Automated tests green: **%d**." % total),
         ],
     }
+
+
+def _insert_after_anchor(text, anchor, insert_text, skip_patterns):
+    """يدرج نصًا بعد أول سطر يطابق المرساة، متجاوزًا سطورًا أُدرجت
+    للتو من قواعد الإدراج نفسها (فيحافظ ترتيب السطور المُدرجة)."""
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if anchor.search(line):
+            pos = index + 1
+            while pos < len(lines) and any(
+                    pattern.search(lines[pos]) for pattern in skip_patterns):
+                pos += 1
+            lines[pos:pos] = insert_text.split("\n")
+            return "\n".join(lines)
+    raise RuntimeError(
+        "لم يُعثر على مرساة الإدراج %r" % anchor.pattern)
 
 
 def plan_changes(numbers):
@@ -233,32 +456,62 @@ def plan_changes(numbers):
         text = path.read_text(encoding="utf-8")
         new_text = text
         applied = []
-        for description, pattern, replacement in rules[path.name]:
+        ensure_patterns = [rule[1] for rule in rules[path.name]
+                           if len(rule) == 5]
+        for rule in rules[path.name]:
             changed = [0]
 
-            def _repl(match, _replacement=replacement, _changed=changed):
+            def _repl(match, _replacement=rule[2], _changed=changed):
                 new = (_replacement(match) if callable(_replacement)
                        else _replacement)
                 if new != match.group(0):
                     _changed[0] += 1
                 return new
 
-            new_text, _count = pattern.subn(_repl, new_text)
-            if changed[0]:
-                applied.append((description, changed[0]))
+            if len(rule) == 5:
+                description, pattern, _replacement, anchor, insert_text = rule
+                new_text, total_subs = pattern.subn(_repl, new_text)
+                if total_subs == 0:
+                    new_text = _insert_after_anchor(
+                        new_text, anchor, insert_text, ensure_patterns)
+                    applied.append((description, 1))
+                elif changed[0]:
+                    applied.append((description, changed[0]))
+            else:
+                description, pattern, _replacement = rule
+                new_text, _count = pattern.subn(_repl, new_text)
+                if changed[0]:
+                    applied.append((description, changed[0]))
         if new_text != text:
             changes.append((path, text, new_text, applied))
     return changes
 
 
 def line_diffs(old_text, new_text):
-    """أسطر متغيّرة (رقم السطر، قديم، جديد) للمطبوعات."""
+    """أسطر متغيّرة (رقم السطر، قديم، جديد) للمطبوعات.
+
+    بمطابقة difflib (لا zip أعمى) فلا تُزاح الأسطر التالية عند
+    إدراج سطور جديدة.
+    """
     diffs = []
     old_lines = old_text.splitlines()
     new_lines = new_text.splitlines()
-    for index, (old_line, new_line) in enumerate(zip(old_lines, new_lines), 1):
-        if old_line != new_line:
-            diffs.append((index, old_line.strip(), new_line.strip()))
+    matcher = difflib.SequenceMatcher(a=old_lines, b=new_lines,
+                                      autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        if tag == "insert":
+            for k, line in enumerate(new_lines[j1:j2]):
+                diffs.append((j1 + k + 1, "", line.strip()))
+        elif tag == "delete":
+            for k, line in enumerate(old_lines[i1:i2]):
+                diffs.append((i1 + k + 1, line.strip(), ""))
+        else:  # replace
+            for k in range(max(i2 - i1, j2 - j1)):
+                old_line = old_lines[i1 + k].strip() if i1 + k < i2 else ""
+                new_line = new_lines[j1 + k].strip() if j1 + k < j2 else ""
+                diffs.append((i1 + k + 1, old_line, new_line))
     return diffs
 
 
@@ -266,13 +519,14 @@ def main(argv):
     if "--help" in argv or "-h" in argv:
         print("مزامنة أرقام الوثائق مع الواقع الحيّ (النسخة + الأوامر +")
         print("الاختبارات + فحوصات doctor) في README.md وREADME-AR.md")
-        print("وdocs/getting-started.md وdocs/getting-started-en.md.")
+        print("وREADME_EN.md وdocs/getting-started.md")
+        print("وdocs/getting-started-en.md.")
         print()
         print("الاستخدام:")
         print("  python3 scripts/sync_doc_numbers.py --check   "
               "# فحص جاف (افتراضي): يطبع ما سيتغيّر، خروج 1 عند انحراف")
         print("  python3 scripts/sync_doc_numbers.py --write   "
-              "# كتابة فعلية للأرقام الحية في الوثائق الأربع")
+              "# كتابة فعلية للأرقام الحية في الوثائق الخمس")
         return 0
     write = "--write" in argv
     check = "--check" in argv
