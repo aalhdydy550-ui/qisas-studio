@@ -95,3 +95,387 @@ def format_history(entries):
     lines.append("المجموع: %d وحدة في %d قيود (%d مقطعًا)"
                  % (t["units"], t["entries"], t["clips"]))
     return "\n".join(lines)
+
+
+# ============================================================
+# تقدير التكلفة ودفتر الكريدت قبل/بعد كل توليد
+# (جولة أنماط flow-agent §6.1/§9.1 + google-flow-mcp §6.1/§9.1)
+#
+# - جدول الأسعار مصدره `config/veo-budget.yaml` (يُعدَّل بسطر
+#   واحد عند تقاعد نموذج أو تغيّر سعر)؛ والقيم أدناه هي
+#   الافتراضي عند غياب الملف.
+# - `record_generation_cost` يسجّل `credits_before` و
+#   `credits_after` و`credits_used` و`credits_cost` مع كل عملية؛
+#   والطلب الذي لم يُرجع قيمة خصم يُعلَّم «غير مؤكد»
+#   (`credits_certain=False`) لا صفرًا مضللًا.
+# - الدالة `record` القديمة أعلاه بلا مساس — واجهتها وسلوكها
+#   كما هما حتى تبقى اختباراتها خضراء.
+# ============================================================
+
+import math
+
+# جدول الأسعار الافتراضي (كريدت) — من مركز مساعدة Flow.
+DEFAULT_PRICE_TABLE = {
+    "veo-3.1-lite": {"per_clip": 10},
+    "veo-3.1-fast": {"per_clip": 20, "retires": "2026-12-05"},
+    "veo-3.1-quality": {"per_clip": 100, "retires": "2026-12-05"},
+    "omni-flash": {"per_second": 3, "per_second_360p": 1},
+}
+
+# أسماء مختصرة مقبولة للنموذج (تُطبَّع إلى مفتاح الجدول).
+MODEL_ALIASES = {
+    "lite": "veo-3.1-lite",
+    "veo-lite": "veo-3.1-lite",
+    "veo-3.1-lite": "veo-3.1-lite",
+    "fast": "veo-3.1-fast",
+    "veo-fast": "veo-3.1-fast",
+    "veo-3.1-fast": "veo-3.1-fast",
+    "quality": "veo-3.1-quality",
+    "veo-quality": "veo-3.1-quality",
+    "veo-3.1-quality": "veo-3.1-quality",
+    "omni": "omni-flash",
+    "omni-flash": "omni-flash",
+    "omni-flash-1.2": "omni-flash",
+}
+
+# سعر Cloud بالدولار لكليب 8 ثوانٍ — بيانات فقط (لا يُستخدم
+# تلقائيًا؛ طريق مطورين بمشروع سحابي وفوترة).
+CLOUD_USD_PER_CLIP_8S = 3.20
+# معامل تحويل تقديري كريدت ← دولار للتقارير (قابل للتعديل
+# في veo-budget.yaml عبر `credit_usd_rate`).
+DEFAULT_CREDIT_USD_RATE = 0.02
+
+SUPPORTED_QUALITIES = ("360p", "720p")
+# مدة الكليب المدعومة (ثوانٍ) — رفض صريح خارجها بلا تحويل.
+MAX_CLIP_SECONDS = 10.0
+
+
+def _studio_root_for_here():
+    """جذر الاستوديو (مجلد lib الأب) — لمسار الإعدادات."""
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def default_budget_path(studio_root=None):
+    """المسار الافتراضي لملف الميزانية."""
+    root = studio_root or _studio_root_for_here()
+    return os.path.join(root, "config", "veo-budget.yaml")
+
+
+def _parse_budget_yaml_text(text):
+    """محلّل YAML مصغّر لشكل veo-budget.yaml فقط (احتياطي إن
+    غابت PyYAML): مفاتيح سلمية من مستوى واحد + قسم prices
+    المتداخل مستوى واحد. يرجع قاموسًا."""
+    import re
+    data = {}
+    prices = {}
+    current_model = None
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if not line.strip() or line.strip().startswith("#"):
+            continue
+        if not line.startswith((" ", "\t")):
+            current_model = None
+            m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$",
+                         line.strip())
+            if not m:
+                continue
+            key, value = m.group(1), m.group(2).strip()
+            if key == "prices":
+                data["prices"] = prices
+                continue
+            data[key] = _budget_scalar(value)
+        else:
+            stripped = line.strip()
+            m = re.match(r"^([A-Za-z0-9_.\-]+):\s*(.*)$", stripped)
+            if not m:
+                continue
+            key, value = m.group(1), m.group(2).strip()
+            if current_model is None and value == "":
+                current_model = key
+                prices[current_model] = {}
+            elif current_model is not None:
+                prices[current_model][key] = _budget_scalar(value)
+    if prices:
+        data["prices"] = prices
+    return data
+
+
+def _budget_scalar(value):
+    """قيمة سلمية من نص YAML مصغّر: عدد أو نص (باقتباس أو بدونه)."""
+    if value == "":
+        return ""
+    if (len(value) >= 2 and value[0] == value[-1]
+            and value[0] in ("\"", "'")):
+        return value[1:-1]
+    try:
+        return int(value)
+    except ValueError:
+        pass
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    return value
+
+
+def load_budget_config(path=None):
+    """حمّل إعدادات الميزانية من veo-budget.yaml.
+
+    بلا مسار: المسار الافتراضي (config/veo-budget.yaml بجانب
+    الشجرة). ملف غائب ← القيم الافتراضية كلها. يرجع قاموسًا
+    بمفاتيح: daily_cap_credits وper_task_cap_credits و
+    warn_ratio وhard_stop_ratio وrenews وprices و
+    cloud_usd_per_clip_8s وcredit_usd_rate. قيمة رقمية غير
+    صالحة في الملف ترفع ValueError برسالة عربية (فشل صريح
+    على إعداد مكسور بدل حساب على رقم وهمي).
+    """
+    config = {
+        "daily_cap_credits": 50,
+        "per_task_cap_credits": 20,
+        "warn_ratio": 0.8,
+        "hard_stop_ratio": 1.0,
+        "renews": "2026-12-13",
+        "prices": {k: dict(v)
+                   for k, v in DEFAULT_PRICE_TABLE.items()},
+        "cloud_usd_per_clip_8s": CLOUD_USD_PER_CLIP_8S,
+        "credit_usd_rate": DEFAULT_CREDIT_USD_RATE,
+    }
+    path = path or default_budget_path()
+    if not os.path.isfile(path):
+        return config
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    try:
+        import yaml
+        raw = yaml.safe_load(text)
+    except ImportError:
+        raw = _parse_budget_yaml_text(text)
+    if raw is None:
+        return config
+    if not isinstance(raw, dict):
+        raise ValueError("ملف الميزانية غير صالح (يجب أن يكون "
+                         "قاموسًا): %s" % path)
+    for key in ("daily_cap_credits", "per_task_cap_credits"):
+        if raw.get(key) is not None:
+            try:
+                value = int(raw[key])
+            except (TypeError, ValueError):
+                raise ValueError("قيمة غير صالحة في ملف الميزانية "
+                                 "%s: %s" % (key, raw[key]))
+            if value <= 0:
+                raise ValueError("قيمة غير صالحة في ملف الميزانية "
+                                 "%s: %s (يجب أن تكون موجبة)"
+                                 % (key, value))
+            config[key] = value
+    for key in ("warn_ratio", "hard_stop_ratio",
+                "cloud_usd_per_clip_8s", "credit_usd_rate"):
+        if raw.get(key) is not None:
+            try:
+                value = float(raw[key])
+            except (TypeError, ValueError):
+                raise ValueError("قيمة غير صالحة في ملف الميزانية "
+                                 "%s: %s" % (key, raw[key]))
+            config[key] = value
+    if not 0 < config["warn_ratio"] <= 1.0:
+        raise ValueError("قيمة غير صالحة في ملف الميزانية "
+                         "warn_ratio: %s (بين 0 و1)"
+                         % config["warn_ratio"])
+    if raw.get("renews") is not None:
+        config["renews"] = str(raw["renews"])
+    prices = raw.get("prices")
+    if isinstance(prices, dict):
+        for model, spec in prices.items():
+            key = normalize_model_name(model)
+            if not isinstance(spec, dict):
+                raise ValueError("سعر غير صالح للنموذج %s في ملف "
+                                 "الميزانية" % model)
+            merged = dict(config["prices"].get(key, {}))
+            for field in ("per_clip", "per_second",
+                          "per_second_360p"):
+                if spec.get(field) is not None:
+                    try:
+                        merged[field] = int(spec[field])
+                    except (TypeError, ValueError):
+                        raise ValueError(
+                            "سعر غير صالح للنموذج %s (%s: %s)"
+                            % (model, field, spec[field]))
+            if spec.get("retires") is not None:
+                merged["retires"] = str(spec["retires"])
+            config["prices"][key] = merged
+    return config
+
+
+def normalize_model_name(model):
+    """طبّع اسم نموذج إلى مفتاح جدول الأسعار.
+
+    يقبل الأسماء الكاملة والمختصرة (lite/fast/quality/omni)
+    بلا حساسية لحالة الأحرف والمسافات. اسم مجهول يرفع
+    ValueError برسالة عربية.
+    """
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("اسم النموذج مطلوب")
+    key = model.strip().lower().replace(" ", "-").replace("_", "-")
+    if key in MODEL_ALIASES:
+        return MODEL_ALIASES[key]
+    raise ValueError("نموذج غير معروف: %s (المعروف: %s)"
+                     % (model, ", ".join(sorted(
+                         set(MODEL_ALIASES.values())))))
+
+
+def estimate_generation_cost(model, duration_seconds, quality="720p",
+                             price_table=None):
+    """قدّر تكلفة توليد بالكريدت قبل الإرسال.
+
+    model: اسم النموذج (كامل أو مختصر — انظر
+    normalize_model_name). duration_seconds: مدة الكليب
+    بالثوانٍ (0 < المدة ≤ 10). quality: "720p" أو "360p".
+    النماذج per_clip (Lite/Fast/Quality) سعر ثابت للكليب؛
+    وOmni بسعر للثانية (3 عند 720p و1 عند 360p) مضروبًا
+    في المدة (سقف لأعلى عدد صحيح). يرجع int بالكريدت.
+    يرفع ValueError عند نموذج/مدة/جودة غير مدعومة — رفض
+    صريح قبل أي صرف، بلا تحويل صامت.
+    price_table: جدول أسعار اختياري (للاختبار) — الافتراضي
+    من veo-budget.yaml.
+    """
+    key = normalize_model_name(model)
+    try:
+        duration = float(duration_seconds)
+    except (TypeError, ValueError):
+        raise ValueError("مدة الكليب غير صالحة: %s"
+                         % (duration_seconds,))
+    if duration not in (4, 6, 8, 10):
+        raise ValueError("مدة الكليب غير مدعومة: %s ثانية "
+                         "(المدعوم: 4/6/8/10 ثوانٍ)"
+                         % (duration_seconds,))
+    if quality not in SUPPORTED_QUALITIES:
+        raise ValueError("جودة غير مدعومة: %s (المدعوم: %s)"
+                         % (quality, "/".join(SUPPORTED_QUALITIES)))
+    if price_table is None:
+        table = load_budget_config()["prices"]
+    else:
+        table = price_table
+    spec = table.get(key)
+    if not isinstance(spec, dict):
+        raise ValueError("لا يوجد سعر للنموذج %s في جدول الأسعار"
+                         % key)
+    if "per_clip" in spec:
+        return int(spec["per_clip"])
+    if "per_second" in spec:
+        rate = spec["per_second"]
+        if quality == "360p":
+            rate = spec.get("per_second_360p", rate)
+        return int(math.ceil(float(rate) * duration))
+    raise ValueError("سعر غير صالح للنموذج %s في جدول الأسعار" % key)
+
+
+def credits_to_usd(credits, usd_per_credit=None):
+    """حوّل كريدت إلى دولار تقديري (للعرض في التقارير فقط).
+
+    المعامل الافتراضي 0.02 دولار/كريدت (قابل للتعديل في
+    veo-budget.yaml عبر credit_usd_rate) — تقديري لا سعر
+    رسمي. يرجع float مقربًا لخانتين.
+    """
+    try:
+        credits = int(credits)
+    except (TypeError, ValueError):
+        raise ValueError("عدد الكريدت غير صالح: %s" % (credits,))
+    rate = (DEFAULT_CREDIT_USD_RATE if usd_per_credit is None
+            else float(usd_per_credit))
+    return round(credits * rate, 2)
+
+
+def record_generation_cost(studio_root, video, credits_before,
+                           credits_after=None, credits_cost=None,
+                           job_id=None, model=None,
+                           duration_seconds=None, when=None):
+    """سجّل تكلفة توليد واحدة قبل/بعد (دفتر أستاذ الكريدت).
+
+    credits_before: الرصيد قبل التوليد (إلزامي، ≥0).
+    credits_after: الرصيد بعده (إن عُرف). credits_cost:
+    قيمة الخصم التي أعادها المزوّد (إن عُرفت).
+    credits_used = before − after عند توفرهما، وإلا
+    credits_cost عند توفره؛ وإن غابا معًا فالطلب «غير مؤكد»
+    (credits_certain=False وcredits_used=None) — لا صفر
+    مضلل. القيد يُلحق بنفس دفتر JSONL (`runs/cost-ledger.jsonl`)
+    مع حقل `units` (المستخدم المؤكد أو 0 عند عدم التأكد)
+    فيبقى `totals()` يعمل؛ ويُعكَس — best-effort — في مخزن
+    SQLite الموحّد (`lib/job_registry`) عند وجود job_id.
+    يرجع القيد. يرفع ValueError لقيم غير صالحة.
+    """
+    if not (video or "").strip():
+        raise ValueError("اسم الفيديو مطلوب")
+    try:
+        before = int(credits_before)
+    except (TypeError, ValueError):
+        raise ValueError("الرصيد قبل التوليد غير صالح: %s"
+                         % (credits_before,))
+    if before < 0:
+        raise ValueError("الرصيد قبل التوليد لا يكون سالبًا")
+    after = None
+    if credits_after is not None:
+        try:
+            after = int(credits_after)
+        except (TypeError, ValueError):
+            raise ValueError("الرصيد بعد التوليد غير صالح: %s"
+                             % (credits_after,))
+        if after < 0:
+            raise ValueError("الرصيد بعد التوليد لا يكون سالبًا")
+    cost = None
+    if credits_cost is not None:
+        try:
+            cost = int(credits_cost)
+        except (TypeError, ValueError):
+            raise ValueError("قيمة الخصم غير صالحة: %s"
+                             % (credits_cost,))
+        if cost <= 0:
+            raise ValueError("قيمة الخصم يجب أن تكون أكبر من صفر")
+    if after is not None:
+        used = before - after
+        if used < 0:
+            raise ValueError("الرصيد بعد التوليد أعلى من قبله "
+                             "(%d ← %d) — قراءة غير متسقة"
+                             % (before, after))
+        certain = True
+    elif cost is not None:
+        used = cost
+        certain = True
+    else:
+        used = None
+        certain = False
+    entry = {"date": when or time.strftime("%Y-%m-%d %H:%M"),
+             "video": video.strip(),
+             "credits_before": before,
+             "credits_after": after,
+             "credits_used": used,
+             "credits_cost": cost,
+             "credits_certain": certain,
+             "credits_uncertain": not certain,
+             # توافق مع totals(): الوحدات المؤكدة فقط.
+             "units": used if used is not None else 0,
+             "job_id": job_id,
+             "model": model,
+             "duration_seconds": duration_seconds}
+    path = ledger_path(studio_root)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.write(fd, line)
+    finally:
+        os.close(fd)
+    # عكس best-effort في مخزن SQLite الموحّد (لا يكسر التسجيل
+    # إن تعذّر — الدفتر JSONL هو السجل الأساسي هنا).
+    if job_id:
+        try:
+            from lib import job_registry as _jr
+            _jr.record_generation(
+                os.path.join(studio_root, "runs"), job_id,
+                credits_before=before, credits_after=after,
+                credits_used=used, credits_cost=cost,
+                credits_spent=used,
+                credits_certain=certain,
+                model=model,
+                duration_seconds=duration_seconds)
+        except Exception:
+            pass
+    return entry

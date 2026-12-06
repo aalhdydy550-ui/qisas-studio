@@ -20,6 +20,119 @@ import re
 
 from lib import openmontage_stage
 
+# --- إطار بداية أولًا (جولة أنماط v0.1.68) ---
+# flow-agent §6.5: خطوتان منفصلتان — صورة مشهد ثم تحريك
+# 8 ثوانٍ — مع حفظ مسار إطار البداية وإعادة استخدامه بدل
+# إعادة التوليد. وgoogle-flow-mcp §6.5: انتقال 8 ثوانٍ بين
+# صورتين ثابتتين (أول/أخير) كمدخل لتوليد الحركة.
+# المقاس الافتراضي من الخريطة المركزية (lib.capabilities):
+# 1024×1792 عمودي 9:16.
+FIRST_FRAME_SECONDS = 8
+FIRST_FRAME_SIZE = {"width": 1024, "height": 1792}
+DEFAULT_ASPECT_RATIO = "9:16"
+
+
+class FirstFrameError(Exception):
+    """خطأ مواصفة إطار البداية — رسالة عربية."""
+
+
+def _non_empty(value, name):
+    """نص غير فارغ وإلا خطأ عربي."""
+    if not isinstance(value, str) or not value.strip():
+        raise FirstFrameError(
+            "«%s» فارغ — اكتب وصفًا غير فارغ" % name)
+    return value.strip()
+
+
+def build_first_frame_spec(frame_prompt, aspect_ratio=None,
+                           frame_path=None):
+    """مواصفة إطار البداية (الخطوة الأولى قبل أي تحريك).
+
+    frame_prompt: برومبت صورة المشهد الإنجليزي (غير فارغ).
+    aspect_ratio: نسبة التوليد (الافتراضي 9:16 ← 1024×1792
+    من الخريطة المركزية؛ ونسبة مجهولة تُرفض).
+    frame_path: مسار الصورة المتوقع (أو None قبل التوليد).
+    يرجع قاموسًا {frame_prompt, aspect_ratio, size,
+    frame_path, duration_seconds} — وduration_seconds هنا
+    مدة التحريك اللاحقة (8 ثوانٍ).
+    """
+    from lib import capabilities as caps_lib
+    size = caps_lib.generation_size(aspect_ratio)
+    ratio = (aspect_ratio.strip()
+             if isinstance(aspect_ratio, str) and aspect_ratio.strip()
+             else caps_lib.DEFAULT_ASPECT_RATIO)
+    return {
+        "frame_prompt": _non_empty(frame_prompt, "برومبت إطار البداية"),
+        "aspect_ratio": ratio,
+        "size": size,
+        "frame_path": frame_path,
+        "duration_seconds": FIRST_FRAME_SECONDS,
+    }
+
+
+def build_first_last_frame_spec(first_prompt, last_prompt,
+                                duration_seconds=FIRST_FRAME_SECONDS,
+                                aspect_ratio=None):
+    """مواصفة انتقال إطار أول/أخير (8 ثوانٍ بين صورتين
+    ثابتتين — مدخل توليد الحركة).
+
+    first_prompt/last_prompt: برومبتا الصورتين الإنجليزيان
+    (غير فارغين). duration_seconds: يجب أن تكون 8 ثوانٍ
+    بالضبط (الانتقال المحدد في المسح) — غيرها تُرفض.
+    aspect_ratio: نسبة التوليد (الافتراضي 9:16).
+    يرجع قاموسًا {first_frame_prompt, last_frame_prompt,
+    duration_seconds, aspect_ratio, size, transition}.
+    """
+    if isinstance(duration_seconds, bool) \
+            or not isinstance(duration_seconds, (int, float)) \
+            or duration_seconds != FIRST_FRAME_SECONDS:
+        raise FirstFrameError(
+            "انتقال الإطار الأول/الأخير 8 ثوانٍ بالضبط "
+            "(وصلت: %s)" % (duration_seconds,))
+    from lib import capabilities as caps_lib
+    size = caps_lib.generation_size(aspect_ratio)
+    ratio = (aspect_ratio.strip()
+             if isinstance(aspect_ratio, str) and aspect_ratio.strip()
+             else caps_lib.DEFAULT_ASPECT_RATIO)
+    return {
+        "first_frame_prompt": _non_empty(first_prompt,
+                                         "برومبت الإطار الأول"),
+        "last_frame_prompt": _non_empty(last_prompt,
+                                        "برومبت الإطار الأخير"),
+        "duration_seconds": FIRST_FRAME_SECONDS,
+        "aspect_ratio": ratio,
+        "size": size,
+        "transition": ("first-to-last frame interpolation over "
+                       "8 seconds, vertical 9:16"),
+    }
+
+
+def first_frame_record(frame_prompt, frame_path):
+    """سجّل إطار بداية مولَّد: {frame_prompt, frame_path,
+    aspect_ratio, size, exists} — exists تعني أن الملف
+    موجود فعلًا على القرص (قابل لإعادة الاستخدام)."""
+    spec = build_first_frame_spec(frame_prompt,
+                                  frame_path=frame_path)
+    spec["exists"] = (isinstance(frame_path, str)
+                      and os.path.isfile(frame_path))
+    return spec
+
+
+def load_first_frame(frame_path):
+    """أعد استخدام إطار بداية محفوظ: يرجع مساره إن كان
+    الملف موجودًا، وإلا None (إشارة لإعادة التوليد —
+    بلا توليد هنا)."""
+    if isinstance(frame_path, str) and frame_path.strip() \
+            and os.path.isfile(frame_path):
+        return frame_path
+    return None
+
+
+def reuse_first_frame(frame_path):
+    """اسم بديل لـ load_first_frame — إعادة استخدام مسار
+    إطار بداية بدل إعادة توليده (أو None إن غاب الملف)."""
+    return load_first_frame(frame_path)
+
 
 def _first_sentence(text):
     """أول جملة غير فارغة في نص السرد."""

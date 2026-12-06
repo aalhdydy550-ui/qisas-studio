@@ -26,8 +26,35 @@ import os
 import re
 import time
 
+from lib import idempotency as idempotency_lib
 from lib import publish
 from lib import scene_plan as scene_plan_lib
+
+
+def next_step_text(state):
+    """الخطوة التالية لحالة منشور — تُسمَّى دائمًا (جولة أنماط
+    v0.1.68، shorts-studio §6.8). يفوّض آلة الحالات في
+    lib.story_index (بلا استيراد ثقيل هنا)."""
+    from lib import story_index as story_index_lib
+    return story_index_lib.next_step_text(state)
+
+
+def post_status_line(slug, state):
+    """سطر عربي: المنشور + حالته + خطوته التالية."""
+    from lib import story_index as story_index_lib
+    return story_index_lib.format_post_status(slug, state)
+
+
+def require_post_spendable(slug, post_store):
+    """ارفض الإنفاق على منشور مؤرشف قبل أي خطوة تنفق.
+
+    post_store: PostStateStore أو None (بلا مخزن = بلا فحص).
+    يرجع حالة المنشور الحالية (أو "audio" بلا مخزن)."""
+    if post_store is None:
+        return "audio"
+    state = post_store.get_state(slug)
+    post_store.require_spendable(slug)
+    return state
 
 VEO_MIN_BALANCE = 120  # حد فحص الرصيد الصباحي (وحدة)
 
@@ -233,9 +260,35 @@ def format_plan(plan):
     return "\n".join(lines)
 
 
+def _advance_post_state(post_store, slug, target):
+    """قدّم حالة منشور خطوة بخطوة حتى الهدف (عبر الانتقالات
+    المسموحة فقط — بلا قفز). بلا مخزن أو عند بلوغ الهدف = لا
+    شيء. أي رفض انتقال يُبتلع بصمت (الحالة أبعد من الهدف
+    أصلًا) — فالحالة تتبّع لا بوابة تنفيذ."""
+    if post_store is None:
+        return
+    try:
+        from lib import story_index as story_index_lib
+        order = story_index_lib.POST_STATES
+        current = post_store.get_state(slug)
+        if order.index(current) >= order.index(target):
+            return
+        while post_store.get_state(slug) != target:
+            nxt = story_index_lib.next_post_state(
+                post_store.get_state(slug))
+            if nxt is None:
+                return
+            post_store.set_state(slug, nxt)
+            if order.index(nxt) >= order.index(target):
+                return
+    except Exception:
+        return
+
+
 def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                   publish_fn, runs_dir, auto_approve=False,
-                  record_spend_fn=None):
+                  record_spend_fn=None, idempotency_store=None,
+                  post_store=None):
     """نفّذ الخطة اليومية (بعد --execute الصريح).
 
     الدوال المحقونة (قابلة للاختبار بلا تنفيذ حقيقي):
@@ -250,6 +303,16 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     الجولة 7: مسار Veo بلا فيديو جاهز يحفظ خطة المشاهد أولًا
     ثم يطلب الموافقة على الإنفاق (تفاعليًا إلا مع auto_approve
     أو في تشغيل غير تفاعلي كالكرون) قبل أي إشارة لتوليد Flow.
+    جولة الأنماط v0.1.68:
+    - idempotency_store: مخزن lib.idempotency (الافتراضي:
+      يُبنى من runs_dir) — خطوات الإنفاق (الإنتاج، النشر،
+      خصم Veo) تُتخطَّى إن كانت علامتها موجودة (إعادة تشغيل
+      آمنة بلا دفع ثانٍ)؛ وFalse يلغي العلامات (لاختبار
+      الإنتاج المتكرر عمدًا).
+    - post_store: مخزن حالات lib.story_index.PostStateStore
+      (اختياري) — منشور مؤرشف يرفض التنفيذ كله قبل أي إنفاق
+      (DailyError)، ونجاح الإنتاج يقدّم الحالة إلى "final"
+      ونجاح النشر إلى "published".
     يرجع (رمز الخروج، قاموس النتائج المحفوظ)."""
     result = {"date": time.strftime("%Y-%m-%d %H:%M:%S"),
               "slot": plan["slot"],
@@ -257,6 +320,22 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
               "path": plan["path"],
               "steps": {}}
     video = plan["video"]
+    # أمان إعادة التشغيل (جولة الأنماط v0.1.68): مفتاح مستقر
+    # لليوم والموعد والقصة — إعادة التشغيل نفسه تتخطى
+    # خطوات الإنفاق المكتملة بلا دفع ثانٍ.
+    store = None
+    if idempotency_store is not False:
+        store = (idempotency_store
+                 or idempotency_lib.IdempotencyStore(runs_dir))
+    run_key = idempotency_lib.daily_run_key(
+        plan["slot"], plan["story"]["number"])
+    # المنشور كحالة: المؤرشف يرفض التنفيذ كله قبل أي إنفاق.
+    post_slug = plan.get("slug") or str(plan["story"]["number"])
+    if post_store is not None:
+        try:
+            require_post_spendable(post_slug, post_store)
+        except Exception as e:
+            raise DailyError(str(e))
     if plan["path"] == "veo" and not plan["video_ready"]:
         if plan.get("scene_plan"):
             plan_path = scene_plan_lib.save_plan(plan["scene_plan"],
@@ -274,11 +353,26 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             # الجولة 8: الموافقة على الخطة = إنفاق فعلي قادم في
             # Flow — يُخصم الآن من الرصيد المسجَّل ويُختم الوقت
             # (لا خصم قبل الموافقة، ولا خصم في وضع تجريبي).
+            # جولة الأنماط: علامة إنجاز تمنع الخصم الثاني عند
+            # إعادة التشغيل بعد الموافقة.
             if record_spend_fn is not None:
                 spent = plan["scene_plan"]["total_units"]
                 result["steps"]["scene_plan"]["spent_units"] = spent
-                result["steps"]["scene_plan"]["new_balance"] = \
-                    record_spend_fn(spent)
+                done = (store.is_done(run_key, "veo_spend_plan")
+                        if store is not None else None)
+                if done is not None:
+                    result["steps"]["scene_plan"]["new_balance"] = \
+                        (done.get("result") or {}).get("new_balance")
+                    result["steps"]["scene_plan"]["reused"] = True
+                else:
+                    new_balance = record_spend_fn(spent)
+                    result["steps"]["scene_plan"]["new_balance"] = \
+                        new_balance
+                    if store is not None:
+                        store.mark_done(
+                            run_key, "veo_spend_plan",
+                            result={"spent_units": spent,
+                                    "new_balance": new_balance})
         print("مسار Veo بلا فيديو جاهز — أنتج المشاهد في Google Flow "
               "أولًا ثم أعد الأمر مع --video <الملف>.")
         result["steps"]["produce"] = {"status": "needs-flow",
@@ -290,13 +384,26 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             result["steps"]["produce"] = {"status": "skipped",
                                           "reason": plan["reason"]}
             return 1, result
-        print("1) الإنتاج (%s)…" % plan["path"])
-        rc = produce_fn(cfg, plan["slug"], plan["project"], video)
-        result["steps"]["produce"] = {"status": "done" if rc == 0
-                                      else "failed"}
-        if rc != 0:
-            print("فشل الإنتاج — توقف اليوم")
-            return 1, result
+        # أمان إعادة التشغيل: إنتاج مكتمل سابقًا (علامة +
+        # ملف موجود) يُتخطَّى بلا إعادة إنفاق.
+        done_produce = (store.is_done(run_key, "produce")
+                        if store is not None else None)
+        if done_produce is not None and os.path.isfile(video):
+            print("1) الإنتاج (%s)… أُعيد استخدام إنتاج سابق (علامة "
+                  "إنجاز) بلا إعادة إنفاق" % plan["path"])
+            result["steps"]["produce"] = {"status": "reused",
+                                          "video": video}
+        else:
+            print("1) الإنتاج (%s)…" % plan["path"])
+            rc = produce_fn(cfg, plan["slug"], plan["project"], video)
+            result["steps"]["produce"] = {"status": "done" if rc == 0
+                                          else "failed"}
+            if rc != 0:
+                print("فشل الإنتاج — توقف اليوم")
+                return 1, result
+            if store is not None:
+                store.mark_done(run_key, "produce",
+                                result={"video": video})
     else:
         result["steps"]["produce"] = {"status": "ready-video",
                                       "video": video}
@@ -310,18 +417,32 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                      if check.get("passed") else "فشل فحص الجودة"))
     if not check.get("passed"):
         return 1, result
+    _advance_post_state(post_store, post_slug, "final")
     print("3) الصورة المصغرة…")
     thumb = thumbnail_fn(video, plan["title"],
                          os.path.splitext(video)[0] + "-thumbnail.jpg")
     result["steps"]["thumbnail"] = {"path": thumb}
     print("   %s" % thumb)
     print("4) النشر على المنصتين…")
-    rc = publish_fn(cfg, video, plan["title"], plan["caption"], thumb)
-    result["steps"]["publish"] = {"status": "done" if rc == 0
-                                  else "failed"}
+    done_publish = (store.is_done(run_key, "publish")
+                    if store is not None else None)
+    if done_publish is not None:
+        print("   النشر مكتمل سابقًا (علامة إنجاز) — يُتخطَّى بلا "
+              "إعادة نشر")
+        result["steps"]["publish"] = {"status": "done",
+                                      "reused": True}
+        rc = 0
+    else:
+        rc = publish_fn(cfg, video, plan["title"], plan["caption"], thumb)
+        result["steps"]["publish"] = {"status": "done" if rc == 0
+                                      else "failed"}
+        if rc == 0 and store is not None:
+            store.mark_done(run_key, "publish",
+                            result={"video": video})
     if rc != 0:
         print("فشل النشر — راجع الخطوات أعلاه")
         return 1, result
+    _advance_post_state(post_store, post_slug, "published")
     result["steps"]["first_comment"] = {
         "text": plan["first_comment"],
         "note": "يُنسخ ويُنشر من المتصفح (بطاقة موافقة) — "
@@ -334,10 +455,25 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     if plan["path"] == "veo" and plan.get("scene_plan") \
             and record_spend_fn is not None:
         spent = plan["scene_plan"]["total_units"]
-        result["steps"]["veo_spend"] = {
-            "spent_units": spent,
-            "new_balance": record_spend_fn(spent),
-        }
+        done_spend = (store.is_done(run_key, "veo_spend")
+                      if store is not None else None)
+        if done_spend is not None:
+            result["steps"]["veo_spend"] = {
+                "spent_units": spent,
+                "new_balance": (done_spend.get("result") or {}).get(
+                    "new_balance"),
+                "reused": True,
+            }
+        else:
+            new_balance = record_spend_fn(spent)
+            result["steps"]["veo_spend"] = {
+                "spent_units": spent,
+                "new_balance": new_balance,
+            }
+            if store is not None:
+                store.mark_done(run_key, "veo_spend",
+                                result={"spent_units": spent,
+                                        "new_balance": new_balance})
     print("5) نص أول تعليق (انسخه من المتصفح):")
     print(plan["first_comment"])
     os.makedirs(runs_dir, exist_ok=True)

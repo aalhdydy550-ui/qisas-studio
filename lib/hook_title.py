@@ -84,6 +84,14 @@ TITLE_FONT_COLOR = "white"
 TITLE_BORDER_COLOR = "black"
 TITLE_BORDER_WIDTH = 2
 TITLE_MAX_LINES = 2
+# مواصفة العنوان الكامل (قرار 6 ديسمبر 2026 — «اعمل الانسب»):
+# 3 سطور + ملاءمة تلقائية للحجم من 58 نزولًا إلى أرضية 44 —
+# تصغير إلى ~30pt لسطرين كان سيقتل قوة الهوك، فالسطور الثلاثة
+# بحجم لا يقل عن 44 تحفظها. الكسر عند حدود عبارات طبيعية
+# كلما أمكن بلا زيادة في عدد السطور.
+HOOK_TITLE_AUTOFIT_MAX_LINES = 3
+HOOK_TITLE_AUTOFIT_MIN_SIZE = 44
+HOOK_TITLE_AUTOFIT_STEP = 2
 # أقصى سطور لعبارة كابشن واحدة (نمط الاستوديو — سطران).
 CAPTION_MAX_LINES = 2
 # نسبة عرض حرف عربي ~0.58 من حجم الخط (docstring في
@@ -318,16 +326,11 @@ def _max_chars_per_line(width, fontsize=TITLE_FONT_SIZE):
     return max(1, int(usable // char_w))
 
 
-def _wrap_lines(text, max_chars, max_lines):
-    """قسّم نصًا إلى سطور (كلمة كاملة في كل سطر) بحد أقصى
-    max_lines سطور — بلا دمج الزائد في السطر الأخير (خلاف
-    `thumbnail.wrap_hook` الذي يدمج كل الزائد في سطرين).
-    الزائد عن الحد يُدمج في السطر الأخير فقط حين يتجاوز
-    العدد — فيرفضه التحقق لاحقًا إن طال عن الحد (لا نص
-    يفيض عن الإطار بصمت)."""
-    words = (text or "").split()
-    if not words:
-        return [""]
+def _greedy_wrap(words, max_chars):
+    """قسّم كلمات إلى سطور (كلمة كاملة في كل سطر) بلا حد
+    لعدد السطور — نواة التغليف المشتركة. كلمة واحدة أطول
+    من الحد تبقى وحدها في سطر (فيفشل التحقق لاحقًا بدل أن
+    تُكسر داخل الكلمة)."""
     lines, cur = [], ""
     for w in words:
         trial = (cur + " " + w).strip()
@@ -338,13 +341,71 @@ def _wrap_lines(text, max_chars, max_lines):
             cur = w
     if cur:
         lines.append(cur)
+    return lines or [""]
+
+
+def _wrap_lines(text, max_chars, max_lines):
+    """قسّم نصًا إلى سطور (كلمة كاملة في كل سطر) بحد أقصى
+    max_lines سطور — بلا دمج الزائد في السطر الأخير (خلاف
+    `thumbnail.wrap_hook` الذي يدمج كل الزائد في سطرين).
+    الزائد عن الحد يُدمج في السطر الأخير فقط حين يتجاوز
+    العدد — فيرفضه التحقق لاحقًا إن طال عن الحد (لا نص
+    يفيض عن الإطار بصمت)."""
+    lines = _greedy_wrap((text or "").split(), max_chars)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines - 1] + [" ".join(lines[max_lines - 1:])]
+    return lines
+
+
+# علامات نهاية العبارة (للكسر عند حدود عبارات طبيعية): فاصلة
+# عربية، فاصلة منقوطة، علامتا استفهام وتعجب، نقاط تعليق
+# («...» ASCII — الاستوديو بلا U+2026)، وشرطة طويلة.
+_PHRASE_END_MARKS = ("...", "…", "،", "؛", "؟", "!", "—")
+
+
+def _ends_phrase(word):
+    """هل تنتهي الكلمة بعلامة نهاية عبارة؟"""
+    return bool(word) and (word == "—" or
+                           word.endswith(_PHRASE_END_MARKS))
+
+
+def _wrap_phrase_lines(text, max_chars, max_lines):
+    """قسّم نصًا إلى سطور (≤ max_lines) بحد أقصى max_chars
+    للحرف في السطر — مع تفضيل الكسر عند حدود العبارات.
+
+    البداية تغليف جشع (كلمة كاملة، لا كسر داخل كلمة أبدًا)؛
+    ثم يُنقَل كل حد سطر إلى أقرب نهاية عبارة داخله إن أمكن
+    ذلك بلا زيادة في عدد السطور وبلا تجاوز لحد الحروف —
+    وإلا يبقى الكسر الجشع (حد عبارة نظيف خير، لكن سطرًا
+    إضافيًا يكلف حجم خط أصغر في الملاءمة التلقائية). الزائد
+    عن الحد يُدمج في السطر الأخير كما في `_wrap_lines`
+    فيرفضه التحقق لاحقًا إن طال عن الحد."""
+    words = (text or "").split()
+    if not words:
+        return [""]
+    lines = _greedy_wrap(words, max_chars)
+    for i in range(len(lines) - 1):
+        if i >= len(lines) - 1:
+            break
+        cur_words = lines[i].split()
+        cand = [j for j, w in enumerate(cur_words[:-1])
+                if _ends_phrase(w)]
+        if not cand:
+            continue
+        j = cand[-1]
+        head = " ".join(cur_words[:j + 1])
+        rest = cur_words[j + 1:] + " ".join(lines[i + 1:]).split()
+        trial = lines[:i] + [head] + _greedy_wrap(rest, max_chars)
+        if (len(trial) <= max_lines
+                and all(len(ln) <= max_chars for ln in trial)):
+            lines = trial
     if len(lines) > max_lines:
         lines = lines[:max_lines - 1] + [" ".join(lines[max_lines - 1:])]
     return lines
 
 
 def hook_title_spec(title, width=720, height=1280,
-                    max_lines=TITLE_MAX_LINES):
+                    max_lines=TITLE_MAX_LINES, fontsize=None):
     """احسب مواصفة عنوان الهوك (قاموس JSON خالص، حتمي).
 
     {"text" (الأصلي)، "render_text" (المطبَّع للعرض)، "lines"
@@ -360,6 +421,11 @@ def hook_title_spec(title, width=720, height=1280,
     وأبدًا متداخلة مع منطقة الكابشنات. يرفع HookTitleError
     عند عنوان فارغ أو أبعاد غير صالحة أو إطار أضيق من أن
     يتسع للكتلة في النطاق الأوسط.
+
+    fontsize: حجم خط اختياري (افتراضي TITLE_FONT_SIZE=58) —
+    يُستخدم لحساب حروف السطر وارتفاع الكتلة ومواضع السطور؛
+    وmax_lines > 2 يغلّف بـ `_wrap_phrase_lines` (كسر عند
+    حدود عبارات كلما أمكن) بدل `_wrap_lines`.
     """
     if not title or not title.strip():
         raise HookTitleError("نص الهوك فارغ — عنوان الهوك من نص "
@@ -373,6 +439,15 @@ def hook_title_spec(title, width=720, height=1280,
     if width <= 0 or height <= 0:
         raise HookTitleError("أبعاد الفيديو غير صالحة: %dx%d"
                              % (width, height))
+    try:
+        fontsize = (TITLE_FONT_SIZE if fontsize is None
+                    else int(fontsize))
+    except (TypeError, ValueError):
+        raise HookTitleError("حجم خط العنوان غير صالح: %s"
+                             % (fontsize,))
+    if fontsize <= 0:
+        raise HookTitleError("حجم خط العنوان يجب أن يكون موجبًا: %d"
+                             % fontsize)
     caption = _caption_style()
     if caption["alignment"] != 2:
         raise HookTitleError("نمط الكابشنات لم يعد سفليًا "
@@ -380,21 +455,22 @@ def hook_title_spec(title, width=720, height=1280,
                              "مبنية على كابشنات أسفل الصورة فقط"
                              % caption["alignment"])
     render_text = normalize_hook_text(title.strip())
-    max_chars = _max_chars_per_line(width)
+    max_chars = _max_chars_per_line(width, fontsize)
     if max_lines <= TITLE_MAX_LINES:
         lines = thumbnail_lib.wrap_hook(render_text, max_chars=max_chars)
     else:
-        # نص أطول من هوك عادي (دعوة الاشتراك): سطور إضافية
-        # بلا دمج — كل سطر ضمن الحد فيُقبل، والزائد يرفضه
-        # التحقق بدل أن يفيض عن الإطار.
-        lines = _wrap_lines(render_text, max_chars, max_lines)
+        # نص أطول من هوك عادي (دعوة الاشتراك / عنوان كامل):
+        # سطور بلا دمج — كل سطر ضمن الحد فيُقبل، والزائد يرفضه
+        # التحقق بدل أن يفيض عن الإطار — مع تفضيل الكسر عند
+        # حدود العبارات.
+        lines = _wrap_phrase_lines(render_text, max_chars, max_lines)
     lines = [ln for ln in lines if ln]
     if not lines:
         raise HookTitleError("نص الهوك فارغ بعد التطبيع")
     top_limit = height * check_lib.QA_TOP_FRACTION
     caption_zone_top = (height - caption["margin_v"]
                         - CAPTION_MAX_LINES * caption["font_size"])
-    block_h = len(lines) * TITLE_FONT_SIZE
+    block_h = len(lines) * fontsize
     y0 = int(round((top_limit + caption_zone_top - block_h) / 2.0))
     y1 = y0 + block_h
     spec = {"text": title.strip(),
@@ -402,7 +478,7 @@ def hook_title_spec(title, width=720, height=1280,
             "lines": lines,
             "width": width, "height": height,
             "font": TITLE_FONT, "fontfile": TITLE_FONT_FILE,
-            "fontsize": TITLE_FONT_SIZE,
+            "fontsize": fontsize,
             "fontcolor": TITLE_FONT_COLOR,
             "bordercolor": TITLE_BORDER_COLOR,
             "borderw": TITLE_BORDER_WIDTH,
@@ -411,13 +487,68 @@ def hook_title_spec(title, width=720, height=1280,
             "top_limit": round(top_limit, 2),
             "caption_zone_top": caption_zone_top,
             "y0": y0, "y1": y1,
-            "line_y": [y0 + i * TITLE_FONT_SIZE
+            "line_y": [y0 + i * fontsize
                        for i in range(len(lines))],
             "max_chars_per_line": max_chars}
     problems = validate_spec(spec)
     if problems:
         raise HookTitleError("؛ ".join(problems))
     return spec
+
+
+def autofit_hook_title_spec(title, width=720, height=1280,
+                            start_size=TITLE_FONT_SIZE,
+                            min_size=HOOK_TITLE_AUTOFIT_MIN_SIZE,
+                            max_lines=HOOK_TITLE_AUTOFIT_MAX_LINES):
+    """احسب مواصفة عنوان هوك كامل (3 سطور + ملاءمة تلقائية).
+
+    يجرّب الأحجام من start_size نزولًا بخطوة
+    HOOK_TITLE_AUTOFIT_STEP حتى min_size، ويعيد أول مواصفة
+    سليمة (كل سطر ضمن الحد، والكتلة في النطاق الأوسط) —
+    فالعنوان الطويل يُعرض بأكبر حجم يتسع له في max_lines
+    سطور، لا بأصغر حجم ممكن. يرفع HookTitleError عند عنوان
+    فارغ أو أبعاد غير صالحة أو بداية ملاءمة دون الأرضية
+    فورًا، وعند نص لا يتسع حتى عند أرضية الحجم (مع آخر
+    خطأ للتشخيص). المواصفة تحمل "autofit"=True
+    و"autofit_size" (الحجم المختار).
+    """
+    if not title or not title.strip():
+        raise HookTitleError("نص الهوك فارغ — عنوان الهوك من نص "
+                             "السكريبت نفسه، بلا اختراع نص")
+    try:
+        width = int(width)
+        height = int(height)
+    except (TypeError, ValueError):
+        raise HookTitleError("أبعاد الفيديو غير صالحة: %s×%s"
+                             % (width, height))
+    if width <= 0 or height <= 0:
+        raise HookTitleError("أبعاد الفيديو غير صالحة: %dx%d"
+                             % (width, height))
+    try:
+        start_size = int(start_size)
+        min_size = int(min_size)
+    except (TypeError, ValueError):
+        raise HookTitleError("حجم الملاءمة غير صالح: %s–%s"
+                             % (start_size, min_size))
+    if start_size < min_size:
+        raise HookTitleError("بداية الملاءمة %d أقل من أرضية الحجم "
+                             "%d" % (start_size, min_size))
+    last_error = None
+    for size in range(start_size, min_size - 1,
+                      -HOOK_TITLE_AUTOFIT_STEP):
+        try:
+            spec = hook_title_spec(title, width, height,
+                                   max_lines=max_lines, fontsize=size)
+        except HookTitleError as e:
+            last_error = e
+            continue
+        spec["autofit"] = True
+        spec["autofit_size"] = size
+        return spec
+    raise HookTitleError(
+        "عنوان الهوك (%d حرفًا) لا يتسع في %d سطور حتى بحجم %d — "
+        "قصّر النص أو زد السطور (آخر محاولة: %s)"
+        % (len(title.strip()), max_lines, min_size, last_error))
 
 
 def validate_spec(spec, timing=True):

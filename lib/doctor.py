@@ -14,8 +14,11 @@
   من المثال) وإنشاء مجلدي الفيديو والتشغيل — وكلاهما صريح من
   `--fix` فقط. لا يدّعي نجاح فحص فشل أبدًا.
 """
+import difflib
 import ipaddress
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -467,15 +470,275 @@ def _queue_check(cfg=None):
             "fix": "شغّل: python3 studio.py queue validate"}
 
 
-def run_checks(cfg=None):
-    """شغّل كل الفحوصات. يرجع قائمة قواميس (بالترتيب الظاهر للمستخدم)."""
+# ------------------------------------------------------------------
+# فحوصات تغطية doctor الموحَّد (جولة أنماط المشاريع v0.1.68):
+# flow-agent §6.8 يطلب أن يغطي أمر doctor: الإصدار، قاعدة
+# البيانات، الرصيد المخزَّن، مفاتيح API الرسمية، مجلدات
+# الإخراج (الأخيرة مغطاة أصلًا بفحصي مجلدي الفيديو والتشغيل
+# القابلين للكتابة)؛ وshorts §6.14 يطلب أن يسمّي doctor
+# المشكلة ويقترح أقرب إعداد صحيح عند الخطأ المطبعي في إعداد.
+# الخمسة هنا (الإصدار + سجل المهام + الرصيد + المفاتيح +
+# مفاتيح الإعداد) رفعت run_checks من 29 إلى 34؛ والتقرير
+# الرئيسي (مع الترخيص وفحوص المضيف الأربع) من 34 إلى 39.
+# بوابة العتاد (جولة أنماط Mimvox، W5): +1 فحص موارد →
+# run_checks ‏35 والتقرير الرئيسي 40.
+# ------------------------------------------------------------------
+
+_VERSION_LINE_RE = re.compile(r'^VERSION\s*=\s*"([^"]+)"', re.M)
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+
+
+def _version_check(studio_py=None):
+    """فحص الإصدار: VERSION معلنة في studio.py وبصيغة semver.
+
+    بلا استيراد studio (يستورد doctor فيُدخل في حلقة) — قراءة
+    نصية للسطر. خطأ أساسي عند غياب الإعلان أو فساد صيغته
+    (شجرة مكسورة). `studio_py` للحقن في الاختبارات."""
+    name = "إصدار الاستوديو (VERSION)"
+    path = studio_py or os.path.join(STUDIO_DIR, "studio.py")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        return {"name": name, "ok": False, "level": "error",
+                "detail": "تعذّر قراءة %s (%s)" % (path, e),
+                "fix": "تأكد من وجود studio.py في مجلد الاستوديو"}
+    match = _VERSION_LINE_RE.search(text)
+    if not match:
+        return {"name": name, "ok": False, "level": "error",
+                "detail": "لا يوجد إعلان VERSION في studio.py",
+                "fix": "أعد إعلان VERSION في studio.py "
+                       "(مثال: VERSION = \"0.1.69\")"}
+    version = match.group(1)
+    if not _SEMVER_RE.match(version):
+        return {"name": name, "ok": False, "level": "error",
+                "detail": "الإصدار «%s» ليس بصيغة semver (X.Y.Z)"
+                          % version,
+                "fix": "صحّح VERSION في studio.py إلى صيغة X.Y.Z"}
+    return {"name": name, "ok": True, "level": "error",
+            "detail": "الإصدار %s" % version, "fix": ""}
+
+
+def _jobs_registry_check(cfg=None):
+    """فحص قاعدة البيانات — سجل المهام (runs/jobs.jsonl،
+    مكافئ flow.db لدى flow-agent): غيابه تحذير (تثبيت جديد
+    بلا مهام بعد)؛ وسطر JSON تالف أو بلا job_id خطأ أساسي
+    يسمّي أول سطر تالف (القارئ العادي يتخطاه بصمت فلا يُعتمد
+    عليه هنا)."""
+    name = "قاعدة البيانات (سجل المهام jobs.jsonl)"
+    runs_dir = ((cfg or {}).get("paths") or {}).get("runs_dir")
+    if not runs_dir:
+        runs_dir = DEFAULT_PATHS["runs_dir"]
+    try:
+        from lib import job_registry as _jr
+        filename = _jr.REGISTRY_FILENAME
+    except Exception:
+        filename = "jobs.jsonl"
+    path = os.path.join(os.path.expanduser(str(runs_dir)), filename)
+    if not os.path.isfile(path):
+        return {"name": name, "ok": False, "level": "warn",
+                "detail": "لا سجل مهام بعد: %s (تثبيت جديد — يُنشأ "
+                          "عند أول مهمة)" % path,
+                "fix": "لا شيء — يُنشأ تلقائيًا عند أول مهمة"}
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError as e:
+        return {"name": name, "ok": False, "level": "error",
+                "detail": "تعذّرت قراءة سجل المهام %s (%s)"
+                          % (path, e),
+                "fix": "أصلح صلاحيات الملف ثم أعد الفحص"}
+    bad = []
+    count = 0
+    for i, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            bad.append(i)
+            continue
+        if isinstance(record, dict) and record.get("job_id"):
+            count += 1
+        else:
+            bad.append(i)
+    if bad:
+        return {"name": name, "ok": False, "level": "error",
+                "detail": "سجل المهام %s فيه %d سطرًا تالفًا "
+                          "(أولها: سطر %s) من %d — السجل غير موثوق"
+                          % (path, len(bad), bad[0], len(lines)),
+                "fix": "احذف السطور التالفة من %s (بعد نسخة "
+                       "احتياطية) أو أعد بناء السجل" % path}
+    return {"name": name, "ok": True, "level": "warn",
+            "detail": "سجل المهام سليم (%d مهمة في %s)"
+                      % (count, path),
+            "fix": ""}
+
+
+def _stored_balance_check(cfg=None):
+    """فحص الرصيد المخزَّن (veo.balance_units في الإعداد):
+    غيابه تحذير (لم تُسجَّل قراءة بعد)؛ وقِدَمه أو جهل عمره
+    تحذير بعمره؛ والرصيد الحديث سليم. قراءة مخزَّنة فقط —
+    بلا شبكة وبلا إنفاق."""
+    name = "الرصيد المخزَّن (Veo)"
+    veo = (cfg or {}).get("veo") or {}
+    balance = veo.get("balance_units")
+    if balance is None:
+        return {"name": name, "ok": False, "level": "warn",
+                "detail": "لم تُسجَّل قراءة رصيد بعد",
+                "fix": "حدّث `veo.balance_units` بعد أول توليد في "
+                       "Flow (`balance --set N`)"}
+    try:
+        units = int(balance)
+    except (TypeError, ValueError):
+        return {"name": name, "ok": False, "level": "warn",
+                "detail": "قراءة الرصيد المخزَّنة غير رقمية: %r"
+                          % (balance,),
+                "fix": "صحّح `veo.balance_units` في config.yaml "
+                       "(`balance --set N`)"}
+    try:
+        from lib import balance as _balance
+        age_warnings = _balance.balance_age_warnings(
+            veo.get("updated_at"))
+    except Exception:
+        age_warnings = []
+    if age_warnings:
+        return {"name": name, "ok": False, "level": "warn",
+                "detail": "%d وحدة — %s" % (units, age_warnings[0]),
+                "fix": "حدّث الرصيد من Flow قبل أي توليد جديد "
+                       "(`balance --set N`)"}
+    return {"name": name, "ok": True, "level": "warn",
+            "detail": "الرصيد المخزَّن %d وحدة (حديث)" % units,
+            "fix": ""}
+
+
+# مفاتيح API الرسمية التي يقرأها الاستوديو من البيئة (وجود
+# فقط — القيمة لا تُقرأ ولا تُطبع أبدًا). Gemini عبر مساعد
+# الـconnector الآمن مغطى في `doctor --llm` لا هنا.
+_OFFICIAL_API_KEY_ENV = ("OMNIROUTE_API_KEY", "GROQ_API_KEY")
+
+
+def _official_api_keys_check(environ=None):
+    """فحص مفاتيح API الرسمية: OmniRoute (بوابة الذكاء) وGroq
+    (الركن الثاني المجاني). غيابهما معًا تحذير لا خطأ —
+    الاستوديو يعمل بلا مفاتيح عبر النماذج المجانية بلا مفتاح
+    والمساعد الآمن. `environ` للحقن في الاختبارات."""
+    name = "مفاتيح API الرسمية (OmniRoute/Groq)"
+    env = os.environ if environ is None else environ
+    present = [key for key in _OFFICIAL_API_KEY_ENV
+               if (env.get(key) or "").strip()]
+    if present:
+        return {"name": name, "ok": True, "level": "warn",
+                "detail": "مضبوط: %s" % "، ".join(present),
+                "fix": ""}
+    return {"name": name, "ok": False, "level": "warn",
+            "detail": "لا مفتاح API رسمي مضبوط في البيئة "
+                      "(OMNIROUTE_API_KEY ولا GROQ_API_KEY)",
+            "fix": "أضف مفتاح OmniRoute (متغير البيئة "
+                   "OMNIROUTE_API_KEY) أو اتصال Groq في OmniRoute "
+                   "بمفتاح مجاني "
+                   "(راجع free-keys/omniroute-combos.json)"}
+
+
+def _known_config_keys(example_path=None):
+    """مفاتيح الإعداد المعروفة من config.example.yaml (مستوى
+    أعلى + مستوى واحد متداخل: `section.key`) + مفاتيح قسم
+    `veo` (يكتبها `balance --set` ولا تظهر في المثال).
+    تحليل نصي بسيط بلا YAML (الأسطر المعلّقة تُتخطى)؛ وغياب
+    الملف يرجع مجموعة فارغة فيبلّغ الفحص بتخطيه."""
+    path = example_path or os.path.join(STUDIO_DIR,
+                                        "config.example.yaml")
+    known = set()
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return known
+    current = None
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        top = re.match(r"^([A-Za-z0-9_]+):", line)
+        if top:
+            current = top.group(1)
+            known.add(current)
+            continue
+        nested = re.match(r"^  ([A-Za-z0-9_]+):", line)
+        if nested and current:
+            known.add("%s.%s" % (current, nested.group(1)))
+    known.update({"veo", "veo.balance_units", "veo.cap_units",
+                  "veo.updated_at"})
+    return known
+
+
+def _config_keys_check(cfg=None, example_path=None):
+    """فحص مفاتيح الإعداد (shorts §6.14): أي مفتاح غير معروف
+    في config.yaml يُسمَّى ويُقترح أقرب إعداد صحيح — فالخطأ
+    المطبعي في مفتاح يُتجاهل بصمت اليوم فيبقى الإعداد بلا
+    أثر. تحذير لا خطأ (المفاتيح المجهولة لا تكسر التشغيل).
+    `example_path` للحقن في الاختبارات."""
+    name = "مفاتيح الإعداد (بلا أخطاء مطبعية)"
+    known = _known_config_keys(example_path)
+    if not known:
+        return {"name": name, "ok": False, "level": "warn",
+                "detail": "تعذّر قراءة مفاتيح الإعداد المعروفة من "
+                          "config.example.yaml — يُتخطى فحص الأخطاء "
+                          "المطبعية",
+                "fix": "تأكد من وجود config.example.yaml في مجلد "
+                       "الاستوديو"}
+    present = set()
+    for key, value in (cfg or {}).items():
+        present.add(str(key))
+        if isinstance(value, dict):
+            for sub in value:
+                present.add("%s.%s" % (key, sub))
+    unknown = sorted(present - known)
+    if not unknown:
+        return {"name": name, "ok": True, "level": "warn",
+                "detail": "كل مفاتيح الإعداد معروفة "
+                          "(%d مفتاحًا)" % len(present),
+                "fix": ""}
+    problems = []
+    for key in unknown[:3]:
+        close = difflib.get_close_matches(key, sorted(known),
+                                          n=1, cutoff=0.6)
+        if close:
+            problems.append("«%s» غير معروف — هل تقصد «%s»؟"
+                            % (key, close[0]))
+        else:
+            problems.append("«%s» غير معروف ولا يوجد إعداد قريب منه"
+                            % key)
+    detail = "؛ ".join(problems)
+    if len(unknown) > 3:
+        detail += "؛ و%d أخرى" % (len(unknown) - 3)
+    return {"name": name, "ok": False, "level": "warn",
+            "detail": detail,
+            "fix": "صحّح المفتاح في config.yaml "
+                   "(راجع config.example.yaml) — الإعدادات غير "
+                   "المعروفة تُتجاهل بصمت"}
+
+
+def run_checks(cfg=None, fast=False):
+    """شغّل كل الفحوصات. يرجع قائمة قواميس (بالترتيب الظاهر للمستخدم).
+
+    جولة أنماط المشاريع v0.1.68: 34 فحصًا (29 السابقة + 5
+    تغطية: الإصدار، سجل المهام، الرصيد المخزَّن، مفاتيح API
+    الرسمية، مفاتيح الإعداد)؛ وجولة أنماط Mimvox (W5):
+    +1 بوابة عتاد (رام/قرص) = 35.
+
+    `fast=True` يتخطى الفحصين البطيئين التحذيريين فقط (PATH في
+    shell جديدة + خادم OmniRoute — كلاهما warn لا error)؛
+    لبوابة دفعة الإنتاج قبل التنفيذ — فلا يغيّر نتيجة البوابة
+    (التي توقف الدفعة عند error فقط) ويبقيها سريعة.
+    """
     cfg = cfg or {}
     p = dict(DEFAULT_PATHS)
     if cfg.get("openmontage", {}).get("root"):
         p["openmontage_root"] = cfg["openmontage"]["root"]
     if cfg.get("concat", {}).get("bin"):
         p["concat_bin"] = cfg["concat"]["bin"]
-    if cfg.get("headless", {}).get("editor"):
+    if (cfg.get("headless") or {}).get("editor"):
         p["headless_editor"] = cfg["headless"]["editor"]
     if cfg.get("paths", {}).get("videos_dir"):
         p["videos_dir"] = cfg["paths"]["videos_dir"]
@@ -484,6 +747,7 @@ def run_checks(cfg=None):
 
     checks = [
         _canary_check(),
+        _version_check(),
         _python_check(),
         _check("ffmpeg", "ffmpeg (أساسي للريندر)"),
         _check("ffprobe", "ffprobe (قراءة مدد الفيديو)"),
@@ -492,9 +756,14 @@ def run_checks(cfg=None):
         _check("npm", "npm (لتثبيت OmniRoute)", level="warn"),
         _check("melt", "melt/MLT (خلفية تجميع بديلة)", level="warn"),
         _check("yt-dlp", "yt-dlp (لتحليل المراجع)", level="warn"),
-        _check("piper", "Piper (ثنائي السرد)"),
+        # Piper وثنائيه وموديله وheadless-editor: تحذير لا خطأ
+        # (جولة v0.1.68): غيابها لا يمنع المجموعة الكاملة —
+        # الاختبارات تتخطى مساراتها أو تحاكيها، وheadless خلفية
+        # بديلة من ثلاث — وكان مستوى error يُسقط `doctor --json`
+        # في CI برمز 7 رغم أن الحاوية لا تحوي هذه الأدوات أصلًا.
+        _check("piper", "Piper (ثنائي السرد)", level="warn"),
         _file_check(long_narration.PIPER_MODEL, "موديل صوت Piper "
-                    "(ar_JO-kareem-medium)",
+                    "(ar_JO-kareem-medium)", level="warn",
                     fix="نزّل الموديل من "
                         "https://huggingface.co/rhasspy/piper-voices/"
                         "resolve/main/ar/ar_JO/kareem/medium/"
@@ -502,7 +771,7 @@ def run_checks(cfg=None):
                         "~/workspace/tts-models/ (ومعه ملف الإعداد "
                         "من الرابط نفسه + .json) — أو شغّل bash setup.sh"),
         _file_check(p["headless_editor"], "محرر headless-editor "
-                    "(خلفية التجربة)",
+                    "(خلفية التجربة)", level="warn",
                     fix="headless-editor نواة خاصة بالمالك غير متاحة "
                         "علنًا — لا استنساخ لها؛ والبديل لـ `run` هو "
                         "`--backend mlt` أو `concat`"),
@@ -519,8 +788,10 @@ def run_checks(cfg=None):
         _writable_dir_check(p["videos_dir"], "مجلد الفيديو (قابل للكتابة)"),
         _writable_dir_check(p["runs_dir"], "مجلد التشغيل (قابل للكتابة)"),
         _check("omniroute", "OmniRoute (بوابة الذكاء)", level="warn"),
-        _clean_shell_path_check(),
-        _omniroute_server_check(),
+        # fast=True يتخطى هذين الفحصين البطيئين التحذيريين
+        # (انظر docstring أعلاه) — لبوابة الدفعة فقط.
+        *([] if fast else [_clean_shell_path_check()]),
+        *([] if fast else [_omniroute_server_check()]),
         _omniroute_loopback_check(),
         _dir_check(p["openmontage_root"], "OpenMontage (خط الإنتاج)",
                    level="warn",
@@ -537,6 +808,11 @@ def run_checks(cfg=None):
                     fix="شغّل setup.sh لإنشائها (أو تجاهلها إن لم تنشر "
                         "على يوتيوب عبر API)"),
         _queue_check(cfg),
+        _jobs_registry_check(cfg),
+        _stored_balance_check(cfg),
+        _official_api_keys_check(),
+        _config_keys_check(cfg),
+        _hardware_gate_check(),
         _protect_check(cfg),
     ]
     return checks
@@ -582,7 +858,7 @@ def run_llm_checks(cfg=None):
     (ركن ثانٍ — مفتاح/اتصال) وOllama المحلي (ساق أخيرة —
     تحذير فقط).
     قسم منفصل بعدّاده الخاص — لا تغيّر عدد فحوصات doctor
-    الأساسية (29 بعد إضافة فحصي الكناري وloopback، جولة v0.1.65)."""
+    الأساسية (35 بعد بوابة العتاد، جولة أنماط Mimvox)."""
     return [
         _check("omniroute", "OmniRoute CLI (بوابة الذكاء)",
                level="warn"),
@@ -663,7 +939,8 @@ def format_report(checks, host_checks=None):
     في المسار البشري — فتُلحق هنا صراحةً: إن مُرّرت
     `host_checks` تُستخدم كما هي، وإن غابت وكان `checks` هو
     تقرير doctor الرئيسي (فيه فحص الترخيص) تُقيَّم عبر
-    `run_host_checks()` لتكون «34/34» حقيقية لا ادعاءً؛ أما
+    `run_host_checks()` لتكون «40/40» حقيقية لا ادعاءً (35
+    أساسية + ترخيص + 4 مضيف، بعد بوابة العتاد)؛ أما
     قسما --accounts و--llm (بلا فحص ترخيص) فيبقيان بعدّادهما
     الخاص بلا فحوص مضيف. منطق PASS/FAIL لا يتغيّر: فحوص
     المضيف تحذيرية فقط، فلا ترفع عدد الأخطاء ولا رمز الخروج.
@@ -824,6 +1101,131 @@ def _network_check(urlopen=None, timeout=5):
                                  "`python3 studio.py doctor`"}
 
 
+# ------------------------------------------------------------------
+# بوابة العتاد/الموارد (جولة أنماط Mimvox، النمطان #10 و#9، W5):
+# فحص مهذب مغلق-عند-الفشل (fail-closed) لموارد الجهاز قبل أي
+# بناء ثقيل — يسمّي الحد الأدنى والقيمة الفعلية بالعربية،
+# وغياب GPU حقيقة لا خطأ بحد ذاته (الاستوديو يعمل على CPU).
+# دالة نقية قابلة للحقن في الاختبارات (meminfo_path/disk_path).
+# ------------------------------------------------------------------
+
+# حدود الاستوديو نفسه: يعمل على CPU بلا GPU، برام 4GB و1GB
+# مساحة حرة — فالفحص الموصول في run_checks تحذير لا خطأ.
+STUDIO_MINIMUMS = {"min_ram_gb": 4.0, "min_disk_gb": 1.0,
+                   "needs_gpu": False}
+
+HARDWARE_GATE_NAME = "موارد الجهاز (رام/قرص)"
+
+
+def _read_total_ram_gb(meminfo_path=None):
+    """إجمالي الرام بالغيغابايت من /proc/meminfo (MemTotal
+    بالكيلوبايت)؛ None إن تعذّرت القراءة أو غاب السطر."""
+    path = meminfo_path or "/proc/meminfo"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("MemTotal:"):
+                    return float(line.split()[1]) / (1024 ** 2)
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _gpu_present():
+    """وجود GPU بأفضل جهد: nvidia-smi إن وُجد (ويُقبل خرجه
+    غير الفارغ فقط)، وإلا /proc/driver/nvidia؛ وغيابهما معًا
+    يعني «لا GPU» — حقيقة لا خطأ."""
+    if shutil.which("nvidia-smi"):
+        try:
+            proc = subprocess.run(
+                ["nvidia-smi", "--query-gpu=name",
+                 "--format=csv,noheader"],
+                capture_output=True, text=True, timeout=5)
+            if proc.returncode == 0 and (proc.stdout or "").strip():
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return os.path.exists("/proc/driver/nvidia")
+
+
+def hardware_gate(requirements, meminfo_path=None, disk_path=None):
+    """بوابة موارد نقية: `requirements` قاموس فيه
+    `min_ram_gb` و`min_disk_gb` و`needs_gpu` (bool).
+
+    ترجع `{"ok", "verdict", "detail", "missing", "ram_gb",
+    "disk_gb", "gpu"}`؛ و`missing` أسماء ثابتة من
+    ("ram"، "disk"، "gpu"). مغلقة-عند-الفشل: أي قيمة لا
+    يمكن قياسها تُعامل كمفقودة حتى يُتحقق منها — والرسالة
+    عربية مهذبة تسمّي الحد الأدنى والمتاح («يحتاج X GB رام
+    على الأقل — المتاح Y GB»). غياب GPU لا يُسقط البوابة
+    إلا إن طُلبت GPU صراحةً (`needs_gpu=True`).
+    """
+    req = dict(requirements or {})
+    min_ram = float(req.get("min_ram_gb", 4.0))
+    min_disk = float(req.get("min_disk_gb", 1.0))
+    needs_gpu = bool(req.get("needs_gpu", False))
+    ram_gb = _read_total_ram_gb(meminfo_path)
+    try:
+        disk_gb = (shutil.disk_usage(
+            os.path.expanduser(str(disk_path or STUDIO_DIR))).free
+            / (1024 ** 3))
+    except OSError:
+        disk_gb = None
+    gpu = _gpu_present()
+    missing = []
+    lines = []
+    if ram_gb is None:
+        missing.append("ram")
+        lines.append("تعذّر قراءة ذاكرة الجهاز — تُعامل كغير "
+                     "كافية حتى يُتحقق منها")
+    elif ram_gb < min_ram:
+        missing.append("ram")
+        lines.append("يحتاج %.1f GB رام على الأقل — المتاح %.1f GB"
+                     % (min_ram, ram_gb))
+    if disk_gb is None:
+        missing.append("disk")
+        lines.append("تعذّر قراءة مساحة القرص الحرة — تُعامل "
+                     "كغير كافية حتى يُتحقق منها")
+    elif disk_gb < min_disk:
+        missing.append("disk")
+        lines.append("يحتاج %.1f GB مساحة حرة على الأقل — "
+                     "المتاح %.1f GB" % (min_disk, disk_gb))
+    if needs_gpu and not gpu:
+        missing.append("gpu")
+        lines.append("يحتاج بطاقة رسوميات (GPU) — لم يُعثر "
+                     "على أي بطاقة")
+    ok = not missing
+    if ok:
+        gpu_note = ("مع بطاقة رسوميات" if gpu
+                    else "بلا بطاقة رسوميات (لا حاجة لها)")
+        detail = ("موارد الجهاز كافية: رام %.1f GB، مساحة حرة "
+                  "%.1f GB، %s" % (ram_gb, disk_gb, gpu_note))
+        verdict = "pass"
+    else:
+        detail = "موارد الجهاز غير كافية: " + "؛ ".join(lines)
+        verdict = "fail"
+    return {"ok": ok, "verdict": verdict, "detail": detail,
+            "missing": missing, "ram_gb": ram_gb,
+            "disk_gb": disk_gb, "gpu": gpu}
+
+
+def _hardware_gate_check(requirements=None, meminfo_path=None,
+                         disk_path=None):
+    """فحص doctor لبوابة العتاد: تحذير دائمًا لا خطأ — فضعف
+    الجهاز لا يمنع `doctor` الأخضر في CI، لكنه يظهر بصدق
+    على الآلات الضعيفة. `meminfo_path`/`disk_path` للحقن
+    في الاختبارات."""
+    gate = hardware_gate(requirements or STUDIO_MINIMUMS,
+                         meminfo_path=meminfo_path,
+                         disk_path=disk_path)
+    return {"name": HARDWARE_GATE_NAME, "ok": gate["ok"],
+            "level": "warn", "detail": gate["detail"],
+            "fix": ("" if gate["ok"]
+                    else "أغلق البرامج الثقيلة أو حرّر مساحة "
+                         "على القرص ثم أعد `python3 studio.py "
+                         "doctor`")}
+
+
 def _disk_space_check(path=None, min_free_gb=1.0):
     """فحص مساحة القرص: مساحة حرة ≥ `min_free_gb` في `path`
     (الافتراضي مجلد الاستوديو). تحذير فقط عند الضيق."""
@@ -865,7 +1267,7 @@ def run_host_checks(cfg=None, disk_path=None, min_free_gb=1.0,
 
 
 def run_all_checks(cfg=None, **host_kwargs):
-    """كل الفحوصات: الأساسية (29) + المضيف. عدد الأساسية
+    """كل الفحوصات: الأساسية (35) + المضيف. عدد الأساسية
     لا يتغيّر — فحوص المضيف قسم إضافي بعدها."""
     return run_checks(cfg) + run_host_checks(cfg, **host_kwargs)
 

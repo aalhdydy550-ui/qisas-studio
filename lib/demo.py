@@ -213,9 +213,59 @@ def build_demo_project(cfg, work_dir):
     return project, info
 
 
+def _render_demo_mlt(cfg, project, info, work_dir, out_path):
+    """ريندر الديمو عبر MLT/melt — بديل headless عند غياب المحرر.
+
+    جولة v0.1.68: نسخة جديدة بلا config.yaml تحمل
+    headless.editor=None فكان `run --demo` يفشل بـTypeError —
+    والديمو تجربة أول تشغيل لمستخدم جديد فيجب أن ينجح دائمًا.
+    يحوّل مشروع الديمو إلى بيان MLT: تسلسل الصور + عبارات
+    الكابشن بتوقيتاتها المطلقة + مدة السرد؛ والهوك عنوان 0–4ث
+    أسفل الشاشة كما في مسار headless. مدة كل صورة = مدة السرد
+    / عدد الصور فيبقى المجموع مساويًا لمدة السرد (بلا Ken Burns
+    — لا يدعمها MLT — لكن الصور والكابشنات والسرد كما هي).
+    أي فشل هنا DemoError عربي (يلتقطه موزّع `run --demo`).
+    """
+    from lib import mlt_stage
+    images = [t for t in project["tracks"] if t["type"] == "image"]
+    if not images:
+        raise DemoError("مشروع الديمو بلا صور — لا يمكن ريندره عبر MLT")
+    assets_dir = os.path.join(work_dir, "assets")
+    manifest = {
+        "project": "demo",
+        "sequence": [os.path.basename(t["src"]) for t in images],
+        "phrases": [{"text": c["text"], "start": c["start"],
+                     "end": c["end"]} for c in info["chunks"]],
+        "narration_duration": info["duration"],
+        "image_clip_seconds": info["duration"] / len(images),
+    }
+    fill_dir = os.path.join(work_dir, "mlt-images")
+    try:
+        mlt_stage.prepare_fill_images(
+            manifest, assets_dir, fill_dir,
+            int(cfg["video"]["width"]), int(cfg["video"]["height"]))
+        mlt_path = os.path.join(work_dir, "demo-project.mlt")
+        xml_text = mlt_stage.build_mlt(
+            manifest, info["hook"], assets_dir, cfg["video"],
+            images_dir=fill_dir)
+        with open(mlt_path, "w", encoding="utf-8") as f:
+            f.write(xml_text)
+        return mlt_stage.render_mlt(mlt_path, out_path)
+    except mlt_stage.MltError as e:
+        raise DemoError(
+            "فشل ريندر الديمو عبر MLT (البديل عند غياب محرر "
+            "headless): %s" % e)
+
+
 def run_demo(cfg, out_path, studio_dir=None, runs_dir=None,
              backend="headless", dry_run=False):
     """نفّذ التجربة كاملة: بناء + ريندر + شعار. يرجع معلومات الناتج.
+
+    المحرر مضبوط وموجود → ريندر headless كما قبل؛ وإن كان غير
+    مضبوط (None) أو مساره غير موجود → ريندر عبر MLT/melt
+    (جولة v0.1.68) — والديمو تجربة أول تشغيل فلا يجوز أن يفشل
+    بغياب أداة المالك. يرجع القاموس مع "backend" الفعلي
+    ("headless" أو "mlt").
 
     مع dry_run=True: خطة فقط — يقرأ القصة والبيانات الوصفية ويرجع
     المخرجات المتوقعة بلا بناء سرد وبلا ريندر وبلا شعار وبلا أي
@@ -228,11 +278,16 @@ def run_demo(cfg, out_path, studio_dir=None, runs_dir=None,
     if dry_run:
         demo_data = load_demo(studio_dir)
         video = cfg.get("video") or {}
+        # الخلفية الفعلية المتوقعة: المحرر مضبوط وموجود → headless،
+        # وإلا MLT — نفس قاعدة مسار الريندر الحقيقي أدناه (ع17).
+        _editor = (cfg.get("headless") or {}).get("editor")
+        _effective = ("headless" if _editor and os.path.isfile(
+            os.path.expanduser(_editor)) else "mlt")
         return {"dry_run": True, "output": out_path,
                 "title": demo_data["title"], "hook": demo_data["hook"],
                 "moral": demo_data["moral"],
                 "scenes": len(demo_data["scenes"]),
-                "backend": backend,
+                "backend": _effective,
                 "width": int(video.get("width", 720)),
                 "height": int(video.get("height", 1280))}
     studio_dir = studio_dir or STUDIO_DIR
@@ -245,11 +300,22 @@ def run_demo(cfg, out_path, studio_dir=None, runs_dir=None,
     project_path = os.path.join(work_dir, "demo-project.json")
     with open(project_path, "w", encoding="utf-8") as f:
         json.dump(project, f, ensure_ascii=False, indent=2)
-    editor_path = os.path.expanduser(cfg["headless"]["editor"])
+    editor = (cfg.get("headless") or {}).get("editor")
+    editor_path = os.path.expanduser(editor) if editor else None
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
-    result = headless_stage.render_project(editor_path, project_path,
-                                           out_path)
+    if editor_path and os.path.isfile(editor_path):
+        # المحرر مضبوط وموجود — المسار الأصلي كما هو تمامًا.
+        result = headless_stage.render_project(editor_path, project_path,
+                                               out_path)
+        used_backend = "headless"
+    else:
+        # نسخة جديدة بلا محرر مضبوط (None أو مسار غير موجود):
+        # الديمو تجربة أول تشغيل فيجب أن ينجح — ريندر عبر MLT.
+        print("محرر headless غير مضبوط — الديمو يُرنَّد عبر MLT "
+              "(melt) بدلًا منه")
+        result = _render_demo_mlt(cfg, project, info, work_dir, out_path)
+        used_backend = "mlt"
     watermark.apply_watermark(out_path, out_path)
     log = {"run": run_id, "story": "demo", "title": info["title"],
            "duration": info["duration"], "scenes": info["scenes"],
@@ -262,5 +328,6 @@ def run_demo(cfg, out_path, studio_dir=None, runs_dir=None,
             "run_dir": work_dir, "run_id": run_id,
             "seconds": result["seconds"],
             "size_bytes": os.path.getsize(out_path),
+            "backend": used_backend,
             "title": info["title"], "hook": info["hook"],
             "moral": info["moral"]}

@@ -538,3 +538,66 @@ def translate_llm_all_failed(text, lang="ar"):
     count = int(m.group(1))
     parts = m.group(2).strip() or t("llm_all_failed_none", "en")
     return t("llm_all_failed", "en", count, parts)
+
+
+# --- قاموس مصطلحات التوليد الثابت (جولة أنماط v0.1.68) ---
+# google-flow-mcp §9.4.2: القاعدة — **البرومبتات إنجليزية،
+# والراوي والكابشن عربي**. أسماء الشخصيات والأماكن في
+# القاموس أدناه **لا تُترجم** ترجمة حرة أبدًا؛ يُستخدم
+# المقابل الإنجليزي الثابت حرفيًا في كل برومبت توليد،
+# فيبقى البطل والمكان نفسهما عبر كل الحلقات والروايات.
+# المصدر: أبطال وأماكن روايات الاستوديو القائمة فقط
+# (كهف الأسرار / بئر النداء / مرآة الغائب).
+PROMPT_GLOSSARY = {
+    # أبطال رواية «كهف الأسرار» — قرية «عين الزيتون».
+    "حاتم": "Hatem",
+    "سفيان": "Sufyan",
+    "عين الزيتون": "Ain al-Zaytoun",
+    "كهف الأسرار": "Cave of Secrets",
+    # أبطال رواية «بئر النداء» — واحة «السدرة».
+    "جاد": "Jad",
+    "الشيخ رشيد": "Sheikh Rashid",
+    "السدرة": "Al-Sidra",
+    "أم الرمال": "Umm al-Rimal",
+    "بئر النداء": "Well of the Call",
+    # أبطال رواية «مرآة الغائب» — جزيرة المرايا.
+    "طارق": "Tariq",
+    "لمى": "Lama",
+    "المعلم بدر": "Master Badr",
+    "مرآة الغائب": "Mirror of the Absent",
+}
+
+# قاعدة فصل اللغات: برومبتات التوليد إنجليزية، والراوي
+# والكابشن عربي دائمًا.
+PROMPT_LANGUAGE_RULE = {
+    "prompt_lang": "en",
+    "narrator_lang": "ar",
+    "caption_lang": "ar",
+}
+
+
+def prompt_language_rule():
+    """قاعدة فصل اللغات: نسخة من PROMPT_LANGUAGE_RULE."""
+    return dict(PROMPT_LANGUAGE_RULE)
+
+
+def glossary_lookup(arabic_name):
+    """المقابل الإنجليزي الثابت لاسم/مكان عربي، أو None
+    إن لم يكن في القاموس (لا تخمين — غير المسجَّل يبقى
+    كما هو في النص العربي)."""
+    if not isinstance(arabic_name, str):
+        return None
+    return PROMPT_GLOSSARY.get(arabic_name.strip())
+
+
+def apply_glossary(text):
+    """استبدل أسماء القاموس في نص بمقابلاتها الإنجليزية
+    الثابتة (الأطول أولًا حتى لا يكسر «الشيخ رشيد» مثلًا
+    استبدالٌ جزئي). نص غير نصي يرجع كما هو."""
+    if not isinstance(text, str) or not text:
+        return text
+    result = text
+    for arabic in sorted(PROMPT_GLOSSARY, key=len, reverse=True):
+        if arabic in result:
+            result = result.replace(arabic, PROMPT_GLOSSARY[arabic])
+    return result

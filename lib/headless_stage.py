@@ -114,12 +114,25 @@ def build_project(manifest, title, assets_dir, video_cfg):
 def render_project(editor_path, project_path, out_path, timeout=900):
     """شغّل `editor.py render` على مشروع JSON. يرجع قاموس النتيجة.
 
-    يرفع HeadlessError برسالة عربية عند أي فشل (ثنائي مفقود،
-    مهلة، خروج غير صفري، بلا ملف خرج).
+    يرفع HeadlessError برسالة عربية عند أي فشل (محرر غير مضبوط،
+    ثنائي مفقود، مهلة، خروج غير صفري، بلا ملف خرج). عند غياب
+    المحرر (None أو "None" من expand أو مسار غير موجود) تسمّي
+    الرسالة البديلين `--backend mlt` أو `--backend concat` بدل
+    TypeError أو ذكر ملف «None» (جولة v0.1.68).
     """
+    if (not editor_path
+            or not isinstance(editor_path, (str, os.PathLike))
+            or (isinstance(editor_path, str)
+                and editor_path.strip() in ("", "None"))):
+        raise HeadlessError(
+            "محرر headless غير مضبوط في config.yaml — اضبط "
+            "headless.editor على مسار editor.py، أو استخدم خلفية "
+            "بديلة لا تحتاجه: `--backend mlt` أو `--backend concat`")
     if not os.path.isfile(editor_path):
-        raise HeadlessError("ملف محرر headless غير موجود: %s"
-                            % editor_path)
+        raise HeadlessError(
+            "ملف محرر headless غير موجود: %s — إن لم يكن المحرر "
+            "مضبوطًا استخدم خلفية بديلة: `--backend mlt` أو "
+            "`--backend concat`" % editor_path)
     cmd = [sys.executable, editor_path, "render", project_path,
            "-o", out_path]
     t0 = time.time()

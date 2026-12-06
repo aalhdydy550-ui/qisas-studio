@@ -21,6 +21,7 @@
 import fcntl
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import time
@@ -952,3 +953,686 @@ def format_jobs(jobs):
             line += " (%s)" % str(job["error"])[:120]
         lines.append(line)
     return "\n".join(lines)
+
+
+# ============================================================
+# سجل توليد موحَّد في SQLite + نموذج job_id والاستطلاع
+# (جولة أنماط flow-agent §6.2/§9.5.4 + google-flow-mcp §6.3/§9.3)
+#
+# قرار المنسق: يُبنى فوق القائم لا مخزن جديد منافس — مخزن
+# SQLite واحد (`runs/flow.db`) بجداول `generations`/`media`/
+# `accounts`، وسجل المهام JSONL أعلاه (`jobs.jsonl`) وسجل
+# التشغيل (`lib/run_record.py`) ودفتر التكلفة
+# (`lib/cost_ledger.py`) باقية كما هي؛ و`record_generation`
+# هنا هو نقطة الكتابة الواحدة التي تعكس إليها المحوّلات
+# (cost_ledger.record_generation_cost وrun_record).
+#
+# حالات التوليد صريحة: queued / running / succeeded / failed /
+# empty (فارغ — بلا مخرجات) — غير حالات سجل المهام القديم
+# (running/done/...) فلا تُخلط بهما.
+#
+# لا يوجد هنا أي اتصال بـFlow ولا أتمتة متصفح ولا كوكيز:
+# `start_job` يسجّل الطلب ويعيد معرّفًا فورًا، و`check_job`
+# يستطلع الحالة المحفوظة (أو قارئ حالة يحقنه المستدعي —
+# عامل آخر يربط القارئ الحي بأوامر CLI)، و`show_latest`
+# يعيد أحدث مخرج محفوظ. التوليد الفعلي يدوي في Flow اليوم.
+# ============================================================
+
+FLOW_DB_FILENAME = "flow.db"
+
+GENERATION_KINDS = ("image", "video")
+GENERATION_STATUSES = ("queued", "running", "succeeded", "failed",
+                       "empty")
+GENERATION_TERMINAL_STATUSES = ("succeeded", "failed", "empty")
+
+# مهلة الاستطلاع لكل استدعاء (45 ثانية — كما في الأداة
+# المرجعية) والمهلة القصوى للانتظار حسب النوع.
+POLL_WAIT_SECONDS = 45
+GENERATION_MAX_WAIT_SECONDS = {"video": 600, "image": 240}
+# إعادة تحميل الحالة عند فقدان النتيجة قبل إعلان الفشل.
+RELOAD_ATTEMPTS = 2
+
+# أسماء بديلة لأنواع التوليد تُطبَّع إلى image/video.
+_GENERATION_KIND_ALIASES = {
+    "image": "image",
+    "generate_frame": "image",
+    "frame": "image",
+    "video": "video",
+    "text_to_video": "video",
+    "frames_to_video": "video",
+    "reference_to_video": "video",
+}
+
+_GENERATION_COLUMNS = (
+    "job_id", "prompt", "kind", "aspect", "duration_seconds",
+    "status", "elapsed_seconds", "credits_spent",
+    "credits_certain", "credits_before", "credits_after",
+    "credits_used", "credits_cost", "file_path", "model",
+    "quality", "count", "start_frame", "max_budget_credits",
+    "payload_json", "error", "reload_attempts", "created_at",
+    "updated_at",
+)
+
+# حقول يقبلها update_generation (بما فيها created_at — لضبط
+# المهلة في الاختبار وتسجيل وقت بدء فعلي من قارئ خارجي).
+_UPDATEABLE_GENERATION_FIELDS = set(_GENERATION_COLUMNS) - {"job_id"}
+
+
+def flow_db_path(runs_dir):
+    """مسار مخزن التوليد الموحّد (runs/flow.db)."""
+    base = os.path.abspath(os.path.expanduser(runs_dir))
+    return os.path.join(base, FLOW_DB_FILENAME)
+
+
+def _default_runs_dir():
+    """مجلد runs الافتراضي (جذر الاستوديو/runs)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(root, "runs")
+
+
+def _flow_db_connect(runs_dir):
+    """اتصال SQLite بالمخزن (يُنشئ المجلد والجداول إن غابا)."""
+    path = flow_db_path(runs_dir)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return conn
+
+
+def ensure_flow_db(runs_dir):
+    """أنشئ جداول المخزن الموحّد إن غابت (وهجّر أعمدة ناقصة).
+
+    جداول: generations (سجل كل طلب توليد) وmedia (مخرجات
+    قابلة لإعادة الاستخدام بإطار/معرّف) وaccounts (رصيد
+    الحساب الواحد — بلا تجميع حسابات). يرجع مسار قاعدة
+    البيانات.
+    """
+    path = flow_db_path(runs_dir)
+    with _REGISTRY_THREAD_LOCK:
+        conn = _flow_db_connect(runs_dir)
+        try:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS generations ("
+                "job_id TEXT PRIMARY KEY, prompt TEXT, kind TEXT, "
+                "aspect TEXT, duration_seconds REAL, status TEXT, "
+                "elapsed_seconds REAL, credits_spent INTEGER, "
+                "credits_certain INTEGER, credits_before INTEGER, "
+                "credits_after INTEGER, credits_used INTEGER, "
+                "credits_cost INTEGER, file_path TEXT, model TEXT, "
+                "quality TEXT, count INTEGER, start_frame TEXT, "
+                "max_budget_credits INTEGER, payload_json TEXT, "
+                "error TEXT, reload_attempts INTEGER DEFAULT 0, "
+                "created_at TEXT, updated_at TEXT)")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS media ("
+                "media_id TEXT PRIMARY KEY, job_id TEXT, "
+                "file_path TEXT, kind TEXT, created_at TEXT)")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS accounts ("
+                "account_id TEXT PRIMARY KEY, label TEXT, "
+                "balance_units INTEGER, updated_at TEXT)")
+            # هجرة أعمدة أضيفت بعد إنشاء قاعدة قديمة.
+            existing = {row[1] for row in conn.execute(
+                "PRAGMA table_info(generations)")}
+            for column, definition in (
+                    ("payload_json", "TEXT"),
+                    ("reload_attempts", "INTEGER DEFAULT 0"),
+                    ("credits_before", "INTEGER"),
+                    ("credits_after", "INTEGER"),
+                    ("credits_used", "INTEGER"),
+                    ("credits_cost", "INTEGER"),
+                    ("credits_certain", "INTEGER")):
+                if column not in existing:
+                    conn.execute("ALTER TABLE generations ADD COLUMN "
+                                 "%s %s" % (column, definition))
+            conn.commit()
+        finally:
+            conn.close()
+    return path
+
+
+def _generation_row_to_dict(row):
+    """صف SQLite ← قاموس (مع حقل payload مفكوكًا إن وُجد)."""
+    if row is None:
+        return None
+    record = dict(row)
+    payload = record.get("payload_json")
+    if payload:
+        try:
+            record["payload"] = json.loads(payload)
+        except ValueError:
+            record["payload"] = None
+    record["credits_certain"] = bool(record.get("credits_certain"))
+    return record
+
+
+def _now_iso():
+    return now_cairo_iso()
+
+
+def normalize_generation_kind(kind):
+    """طبّع نوع توليد إلى image/video؛ ValueError عند مجهول."""
+    key = str(kind or "").strip().lower()
+    if key in _GENERATION_KIND_ALIASES:
+        return _GENERATION_KIND_ALIASES[key]
+    raise JobRegistryError(
+        "نوع التوليد غير صالح: %s (المسموح: %s)"
+        % (kind, "/".join(sorted(
+            set(_GENERATION_KIND_ALIASES.values())))))
+
+
+def record_generation(runs_dir, job_id, prompt=None, kind="video",
+                      aspect="9:16", duration_seconds=None,
+                      status="queued", elapsed_seconds=None,
+                      credits_spent=None, credits_certain=True,
+                      credits_before=None, credits_after=None,
+                      credits_used=None, credits_cost=None,
+                      file_path=None, model=None, quality=None,
+                      count=None, start_frame=None,
+                      max_budget_credits=None, payload=None,
+                      error=None):
+    """سجّل/حدّث طلب توليد في المخزن الموحّد (upsert).
+
+    نقطة الكتابة الواحدة التي تعكس إليها محوّلات
+    cost_ledger وrun_record. job_id إلزامي؛ والحالة إحدى
+    الحالات الخمس الصريحة؛ والنوع image/video. يرجع السجل
+    كاملًا بعد الكتابة. يرفع JobRegistryError عند نوع/حالة
+    غير صالحة.
+    """
+    if not (job_id or "").strip():
+        raise JobRegistryError("معرّف المهمة مطلوب")
+    kind = normalize_generation_kind(kind)
+    if status not in GENERATION_STATUSES:
+        raise JobRegistryError(
+            "حالة التوليد غير صالحة: %s (المسموح: %s)"
+            % (status, "/".join(GENERATION_STATUSES)))
+    ensure_flow_db(runs_dir)
+    now = _now_iso()
+    values = {
+        "job_id": job_id,
+        "prompt": prompt,
+        "kind": kind,
+        "aspect": aspect,
+        "duration_seconds": duration_seconds,
+        "status": status,
+        "elapsed_seconds": elapsed_seconds,
+        "credits_spent": credits_spent,
+        "credits_certain": 1 if credits_certain else 0,
+        "credits_before": credits_before,
+        "credits_after": credits_after,
+        "credits_used": credits_used,
+        "credits_cost": credits_cost,
+        "file_path": file_path,
+        "model": model,
+        "quality": quality,
+        "count": count,
+        "start_frame": start_frame,
+        "max_budget_credits": max_budget_credits,
+        "payload_json": (json.dumps(payload, ensure_ascii=False,
+                                    default=str)
+                         if payload is not None else None),
+        "error": (str(error)[:2000] if error is not None else None),
+        "reload_attempts": 0,
+        "created_at": now,
+        "updated_at": now,
+    }
+    with _REGISTRY_THREAD_LOCK:
+        conn = _flow_db_connect(runs_dir)
+        try:
+            existing = conn.execute(
+                "SELECT * FROM generations WHERE job_id = ?",
+                (job_id,)).fetchone()
+            if existing is None:
+                columns = ", ".join(_GENERATION_COLUMNS)
+                placeholders = ", ".join("?" * len(_GENERATION_COLUMNS))
+                conn.execute(
+                    "INSERT INTO generations (%s) VALUES (%s)"
+                    % (columns, placeholders),
+                    [values[c] for c in _GENERATION_COLUMNS])
+            else:
+                current = dict(existing)
+                for key, value in values.items():
+                    if key in ("job_id", "created_at"):
+                        continue
+                    # لا تراجع عن حالة نهائية: عكس لاحق (مثلًا من
+                    # دفتر التكلفة بعد الاكتمال) لا يُرجع مهمة
+                    # succeeded/failed/empty إلى queued/running.
+                    if (key == "status"
+                            and current.get("status") in
+                            GENERATION_TERMINAL_STATUSES
+                            and value not in
+                            GENERATION_TERMINAL_STATUSES):
+                        continue
+                    # None تعني «لا تغيير» عند التحديث — ما عدا
+                    # الحقول الصريحة القابلة للمسح (error/file_path
+                    # تُمسح بـ"" لا بـNone).
+                    if value is not None:
+                        current[key] = value
+                current["updated_at"] = now
+                assignments = ", ".join(
+                    "%s = ?" % c for c in _GENERATION_COLUMNS
+                    if c != "job_id")
+                conn.execute(
+                    "UPDATE generations SET %s WHERE job_id = ?"
+                    % assignments,
+                    [current[c] for c in _GENERATION_COLUMNS
+                     if c != "job_id"] + [job_id])
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM generations WHERE job_id = ?",
+                (job_id,)).fetchone()
+            return _generation_row_to_dict(row)
+        finally:
+            conn.close()
+
+
+def get_generation(runs_dir, job_id):
+    """اجلب طلب توليد بالمعرّف؛ None إن غاب."""
+    ensure_flow_db(runs_dir)
+    conn = _flow_db_connect(runs_dir)
+    try:
+        row = conn.execute(
+            "SELECT * FROM generations WHERE job_id = ?",
+            (job_id,)).fetchone()
+        return _generation_row_to_dict(row)
+    finally:
+        conn.close()
+
+
+def update_generation(runs_dir, job_id, **fields):
+    """حدّث حقول طلب توليد؛ ارجع سجله أو None إن غاب.
+
+    الحقول من _UPDATEABLE_GENERATION_FIELDS فقط — حقل مجهول
+    يرفع JobRegistryError. الانتقال إلى حالة نهائية يختم
+    updated_at؛ وelapsed_seconds تُحسب من created_at إن
+    غابت عند الانتقال النهائي.
+    """
+    unknown = set(fields) - _UPDATEABLE_GENERATION_FIELDS
+    if unknown:
+        raise JobRegistryError(
+            "حقول توليد غير صالحة: %s" % ", ".join(sorted(unknown)))
+    if "status" in fields and fields["status"] not in GENERATION_STATUSES:
+        raise JobRegistryError(
+            "حالة التوليد غير صالحة: %s (المسموح: %s)"
+            % (fields["status"], "/".join(GENERATION_STATUSES)))
+    if "kind" in fields:
+        fields["kind"] = normalize_generation_kind(fields["kind"])
+    ensure_flow_db(runs_dir)
+    with _REGISTRY_THREAD_LOCK:
+        conn = _flow_db_connect(runs_dir)
+        try:
+            row = conn.execute(
+                "SELECT * FROM generations WHERE job_id = ?",
+                (job_id,)).fetchone()
+            if row is None:
+                return None
+            current = dict(row)
+            for key, value in fields.items():
+                if key == "payload":
+                    current["payload_json"] = json.dumps(
+                        value, ensure_ascii=False, default=str)
+                elif key == "credits_certain":
+                    current[key] = 1 if value else 0
+                else:
+                    current[key] = value
+            current["updated_at"] = _now_iso()
+            if (current.get("status") in GENERATION_TERMINAL_STATUSES
+                    and current.get("elapsed_seconds") is None):
+                current["elapsed_seconds"] = _elapsed_since(
+                    current.get("created_at"))
+            assignments = ", ".join(
+                "%s = ?" % c for c in _GENERATION_COLUMNS
+                if c != "job_id")
+            conn.execute(
+                "UPDATE generations SET %s WHERE job_id = ?"
+                % assignments,
+                [current[c] for c in _GENERATION_COLUMNS
+                 if c != "job_id"] + [job_id])
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM generations WHERE job_id = ?",
+                (job_id,)).fetchone()
+            return _generation_row_to_dict(row)
+        finally:
+            conn.close()
+
+
+def _elapsed_since(created_at, now=None):
+    """ثوانٍ منقضية منذ created_at (ISO) — أو None إن تعذّر."""
+    if not created_at:
+        return None
+    try:
+        start = datetime.fromisoformat(str(created_at))
+        moment = now or datetime.now(tz=CAIRO)
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=CAIRO)
+        return round((moment - start).total_seconds(), 1)
+    except ValueError:
+        return None
+
+
+def list_generations(runs_dir, status=None, kind=None, limit=None):
+    """قائمة طلبات التوليد (الأحدث أولًا).
+
+    status: فلترة بالحالة الخمس؛ kind: فلترة بالنوع
+    (image/video)؛ limit: أقصى عدد.
+    """
+    if status is not None and status not in GENERATION_STATUSES:
+        raise JobRegistryError(
+            "حالة التوليد غير صالحة: %s (المسموح: %s)"
+            % (status, "/".join(GENERATION_STATUSES)))
+    if kind is not None:
+        kind = normalize_generation_kind(kind)
+    ensure_flow_db(runs_dir)
+    conn = _flow_db_connect(runs_dir)
+    try:
+        query = "SELECT * FROM generations"
+        clauses = []
+        params = []
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if kind is not None:
+            clauses.append("kind = ?")
+            params.append(kind)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY created_at DESC, rowid DESC"
+        if limit is not None:
+            query += " LIMIT ?"
+            params.append(int(limit))
+        rows = conn.execute(query, params).fetchall()
+        return [_generation_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def record_media(runs_dir, media_id, job_id, file_path, kind=None):
+    """سجّل مخرجًا (وسائط) قابلًا لإعادة الاستخدام.
+
+    media_id: معرّف الوسائط (أو مسار الإطار الأول)؛ job_id:
+    المهمة التي أنتجته؛ file_path: مسار الملف المحفوظ
+    بالحجم الكامل. يرجع السجل.
+    """
+    if not (media_id or "").strip():
+        raise JobRegistryError("معرّف الوسائط مطلوب")
+    ensure_flow_db(runs_dir)
+    with _REGISTRY_THREAD_LOCK:
+        conn = _flow_db_connect(runs_dir)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO media "
+                "(media_id, job_id, file_path, kind, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (media_id, job_id, file_path, kind, _now_iso()))
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM media WHERE media_id = ?",
+                (media_id,)).fetchone()
+            return dict(row) if row is not None else None
+        finally:
+            conn.close()
+
+
+def get_media(runs_dir, media_id):
+    """اجلب وسيطًا بالمعرّف؛ None إن غاب."""
+    ensure_flow_db(runs_dir)
+    conn = _flow_db_connect(runs_dir)
+    try:
+        row = conn.execute(
+            "SELECT * FROM media WHERE media_id = ?",
+            (media_id,)).fetchone()
+        return dict(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def record_account(runs_dir, account_id, label=None,
+                   balance_units=None):
+    """سجّل/حدّث حسابًا واحدًا في جدول accounts.
+
+    حساب واحد فقط للاستوديو — بلا تجميع حسابات (مرفوض في
+    §7 من تقريري المسح). يرجع السجل.
+    """
+    if not (account_id or "").strip():
+        raise JobRegistryError("معرّف الحساب مطلوب")
+    ensure_flow_db(runs_dir)
+    with _REGISTRY_THREAD_LOCK:
+        conn = _flow_db_connect(runs_dir)
+        try:
+            conn.execute(
+                "INSERT INTO accounts "
+                "(account_id, label, balance_units, updated_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(account_id) DO UPDATE SET "
+                "label = excluded.label, "
+                "balance_units = excluded.balance_units, "
+                "updated_at = excluded.updated_at",
+                (account_id, label, balance_units, _now_iso()))
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM accounts WHERE account_id = ?",
+                (account_id,)).fetchone()
+            return dict(row) if row is not None else None
+        finally:
+            conn.close()
+
+
+def start_job(kind, payload, runs_dir=None, job_id=None):
+    """ابدأ طلب توليد: سجّله بحالة queued وارجع معرّفه فورًا.
+
+    kind: "image" أو "video" (أو اسم بديل: text_to_video /
+    frames_to_video / generate_frame). payload: قاموس فيه
+    prompt (إلزامي غير فارغ) وaspect وduration_seconds و
+    quality وcount وstart_frame وmax_budget_credits وmodel
+    وfile_path. runs_dir: مجلد runs (الافتراضي جذر
+    الاستوديو/runs). job_id: معرّف صريح اختياري (للاستئناف
+    الآمن — إعادة التشغيل بنفس المعرّف لا تعيد الصرف).
+    يرفع JobRegistryError عند نوع/برومبت غير صالح.
+    """
+    runs_dir = runs_dir or _default_runs_dir()
+    kind = normalize_generation_kind(kind)
+    if not isinstance(payload, dict):
+        raise JobRegistryError("حمولة الطلب يجب أن تكون قاموسًا")
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise JobRegistryError("برومبت التوليد مطلوب (غير فارغ)")
+    duration = payload.get("duration_seconds")
+    if kind == "video":
+        if duration is None:
+            duration = 8
+        try:
+            duration = float(duration)
+        except (TypeError, ValueError):
+            raise JobRegistryError("مدة الكليب غير صالحة: %s"
+                                   % (duration,))
+        if duration not in (4, 6, 8, 10):
+            raise JobRegistryError(
+                "مدة الكليب غير مدعومة: %s (المدعوم: 4/6/8/10 "
+                "ثوانٍ)" % (duration,))
+    elif duration is not None:
+        raise JobRegistryError("الصور بلا مدة (duration_seconds "
+                               "للـفيديو فقط)")
+    job_id = job_id or _new_job_id()
+    existing = get_generation(runs_dir, job_id)
+    if existing is not None:
+        # استئناف آمن: معرّف موجود لمهمة مكتملة يُعاد كما هو
+        # بلا تسجيل مكرر وبلا صرف جديد.
+        if existing.get("status") in GENERATION_TERMINAL_STATUSES:
+            return job_id
+        raise JobRegistryError("معرّف مهمة مكرر قيد التنفيذ: %s"
+                               % job_id)
+    record_generation(
+        runs_dir, job_id, prompt=prompt.strip(), kind=kind,
+        aspect=payload.get("aspect", "9:16"),
+        duration_seconds=duration,
+        status="queued",
+        file_path=payload.get("file_path"),
+        model=payload.get("model"),
+        quality=payload.get("quality", "720p"),
+        count=payload.get("count", 1),
+        start_frame=payload.get("start_frame"),
+        max_budget_credits=payload.get("max_budget_credits"),
+        payload=dict(payload))
+    return job_id
+
+
+def _apply_reader_result(runs_dir, job_id, result):
+    """طبّق نتيجة قارئ حالة على السجل؛ ارجع السجل أو None."""
+    if not isinstance(result, dict):
+        return None
+    fields = {}
+    if result.get("status") in GENERATION_STATUSES:
+        fields["status"] = result["status"]
+    for key in ("file_path", "error", "elapsed_seconds",
+                "credits_spent", "credits_used", "credits_cost",
+                "credits_before", "credits_after"):
+        if result.get(key) is not None:
+            fields[key] = result[key]
+    if "credits_certain" in result:
+        fields["credits_certain"] = bool(result["credits_certain"])
+    if not fields:
+        return get_generation(runs_dir, job_id)
+    return update_generation(runs_dir, job_id, **fields)
+
+
+def check_job(job_id, wait_seconds=45, runs_dir=None,
+              status_reader=None, sleep_fn=None, poll_interval=1.0):
+    """افحص مهمة توليد: انتظر حتى 45 ثانية ثم ارجع حالتها.
+
+    job_id: المعرّف من start_job. wait_seconds: أقصى انتظار
+    لهذا الاستدعاء (0–45؛ يُعاد الاستدعاء حتى الاكتمال —
+    المهلة القصوى 10 دقائق للفيديو و4 دقائق للصور من بدء
+    المهمة). status_reader: دالة اختيارية
+    `reader(job_id) -> dict | None` يزوّدها عامل آخر (القارئ
+    الحي) — تُستدعى كل جولة استطلاع؛ وإن فُقدت النتيجة
+    (None) يُعاد تحميل الحالة محاولتين قبل إعلان الفشل.
+    sleep_fn / poll_interval: للحقن في الاختبار.
+    يرجع قاموسًا فيه job_id وkind وstatus (إحدى الحالات
+    الخمس) وelapsed_seconds وcredits_spent وcredits_certain
+    وfile_path وerror وtimed_out وreload_attempts. مهمة
+    غائبة بلا قارئ ← status=failed مع خطأ صريح.
+    """
+    runs_dir = runs_dir or _default_runs_dir()
+    if wait_seconds is None:
+        wait_seconds = POLL_WAIT_SECONDS
+    try:
+        wait_seconds = float(wait_seconds)
+    except (TypeError, ValueError):
+        raise JobRegistryError("مهلة الانتظار غير صالحة: %s"
+                               % (wait_seconds,))
+    if wait_seconds < 0 or wait_seconds > POLL_WAIT_SECONDS:
+        raise JobRegistryError(
+            "مهلة الانتظار يجب أن تكون بين 0 و%d ثانية (أُعطيت %s)"
+            % (POLL_WAIT_SECONDS, wait_seconds))
+    sleep = sleep_fn or time.sleep
+    interval = max(float(poll_interval or 1.0), 0.05)
+    deadline = time.monotonic() + wait_seconds
+    reloads = 0
+    while True:
+        record = get_generation(runs_dir, job_id)
+        if record is None:
+            if status_reader is not None and reloads < RELOAD_ATTEMPTS:
+                reloads += 1
+                result = status_reader(job_id)
+                if isinstance(result, dict) and result.get("job_id"):
+                    record_generation(
+                        runs_dir, result.get("job_id", job_id),
+                        prompt=result.get("prompt"),
+                        kind=result.get("kind", "video"),
+                        status=result.get("status", "queued"))
+                    record = get_generation(runs_dir, job_id)
+                if record is None:
+                    if time.monotonic() >= deadline:
+                        break
+                    sleep(min(interval, max(0.0, deadline
+                                            - time.monotonic())))
+                    continue
+            return {"job_id": job_id, "kind": None,
+                    "status": "failed",
+                    "elapsed_seconds": None,
+                    "credits_spent": None,
+                    "credits_certain": False,
+                    "file_path": None,
+                    "error": "المهمة غير موجودة: %s" % job_id,
+                    "timed_out": False,
+                    "reload_attempts": reloads}
+        # المهلة القصوى حسب النوع (من بدء المهمة).
+        elapsed = _elapsed_since(record.get("created_at"))
+        max_wait = GENERATION_MAX_WAIT_SECONDS.get(
+            record.get("kind") or "video", 600)
+        if (record.get("status") not in GENERATION_TERMINAL_STATUSES
+                and elapsed is not None and elapsed > max_wait):
+            record = update_generation(
+                runs_dir, job_id, status="failed",
+                error="انتهت المهلة القصوى للانتظار (%d ثانية) "
+                      "للمهمة %s" % (max_wait, record.get("kind")))
+        if record.get("status") in GENERATION_TERMINAL_STATUSES:
+            return _check_job_dict(record, timed_out=False,
+                                   reloads=reloads)
+        # ما زالت قيد التنفيذ: اسأل القارئ الحي إن وُجد.
+        if status_reader is not None:
+            result = status_reader(job_id)
+            if result is None:
+                reloads += 1
+                if reloads >= RELOAD_ATTEMPTS:
+                    record = update_generation(
+                        runs_dir, job_id, status="failed",
+                        error="فُقدت نتيجة المهمة بعد %d محاولتي "
+                              "إعادة تحميل" % RELOAD_ATTEMPTS,
+                        reload_attempts=reloads)
+                    return _check_job_dict(record, timed_out=False,
+                                           reloads=reloads)
+            else:
+                reloads = 0
+                updated = _apply_reader_result(runs_dir, job_id,
+                                               result)
+                if updated is not None:
+                    record = updated
+                    if record.get("status") in \
+                            GENERATION_TERMINAL_STATUSES:
+                        return _check_job_dict(record, timed_out=False,
+                                               reloads=reloads)
+        if time.monotonic() >= deadline:
+            return _check_job_dict(record, timed_out=True,
+                                   reloads=reloads)
+        sleep(min(interval, max(0.0, deadline - time.monotonic())))
+
+
+def _check_job_dict(record, timed_out, reloads):
+    """قاموس نتيجة check_job من سجل مخزن."""
+    return {"job_id": record.get("job_id"),
+            "kind": record.get("kind"),
+            "status": record.get("status"),
+            "elapsed_seconds": record.get("elapsed_seconds"),
+            "credits_spent": record.get("credits_spent"),
+            "credits_certain": bool(record.get("credits_certain")),
+            "credits_before": record.get("credits_before"),
+            "credits_after": record.get("credits_after"),
+            "credits_used": record.get("credits_used"),
+            "credits_cost": record.get("credits_cost"),
+            "file_path": record.get("file_path"),
+            "error": record.get("error"),
+            "timed_out": bool(timed_out),
+            "reload_attempts": reloads}
+
+
+def show_latest(kind=None, runs_dir=None):
+    """أحدث مخرج محفوظ (أحدث succeeded بمسار ملف) — أو None.
+
+    kind: "image" أو "video" أو None (أي نوع). يرجع سجل
+    التوليد كاملًا (وفيه file_path) أو None إن لم يوجد
+    مخرج ناجح محفوظ بعد.
+    """
+    runs_dir = runs_dir or _default_runs_dir()
+    if kind is not None:
+        kind = normalize_generation_kind(kind)
+    for record in list_generations(runs_dir, status="succeeded",
+                                   kind=kind, limit=20):
+        if record.get("file_path"):
+            return record
+    return None

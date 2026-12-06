@@ -18,8 +18,14 @@
 - فصل نصي (عنوان + نص + صورة غلاف؛ السرد يُركَّب بـlong-narration).
 
 الكتابة على الشاشة: كلمة-بكلمة (word_highlight) بتوقيتات حقيقية من
-captions.json لمشاريع OpenMontage، وبتوقيتات مقدَّرة بتقسيم متساوٍ
-داخل كل عبارة لباقي المصادر (السرد ثابت الإيقاع تقريبًا).
+captions.json لمشاريع OpenMontage، وبتوقيتات مقاسة من السرد نفسه
+(faster-whisper عبر lib.caption_timing) لباقي المصادر، وبتقدير
+تناسبي داخل كل عبارة عند تعذّر القياس مع تحذير صريح يسمّي العبارة.
+
+الأرقام مرتين (story-video §6.8): كل عبارة حاوية رقمًا تحمل
+`text` بالأرقام للكابشن و`say` بالكلمات للراوي (عبر
+`lib.arabic_text.spoken_form`)؛ وكلمة الرقم نفسها تحمل `say`
+في توقيتات الكلمات حين يمكن نطقها بلا تخمين.
 """
 import copy
 import json
@@ -27,11 +33,14 @@ import math
 import os
 import re
 import shutil
+import sys
 import tempfile
 
 from . import headless_stage
 from . import long_narration
 from . import motion_clips
+from .arabic_text import spoken_form
+from .caption_timing import measured_word_timings
 from .paths import resolve_inside
 from .stage_cache import hash_file
 
@@ -118,6 +127,74 @@ def estimate_word_times(text, start, end):
     return out
 
 
+def _measure_phrase_words(narration, phrases):
+    """قِس توقيتات كلمات عبارات من ملف سرد واحد.
+
+    استدعاء قياس واحد للنص الكامل (محاذاة صحيحة حتى مع
+    تكرار الكلمات بين العبارات) ثم تقسيم حسب عدد كلمات كل
+    عبارة، مع قصّ كل كلمة داخل نافذة عبارتها وفرض رتابة
+    غير متناقصة داخل العبارة.
+
+    يرجع (measured, reason): measured قاموس {مؤشر عبارة:
+    [كلمات {w, start, end} بالثواني]} أو None عند تعذّر
+    القياس، وreason سبب التعذّر (أو None عند النجاح).
+    """
+    full_text = " ".join(p["text"] for p in phrases)
+    if not full_text.split():
+        return {}, None
+    try:
+        timed, source = measured_word_timings(narration, full_text)
+    except Exception as exc:  # noqa: BLE001 — أي تعذّر قياس = احتياط
+        return None, str(exc)
+    if source != "measured":
+        return None, ("النسخ المقاس غير متاح — راجع تحذير "
+                      "caption_timing أعلاه")
+    measured = {}
+    pos = 0
+    for i, p in enumerate(phrases):
+        count = len(p["text"].split())
+        group = timed[pos:pos + count]
+        pos += count
+        start = float(p["start"])
+        end = float(p["end"])
+        words = []
+        prev_end = start
+        for entry in group:
+            w_start = min(max(entry["startMs"] / 1000.0, start), end)
+            w_end = min(max(entry["endMs"] / 1000.0, w_start), end)
+            w_start = max(w_start, prev_end)
+            w_end = max(w_end, w_start)
+            words.append({"w": entry["word"], "start": round(w_start, 3),
+                          "end": round(w_end, 3)})
+            prev_end = w_end
+        measured[i] = words
+    return measured, None
+
+
+def _fill_phrase_words(narration, phrases):
+    """املأ p["words"] لكل عبارة بلا كلمات: قياس من السرد أولًا،
+    وتقدير تناسبي مع تحذير stderr يسمّي العبارة والسبب عند
+    تعذّر القياس — لا رجوع صامت أبدًا. العبارات التي تحمل
+    كلمات فعلية (captions.json) لا تُمسّ، ولا يُستدعى القياس
+    أصلًا إن لم تحتج أي عبارة كلمات."""
+    if not any(not p.get("words") for p in phrases):
+        return
+    measured, reason = _measure_phrase_words(narration, phrases)
+    for i, p in enumerate(phrases):
+        if p.get("words"):
+            continue
+        if measured is not None and i in measured:
+            p["words"] = measured[i]
+            continue
+        print("تحذير long_video: توقيت كلمات العبارة «%s» مقدَّر "
+              "لا مقاس — %s"
+              % (p["text"],
+                 reason or "لا توقيتات مقاسة لهذه العبارة"),
+              file=sys.stderr)
+        p["words"] = estimate_word_times(p["text"], p["start"],
+                                         p["end"])
+
+
 def _ass_time_to_seconds(text):
     """حوّل زمن ASS (h:mm:ss.cc) إلى ثوانٍ."""
     m = re.match(r"(\d+):(\d\d):(\d\d)\.(\d\d)", text.strip())
@@ -173,10 +250,31 @@ def _read_text_file(path, what):
         return f.read().strip()
 
 
+def _has_digits(text):
+    """هل يحوي النص رقمًا (غربيًا أو عربيًا مشرقيًا/إيرانيًا)؟"""
+    return any(c.isdigit() for c in (text or ""))
+
+
+def _attach_say(phrases):
+    """ألحق بكل عبارة حقل `say` (نمط story-video §6.8): نص
+    الكابشن `text` يبقى بالأرقام («11:58 م»)، و`say` صيغة
+    النطق بالكلمات للراوي («الحادية عشرة وثمانٍ وخمسون
+    دقيقة مساءً»). يُضاف الحقل فقط حين يختلف عن `text`
+    (أي عند وجود أرقام) — فلا تتغير عبارات بلا أرقام ولا
+    تنكسر مقارنات الاختبارات القائمة عليها."""
+    for p in phrases or []:
+        text = p.get("text") or ""
+        if _has_digits(text):
+            p["say"] = spoken_form(text)
+
+
 def _words_by_phrase(captions_path):
     """جمّع كلمات captions.json إلى عبارات (مثل build_phrases).
 
     يرجع قائمة عبارات، كل عبارة قائمة كلمات {w, start, end} بالثواني.
+    الكلمة الحاوية رقمًا تحمل أيضًا حقل `say` بصيغة نطقها
+    بالكلمات (نمط story-video §6.8)؛ والكلمات بلا أرقام بلا
+    حقل إضافي.
     """
     try:
         with open(captions_path, encoding="utf-8") as f:
@@ -193,9 +291,16 @@ def _words_by_phrase(captions_path):
                 k in w for k in ("word", "startMs", "endMs")):
             raise LongVideoError(
                 "كلمة ناقصة الحقول في ملف الكتابة: %s" % captions_path)
-        cur.append({"w": w["word"],
-                    "start": round(w["startMs"] / 1000.0, 3),
-                    "end": round(w["endMs"] / 1000.0, 3)})
+        entry = {"w": w["word"],
+                 "start": round(w["startMs"] / 1000.0, 3),
+                 "end": round(w["endMs"] / 1000.0, 3)}
+        # وقت مفرد بلا فترة («11:58» وحده) لا يُخمَّن له
+        # «صباحًا/مساءً» على مستوى الكلمة — صيغة نطقه من
+        # `say` على مستوى العبارة الكاملة (حيث الفترة ظاهرة).
+        if _has_digits(w["word"]) and not re.match(
+                r"^\d{1,2}:\d{2}$", w["word"]):
+            entry["say"] = spoken_form(w["word"])
+        cur.append(entry)
         if w.get("pageBreakAfter"):
             phrases.append(cur)
             cur = []
@@ -248,10 +353,13 @@ def chapter_from_manifest(manifest, assets_dir, title=None, moral=""):
                   "text": p["text"], "words": None}
         if word_groups and i < len(word_groups):
             phrase["words"] = word_groups[i]
-        if not phrase["words"]:
-            phrase["words"] = estimate_word_times(
-                phrase["text"], phrase["start"], phrase["end"])
         phrases.append(phrase)
+    # العبارات بلا كلمات من captions.json: قياس من السرد الكامل
+    # أولًا، وتقدير تناسبي مع تحذير عند تعذّره.
+    _fill_phrase_words(narration, phrases)
+    # الأرقام مرتين (story-video §6.8): كل عبارة حاوية رقمًا
+    # تحمل `say` بصيغة نطقها للراوي.
+    _attach_say(phrases)
     return {
         "title": title or manifest.get("hook")
                  or manifest.get("project", "قصة"),
@@ -353,8 +461,11 @@ def load_chapter_dir(path, work_dir=None, atempo=1.0, title=None,
     if not images:
         raise LongVideoError(
             "مجلد الفصل بلا صور (images/ أو cover.jpg): %s" % path)
-    for p in phrases:
-        p["words"] = estimate_word_times(p["text"], p["start"], p["end"])
+    # توقيتات الكلمات مقاسة من السرد (المدمج إن وُجد) أولًا،
+    # وتقدير تناسبي مع تحذير عند تعذّر القياس.
+    _fill_phrase_words(narration, phrases)
+    # الأرقام مرتين (story-video §6.8): `say` للراوي.
+    _attach_say(phrases)
     return {"title": title, "moral": moral, "narration": narration,
             "duration": duration, "images": images, "phrases": phrases}
 
@@ -363,8 +474,9 @@ def chapter_from_text(title, text, narration_info, images, moral=""):
     """ابنِ فصلًا نصيًا من سرد مركَّب (long-narration) وصور.
 
     narration_info: نتيجة synthesize_long (output/duration/chunks).
-    العبارات هي جمل السرد بتوقيتاتها الدقيقة، والكلمات مقدَّرة
-    بتقسيم متساوٍ داخل كل جملة.
+    العبارات هي جمل السرد بتوقيتاتها الدقيقة، والكلمات مقاسة من
+    السرد نفسه أولًا، وتقدير تناسبي داخل كل جملة عند تعذّر
+    القياس مع تحذير صريح.
     """
     if not images:
         raise LongVideoError("الفصل النصي بلا صور: %s" % title)
@@ -373,9 +485,10 @@ def chapter_from_text(title, text, narration_info, images, moral=""):
     for c in narration_info["chunks"]:
         phrases.append({
             "start": float(c["start"]), "end": float(c["end"]),
-            "text": c["text"],
-            "words": estimate_word_times(c["text"], c["start"],
-                                         c["end"])})
+            "text": c["text"], "words": None})
+    _fill_phrase_words(narration_info["output"], phrases)
+    # الأرقام مرتين (story-video §6.8): `say` للراوي.
+    _attach_say(phrases)
     return {"title": title, "moral": moral or "",
             "narration": narration_info["output"],
             "duration": float(narration_info["duration"]),
@@ -670,8 +783,7 @@ def build_project(spec):
     return project, meta
 
 
-DEFAULT_HEADLESS_EDITOR = os.path.expanduser(
-    "~/workspace/headless-editor/editor.py")
+DEFAULT_HEADLESS_EDITOR = None
 
 
 def _file_hash_or_path(path):
@@ -854,6 +966,11 @@ def build_fast_draft(spec, out_path, cache=None, editor_path=None,
                 return {"output": out_path, "duration": duration,
                         "report": report}
         editor = editor_path or DEFAULT_HEADLESS_EDITOR
+        if not editor:
+            raise LongVideoError(
+                "مسار محرر headless غير مضبوط: مرّر editor_path إلى "
+                "build_fast_draft أو اضبط DEFAULT_HEADLESS_EDITOR — "
+                "لا افتراضي لمسار مالك خارج المستودع")
         try:
             headless_stage.render_project(editor, project_json,
                                           out_path, timeout=timeout)

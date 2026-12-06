@@ -166,3 +166,115 @@ def classify_failure(text):
         confidence = "high"
     return {"class": cls, "confidence": confidence,
             "signals": signals, "suggestion": _SUGGESTIONS[cls]}
+
+
+# ============================================================
+# تصنيف أعطال التوليد — جولة أنماط ديسمبر 2026
+# (google-flow-mcp §8 — البند 1.2 + §9.6.4)
+#
+# ثلاث فئات فقط: transient (مؤقت — يُعاد) / permanent
+# (دائم — لا يُعاد) / credits_exhausted (نفاد كريدت — لا
+# يُعاد أبدًا). الأولوية: نفاد الكريدت أولًا، ثم الدائم، ثم
+# المؤقت. فشل بلا إشارة يُصنَّف دائمًا (fail-closed): إعادة
+# محاولة عمياء قد تصرف كريدتًا جديدًا بلا فائدة — فيُترك
+# القرار للبشر. وقاعدة «تغيّر خارجي» (§9.6.4): فشل بسبب
+# تغيّر في الخدمة يُصنَّف مؤقتًا بإشارة external_change
+# لكن الاقتراح يوقف التوليد ويراجع التغيّر بدل إعادة
+# المحاولة العمياء.
+# ============================================================
+
+GENERATION_FAILURE_CLASSES = ("transient", "permanent",
+                              "credits_exhausted")
+
+_SUGGESTIONS_GENERATION = {
+    "transient": "أعد المحاولة بعد الفاصل المتزايد "
+                 "(lib/retry_policy — حد أقصى 3 محاولات)",
+    "permanent": "لا تُعد المحاولة — راجع الطلب (برومبت/مدة/"
+                 "جودة) وأصلحه قبل أي صرف جديد",
+    "credits_exhausted": "أوقف التوليد المدفوع — الرصيد نفد؛ "
+                         "حدّث الرصيد أو انتظر التجديد "
+                         "(13 ديسمبر)",
+}
+
+_CREDIT_SIGNALS = (
+    "credits exhausted", "insufficient credits",
+    "out of credits", "credits depleted", "credit balance",
+    "quota exceeded", "billing", "نفد الكريدت",
+    "نفاد الكريدت", "رصيد غير كاف", "الرصيد نفد",
+    "رصيد غير كافٍ",
+)
+
+_PERMANENT_SIGNALS = (
+    "invalid prompt", "invalid argument", "unsupported",
+    "invalid request", "bad request", "prompt rejected",
+    "مدة غير مدعومة", "جودة غير مدعومة",
+    "نسبة غير مدعومة", "برومبت غير صالح",
+)
+
+_TRANSIENT_SIGNALS = (
+    "temporarily unavailable", "try again", "timed out",
+    "timeout", "service unavailable", "overloaded",
+    "connection reset", "connection timed out",
+    "external_change", "تغيّر خارجي",
+)
+
+_TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
+_PERMANENT_STATUSES = frozenset({400, 401, 403, 404, 402, 422})
+
+
+def _generation_signals(text, lower):
+    """إشارات فشل التوليد: (فئة، إشارات) بالأولوية الثابتة."""
+    credit = [s for s in _CREDIT_SIGNALS if s in lower]
+    if credit:
+        return "credits_exhausted", ["credits_exhausted"]
+    status_match = re.search(r"\b(\d{3})\b", text)
+    if status_match:
+        code = int(status_match.group(1))
+        if code in _PERMANENT_STATUSES:
+            return "permanent", ["http_%d" % code]
+        if code in _TRANSIENT_STATUSES:
+            return "transient", ["http_%d" % code]
+    permanent = [s for s in _PERMANENT_SIGNALS if s in lower]
+    if permanent:
+        return "permanent", ["invalid_request"]
+    transient = [s for s in _TRANSIENT_SIGNALS if s in lower]
+    if transient:
+        return "transient", ["transient_error"]
+    if "rate limit" in lower or "rate-limit" in lower:
+        return "transient", ["rate_limit"]
+    return None, []
+
+
+def classify_generation_failure(text):
+    """صنّف فشل توليد إلى مؤقت/دائم/نفاد كريدت.
+
+    يقبل نصًا أو استثناءً (يُحوَّل إلى نص). يرجع {"class",
+    "retryable", "signals", "suggestion"} — وretryable
+    صحيحة للمؤقت فقط (الحد الأقصى للمحاولات يُبتّ فيه في
+    lib/retry_policy.should_retry_generation). مدخل فارغ
+    أو بلا إشارة ← permanent غير قابل لإعادة المحاولة
+    (fail-closed — لا صرف جديد على فشل مجهول).
+    """
+    if isinstance(text, BaseException):
+        text = str(text)
+    if not text or not isinstance(text, str) or not text.strip():
+        return {"class": "permanent", "retryable": False,
+                "signals": [],
+                "suggestion": "لا إشارة كافية — راجع الخطأ "
+                              "يدويًا قبل إعادة المحاولة"}
+    lower = text.lower()
+    cls, signals = _generation_signals(text, lower)
+    if cls is None:
+        return {"class": "permanent", "retryable": False,
+                "signals": [],
+                "suggestion": "لا إشارة كافية — راجع الخطأ "
+                              "يدويًا قبل إعادة المحاولة"}
+    return {"class": cls,
+            "retryable": cls == "transient",
+            "signals": signals,
+            "suggestion": _SUGGESTIONS_GENERATION[cls]}
+
+
+def generation_failure_retryable(text):
+    """هل فشل التوليد قابل لإعادة المحاولة؟ (اختصار)."""
+    return classify_generation_failure(text)["retryable"]

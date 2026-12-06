@@ -56,6 +56,8 @@ CATEGORIES = (
     "file_missing",
     "veo_balance_low",
     "veo_balance_stale",
+    "generation_input_invalid",
+    "generation_budget_exceeded",
     "llm_all_failed",
     "unknown",
 )
@@ -86,6 +88,8 @@ ERROR_CODES = {
     "file_missing": "STUDIO-FILE-001",
     "veo_balance_low": "STUDIO-VEO-001",
     "veo_balance_stale": "STUDIO-VEO-002",
+    "generation_input_invalid": "STUDIO-FLOW-001",
+    "generation_budget_exceeded": "STUDIO-FLOW-002",
     "llm_all_failed": "STUDIO-LLM-001",
     "unknown": "STUDIO-UNKNOWN-001",
 }
@@ -389,6 +393,33 @@ _RULES = [
          "المقروءة (وveo.renews بتاريخ التجديد إن تغيّر).",
          "تأكد بـ: python3 studio.py balance"]),
     _entry(
+        "generation_input_invalid",
+        "مدخلات توليد غير مدعومة — رُفض الطلب قبل أي صرف",
+        "طلب التوليد يحمل قيمة لا يدعمها المزوّد (مدة أو جودة "
+        "أو نسبة أبعاد خارج القائمة المدعومة) — فرُفض صراحةً "
+        "قبل أي اتصال بالشبكة وقبل أي خصم كريدت، وبلا تحويل "
+        "صامت إلى قيمة أخرى.",
+        "صحّح القيمة إلى إحدى القيم المدعومة ثم أعد الطلب.",
+        ["المدد المدعومة: 4 أو 6 أو 8 أو 10 ثوانٍ فقط "
+         "(مثلًا: مدة «5s» مرفوضة).",
+         "الجودات المدعومة: 360p أو 720p فقط "
+         "(مثلًا: «1080p» مرفوضة).",
+         "النسب المدعومة: 16:9 أو 9:16 أو 1:1 أو 4:3 أو 3:4.",
+         "أعد الطلب بالقيمة الصحيحة — لا يُحوَّل طلبك تلقائيًا."]),
+    _entry(
+        "generation_budget_exceeded",
+        "تجاوز ميزانية التوليد — رُفض الطلب قبل أي صرف",
+        "التكلفة المقدَّرة للتوليد تتجاوز ميزانية الكريدت "
+        "المسموحة (اليومية أو للمهمة) — فرُفض الطلب قبل أي "
+        "اتصال بالمزوّد وقبل أي خصم، فلم يُصرف شيء.",
+        "قلّل التكلفة (مدة أقصر أو جودة أقل أو نموذج أخف) أو "
+        "انتظر تجديد الرصيد، ثم أعد الطلب.",
+        ["اعرض الرصيد والميزانية بـ: python3 studio.py balance",
+         "قلّل مدة المقطع (مثلًا من 10 ثوانٍ إلى 8) أو الجودة "
+         "(من 720p إلى 360p) لتقليل التكلفة المقدَّرة.",
+         "راجع سقف الكريدت في config/veo-budget.yaml "
+         "قبل طلب زيادة الميزانية."]),
+    _entry(
         "llm_all_failed",
         "كل مزودات الذكاء فشلت",
         "جرّب studio كل مزود ذكاء متاح (OmniRoute ثم Gemini ثم "
@@ -558,6 +589,21 @@ _PATTERNS = [
         r"رصيد veo.*(غير محدَّث|قديم|مسجَّل وليس حيًا)",
         r"veo.*balance.*(not (recorded|updated)|stale|missing)",
         r"رصيد.*غير مسجَّل في الإعداد",
+    ]),
+    ("generation_input_invalid", [
+        r"مدة توليد غير مدعومة",
+        r"جودة توليد غير مدعومة",
+        r"نسبة توليد غير مدعومة",
+        r"مدخلات توليد غير مدعومة",
+        r"generation.*(duration|quality|aspect).*not supported",
+        r"unsupported generation",
+    ]),
+    ("generation_budget_exceeded", [
+        r"تجاوز ميزانية التوليد",
+        r"تجاوزت ميزانية التوليد",
+        r"التكلفة المقدَّرة.*تتجاوز ميزانية",
+        r"generation.*budget.*exceeded",
+        r"budget exceeded.*generation",
     ]),
     ("llm_all_failed", [
         r"فشلت كل مزودات",
