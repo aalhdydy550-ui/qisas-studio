@@ -3,20 +3,30 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """حارس أرقام الوثائق: أي انحراف بين الأرقام الحية (النسخة + الأوامر
-+ الاختبارات + فحوصات doctor) وما هو مكتوب في الوثائق الأربع يكسر
++ الاختبارات + فحوصات doctor) وما هو مكتوب في الوثائق الخمس يكسر
 المجموعة حتى يُعاد تشغيل المزامنة
 (``python3 scripts/sync_doc_numbers.py --write``).
 
 قراءة فقط: يشغّل السكربت بوضع ``--check`` كعملية فرعية ولا يكتب
 شيئًا. على غرار ``test_version_is_0143`` الذي يثبّت النسخة.
+
+واختبارات وحدة للعدّاد الساكن (``count_tests_static``) على مصادر
+اصطناعية — بلا اعتماد على حالة الوثائق الحية.
 """
+import importlib.util
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "sync_doc_numbers.py")
+
+_spec = importlib.util.spec_from_file_location(
+    "sync_doc_numbers", SCRIPT)
+sync_doc_numbers = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sync_doc_numbers)
 
 
 class TestDocNumbers(unittest.TestCase):
@@ -32,3 +42,95 @@ class TestDocNumbers(unittest.TestCase):
             "ثم أعد تشغيل الاختبار.\n"
             "مخرجات --check:\n%s\n%s" % (proc.stdout, proc.stderr),
         )
+
+
+class TestStaticTestCounter(unittest.TestCase):
+    """العدّاد الساكن على مصادر اصطناعية — بلا اعتماد على الوثائق الحية."""
+
+    def _write(self, directory, name, source):
+        path = os.path.join(directory, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(source)
+        return path
+
+    def test_inherited_method_counts_once_per_concrete_subclass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "test_synth.py",
+                        "import unittest\n"
+                        "\n"
+                        "class Base(unittest.TestCase):\n"
+                        "    def test_shared(self):\n"
+                        "        pass\n"
+                        "\n"
+                        "class ChildA(Base):\n"
+                        "    pass\n"
+                        "\n"
+                        "class ChildB(Base):\n"
+                        "    pass\n")
+            total, _single = sync_doc_numbers.count_tests_static(tmp)
+            # الأساسي نفسه (1) + كل فرعي يرث الطريقة (1 + 1).
+            self.assertEqual(total, 3)
+
+    def test_inherited_method_from_another_test_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "test_base.py",
+                        "import unittest\n"
+                        "\n"
+                        "class Base(unittest.TestCase):\n"
+                        "    def test_shared(self):\n"
+                        "        pass\n")
+            self._write(tmp, "test_synth.py",
+                        "from test_base import Base\n"
+                        "\n"
+                        "class Child(Base):\n"
+                        "    pass\n")
+            total, _single = sync_doc_numbers.count_tests_static(tmp)
+            # الأساسي في وحدته (1) + الفرعي في وحدته (1).
+            self.assertEqual(total, 2)
+
+    def test_non_test_method_not_counted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "test_synth.py",
+                        "import unittest\n"
+                        "\n"
+                        "class Only(unittest.TestCase):\n"
+                        "    def test_real(self):\n"
+                        "        pass\n"
+                        "\n"
+                        "    def helper(self):\n"
+                        "        pass\n"
+                        "\n"
+                        "class Helper:\n"
+                        "    def test_not_a_case(self):\n"
+                        "        pass\n")
+            total, _single = sync_doc_numbers.count_tests_static(tmp)
+            # طريقة test* واحدة في صنف TestCase؛ طريقة المساعدة
+            # وصنف غير-TestCase لا يُعدّان.
+            self.assertEqual(total, 1)
+
+    def test_file_without_classes_counts_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "test_synth.py",
+                        "def helper():\n"
+                        "    return 1\n")
+            total, _single = sync_doc_numbers.count_tests_static(tmp)
+            self.assertEqual(total, 0)
+
+    def test_single_test_studio_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "test_studio.py",
+                        "import unittest\n"
+                        "\n"
+                        "class Studio(unittest.TestCase):\n"
+                        "    def test_one(self):\n"
+                        "        pass\n"
+                        "\n"
+                        "    def test_two(self):\n"
+                        "        pass\n")
+            total, single = sync_doc_numbers.count_tests_static(tmp)
+            self.assertEqual(total, 2)
+            self.assertEqual(single, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

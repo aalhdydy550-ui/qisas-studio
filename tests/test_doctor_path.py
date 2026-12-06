@@ -111,9 +111,10 @@ class TestCleanShellPathCheck(unittest.TestCase):
 
 
 class TestRunChecksCount(unittest.TestCase):
-    def test_main_checks_now_29_including_path_check(self):
+    def test_main_checks_now_35_including_path_check(self):
+        # بوابة العتاد (W5، جولة أنماط Mimvox): 34 + 1 فحص موارد = 35 — تغيير مقصود.
         checks = doctor_lib.run_checks({})
-        self.assertEqual(len(checks), 29)
+        self.assertEqual(len(checks), 35)
         names = [c["name"] for c in checks]
         self.assertIn(CHECK_NAME, names)
 

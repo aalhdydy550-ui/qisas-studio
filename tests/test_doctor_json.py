@@ -181,9 +181,10 @@ class TestCoreChecksStillGreen(unittest.TestCase):
     def tearDown(self):
         self.h.cleanup()
 
-    def test_run_checks_still_29(self):
+    def test_run_checks_now_35(self):
+        # بوابة العتاد (W5، جولة أنماط Mimvox): 34 + 1 فحص موارد = 35 — تغيير مقصود.
         checks = self.h.run()
-        self.assertEqual(len(checks), 29)
+        self.assertEqual(len(checks), 35)
 
     def test_all_pass_report_is_ok(self):
         checks = self.h.run()

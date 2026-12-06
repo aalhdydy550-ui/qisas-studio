@@ -62,6 +62,19 @@ def _make_video(path, seconds=2, width=1280, height=720):
                     "-shortest", path], check=True, timeout=60)
 
 
+def _fake_measured_word_timings(narration, text):
+    """توقيتات مقاسة وهمية للاختبار: كلمة كل 100ms بترتيبها.
+
+    تُستخدم بدل faster-whisper الحقيقي في اختبارات تحميل مجلد
+    الفصل — غرضها اختبار تحليل المجلد لا دقة النسخ (المغطاة
+    في tests/test_caption_timing.py)، فتبقى المجموعة سريعة
+    وحتمية. _measure_phrase_words يقصّ كل كلمة داخل نافذة
+    عبارتها، فأي أزمنة متزايدة تكفي.
+    """
+    return ([{"word": word, "startMs": i * 100, "endMs": (i + 1) * 100}
+             for i, word in enumerate(text.split())], "measured")
+
+
 def _fake_chapter(tmp, name, duration=2.0):
     wav = os.path.join(tmp, name + ".wav")
     _make_wav(wav, seconds=int(duration))
@@ -261,7 +274,10 @@ class TestLoadChapterDir(unittest.TestCase):
             self._write(os.path.join(ch_dir, "phrases.ass"), ASS_FIXTURE)
             _make_jpg(os.path.join(ch_dir, "images", "a.jpg"))
             _make_jpg(os.path.join(ch_dir, "images", "b.jpg"))
-            ch = long_video.load_chapter_dir(ch_dir, work_dir=tmp)
+            with mock.patch.object(
+                    long_video, "measured_word_timings",
+                    side_effect=_fake_measured_word_timings):
+                ch = long_video.load_chapter_dir(ch_dir, work_dir=tmp)
             self.assertEqual(ch["title"], "حماتي")
             self.assertEqual(ch["moral"], "العفو عند المقدرة")
             self.assertEqual(ch["duration"], 2.0)
@@ -279,7 +295,10 @@ class TestLoadChapterDir(unittest.TestCase):
             self._write(os.path.join(ch_dir, "scene1.ass"), ASS_FIXTURE)
             self._write(os.path.join(ch_dir, "scene2.ass"), ASS_FIXTURE)
             _make_jpg(os.path.join(ch_dir, "cover.jpg"))
-            ch = long_video.load_chapter_dir(ch_dir, work_dir=tmp)
+            with mock.patch.object(
+                    long_video, "measured_word_timings",
+                    side_effect=_fake_measured_word_timings):
+                ch = long_video.load_chapter_dir(ch_dir, work_dir=tmp)
             # 2 + 0.35 + 2 = 4.35 ثانية
             self.assertAlmostEqual(ch["duration"], 4.35, places=1)
             self.assertEqual(len(ch["phrases"]), 4)
@@ -662,7 +681,8 @@ class TestFastDraft(unittest.TestCase):
     def test_renders_real_mp4_with_kenburns(self):
         # ريندر حقيقي عبر headless-editor (بلا GPU): فيديو MP4
         # بصور Ken Burns وكتابة متزامنة أسفل الصورة فقط.
-        if not os.path.isfile(long_video.DEFAULT_HEADLESS_EDITOR):
+        if not long_video.DEFAULT_HEADLESS_EDITOR or not os.path.isfile(
+                long_video.DEFAULT_HEADLESS_EDITOR):
             self.skipTest("headless-editor غير متاح")
         spec = self._spec(width=640, height=360)
         out = os.path.join(self.tmp.name, "draft.mp4")
@@ -683,7 +703,8 @@ class TestFastDraft(unittest.TestCase):
     def test_cache_hit_reuses_video_without_rerender(self):
         # إصابة التخزين تعيد استخدام الفيديو بلا إعادة ريندر:
         # الريندر الثاني ممنوع (يرفع) ومع ذلك ينجح الإنتاج.
-        if not os.path.isfile(long_video.DEFAULT_HEADLESS_EDITOR):
+        if not long_video.DEFAULT_HEADLESS_EDITOR or not os.path.isfile(
+                long_video.DEFAULT_HEADLESS_EDITOR):
             self.skipTest("headless-editor غير متاح")
         cache = StageCache(root=os.path.join(self.tmp.name, "cache"))
         spec = self._spec(width=640, height=360)

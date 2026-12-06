@@ -7,9 +7,10 @@
 سطر النتيجة يحمل العدّاد الإجمالي الحقيقي للفحوصات
 المقيَّمة (ناجحة/كلية) في الفروع الثلاثة — نجاح وتحذيرات
 وأخطاء — دون تغيير منطق PASS/FAIL. فحوص المضيف الأربع
-تُلحق بالتقرير الرئيسي (فيه فحص الترخيص) فتكون «34/34»
-حقيقية؛ وأقسام --accounts و--llm (بلا ترخيص) تبقى بعدّادها
-الخاص. بلا شبكة: فحوص المضيف تُحقن أو تُحاكى.
+تُلحق بالتقرير الرئيسي (فيه فحص الترخيص) فتكون «39/39»
+حقيقية (34 أساسية + ترخيص + 4 مضيف، بعد جولة أنماط
+المشاريع v0.1.68)؛ وأقسام --accounts و--llm (بلا ترخيص)
+تبقى بعدّادها الخاص. بلا شبكة: فحوص المضيف تُحقن أو تُحاكى.
 
 تعمل بـ `python3 -m unittest discover -s tests -v`.
 """
@@ -61,18 +62,20 @@ class TestCounterBranches(unittest.TestCase):
 
 
 class TestHostChecksCounter(unittest.TestCase):
-    def test_main_report_with_injected_host_checks_is_34_of_34(self):
-        base = [_check("فحص %02d" % i) for i in range(29)]
+    def test_main_report_with_injected_host_checks_is_39_of_39(self):
+        # جولة أنماط المشاريع v0.1.68: 29 + 5 فحوصات تغطية = 34
+        # أساسية؛ + ترخيص + 4 مضيف = 39.
+        base = [_check("فحص %02d" % i) for i in range(34)]
         base.append(_check("الترخيص (license)"))
         text, errors, warnings = doctor.format_report(
             base, host_checks=_host_checks())
         self.assertEqual((errors, warnings), (0, 0))
-        self.assertEqual(text.count("[PASS]"), 34)
-        self.assertIn("النتيجة: 34/34 فحصًا سليمًا — النظام جاهز",
+        self.assertEqual(text.count("[PASS]"), 39)
+        self.assertIn("النتيجة: 39/39 فحصًا سليمًا — النظام جاهز",
                       text)
 
     def test_host_warning_counts_in_warnings_branch(self):
-        base = [_check("فحص %02d" % i) for i in range(29)]
+        base = [_check("فحص %02d" % i) for i in range(34)]
         base.append(_check("الترخيص (license)"))
         host = _host_checks()
         host[0] = _check("الشبكة (اتصال إنترنت)", ok=False,
@@ -80,16 +83,16 @@ class TestHostChecksCounter(unittest.TestCase):
         text, errors, warnings = doctor.format_report(
             base, host_checks=host)
         self.assertEqual((errors, warnings), (0, 1))
-        self.assertIn("النتيجة: 33/34 فحصًا سليمًا", text)
+        self.assertIn("النتيجة: 38/39 فحصًا سليمًا", text)
 
     def test_host_checks_auto_evaluated_for_main_report_only(self):
-        base = [_check("فحص %02d" % i) for i in range(29)]
+        base = [_check("فحص %02d" % i) for i in range(34)]
         base.append(_check("الترخيص (license)"))
         with mock.patch.object(doctor, "run_host_checks",
                                return_value=_host_checks()) as run:
             text, _, _ = doctor.format_report(base)
         run.assert_called_once_with()
-        self.assertIn("النتيجة: 34/34 فحصًا سليمًا — النظام جاهز",
+        self.assertIn("النتيجة: 39/39 فحصًا سليمًا — النظام جاهز",
                       text)
 
     def test_sections_without_license_do_not_run_host_checks(self):

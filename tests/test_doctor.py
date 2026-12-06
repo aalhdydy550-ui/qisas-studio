@@ -11,6 +11,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +22,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import studio
 from lib import doctor
+
+STUDIO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _fake_response(status=200):
@@ -108,15 +112,18 @@ class TestRunChecks(unittest.TestCase):
             or "الفحوصات الأساسية سليمة" in text, text[-300:])
         self.assertNotIn("[FAIL]", text)
 
-    def test_missing_piper_model_is_error(self):
+    def test_missing_piper_model_is_warning(self):
+        # جولة v0.1.68: غياب موديل Piper تحذير لا خطأ — لا يمنع
+        # المجموعة الكاملة (الاختبارات تحاكي السرد)، وكان مستوى
+        # error يُسقط `doctor --json` في CI برمز 7.
         (self.root / "model.onnx").unlink()
         checks = self._run()
         bad = [c for c in checks
                if "موديل صوت Piper" in c["name"]][0]
         self.assertFalse(bad["ok"])
-        self.assertEqual(bad["level"], "error")
+        self.assertEqual(bad["level"], "warn")
         _, errors, _ = doctor.format_report(checks)
-        self.assertGreater(errors, 0)
+        self.assertEqual(errors, 0)
 
     def test_missing_optional_tool_is_warning_only(self):
         checks = self._run(which_map={"yt-dlp": None},
@@ -136,11 +143,13 @@ class TestRunChecks(unittest.TestCase):
         self.assertTrue(good["ok"])
         self.assertEqual(good["detail"], str(fake_piper))
 
-    def test_no_path_no_fallback_is_failure(self):
+    def test_no_path_no_fallback_is_warning(self):
+        # جولة v0.1.68: غياب ثنائي Piper تحذير لا فشل — كغياب
+        # موديله (انظر test_missing_piper_model_is_warning).
         checks = self._run(which_map={"piper": None}, fallbacks={})
         bad = [c for c in checks if c["name"].startswith("Piper (")][0]
         self.assertFalse(bad["ok"])
-        self.assertEqual(bad["level"], "error")
+        self.assertEqual(bad["level"], "warn")
 
     def test_missing_piper_model_fix_has_huggingface_url(self):
         (self.root / "model.onnx").unlink()
@@ -148,7 +157,7 @@ class TestRunChecks(unittest.TestCase):
         bad = [c for c in checks
                if "موديل صوت Piper" in c["name"]][0]
         self.assertFalse(bad["ok"])
-        self.assertEqual(bad["level"], "error")
+        self.assertEqual(bad["level"], "warn")
         self.assertIn("https://huggingface.co/rhasspy/piper-voices/"
                       "resolve/main/ar/ar_JO/kareem/medium/"
                       "ar_JO-kareem-medium.onnx", bad["fix"])
@@ -159,9 +168,32 @@ class TestRunChecks(unittest.TestCase):
         bad = [c for c in checks
                if "headless-editor" in c["name"]][0]
         self.assertFalse(bad["ok"])
+        self.assertEqual(bad["level"], "warn")
         self.assertIn("غير متاحة علنًا", bad["fix"])
         self.assertIn("--backend mlt", bad["fix"])
         self.assertNotIn("استنسخ", bad["fix"])
+
+    def test_missing_piper_model_and_headless_are_warnings_not_failures(self):
+        # جولة v0.1.68: غياب الثلاثة معًا (ثنائي Piper + موديله +
+        # headless-editor) تحذيرات فقط — تقرير JSON سليم وخروج 0.
+        (self.root / "model.onnx").unlink()
+        (self.root / "editor.py").unlink()
+        checks = self._run(which_map={"piper": None}, fallbacks={})
+        piper = [c for c in checks
+                 if c["name"].startswith("Piper (")][0]
+        self.assertFalse(piper["ok"])
+        self.assertEqual(piper["level"], "warn")
+        model = [c for c in checks
+                 if "موديل صوت Piper" in c["name"]][0]
+        self.assertFalse(model["ok"])
+        self.assertEqual(model["level"], "warn")
+        headless = [c for c in checks
+                    if "headless-editor" in c["name"]][0]
+        self.assertFalse(headless["ok"])
+        self.assertEqual(headless["level"], "warn")
+        _, errors, _ = doctor.format_report(checks)
+        self.assertEqual(errors, 0)
+        self.assertEqual(doctor.json_exit_code(checks), 0)
 
     def test_queue_check_without_config_says_no_queue_yet(self):
         check = doctor._queue_check({})
@@ -179,11 +211,15 @@ class TestRunChecks(unittest.TestCase):
         self.assertEqual(check["level"], "warn")
         self.assertIn("/tmp/no-such-queue.md", check["detail"])
 
-    def test_run_checks_count_is_29_with_canary_and_loopback(self):
+    def test_run_checks_count_is_35_with_canary_and_loopback(self):
         # جولة v0.1.65 (أنماط AlphaCLI 4.6 و4.16): 27 + فحصا
-        # الكناري وloopback = 29، بلا أي زيادة أخرى.
+        # الكناري وloopback = 29؛ وجولة أنماط المشاريع v0.1.68
+        # (flow-agent §6.8 + shorts §6.14): + 5 فحوصات تغطية
+        # (الإصدار، سجل المهام، الرصيد المخزَّن، مفاتيح API
+        # الرسمية، مفاتيح الإعداد) = 34.
+        # بوابة العتاد (W5، جولة أنماط Mimvox): +1 فحص موارد = 35 — تغيير مقصود.
         checks = self._run()
-        self.assertEqual(len(checks), 29)
+        self.assertEqual(len(checks), 35)
         canary = [c for c in checks if "كناري" in c["name"]]
         self.assertEqual(len(canary), 1)
         self.assertTrue(canary[0]["ok"])
@@ -355,6 +391,67 @@ class TestCmdDoctor(unittest.TestCase):
             buf = io.StringIO()
             with mock.patch("sys.stdout", buf):
                 self.assertEqual(studio.cmd_doctor({}), 1)
+
+
+class TestDoctorBareEnv(unittest.TestCase):
+    """انحدار CI (جولة v0.1.68): `studio.py doctor --json` في بيئة
+    عارية تحاكي حاوية CI (HOME مؤقت فارغ + PATH فيه python
+    وffmpeg/ffprobe فقط، على أسلوب
+    tests/test_ci_skips.py::_run_test_in_bare_env) يخرج 0 —
+    فـPiper وموديله وheadless-editor تحذيرات لا أخطاء، والطابور
+    والحماية تحذيران أيضًا في البيئة العارية."""
+
+    def _bare_env(self):
+        home = tempfile.mkdtemp(prefix="ci-home-")
+        bindir = tempfile.mkdtemp(prefix="ci-bin-")
+        os.symlink(sys.executable, os.path.join(bindir, "python3"))
+        os.symlink(sys.executable, os.path.join(bindir, "python"))
+        for tool in ("ffmpeg", "ffprobe"):
+            found = shutil.which(tool)
+            if found:
+                os.symlink(found, os.path.join(bindir, tool))
+        return {"HOME": home, "PATH": bindir,
+                "STUDIO_ENV_RESTORED": "1"}
+
+    def _run_doctor_json(self, cwd):
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("ffmpeg/ffprobe غير مثبّتين — وهما أساسيان "
+                          "لـdoctor (مثبّتان في CI)")
+        proc = subprocess.run(
+            [sys.executable, "studio.py", "doctor", "--json"],
+            cwd=cwd, capture_output=True, text=True,
+            env=self._bare_env(), timeout=300)
+        return proc
+
+    def _assert_doctor_json_ok(self, proc):
+        report = json.loads(proc.stdout)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertTrue(report["ok"], proc.stdout)
+        self.assertEqual(report["problems"], 0, proc.stdout)
+        return report
+
+    def test_bare_env_doctor_json_exits_zero(self):
+        proc = self._run_doctor_json(STUDIO_DIR)
+        self._assert_doctor_json_ok(proc)
+
+    def test_bare_env_pruned_checkout_doctor_json_exits_zero(self):
+        # محاكاة checkout نظيف في CI: بلا config.yaml (غير
+        # متعقَّب) وبلا runs/ وbackups/ و.venv-* و*.log.
+        tree = tempfile.mkdtemp(prefix="ci-tree-")
+        ignore = shutil.ignore_patterns(
+            "__pycache__", "*.pyc", ".venv-*", ".ruff_cache",
+            "runs", "backups", "queue", "client-orders",
+            "*.log", "config.yaml", "config.yml",
+            "client_secrets.json", "youtube-token.json",
+            "*.sqlite", "*.db", "storage")
+        shutil.copytree(STUDIO_DIR, tree, dirs_exist_ok=True,
+                        ignore=ignore)
+        proc = self._run_doctor_json(tree)
+        report = self._assert_doctor_json_ok(proc)
+        fails = [c for c in report["checks"]
+                 if c["status"] == "fail"]
+        self.assertEqual(fails, [])
 
 
 if __name__ == "__main__":

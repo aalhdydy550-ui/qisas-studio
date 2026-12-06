@@ -157,6 +157,49 @@ class TestDemoDryRun(unittest.TestCase):
         self.assertFalse(os.path.exists(
             os.path.join(self.tmp.name, "nested")))
 
+    def test_dry_run_reports_effective_backend(self):
+        # ع17: الخطة تسمّي الخلفية الفعلية المتوقعة لا المطلوبة.
+        result = demo.run_demo(self.cfg, self.out, dry_run=True)
+        self.assertEqual(result["backend"], "mlt")
+        cfg = dict(self.cfg)
+        cfg["headless"] = {"editor": __file__}
+        result = demo.run_demo(cfg, self.out, dry_run=True)
+        self.assertEqual(result["backend"], "headless")
+
+    def test_cmd_demo_manifest_records_actual_backend(self):
+        # ع17: بيان المصدر يسجّل الخلفية الفعلية (mlt) لا المطلوبة.
+        import studio
+        cfg = dict(self.cfg)
+        cfg["paths"] = {"videos_dir": self.tmp.name,
+                        "runs_dir": self.tmp.name}
+        cfg["headless"] = {"editor": None}
+        cfg["narration"] = {"voice": "piper"}
+        fake_result = {"output": self.out, "duration": 48.0,
+                       "seconds": 21.0, "size_bytes": 1200000,
+                       "backend": "mlt", "title": "عنوان",
+                       "hook": "هوك", "moral": "عبرة"}
+        captured = {}
+
+        def _capture(output, **kw):
+            captured.update(kw.get("extra") or {})
+            return {"output": output}
+
+        with mock.patch.object(studio.demo, "run_demo",
+                               return_value=fake_result), \
+             mock.patch.object(studio.manifest_lib, "build_manifest",
+                               side_effect=_capture), \
+             mock.patch.object(studio.manifest_lib, "write_manifest",
+                               return_value=self.out + ".manifest.json"), \
+             mock.patch.object(studio.run_record, "resolve_settings",
+                               return_value={}), \
+             mock.patch.object(studio.run_record, "print_settings"), \
+             mock.patch.object(studio.run_record, "begin_record",
+                               return_value=(mock.MagicMock(), None)), \
+             mock.patch.object(studio.run_record, "finish_record"), \
+             mock.patch("sys.stdout", io.StringIO()):
+            studio.cmd_demo(cfg, self.out, backend="headless")
+        self.assertEqual(captured.get("backend"), "mlt")
+
     def test_main_run_demo_dry_run_creates_no_video_file(self):
         """التمرير الكامل: الموزّع يمرر --dry-run إلى cmd_demo."""
         import studio

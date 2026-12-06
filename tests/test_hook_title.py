@@ -437,5 +437,92 @@ class TestSubscribeCtaCli(unittest.TestCase):
         self.assertTrue(os.path.isfile(out))
 
 
+FULL_TITLE = ("ناسك رجع بيته... لقى الدم على فم حيوانه الأليف "
+              "— فرفع عصاه وقتله في لحظة!")
+
+
+class TestAutofitHookTitle(unittest.TestCase):
+    """العنوان الكامل: 3 سطور + ملاءمة تلقائية (قرار 6 ديسمبر
+    2026 — «اعمل الانسب»)."""
+
+    def test_short_title_stays_at_58(self):
+        spec = hook_title.autofit_hook_title_spec("فجأة مات الملك")
+        self.assertEqual(spec["autofit_size"], 58)
+        self.assertEqual(spec["fontsize"], 58)
+        self.assertTrue(spec["autofit"])
+        self.assertEqual(spec["lines"], ["فجأة مات الملك"])
+
+    def test_full_turath_title_fits_three_lines_at_44(self):
+        spec = hook_title.autofit_hook_title_spec(FULL_TITLE)
+        self.assertEqual(len(FULL_TITLE), 73)
+        self.assertEqual(spec["autofit_size"], 44)
+        self.assertEqual(spec["fontsize"], 44)
+        self.assertEqual(spec["lines"], [
+            "ناسك رجع بيته... لقى الدم",
+            "على فم حيوانه الأليف —",
+            "فرفع عصاه وقتله في لحظة!"])
+        self.assertTrue(all(len(ln) <= 25 for ln in spec["lines"]))
+        self.assertEqual(spec["max_chars_per_line"], 25)
+        self.assertEqual(hook_title.validate_spec(spec), [])
+        # النطاق الأوسط فقط: كتلة 3 × 44 متمركزة بين الثلث
+        # العلوي ومنطقة الكابشنات.
+        self.assertGreaterEqual(spec["y0"], spec["top_limit"])
+        self.assertLessEqual(spec["y1"], spec["caption_zone_top"])
+        self.assertEqual(spec["line_y"], [703, 747, 791])
+
+    def test_full_title_lines_break_on_word_boundaries_only(self):
+        spec = hook_title.autofit_hook_title_spec(FULL_TITLE)
+        # إعادة تجميع السطور تعيد النص كاملًا — بلا كسر داخل
+        # كلمة أبدًا.
+        self.assertEqual(" ".join(spec["lines"]), FULL_TITLE)
+
+    def test_toolong_title_raises(self):
+        long_title = FULL_TITLE + " وندم ندمًا شديدًا جدًا"
+        with self.assertRaises(hook_title.HookTitleError):
+            hook_title.autofit_hook_title_spec(long_title)
+
+    def test_autofit_floor_rejects_below_44(self):
+        # العنوان الكامل يحتاج 44 بالظبط (46 تعطي 4 سطور).
+        with self.assertRaises(hook_title.HookTitleError):
+            hook_title.autofit_hook_title_spec(FULL_TITLE, min_size=46)
+
+    def test_fontsize_param_overrides(self):
+        spec = hook_title.hook_title_spec("فجأة مات الملك",
+                                          fontsize=44)
+        self.assertEqual(spec["fontsize"], 44)
+        self.assertEqual(spec["max_chars_per_line"], 25)
+
+    def test_bad_fontsize_raises(self):
+        with self.assertRaises(hook_title.HookTitleError):
+            hook_title.hook_title_spec("فجأة مات الملك", fontsize=0)
+        with self.assertRaises(hook_title.HookTitleError):
+            hook_title.hook_title_spec("فجأة مات الملك",
+                                       fontsize="x")
+
+    def test_phrase_break_preferred_when_free(self):
+        # الكسر بعد «...» يُقبل حين لا يزيد عدد السطور عن الحد.
+        self.assertEqual(
+            hook_title._wrap_phrase_lines(
+                "الملك العادل... حكم بالعدل بين الناس", 19, 3),
+            ["الملك العادل...", "حكم بالعدل بين", "الناس"])
+
+    def test_phrase_break_not_taken_when_it_costs_a_line(self):
+        # نقل حد السطر الأول للعنوان الكامل إلى بعد «بيته...»
+        # يكلف سطرًا رابعًا — فيبقى الكسر الجشع (3 سطور).
+        self.assertEqual(
+            hook_title._wrap_phrase_lines(FULL_TITLE, 25, 3),
+            ["ناسك رجع بيته... لقى الدم",
+             "على فم حيوانه الأليف —",
+             "فرفع عصاه وقتله في لحظة!"])
+
+    def test_cta_still_three_lines_at_58(self):
+        # مسار السطور > 2 مشترك مع دعوة الاشتراك — بلا تغيير
+        # فيها (بلا علامات نهاية عبارة في نصها).
+        spec = hook_title.subscribe_cta_spec(
+            hook_title.SUBSCRIBE_CTA_TEXT, 57.49)
+        self.assertEqual(spec["fontsize"], 58)
+        self.assertEqual(len(spec["lines"]), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

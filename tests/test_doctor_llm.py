@@ -47,9 +47,10 @@ class TestRunLlmChecks(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["level"], "warn")
 
-    def test_main_checks_still_29(self):
+    def test_main_checks_now_35(self):
+        # بوابة العتاد (W5، جولة أنماط Mimvox): 34 + 1 فحص موارد = 35 — تغيير مقصود.
         checks = doctor_lib.run_checks({})
-        self.assertEqual(len(checks), 29)
+        self.assertEqual(len(checks), 35)
 
     def test_gemini_live_check_with_fake_helper(self):
         import tempfile

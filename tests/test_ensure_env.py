@@ -471,11 +471,20 @@ class TestEnvPermanenceHomePaths(unittest.TestCase):
 
     def test_guard_clamav_db_points_to_home_db(self):
         """T4: فحص قاعدة ClamAV في الحارس يشير إلى ~/opt/clamav/db
-        لا إلى /var/lib/clamav (الذي يُمسح كل ريستارت)."""
+        لا إلى /var/lib/clamav (الذي يُمسح كل ريستارت).
+        استثناء موثّق 2026-12-01: /var/lib/clamav يظهر فقط كوجهة
+        رابط رمزي تشير إلى قاعدة الـhome (المسار الافتراضي المترجم
+        في clamscan + شهادات توقيع CVD في /etc/clamav/certs يحتاجان
+        مساري التشغيل هذين ليُحلا إلى بادئة الـhome) — والقاعدة
+        نفسها تبقى في الـhome، فلا glob لقاعدة يشير إلى /var/lib."""
         src = _read(GUARD)
         self.assertIn('"$HOME_DIR/opt/clamav/db"/*.cvd', src)
         self.assertIn('"$HOME_DIR/opt/clamav/db"/*.cld', src)
-        self.assertNotIn("/var/lib/clamav", src)
+        for pat in re.findall(r'"[^"]*\*\.cv[dl]"', src):
+            self.assertIn("$HOME_DIR/opt/clamav/db", pat,
+                          "glob قاعدة يشير خارج الـhome: %s" % pat)
+        self.assertNotIn("DatabaseDirectory /var/lib/clamav", src)
+        self.assertIn('"/var/lib/clamav|$HOME_DIR/opt/clamav/db"', src)
         # حيًا: القاعدة المنزلية موجودة فعلًا على الآلة المهيأة.
         # عيب CI (2026-11-29): هذا الجزء الحي بلا تخطٍّ ففشل
         # على عدّاء CI حيث ~/opt/clamav/db غائبة أصلًا — فهو
@@ -694,6 +703,220 @@ class TestEnvPermanenceHomePaths(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("protect-tools missing: none", r.stdout)
         self.assertNotIn("WOULD: run restore-lynis.sh", r.stdout)
+
+
+class TestPermanentEnvFix20261201(unittest.TestCase):
+    """تثبيت جولة «حل دائم لمشكلة مسح الأدوات» (2026-12-01):
+    الخادم يُفحص ويُقلع بلا اعتماد على PATH ولا على apt، وعمليات
+    apt بمهلة، ولا تثبيت لـmesa-vulkan-drivers. كل اختبار هنا
+    جديد في هذه الجولة؛ لا يضعف تأكيدًا قائمًا."""
+
+    def test_guard_server_probe_needs_no_omniroute_on_path(self):
+        """فشل 2026-12-01 04:22: فحص الخادم في الحارس كان مشروطًا
+        بـ`command -v omniroute` — والرابط يُمسح مع الريستارت،
+        والبحث يفشل في cron بمساره المختصر حتى والرابط موجود —
+        فتُخطّى إعادة التشغيل والخادم DOWN حتى 04:52. الفحص
+        الآن عبر نقطة الصحة دائمًا، بلا أي شرط على الثنائي."""
+        src = _read(GUARD)
+        self.assertNotIn("command -v omniroute", src)
+        self.assertNotIn("if command -v omniroute", src)
+        self.assertIn("http://127.0.0.1:20128/api/health", src)
+        self.assertIn('OMNIROUTE_BIN="$HOME_DIR/.npm-global/bin/omniroute"',
+                      src)
+
+    def test_guard_server_start_uses_absolute_path(self):
+        """الإقلاع يستخدم المسار المطلق للثنائي المنزلي (ينجو من
+        الريستارت) أولًا، ثم اسمًا عاريًا يُحلّ عبر PATH — لا بحث
+        `command -v` صريحًا. وتأكيد الربط عبر omniroute_bind_address
+        باقٍ كما هو."""
+        src = _read(GUARD)
+        self.assertIn('OMNIROUTE_BIN="$HOME_DIR/.npm-global/bin/omniroute"',
+                      src)
+        self.assertIn('"$OMNIROUTE_BIN" serve --no-open --daemon '
+                      '--port 20128', src)
+        self.assertIn("omniroute_bind_address", src)
+        self.assertIn("REQUIRE_API_KEY=true HOSTNAME=127.0.0.1 "
+                      "OMNIROUTE_SERVER_HOST=127.0.0.1", src)
+
+    def test_guard_dry_run_server_true_with_minimal_path(self):
+        """حيًا في سياق cron (PATH=/usr/bin:/bin): الفحص الجاف
+        يبلغ حالة الخادم الحقيقية. التثبيت الحقيقي ضد الانحدار
+        هو الاختبار الساكن أعلاه (غياب شرط `command -v`)؛ وهذا
+        يثبّت أن الفحص يعمل في سياق cron لا في PATH الكامل فقط."""
+        env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
+        health = subprocess.run(
+            ["curl", "-sf", "--max-time", "2",
+             "http://127.0.0.1:20128/api/health"],
+            capture_output=True, timeout=30, env=env)
+        if health.returncode != 0:
+            raise unittest.SkipTest(
+                "خادم OmniRoute متوقف — لا يمكن فحص الإبلاغ الحي")
+        r = subprocess.run(["/bin/bash", GUARD, "--dry-run"],
+                           capture_output=True, text=True, env=env,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("server: OK", r.stdout)
+
+    def test_setup_env_server_starts_before_apt(self):
+        """إقلاع مبكر للخادم بعد خطوة PATH وقبل أي apt: خطوة 8
+        قد تعلق (علق apt-get update فجر 2026-12-01 بصفر CPU)
+        فلا يجوز أن ينتظر الخادم apt. وخطوة 10 تبقى تحققًا
+        نهائيًا idempotent."""
+        src = _read(SETUP)
+        early = src.index("إقلاع مبكر لخادم OmniRoute")
+        self.assertLess(early, src.index("== 8) حزم apt"))
+        block = src[early:src.index("== 2) yt-dlp")]
+        self.assertIn('"$NPM_GLOBAL/bin/omniroute"', block)
+        self.assertIn("serve --no-open --daemon", block)
+        self.assertIn("omniroute_bind_address", block)
+        self.assertIn("== 10) خادم OmniRoute", src)
+
+    def test_setup_env_apt_operations_have_timeouts(self):
+        """تعليق شبكي واحد بلا مهلة كان يجمّد setup-env.sh كله
+        بلا نهاية — كل عملية apt الآن بمهلة، وفشل المهلة يُعامل
+        كأي فشل عادي (إعادة 3 مرات)."""
+        src = _read(SETUP)
+        m = re.search(r"(?ms)^apt_install\(\) \{.*?^\}", src)
+        self.assertIsNotNone(m, "لم تُوجد apt_install في setup-env.sh")
+        self.assertIn("timeout 300 apt-get update -qq", m.group(0))
+        self.assertIn('timeout 600 apt-get install -y "$@"', m.group(0))
+        for line in src.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            if "apt-get update" in line or "apt-get install" in line \
+                    or "apt-get download" in line:
+                self.assertIn("timeout", line,
+                              "عملية apt بلا مهلة: %s" % line)
+
+    def test_setup_env_no_mesa_vulkan_install(self):
+        """mesa-vulkan-drivers (lavapipe) لا تُثبَّت بعد الآن:
+        melt لا يحتاجه إطلاقًا (اختبار T2). كلمة mesa تبقى في
+        موضعين مشروعين فقط: `libegl-mesa0` اسم حزمة حقيقي في
+        إغلاق melt (حذفه يكسر الإغلاق)، وتعليقات توثق الاستبعاد
+        عمدًا — فالتأكيد هنا على غياب التثبيت لا غياب الكلمة."""
+        src = _read(SETUP)
+        self.assertNotIn("apt_install mesa-vulkan-drivers", src)
+        self.assertNotIn("dpkg -s mesa-vulkan-drivers", src)
+        header = [line for line in src.splitlines()
+                  if line.startswith('echo "== 8)')]
+        self.assertEqual(len(header), 1)
+        self.assertNotIn("mesa-vulkan-drivers", header[0])
+        self.assertIn("libegl-mesa0", src)
+
+    def test_guard_clamav_paths_real_certs_dir_accepted(self):
+        """فشل 2026-12-01: بعد كل ريستارت تعيد حزم apt إنشاء
+        `/etc/clamav/certs` مجلدًا حقيقيًا فيه `clamav.crt` —
+        فالفحص يعدّه سليمًا (المحرك يعمل به: 28,197 توقيعًا
+        حيًا)، أما `/var/lib/clamav` فلا يقبل إلا الرابط إلى
+        قاعدة الـhome (وإلا قاعدتان منفصلتان)."""
+        src = _read(GUARD)
+        self.assertIn('if [ "$_dst" = "/etc/clamav/certs" ]', src)
+        self.assertIn('[ -f "$_dst/clamav.crt" ]', src)
+        self.assertIn('"/etc/clamav/certs|$HOME_DIR/opt/clamav/etc/'
+                      'clamav/certs"', src)
+        # القبول بالمجلد الحقيقي خاص بالشهادات فقط — لا شرط
+        # مماثل لمسار القاعدة.
+        check = src[src.index("2أ) مسارات تشغيل ClamAV"):
+                    src.index("2ب) fc-list")]
+        self.assertNotIn('"/var/lib/clamav"', check.replace(
+            '"/var/lib/clamav|$HOME_DIR/opt/clamav/db"', ""))
+
+    def test_guard_clamav_paths_no_ln_on_real_dir(self):
+        """`ln -sfn` على مجلد موجود كان يصنع رابطًا متداخلًا
+        زائدًا (`/etc/clamav/certs/certs`) ويُسجَّل تحذير عند كل
+        استدعاء — الآن لا يُشغَّل إلا بعد التأكد أن الوجهة ليست
+        مجلدًا غير رابط، والزائد الموجود يُحذف (رابط فقط)."""
+        src = _read(GUARD)
+        code_lines = [line for line in src.splitlines()
+                      if line.strip() and not line.strip().startswith("#")]
+        ln_lines = [line for line in code_lines if "ln -sfn" in line]
+        self.assertEqual(len(ln_lines), 1, ln_lines)
+        self.assertIn('ln -sfn "$_src" "$_dst"', ln_lines[0])
+        repair = src[src.index("for _cp in \"${missing_clamav_paths[@]}\""):
+                    src.index("# --- تحذيرات متزامنة")]
+        self.assertLess(repair.index('[ -d "$_dst" ] && [ ! -L "$_dst" ]'),
+                        repair.index('ln -sfn "$_src" "$_dst"'))
+        self.assertIn('rm "$_dst/certs"', src)
+        self.assertIn("/etc/clamav/certs/certs", src)
+
+    def test_guard_dry_run_reports_clamav_paths(self):
+        """الفحص الجاف يبلّغ عن مسارات تشغيل ClamAV (كان لا
+        يبلّغ عنها إطلاقًا) — حيًا: المجلد الحقيقي فيه
+        `clamav.crt` فيُطبع OK."""
+        if not os.path.isfile(os.path.expanduser(
+                "~/workspace/studio-env-restore.service")):
+            raise unittest.SkipTest(
+                "آلة غير مهيأة (بلا ملف خدمة) — بيئة CI")
+        env = dict(os.environ, PATH=FULL_PATH)
+        r = subprocess.run(["/bin/bash", GUARD, "--dry-run"],
+                           capture_output=True, text=True, env=env,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("clamav-paths: OK", r.stdout)
+
+    def test_server_start_is_race_safe_in_guard(self):
+        """سباق 2026-12-01: إطلاقا الحارس والخلفية معًا عطّلا
+        الخادم ~دقيقتين (الثاني يُطلق بينما الأول ما زال يُهيَّأ
+        والربط يظهر قبل جاهزية HTTP) — فالإقلاع الآن ينتظر
+        الصحة 30ث أولًا، ولا يُطلق ثانيًا إن كان شيء يستمع
+        على المنفذ أصلًا."""
+        src = _read(GUARD)
+        block = src[src.index("إصلاح سريع متزامن: خادم OmniRoute المتوقف"):
+                    src.index("إصلاح سريع متزامن: روابط")]
+        self.assertIn("Race-safe", block)
+        self.assertLess(block.index("for i in $(seq 1 30)"),
+                        block.index("serve --no-open --daemon"))
+        self.assertLess(block.index("omniroute_bind_address"),
+                        block.index("serve --no-open --daemon"))
+        self.assertIn("لا يُطلق ثانٍ", block)
+
+    def test_server_start_lock_single_starter(self):
+        """قفل إقلاع ذري: دالة واحدة في كل سكربت، وكل موقع إقلاع
+        (الحارس + الكتلة المبكرة + خطوة 10) يأخذ القفل قبل `serve`
+        ويحرره بعده؛ ومَن يجده ممسوكًا ينتظر الصحة فقط ولا يُطلق
+        ثانيًا؛ والقفل القديم (مات صاحبه) يُزال بعد دقيقتين."""
+        for src_path in (GUARD, SETUP):
+            src = _read(src_path)
+            self.assertIn("omniroute_start_lock_acquire() {", src)
+            self.assertIn("omniroute_start_lock_release() {", src)
+            self.assertIn("mkdir /tmp/omniroute-start.lock.d", src)
+            self.assertIn("-mmin +2", src)
+        guard = _read(GUARD)
+        guard_block = guard[guard.index(
+            "إصلاح سريع متزامن: خادم OmniRoute المتوقف"):
+            guard.index("إصلاح سريع متزامن: روابط")]
+        self.assertLess(guard_block.index("omniroute_start_lock_acquire"),
+                        guard_block.index("serve --no-open --daemon"))
+        self.assertIn("أثناء انتظار القفل", guard_block)
+        setup = _read(SETUP)
+        early = setup[setup.index("إقلاع مبكر لخادم OmniRoute"):
+                      setup.index("== 2) yt-dlp")]
+        self.assertLess(early.index("omniroute_start_lock_acquire"),
+                        early.index("serve --no-open --daemon"))
+        self.assertIn("أثناء انتظار القفل", early)
+        step10 = setup[setup.index("== 10) خادم OmniRoute"):
+                       setup.index("== 11) gitleaks")]
+        self.assertLess(step10.index("omniroute_start_lock_acquire"),
+                        step10.index("serve --no-open --daemon"))
+        self.assertIn("أثناء انتظار القفل", step10)
+
+    def test_server_start_is_race_safe_in_setup_env(self):
+        """النمط نفسه في موقعي setup-env.sh: الكتلة المبكرة
+        وخطوة 10 — انتظار صحة 30ث أولًا ثم فحص الربط قبل أي
+        إطلاق ثانٍ."""
+        src = _read(SETUP)
+        self.assertEqual(src.count("Race-safe"), 2)
+        early = src[src.index("إقلاع مبكر لخادم OmniRoute"):
+                    src.index("== 2) yt-dlp")]
+        self.assertLess(early.index("for i in $(seq 1 30)"),
+                        early.index("serve --no-open --daemon"))
+        self.assertIn("لا يُطلق ثانٍ", early)
+        step10 = src[src.index("== 10) خادم OmniRoute"):
+                     src.index("== 11) gitleaks")]
+        self.assertLess(step10.index("for i in $(seq 1 30)"),
+                        step10.index("serve --no-open --daemon"))
+        self.assertIn("لا يُطلق ثانٍ", step10)
 
 
 if __name__ == "__main__":

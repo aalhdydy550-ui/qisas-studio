@@ -88,8 +88,29 @@ class TestHelpArCoverage(unittest.TestCase):
 
     def test_doctor_count_matches_live(self):
         desc = dict((n, d) for n, d, _e in help_ar.COMMANDS)["doctor"]
-        self.assertIn("34", desc, "وصف doctor يجب أن يذكر 34 فحصًا (الحي)")
+        # جولة أنماط Mimvox (W5): بوابة العتاد +1 → 40 فحصًا في JSON
+        # (36 أساسية: 35 في run_checks + الترخيص، + 4 فحوص مضيف).
+        self.assertIn("40", desc, "وصف doctor يجب أن يذكر 40 فحصًا (الحي)")
         self.assertNotIn("28 فحصًا", desc)
+
+    def test_every_live_command_has_standalone_entry(self):
+        """مدخل مستقل (اسم كامل بلا مسافة) لكل أمر حي.
+
+        التغطية ببداية الاسم وحدها لا تكفي: إدخال «queue add» يغطي
+        «queue» في test_every_live_command_covered لكنه لا يعطي
+        الأمر مدخلًا مستقلًا يصل إليه القارئ مباشرةً في help-ar —
+        فكل أمر حي يجب أن يظهر باسمه الكامل وحده في COMMANDS.
+        """
+        live = live_commands()
+        self.assertTrue(live, "لم تُقرأ أي أوامر حية من المخطط")
+        exact = set(
+            name for name, _d, _e in help_ar.COMMANDS if " " not in name)
+        missing = [c for c in live if c not in exact]
+        self.assertEqual(
+            missing, [],
+            "أوامر حية بلا مدخل مستقل في help_ar.COMMANDS: %s "
+            "(أضف مدخلًا باسمه الكامل إلى lib/help_ar.py قبل الدفع)"
+            % ", ".join(missing))
 
 
 if __name__ == "__main__":
