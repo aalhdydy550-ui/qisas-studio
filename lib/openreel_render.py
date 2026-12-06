@@ -127,12 +127,25 @@ def render_project(render_path, project_path, out_path, timeout=1200):
 
     يرجع قاموس النتيجة {"output", "seconds", "size_bytes",
     "duration"} — يرفع OpenReelError برسالة عربية عند أي فشل
-    (ثنائي مفقود، مهلة، خروج غير صفري، بلا ملف خرج، أو خرج
-    JSON غير صالح).
+    (ريندر غير مضبوط، ثنائي مفقود، مهلة، خروج غير صفري، بلا
+    ملف خرج، أو خرج JSON غير صالح). عند غياب الريندر (None أو
+    "None" من expand أو مسار غير موجود) تسمّي الرسالة البديلين
+    `--backend mlt` أو `--backend concat` بدل TypeError أو ذكر
+    ملف «None» (جولة v0.1.68).
     """
+    if (not render_path
+            or not isinstance(render_path, (str, os.PathLike))
+            or (isinstance(render_path, str)
+                and render_path.strip() in ("", "None"))):
+        raise OpenReelError(
+            "ريندر OpenReel غير مضبوط في config.yaml — اضبط "
+            "openreel.render على مسار render.py، أو استخدم خلفية "
+            "بديلة لا تحتاجه: `--backend mlt` أو `--backend concat`")
     if not os.path.isfile(render_path):
-        raise OpenReelError("ملف ريندر OpenReel غير موجود: %s"
-                            % render_path)
+        raise OpenReelError(
+            "ملف ريندر OpenReel غير موجود: %s — إن لم يكن الريندر "
+            "مضبوطًا استخدم خلفية بديلة: `--backend mlt` أو "
+            "`--backend concat`" % render_path)
     cmd = [sys.executable, render_path, "--project", project_path,
            "--out", out_path]
     t0 = time.time()

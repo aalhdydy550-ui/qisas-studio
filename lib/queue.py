@@ -596,3 +596,75 @@ def _write_atomic(path, text):
         except (OSError, protect_lib.ProtectDeniedError):
             pass
         raise
+
+
+# ============================================================
+# طابور توليدات Veo/Flow — جولة أنماط ديسمبر 2026
+# (flow-agent §9.4.5 + google-flow-mcp §9.3.4)
+#
+# نمط «طلب واحد قيد التنفيذ + التالي عند اكتماله» بحد تزامن
+# قابل للتعديل (MAX_CONCURRENT_GENERATIONS = 1 افتراضيًا) —
+# يمنع صرفًا متزامنًا يفاجئ الميزانية. الطابور هنا فوق مخزن
+# التوليد الموحّد (lib/job_registry: حالة queued) لا ملف
+# طابور القصص أعلاه — فلا يمسّ صيغة أسطر الانتظار إطلاقًا.
+# ============================================================
+
+# حد التزامن الافتراضي لتوليدات الفيديو/الصور المدفوعة.
+MAX_CONCURRENT_GENERATIONS = 1
+
+
+def generation_queue(runs_dir):
+    """طلبات التوليد المعلّقة (queued) — الأقدم أولًا (FIFO).
+
+    يرجع قائمة سجلات التوليد من المخزن الموحّد.
+    """
+    from lib import job_registry as _jr
+    queued = _jr.list_generations(runs_dir, status="queued")
+    queued.reverse()
+    return queued
+
+
+def generation_queue_status(runs_dir):
+    """حالة طابور التوليد: {queued, running, max_concurrent}."""
+    from lib import job_registry as _jr
+    queued = _jr.list_generations(runs_dir, status="queued")
+    running = _jr.list_generations(runs_dir, status="running")
+    return {"queued": len(queued),
+            "running": len(running),
+            "max_concurrent": MAX_CONCURRENT_GENERATIONS}
+
+
+def claim_next_generation(runs_dir):
+    """ادّعِ أقدم طلب معلّق وحوّله إلى running — أو None.
+
+    يرجع None إن كان هناك طلب قيد التنفيذ فعلًا (حد التزامن
+    1) أو إن كان الطابور فارغًا. الانتقال ذرّي عبر
+    job_registry.update_generation.
+    """
+    from lib import job_registry as _jr
+    status = generation_queue_status(runs_dir)
+    if status["running"] >= MAX_CONCURRENT_GENERATIONS:
+        return None
+    queued = generation_queue(runs_dir)
+    if not queued:
+        return None
+    job_id = queued[0].get("job_id")
+    return _jr.update_generation(runs_dir, job_id,
+                                 status="running")
+
+
+def enqueue_generation(runs_dir, job_id):
+    """أعد طلب توليد إلى حالة queued (إعادة جدولة).
+
+    يرفع QueueError إن غابت المهمة أو كانت قيد التنفيذ
+    فعلًا (لا تُزاحم طلبًا جاريًا). يرجع السجل المحدَّث.
+    """
+    from lib import job_registry as _jr
+    record = _jr.get_generation(runs_dir, job_id)
+    if record is None:
+        raise QueueError("لا توجد مهمة توليد بهذا المعرّف: %s"
+                         % job_id)
+    if record.get("status") == "running":
+        raise QueueError("المهمة قيد التنفيذ فعلًا: %s" % job_id)
+    return _jr.update_generation(runs_dir, job_id,
+                                 status="queued")

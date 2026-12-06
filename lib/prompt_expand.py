@@ -59,12 +59,17 @@ DEFAULT_MAX_TOKENS = 300
 # الموجّه النظامي للتوسيع (بالإنجليزية): يوسّع التفاصيل
 # البصرية فقط — كاميرا/حركة/إضاءة/مزاج/استمرارية المشهد.
 # ممنوع تغيير محتوى القصة أو الشخصيات أو إضافة/حذف ضربات
-# سردية؛ فقرة واحدة.
+# سردية؛ فقرة واحدة. (جولة أنماط v0.1.68: القالب العمودي
+# الموحّد 9:16 — أنمي قصصي، شخصيات ثابتة، بلا نص مخبوز
+# في الصورة، إضاءة دافئة — جزء من كل توسيع.)
 EXPAND_SYSTEM_PROMPT = (
     "Expand the short motion prompt into one single paragraph "
     "of visual detail only: camera framing and movement, "
     "subject motion, lighting, and mood, keeping the scene "
-    "continuous with the original shot. Do not change the "
+    "continuous with the original shot. Keep the shot "
+    "vertical 9:16, storybook anime style, consistent "
+    "characters, no text baked into the image, warm lighting. "
+    "Do not change the "
     "story content, the characters, or the setting, and do "
     "not add or remove any narrative beats. Output only the "
     "expanded prompt, one paragraph, no explanations."

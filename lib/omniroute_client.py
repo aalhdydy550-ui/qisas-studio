@@ -43,6 +43,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 
 from lib import llm_state
 from lib import retry_policy as retry_lib
@@ -291,6 +292,67 @@ def _record_router_decision(state, decision):
         pass
 
 
+# ─── تجاوز فحص الحدود مسموعًا وموثقًا (جولة v0.1.68) ───
+# فحص السقف fail-open: أي عطل في وحدة الحدود يمضي العمل بلا
+# حد — لكن التجاوز يُبلَّغ فورًا (تحذير stderr صريح يسمّي
+# السبب والسياق) ويُسجَّل في سجل الحدود الدائم
+# `runs/usage-caps.log` (نفس سجل تحذيرات 80% وبلوغ الحد في
+# lib/usage_caps.py)، فلا يمر صامتًا أبدًا. الدالة محلية هنا
+# عمدًا لا في lib/usage_caps.py: عند فشل استيراد وحدة
+# الحدود نفسها يستحيل استدعاء أي دالة منها — والمسار
+# المشترك الوحيد المتاح هو السجل نفسه.
+_CAPS_LOG_FILENAME = "usage-caps.log"
+
+
+def _caps_log_path():
+    """مسار سجل الحدود تحت جذر الاستوديو (يُرقَّع في الاختبارات)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(root, "runs", _CAPS_LOG_FILENAME)
+
+
+def _caps_log_stamp():
+    """طابع زمني بتوقيت Africa/Cairo كسجل الحدود (أو المحلي إن تعذّر)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Africa/Cairo")).strftime(
+            "%Y-%m-%d %H:%M:%S")
+    except Exception:  # noqa: BLE001 — رجوع للمحلي
+        return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _report_caps_fail_open(stage, kind, error):
+    """بلّغ عن تجاوز فحص حدود الاستخدام (fail-open) — لا يرفع أبدًا.
+
+    stage: "استيراد" أو "قراءة" — أين تعطلت وحدة الحدود.
+    kind: سياق الفحص ("unattended" أو "direct").
+    يطبع تحذيرًا على stderr ويلحق سطرًا بسجل الحدود الدائم.
+    """
+    reason = "%s: %s" % (type(error).__name__, error)
+    message = (
+        "تحذير: فحص حدود الاستخدام تعطل (%s) — السياق %s — "
+        "يمضي العمل بلا حد (fail-open)؛ السبب: %s"
+        % (stage, kind, reason))
+    try:
+        print(message, file=sys.stderr)
+    except Exception:  # noqa: BLE001 — البلاغ لا يكسر العمل أبدًا
+        pass
+    try:
+        path = _caps_log_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        line = ("[%s] تجاوز فحص الحدود (%s) — السياق %s — "
+                "يمضي العمل بلا حد (fail-open)؛ السبب: %s\n"
+                % (_caps_log_stamp(), stage, kind, reason))
+        data = line.encode("utf-8")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                     0o600)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+    except Exception:  # noqa: BLE001 — التسجيل لا يكسر العمل أبدًا
+        pass
+
+
 def _check_usage_caps(kind="unattended"):
     """افحص حدود الاستخدام قبل بدء عمل جديد (عقد ع9).
 
@@ -299,15 +361,19 @@ def _check_usage_caps(kind="unattended"):
     stops=everything) عند الرفض. أي عطل في وحدة الحدود —
     استيراد أو قراءة — يمضي العمل (fail-open للمسار
     القديم)؛ والدور الجاري لا يفحص أبدًا (الفحص هنا فقط
-    قبل بناء المحاولات).
+    قبل بناء المحاولات). التجاوز ليس صامتًا: يُطبع تحذير
+    stderr صريح ويُسجَّل في `runs/usage-caps.log` عبر
+    `_report_caps_fail_open`.
     """
     try:
         from lib import usage_caps as caps_lib
-    except Exception:  # noqa: BLE001 — الحدود غائبة = بلا حد
+    except Exception as exc:  # noqa: BLE001 — الحدود غائبة = بلا حد
+        _report_caps_fail_open("استيراد", kind, exc)
         return None
     try:
         result = caps_lib.check(kind)
-    except Exception:  # noqa: BLE001 — فشل الفحص = بلا حد
+    except Exception as exc:  # noqa: BLE001 — فشل الفحص = بلا حد
+        _report_caps_fail_open("قراءة", kind, exc)
         return None
     if not isinstance(result, dict) or result.get("allowed"):
         return result

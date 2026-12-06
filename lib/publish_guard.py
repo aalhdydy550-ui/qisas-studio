@@ -133,7 +133,17 @@ def state_path(runs_dir=None):
 
 def _empty_state():
     return {"schema_version": STATE_SCHEMA_VERSION,
-            "last_ok": {}, "notified": {}, "verdicts": {}}
+            "last_ok": {}, "notified": {}, "verdicts": {},
+            "approvals": {}, "drafts": {}, "novel_gates": {}}
+
+
+def _read_dict_section(data, key):
+    """اقرأ قسم قاموس-قواميس من ملف الحالة؛ تالف ← {}."""
+    section = data.get(key)
+    if not isinstance(section, dict):
+        return {}
+    return {k: dict(v) for k, v in section.items()
+            if isinstance(v, dict)}
 
 
 def _read_guard_state(path):
@@ -159,6 +169,11 @@ def _read_guard_state(path):
             key: dict(value)
             for key, value in data["verdicts"].items()
             if isinstance(value, dict)}
+    # أقسام البوابات غير الملزِمة (جولة الأنماط v0.1.68):
+    # اعتماد سكربتات، ومراجعات مسودات، وبوابات بداية روايات.
+    state["approvals"] = _read_dict_section(data, "approvals")
+    state["drafts"] = _read_dict_section(data, "drafts")
+    state["novel_gates"] = _read_dict_section(data, "novel_gates")
     return state
 
 
@@ -1185,3 +1200,309 @@ def watch(slots=None, runs_dir=None, now=None, notify_fn=None,
         _write_guard_state(state, state_file)
     return {"checked_at": moment.isoformat(timespec="seconds"),
             "slots": results, "notified": notified}
+
+
+# ─── بوابات اعتماد غير ملزِمة + بوابة بداية الروايات ───
+# (أنماط shorts §6.6 وstory-video §6.1 — جولة أنماط المشاريع
+# v0.1.68)
+#
+# القاعدة الصلبة: الافتراضي لا يوقف أي كرون يومي أبدًا.
+# - اعتماد السكربت/برومبتات الصور: تغيير برومبت أو صوت بعد
+#   الاعتماد يستلزم اعتمادًا جديدًا **مسجَّلًا كتحذير لا
+#   كإيقاف** — لا استثناء يُرفع ولا بوابة تُغلق.
+# - مراجعة المسودة: قرار صريح approve | fix | reject يُسجَّل؛
+#   والمنع (blocking) خلف علامة صريحة `enforce_blocking=True`
+#   فقط — افتراضيًا حتى الرفض تحذير مسجَّل لا يوقف شيئًا.
+# - بوابة بداية الروايات: خط الروايات (غير اليومي) فقط —
+#   الخط اليومي بلا بوابة إطلاقًا (start_gate_applies).
+#
+# سؤال الحوكمة الموقوف بانتظار قرار المستخدم:
+# «الملزِمة أم المراجعة اللاحقة» — هل تُضاف بوابة اعتماد
+# السكربت قبل توليد الصور كبوابة ملزِمة توقف الكرون بانتظاره،
+# أم تبقى مراجعة لاحقة؟ (shorts §6.6 + story-video §6.1).
+
+import hashlib as _hashlib
+
+PENDING_GOVERNANCE_QUESTION = (
+    "الملزِمة أم المراجعة اللاحقة: هل تُضاف بوابة «اعتماد "
+    "السكربت قبل توليد الصور» كبوابة ملزِمة توقف الكرون "
+    "بانتظار الاعتماد، أم تبقى مراجعة لاحقة؟ — موقوف بانتظار "
+    "قرار المستخدم (shorts §6.6 + story-video §6.1).")
+
+DRAFT_DECISIONS = ("approve", "fix", "reject")
+
+NOVEL_GATE_STAGES = ("beats", "script", "stills")
+
+NOVEL_GATE_DECISIONS = ("approve", "you_pick", "fix", "reject")
+
+# «you pick» تعني أن الوكيل يختار ويواصل — تُسجَّل كموافقة
+# من الوكيل لا من الإنسان.
+_YOU_PICK_STATUS = "approved_by_agent"
+
+
+def pending_governance_questions():
+    """أسئلة الحوكمة الموقوفة بانتظار قرار المستخدم."""
+    return [{"question": PENDING_GOVERNANCE_QUESTION,
+             "status": "pending_user_decision",
+             "scope": "script-approval-gate"}]
+
+
+def _approval_hash(prompts, voice):
+    """بصمة اعتماد: برومبتات الصور + الصوت (ترتيب ثابت)."""
+    payload = json.dumps({"prompts": prompts or [],
+                           "voice": voice or ""},
+                          ensure_ascii=False, sort_keys=True)
+    return _hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _gate_state_path(runs_dir, state_path_override):
+    return state_path_override or state_path(runs_dir)
+
+
+def _load_gate_state(runs_dir=None, state_path_override=None):
+    return _read_guard_state(
+        _gate_state_path(runs_dir, state_path_override))
+
+
+def _save_gate_state(state, runs_dir=None,
+                     state_path_override=None):
+    _write_guard_state(
+        state, _gate_state_path(runs_dir, state_path_override))
+
+
+def approve_script(script_id, prompts, voice=None, approver="human",
+                   runs_dir=None, state_path_override=None):
+    """سجّل اعتماد سكربت وبرومبتات صوره (وصوته).
+
+    prompts: قائمة برومبتات الصور المعتمدة؛ voice: اسم/معرّف
+    الصوت المعتمد. ترجع القيد المسجَّل {script_id, status,
+    hash, prompts_count, voice, approver, at}.
+    """
+    if not isinstance(script_id, str) or not script_id.strip():
+        raise ValueError("معرّف السكربت فارغ — الاعتماد يحتاج معرّفًا")
+    if not isinstance(prompts, (list, tuple)) or not prompts:
+        raise ValueError("برومبتات الصور فارغة — الاعتماد يحتاج "
+                         "برومبتًا واحدًا على الأقل")
+    state = _load_gate_state(runs_dir, state_path_override)
+    entry = {"status": "approved",
+             "hash": _approval_hash(list(prompts), voice),
+             "prompts_count": len(prompts),
+             "voice": voice or "",
+             "approver": approver or "human",
+             "at": now_cairo_iso()}
+    state["approvals"][script_id.strip()] = entry
+    _save_gate_state(state, runs_dir, state_path_override)
+    return {"script_id": script_id.strip(), **dict(entry)}
+
+
+def script_approval_status(script_id, prompts, voice=None,
+                           runs_dir=None, state_path_override=None):
+    """حالة اعتماد سكربت — تحذير فقط، لا إيقاف أبدًا.
+
+    ترجع {"script_id", "status": approved|stale|not_approved,
+    "warning": نص|None, "blocking": False}: تغيير برومبت أو
+    صوت بعد الاعتماد ← "stale" مع تحذير «يلزم اعتماد جديد»
+    — ولا ترفع استثناءً ولا توقف أي كرون.
+    """
+    key = str(script_id or "").strip()
+    state = _load_gate_state(runs_dir, state_path_override)
+    entry = state["approvals"].get(key)
+    if entry is None:
+        return {"script_id": key, "status": "not_approved",
+                "warning": "السكربت %s بلا اعتماد مسجَّل — راجعه "
+                           "قبل توليد الصور (تحذير فقط — لا يوقف "
+                           "أي كرون)" % (key or "بلا معرّف"),
+                "blocking": False}
+    current = _approval_hash(list(prompts or []), voice)
+    if entry.get("hash") == current:
+        return {"script_id": key, "status": "approved",
+                "warning": None, "blocking": False,
+                "approved_at": entry.get("at")}
+    return {"script_id": key, "status": "stale",
+            "warning": "تغيّر برومبت أو صوت بعد اعتماد السكربت %s "
+                       "— يلزم اعتماد جديد (تحذير مسجَّل فقط — "
+                       "لا يوقف أي كرون)" % key,
+            "blocking": False,
+            "approved_at": entry.get("at")}
+
+
+def check_script_approval(script_id, prompts, voice=None,
+                          runs_dir=None, state_path_override=None):
+    """فحص اعتماد السكربت (اسم بديل) — تحذير فقط، لا إيقاف."""
+    return script_approval_status(script_id, prompts, voice=voice,
+                                  runs_dir=runs_dir,
+                                  state_path_override=state_path_override)
+
+
+def review_draft(draft_id, decision, note="", runs_dir=None,
+                 state_path_override=None, enforce_blocking=False):
+    """راجع مسودة بقرار صريح — يُسجَّل، ولا يوقف افتراضيًا.
+
+    decision: approve | fix | reject (غيرها ValueError).
+    ترجع {"draft_id", "decision", "status", "note",
+    "blocking", "warning", "at"} حيث status واحدة من
+    approved/needs_fix/rejected. المنع (blocking=True) خلف
+    علامة صريحة `enforce_blocking=True` مع reject فقط —
+    وبدونها حتى الرفض تحذير مسجَّل لا يوقف أي كرون يومي.
+    """
+    if decision not in DRAFT_DECISIONS:
+        raise ValueError("قرار مراجعة غير صالح: %s (المسموح: %s)"
+                         % (decision, "/".join(DRAFT_DECISIONS)))
+    if not isinstance(draft_id, str) or not draft_id.strip():
+        raise ValueError("معرّف المسودة فارغ — المراجعة تحتاج معرّفًا")
+    status = {"approve": "approved", "fix": "needs_fix",
+              "reject": "rejected"}[decision]
+    blocking = bool(enforce_blocking and decision == "reject")
+    if decision == "reject" and not enforce_blocking:
+        warning = ("المسودة مرفوضة لكن المنع غير مفعّل — القرار "
+                   "مسجَّل كتحذير فقط ولا يوقف أي كرون")
+    elif decision == "reject":
+        warning = ("المسودة مرفوضة والمنع مفعّل بعلامة صريحة — "
+                   "لا تُنشر هذه المسودة")
+    elif decision == "fix":
+        warning = "المسودة تحتاج إصلاحًا قبل النشر — تحذير مسجَّل"
+    else:
+        warning = None
+    state = _load_gate_state(runs_dir, state_path_override)
+    entry = {"decision": decision, "status": status,
+             "note": note or "", "blocking": blocking,
+             "enforce_blocking": bool(enforce_blocking),
+             "warning": warning, "at": now_cairo_iso()}
+    state["drafts"][draft_id.strip()] = entry
+    _save_gate_state(state, runs_dir, state_path_override)
+    return {"draft_id": draft_id.strip(), **dict(entry)}
+
+
+def draft_review_for(draft_id, runs_dir=None,
+                     state_path_override=None):
+    """أرجع مراجعة مسودة مسجَّلة، أو None إن غابت."""
+    state = _load_gate_state(runs_dir, state_path_override)
+    entry = state["drafts"].get(str(draft_id or "").strip())
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+# ─── بوابة بداية الروايات (خط الروايات فقط) ───
+
+def start_gate_applies(line):
+    """هل تنطبق بوابة البداية على هذا الخط؟
+
+    الروايات ("novel") فقط — نعم. الخط اليومي ("daily") —
+    لا، أبدًا (موقوف بقرار الجولة بانتظار قرار المستخدم).
+    أي خط آخر — لا.
+    """
+    return str(line or "").strip().lower() in ("novel", "novels",
+                                               "روايات", "رواية")
+
+
+def present_novel_gate(novel_id, beats, script, stills,
+                       runs_dir=None, state_path_override=None):
+    """اعرض بوابة بداية رواية للمراجعة قبل بناء الفيديو الكامل.
+
+    beats: ورقة الإيقاعات (قائمة)؛ script: السكربت الكامل
+    (نص)؛ stills: 6 مسارات لقطات مفتاحية موجودة بالضبط.
+    تُسجَّل كل مرحلة (beats/script/stills) بحالة "presented"
+    والبوابة "awaiting_review". ترجع نسخة من البوابة.
+    """
+    if not isinstance(novel_id, str) or not novel_id.strip():
+        raise ValueError("معرّف الرواية فارغ — بوابة البداية تحتاج معرّفًا")
+    if not isinstance(beats, (list, tuple)) or not beats:
+        raise ValueError("ورقة الإيقاعات فارغة — بوابة البداية تحتاج إيقاعات")
+    if not isinstance(script, str) or not script.strip():
+        raise ValueError("السكربت فارغ — بوابة البداية تحتاج سكربتًا كاملًا")
+    if not isinstance(stills, (list, tuple)) or len(stills) != 6:
+        raise ValueError("بوابة البداية تحتاج 6 لقطات ثابتة بالضبط — "
+                         "وصل %d" % len(stills or []))
+    for path in stills:
+        if not isinstance(path, str) or not os.path.isfile(path):
+            raise ValueError("لقطة مفتاحية غير موجودة: %s" % path)
+    key = novel_id.strip()
+    now = now_cairo_iso()
+    gate = {"novel_id": key, "line": "novel",
+            "status": "awaiting_review", "complete": False,
+            "beats_count": len(beats),
+            "script_chars": len(script.strip()),
+            "stills": [str(p) for p in stills],
+            "presented_at": now,
+            "stages": {stage: {"status": "presented", "at": now,
+                               "decision": None, "note": ""}
+                       for stage in NOVEL_GATE_STAGES}}
+    state = _load_gate_state(runs_dir, state_path_override)
+    state["novel_gates"][key] = gate
+    _save_gate_state(state, runs_dir, state_path_override)
+    return _novel_gate_view(gate)
+
+
+def _novel_gate_view(gate):
+    """نسخة بوابة مع حقلَي status/complete محسوبين."""
+    view = dict(gate)
+    view["stages"] = {k: dict(v) for k, v in gate["stages"].items()}
+    statuses = [s["status"] for s in view["stages"].values()]
+    if any(s == "rejected" for s in statuses):
+        view["status"] = "rejected"
+        view["complete"] = False
+    elif all(s in ("approved", _YOU_PICK_STATUS) for s in statuses):
+        view["status"] = "ready_to_build"
+        view["complete"] = True
+    elif any(s == "needs_fix" for s in statuses):
+        view["status"] = "needs_fix"
+        view["complete"] = False
+    else:
+        view["status"] = "awaiting_review"
+        view["complete"] = False
+    return view
+
+
+def decide_novel_gate(novel_id, stage, decision, note="",
+                      runs_dir=None, state_path_override=None):
+    """قرّر مرحلة من بوابة بداية رواية.
+
+    stage: beats | script | stills؛ decision: approve |
+    you_pick | fix | reject — و«you_pick» تعني أن الوكيل
+    يختار ويواصل (تُسجَّل approved_by_agent). ترجع البوابة
+    كاملةً مع complete=True عند اكتمال المراحل الثلاث.
+    """
+    if stage not in NOVEL_GATE_STAGES:
+        raise ValueError("مرحلة بوابة غير صالحة: %s (المسموح: %s)"
+                         % (stage, "/".join(NOVEL_GATE_STAGES)))
+    if decision not in NOVEL_GATE_DECISIONS:
+        raise ValueError("قرار بوابة غير صالح: %s (المسموح: %s)"
+                         % (decision, "/".join(NOVEL_GATE_DECISIONS)))
+    key = str(novel_id or "").strip()
+    state = _load_gate_state(runs_dir, state_path_override)
+    gate = state["novel_gates"].get(key)
+    if gate is None:
+        raise ValueError("لا توجد بوابة بداية معروضة للرواية: %s — "
+                         "اعرضها أولًا بـ present_novel_gate" % key)
+    status = {"approve": "approved",
+              "you_pick": _YOU_PICK_STATUS,
+              "fix": "needs_fix", "reject": "rejected"}[decision]
+    gate["stages"][stage] = {"status": status, "decision": decision,
+                             "note": note or "", "at": now_cairo_iso()}
+    view = _novel_gate_view(gate)
+    gate["status"] = view["status"]
+    gate["complete"] = view["complete"]
+    state["novel_gates"][key] = gate
+    _save_gate_state(state, runs_dir, state_path_override)
+    return view
+
+
+def novel_gate_status(novel_id, runs_dir=None,
+                      state_path_override=None):
+    """حالة بوابة بداية رواية، أو not_presented إن غابت."""
+    key = str(novel_id or "").strip()
+    state = _load_gate_state(runs_dir, state_path_override)
+    gate = state["novel_gates"].get(key)
+    if gate is None:
+        return {"novel_id": key, "status": "not_presented",
+                "complete": False, "line": "novel",
+                "stages": {stage: {"status": "not_presented"}
+                           for stage in NOVEL_GATE_STAGES}}
+    return _novel_gate_view(gate)
+
+
+def novel_gate_ready(novel_id, runs_dir=None,
+                     state_path_override=None):
+    """هل اكتملت بوابة بداية الرواية (المراحل الثلاث)؟"""
+    return bool(novel_gate_status(
+        novel_id, runs_dir=runs_dir,
+        state_path_override=state_path_override).get("complete"))

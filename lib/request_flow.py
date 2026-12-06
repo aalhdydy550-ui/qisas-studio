@@ -41,6 +41,8 @@ OpenMontage للإنتاج يرفع ``NoProjectError`` فتُحفظ القصة �
 import os
 import re
 import sys
+import time
+from datetime import datetime
 
 from lib import queue as queue_lib
 
@@ -66,7 +68,7 @@ NARRATIVE_MARKERS = (
 
 # موجّه توليد القصة من موضوع — نفس أسلوب قصص الصفحة
 # (lib/prompts/story_system.md: الهوك جملة واحدة، الراوي رجل،
-# المدة 40–60 ثانية، العبرة واضحة، الختام سؤال محيّر).
+# المدة 50–60 ثانية، العبرة واضحة، الختام سؤال محيّر).
 # موجّه النظام المشترك يصل أصلًا عبر chat_fn (غلاف _llm_chat)،
 # فهذا الموجّه يضيف قيود الموضوع فقط.
 STORY_GEN_PROMPT = (
@@ -77,7 +79,7 @@ STORY_GEN_PROMPT = (
     "- بطل بسيط أمام موقف صعب، وأرقام محددة (سنوات/مبالغ/أيام).\n"
     "- انقلاب/مفاجأة في النهاية، ثم عبرة واضحة.\n"
     "- اختم بسؤال محيّر يفتح النقاش.\n"
-    "- سرد 40–60 ثانية عند القراءة (نحو 120–180 كلمة).\n"
+    "- سرد 50–60 ثانية عند القراءة (نحو 150–180 كلمة).\n"
     "- اختم القصة بوسم «قصة حقيقية».\n"
     "- نص عربي فقط، بلا مقدمات وبلا شرح خارج القصة."
 )
@@ -139,6 +141,190 @@ class NoProjectError(RequestFlowError):
             "شغّل `studio.py run --story <slug> --project <اسم "
             "المشروع> --out <مسار>` أو أعد الطلب مع --project"
             % (title, queue_number))
+
+
+# ─── تحقق صارم من مدخلات التوليد + بوابة الميزانية ───
+# (جولة أنماط v0.1.68: flow-agent §6.7 + §9.2.4 وgoogle-flow-mcp
+# §9.2.4) — رفض القيم غير المدعومة برمز خروج واضح قبل أي
+# اتصال بالشبكة، بلا تحويل صامت؛ وتقدير التكلفة + فحص
+# الميزانية قبل أي توليد مدفوع، عبر دالتي عامل آخر في
+# lib/cost_ledger.py (الواجهة المطلوبة منه — انظر
+# check_generation_budget).
+SUPPORTED_GENERATION_DURATIONS = (4, 6, 8, 10)
+SUPPORTED_GENERATION_QUALITIES = ("360p", "720p")
+SUPPORTED_GENERATION_ASPECTS = ("16:9", "9:16", "1:1", "4:3", "3:4")
+DEFAULT_GENERATION_QUALITY = "720p"
+
+
+class GenerationInputError(RequestFlowError):
+    """مدخلات توليد غير مدعومة — رفض قبل أي صرف.
+
+    .exit_code: 2 (رمز خروج واضح)؛ .code:
+    "invalid_generation_input"؛ والفئة في lib.errors:
+    generation_input_invalid (STUDIO-FLOW-001).
+    """
+
+    def __init__(self, message):
+        self.exit_code = 2
+        self.code = "invalid_generation_input"
+        super().__init__(message)
+
+
+class BudgetExceededError(RequestFlowError):
+    """تجاوز ميزانية التوليد — رفض قبل أي صرف.
+
+    .exit_code: 3؛ .code: "generation_budget_exceeded"؛
+    والفئة في lib.errors: generation_budget_exceeded
+    (STUDIO-FLOW-002).
+    """
+
+    def __init__(self, message):
+        self.exit_code = 3
+        self.code = "generation_budget_exceeded"
+        super().__init__(message)
+
+
+def parse_generation_duration(value):
+    """حوّل مدة توليد إلى ثوانٍ (عدد صحيح): يقبل 8 أو "8" أو
+    "8s". يرفع GenerationInputError عند قيمة غير رقمية."""
+    if isinstance(value, bool):
+        raise GenerationInputError(
+            "مدة التوليد غير صالحة: %r — المدد المدعومة: %s ثوانٍ"
+            % (value, "/".join(str(d) for d in
+                               SUPPORTED_GENERATION_DURATIONS)))
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip().lower().rstrip("s")
+        if text.isdigit():
+            return int(text)
+    raise GenerationInputError(
+        "مدة التوليد غير صالحة: %r — المدد المدعومة: %s ثوانٍ"
+        % (value, "/".join(str(d) for d in
+                           SUPPORTED_GENERATION_DURATIONS)))
+
+
+def validate_generation_inputs(duration_seconds=None, quality=None,
+                               aspect=None, model=None):
+    """تحقق صارم من مدخلات توليد قبل أي صرف — بلا تحويل صامت.
+
+    - المدة: 4/6/8/10 ثوانٍ فقط (مدة «5s» مرفوضة صراحةً)؛
+    - الجودة: 360p/720p فقط (جودة «1080p» مرفوضة صراحةً)؛
+    - النسبة: 16:9/9:16/1:1/4:3/3:4 فقط.
+    القيم الغائبة (None) تعني «بلا قيد هنا» لا قيمة افتراضية
+    صامتة — المتصل يمرّر ما يريد فحصه فقط. يرجع قاموسًا
+    مطبّعًا {duration_seconds, quality, aspect, model}.
+    يرفع GenerationInputError (خروج 2) برسالة عربية تسمّي
+    القيمة المرفوضة والقيم المدعومة.
+    """
+    out = {"duration_seconds": None, "quality": None,
+           "aspect": None, "model": model}
+    if duration_seconds is not None:
+        seconds = parse_generation_duration(duration_seconds)
+        if seconds not in SUPPORTED_GENERATION_DURATIONS:
+            raise GenerationInputError(
+                "مدة توليد غير مدعومة: %d ثوانٍ — المدد المدعومة: "
+                "%s ثوانٍ (بلا تحويل صامت إلى أقرب مدة)"
+                % (seconds, "/".join(
+                    str(d) for d in SUPPORTED_GENERATION_DURATIONS)))
+        out["duration_seconds"] = seconds
+    if quality is not None:
+        q = str(quality).strip().lower()
+        if q not in SUPPORTED_GENERATION_QUALITIES:
+            raise GenerationInputError(
+                "جودة توليد غير مدعومة: «%s» — الجودات المدعومة: "
+                "%s (بلا تحويل صامت إلى جودة أخرى)"
+                % (quality, "/".join(SUPPORTED_GENERATION_QUALITIES)))
+        out["quality"] = q
+    if aspect is not None:
+        a = str(aspect).strip()
+        if a not in SUPPORTED_GENERATION_ASPECTS:
+            raise GenerationInputError(
+                "نسبة توليد غير مدعومة: «%s» — النسب المدعومة: %s "
+                "(بلا تحويل صامت إلى نسبة أخرى)"
+                % (aspect, "/".join(SUPPORTED_GENERATION_ASPECTS)))
+        out["aspect"] = a
+    return out
+
+
+def _as_credits(value):
+    """استخرج عدد الكريدت من قيمة تقدير (عدد أو قاموس فيه
+    credits/units/estimated_credits)."""
+    if isinstance(value, dict):
+        for key in ("estimated_credits", "credits", "units",
+                    "cost"):
+            if value.get(key) is not None:
+                return int(value[key])
+        raise ValueError("تقدير التكلفة بلا حقل كريدت معروف: %s"
+                         % (value,))
+    return int(value)
+
+
+def check_generation_budget(model, duration_seconds,
+                            quality=DEFAULT_GENERATION_QUALITY,
+                            aspect=None, estimate_fn=None,
+                            check_budget_fn=None):
+    """قدّر تكلفة توليد مدفوع وافحص الميزانية قبل أي صرف.
+
+    الترتيب: تحقق صارم أولًا (بلا شبكة)، ثم تقدير التكلفة
+    عبر `estimate_generation_cost(model, duration_seconds,
+    quality="720p")` من lib.cost_ledger، ثم فحص الميزانية
+    عبر `check_budget(estimated_credits)` من lib.cost_ledger
+    نفسها (ترجع (ok, message)). estimate_fn /
+    check_budget_fn قابلتان للحقن في الاختبارات (بدل
+    الاستيراد الفعلي). عند تجاوز الميزانية يرفع
+    BudgetExceededError (خروج 3) برسالة check_budget.
+    عند غياب دالتي lib.cost_ledger (لم يسلّمهما عاملها بعد)
+    يرفع RequestFlowError يسمّي الواجهة المطلوبة — لا يمضي
+    التوليد بلا فحص ميزانية أبدًا.
+    يرجع {"model", "duration_seconds", "quality",
+    "estimated_credits"} عند القبول.
+    """
+    inputs = validate_generation_inputs(
+        duration_seconds=duration_seconds, quality=quality,
+        aspect=aspect, model=model)
+    estimate = estimate_fn
+    check_budget = check_budget_fn
+    if estimate is None or check_budget is None:
+        try:
+            from lib import cost_ledger as cost_ledger_lib
+            if estimate is None:
+                estimate = cost_ledger_lib.estimate_generation_cost
+            if check_budget is None:
+                check_budget = cost_ledger_lib.check_budget
+        except (ImportError, AttributeError) as e:
+            raise RequestFlowError(
+                "واجهة مطلوبة: lib.cost_ledger.estimate_generation_cost "
+                "وlib.cost_ledger.check_budget غير موجودتين بعد — "
+                "يعرّفهما عامل lib/cost_ledger.py (التوقيعان: "
+                "estimate_generation_cost(model, duration_seconds, "
+                "quality=\"720p\") وcheck_budget(estimated_credits) "
+                "ترجع (ok, message))؛ فلم يبدأ أي توليد مدفوع (%s)"
+                % e)
+    try:
+        estimated = _as_credits(estimate(
+            model, inputs["duration_seconds"],
+            quality=inputs["quality"] or DEFAULT_GENERATION_QUALITY))
+    except (TypeError, ValueError) as e:
+        raise RequestFlowError(
+            "تعذّر تقدير تكلفة التوليد قبل الصرف: %s" % e)
+    try:
+        ok, message = check_budget(estimated)
+    except (TypeError, ValueError) as e:
+        raise RequestFlowError(
+            "تعذّر فحص ميزانية التوليد قبل الصرف: %s" % e)
+    if not ok:
+        raise BudgetExceededError(
+            "تجاوز ميزانية التوليد — التكلفة المقدَّرة %d وحدة "
+            "(%s، %d ثوانٍ، %s): %s"
+            % (estimated, model, inputs["duration_seconds"],
+               inputs["quality"] or DEFAULT_GENERATION_QUALITY,
+               message or "الميزانية لا تسمح"))
+    return {"model": model,
+            "duration_seconds": inputs["duration_seconds"],
+            "quality": inputs["quality"] or DEFAULT_GENERATION_QUALITY,
+            "aspect": inputs["aspect"],
+            "estimated_credits": estimated}
 
 
 def _norm_ws(text):
@@ -223,19 +409,84 @@ def _require_approval(action, scope="*"):
         % action, exit_code=3)
 
 
+# ─── تجاوز فحص الحدود مسموعًا وموثقًا (جولة v0.1.68) ───
+# فحص السقف fail-open: أي عطل في وحدة الحدود يمضي العمل بلا
+# حد — لكن التجاوز يُبلَّغ فورًا (تحذير stderr صريح يسمّي
+# السبب والسياق) ويُسجَّل في سجل الحدود الدائم
+# `runs/usage-caps.log` (نفس سجل تحذيرات 80% وبلوغ الحد في
+# lib/usage_caps.py)، فلا يمر صامتًا أبدًا. الدالة محلية هنا
+# عمدًا لا في lib/usage_caps.py: عند فشل استيراد وحدة
+# الحدود نفسها يستحيل استدعاء أي دالة منها — والمسار
+# المشترك الوحيد المتاح هو السجل نفسه.
+_CAPS_LOG_FILENAME = "usage-caps.log"
+
+
+def _caps_log_path():
+    """مسار سجل الحدود تحت جذر الاستوديو (يُرقَّع في الاختبارات)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(root, "runs", _CAPS_LOG_FILENAME)
+
+
+def _caps_log_stamp():
+    """طابع زمني بتوقيت Africa/Cairo كسجل الحدود (أو المحلي إن تعذّر)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Africa/Cairo")).strftime(
+            "%Y-%m-%d %H:%M:%S")
+    except Exception:  # noqa: BLE001 — رجوع للمحلي
+        return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _report_caps_fail_open(stage, kind, error):
+    """بلّغ عن تجاوز فحص حدود الاستخدام (fail-open) — لا يرفع أبدًا.
+
+    stage: "استيراد" أو "قراءة" — أين تعطلت وحدة الحدود.
+    kind: سياق الفحص ("unattended" أو "direct").
+    يطبع تحذيرًا على stderr ويلحق سطرًا بسجل الحدود الدائم.
+    """
+    reason = "%s: %s" % (type(error).__name__, error)
+    message = (
+        "تحذير: فحص حدود الاستخدام تعطل (%s) — السياق %s — "
+        "يمضي العمل بلا حد (fail-open)؛ السبب: %s"
+        % (stage, kind, reason))
+    try:
+        print(message, file=sys.stderr)
+    except Exception:  # noqa: BLE001 — البلاغ لا يكسر العمل أبدًا
+        pass
+    try:
+        path = _caps_log_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        line = ("[%s] تجاوز فحص الحدود (%s) — السياق %s — "
+                "يمضي العمل بلا حد (fail-open)؛ السبب: %s\n"
+                % (_caps_log_stamp(), stage, kind, reason))
+        data = line.encode("utf-8")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                     0o600)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+    except Exception:  # noqa: BLE001 — التسجيل لا يكسر العمل أبدًا
+        pass
+
+
 def _check_usage_caps(kind="direct"):
     """افحص حدود الاستخدام قبل بدء عمل جديد (عقد ع9).
 
     يرفع UsageCapError (429/409 برمز spend_cap) عند الرفض.
-    أي عطل في وحدة الحدود ← يمضي العمل (fail-open).
+    أي عطل في وحدة الحدود ← يمضي العمل (fail-open) — لكن
+    التجاوز يُبلَّغ (تحذير stderr صريح) ويُسجَّل في
+    `runs/usage-caps.log` عبر `_report_caps_fail_open`.
     """
     try:
         from lib import usage_caps as caps_lib
-    except Exception:  # noqa: BLE001 — الحدود غائبة = بلا حد
+    except Exception as exc:  # noqa: BLE001 — الحدود غائبة = بلا حد
+        _report_caps_fail_open("استيراد", kind, exc)
         return None
     try:
         result = caps_lib.check(kind)
-    except Exception:  # noqa: BLE001 — فشل الفحص = بلا حد
+    except Exception as exc:  # noqa: BLE001 — فشل الفحص = بلا حد
+        _report_caps_fail_open("قراءة", kind, exc)
         return None
     if not isinstance(result, dict) or result.get("allowed"):
         return result
@@ -403,7 +654,8 @@ def request_to_run(cfg, text, chat_fn, out_path, run_fn=None,
                    queue_add_fn=None, studio_dir=None,
                    print_fn=None, approval_action="produce_video",
                    approval_scope="*", usage_kind="direct",
-                   check_usage_caps=True):
+                   check_usage_caps=True, generation=None,
+                   estimate_fn=None, check_budget_fn=None):
     """نسّق طلب فيديو كاملًا: حلّ الطلب → حفظه في الطابور →
     تشغيل خط الإنتاج. يرجع قاموس النتيجة.
 
@@ -441,6 +693,11 @@ def request_to_run(cfg, text, chat_fn, out_path, run_fn=None,
       يُكمل)، ويرفع UsageCapError بأسلوب API عند الرفض.
     - dry_run: يطبع الخطة فقط بلا حفظ وبلا إنتاج — وبلا
       أي فحص بوابة/حدود (لا فعل يُنفَّذ).
+    - generation: قاموس توليد مدفوع اختياري {model,
+      duration_seconds, quality, aspect} — عند تمريره يُفحص
+      (تحقق صارم + تقدير تكلفة + ميزانية) قبل أي حفظ أو
+      إنتاج أو اتصال؛ وبلاه لا يتغير السلوك الحالي إطلاقًا.
+      estimate_fn/check_budget_fn للحقن في الاختبارات.
 
     النتيجة: {"kind", "title", "story_text", "story_words",
     "project", "out_path", "queue_number", "output", "status"}؛
@@ -451,6 +708,19 @@ def request_to_run(cfg, text, chat_fn, out_path, run_fn=None,
     """
     printf = print_fn or print
     kind = classify_request(text)
+    # توليد مدفوع مطلوب: تحقق صارم + ميزانية قبل أي فعل
+    # (قبل حفظ الطابور وقبل توليد القصة وقبل أي شبكة) —
+    # فالرفض هنا بلا أي أثر جانبي.
+    generation_estimate = None
+    if generation is not None and not dry_run:
+        generation_estimate = check_generation_budget(
+            (generation or {}).get("model"),
+            (generation or {}).get("duration_seconds"),
+            quality=(generation or {}).get(
+                "quality", DEFAULT_GENERATION_QUALITY),
+            aspect=(generation or {}).get("aspect"),
+            estimate_fn=estimate_fn,
+            check_budget_fn=check_budget_fn)
     # حدود الاستخدام قبل بدء العمل الجديد (التوليد ثم
     # الإنتاج) — لا في dry-run (خطة بلا فعل يُنفَّذ).
     if not dry_run and check_usage_caps:
@@ -467,6 +737,7 @@ def request_to_run(cfg, text, chat_fn, out_path, run_fn=None,
         "queue_number": None,
         "output": None,
         "status": "dry-run" if dry_run else "queued",
+        "generation_estimate": generation_estimate,
     }
     if dry_run:
         _print_plan(printf, result)

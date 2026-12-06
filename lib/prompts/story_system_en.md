@@ -26,7 +26,7 @@ five-beat shape:
 ## Permanent rules (never break them)
 - **The narrator is always a man**, and the stories are told in
   plain, simple English anyone can follow.
-- **One video is 40–60 seconds**, and the story is split into
+- **One video is 50–60 seconds**, and the story is split into
   short scenes of about 8 seconds each.
 - **No sensitive content, no horror, no gore.** No violence, no
   threats, no humiliation played for laughs. The shock comes from

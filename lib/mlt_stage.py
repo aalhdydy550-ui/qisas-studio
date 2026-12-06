@@ -21,6 +21,7 @@ Concat يبقى الافتراضي؛ هذه الخلفية اختيارية عب
 import os
 import signal
 import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 from math import gcd
@@ -72,12 +73,19 @@ def _measure_text_width(text, fontsize,
     """عرض النص المرئي بالبكسل بخط المرشح نفسه (Noto Naskh
     Arabic ‏Bold — نفس family/weight في _text_filter)، أو
     None عند تعذّر القياس (ملف خط مفقود / خطأ PIL) — فيرجع
-    المتصل للهندسة القديمة (fail-open، لا يكسر الإنتاج أبدًا)."""
+    المتصل للهندسة القديمة (fail-open، لا يكسر الإنتاج أبدًا)،
+    مع تحذير stderr يسمّي النص والخط والسبب: فالرجوع الصامت
+    للهندسة القديمة كان يلصق النص بالحافة اليسرى بدل توسيطه
+    (dynamictext يتجاهل halign) بلا أي أثر."""
     try:
         from PIL import ImageFont
         font = ImageFont.truetype(font_file, int(fontsize))
         return float(font.getlength(text or ""))
-    except Exception:
+    except Exception as exc:
+        print("تحذير: تعذّر قياس عرض النص «%s» بخط %s "
+              "(حجم %s) — يُستخدم صندوق بعرض الإطار كاملًا "
+              "بلا توسيط: %s"
+              % (text, font_file, fontsize, exc), file=sys.stderr)
         return None
 
 
@@ -113,6 +121,429 @@ def _prop(parent, name, value):
     el = ET.SubElement(parent, "property", {"name": name})
     el.text = str(value)
     return el
+
+
+# ------------------------------------------------------------------
+# جولة أنماط 2026-12-01 — خريطة الحركة حسب الموقف + عكس
+# اتجاه الـpan للعربية (shorts §6.5).
+#
+# القواعد (من المسح، بأدلتها الموسومة هناك — ليست قوانين):
+# - الاقتراب (looming) يشدّ التوتر — فكلما اشتد الموقف زاد
+#   التكبير النهائي (setup ‏1.06 ← hook ‏1.12 ← tension ‏1.18).
+# - التثبيت (hold) بعد الـpunchline لا قبله: twist تكبّر
+#   (punch) في أول 40% ثم تثبّت على التكبير الأقصى — والتثبيت
+#   قبل الكشف يقتل المفاجأة.
+# - الثبات هو ما يعطي الحركة في غيره معناها: vulnerable
+#   تثبيت كامل بلا حركة تقريبًا (zoom ‏1.0 ثابت).
+# - اتجاه الـpan يقرأ حسب اتجاه القراءة — وهذا ينعكس
+#   للعربية (RTL): اليمين = رجوع/ذكرى، والتقدّم يسير
+#   من اليمين إلى اليسار. لذلك الافتراضي الجديد هنا
+#   rtl=True: pan «forward» يحرّك المستطيل يسارًا (x
+#   تتناقص)، وpan «back» (رجوع/ذكرى) يحرّكه يمينًا (x
+#   تتزايد) — والعكس تمامًا عند rtl=False (LTR).
+#   التسميات الداخلية إنجليزية كما في المسح (قرار تسميات
+#   اللحظات السبع نفسه موقوف — انظر تقرير الجولة).
+#
+# التطبيق: مرشح MLT ‏`affine` بهندسة keyframes على منتج
+# الصورة نفسه (`transition.rect` بصيغة «X/Y:WxH» — انظر
+# `_affine_filter`). الصور مقصوصة مسبقًا بمقاس الإطار
+# (prepare_fill_images) فالتكبير >1 يملأ الإطار دائمًا
+# والـpan يجري ضمن هامش التكبير (لا أشرطة سوداء ما دام
+# ‏|dx| ≤ w−W و|dy| ≤ h−H). بلا `moments` في build_mlt لا
+# تُرفق أي مرشحات حركة إطلاقًا — سلوك اليوم نفسه.
+# ------------------------------------------------------------------
+
+MOMENT_MOTION = {
+    # لحظة → {motion, zoom_to / zoom_from, punch_fraction}.
+    "hook": {"motion": "zoom_in", "zoom_to": 1.12},
+    "setup": {"motion": "zoom_in", "zoom_to": 1.06},
+    "tension": {"motion": "zoom_in", "zoom_to": 1.18},
+    "twist": {"motion": "punch_hold", "zoom_to": 1.15,
+              "punch_fraction": 0.4},
+    "vulnerable": {"motion": "hold", "zoom_to": 1.0},
+    "payoff": {"motion": "zoom_out", "zoom_from": 1.15,
+               "zoom_to": 1.0},
+    "cta": {"motion": "drift_up", "zoom_to": 1.08},
+}
+MOTION_KINDS = ("zoom_in", "zoom_out", "hold", "pan",
+                "drift_up", "punch_hold")
+# تكبير ثابت لحركات الـpan (هامش للحركة الأفقية).
+_PAN_ZOOM = 1.12
+# تكبير افتراضي عند تمرير نوع حركة مباشر (بلا لحظة تحمل
+# تكبيرها — مثل "zoom_in" وحده): بلا هذا كان zoom_to
+# ‏1.0 فيتحول الزوم لثبات صامت (مثبّت بالريندر الحي).
+_MOTION_DEFAULT_ZOOM = {"zoom_in": 1.12, "zoom_out": 1.15,
+                        "punch_hold": 1.15, "drift_up": 1.08,
+                        "hold": 1.0, "pan": _PAN_ZOOM}
+
+
+def _zoom_rect(width, height, zoom, dx=0, dy=0):
+    """مستطيل affine لتكبير zoom متمركز مع إزاحة (dx, dy) —
+    بصيغة `rect` في MLT ‏(«X/Y:WxH» — وثائق TransitionAffine
+    الرسمية؛ والمرشح `affine` يقرأها من `transition.rect`
+    لا من خاصية `geometry` — فـ`geometry` بلا أثر هنا،
+    مثبّت بالريندر: فرق بكسلات 0.0 معها)."""
+    w = int(round(width * zoom))
+    h = int(round(height * zoom))
+    x = int(round((width - w) / 2.0 + dx))
+    y = int(round((height - h) / 2.0 + dy))
+    return "%d/%d:%dx%d" % (x, y, w, h)
+
+
+def ken_burns_params(moment, duration, width=720, height=1280,
+                     fps=30, rtl=True, direction=None,
+                     zoom_to=None):
+    """معلمات Ken Burns لموقف/حركة — قاموس حتمي خالص.
+
+    moment: اسم لحظة من MOMENT_MOTION (hook/setup/tension/
+    twist/vulnerable/payoff/cta) أو نوع حركة مباشر من
+    MOTION_KINDS (zoom_in/zoom_out/hold/pan/drift_up/
+    punch_hold). duration: مدة المقطع بالثواني.
+    rtl=True (الافتراضي الجديد): اتجاه القراءة عربي —
+    pan ‏«forward» يتناقص x (من اليمين إلى اليسار)، وpan
+    ‏«back» (رجوع/ذكرى) يتزايد x؛ وعند rtl=False ينعكس
+    الاثنان (LTR). direction: ‏"forward" (الافتراضي) أو
+    "back" — صريح يغلب الافتراضي. zoom_to: تكبير نهائي
+    صريح يغلب تكبير اللحظة.
+    يرجع {"moment","motion","rtl","direction","zoom_from",
+    "zoom_to","keyframes": [(frame, "x/y:wxh"), ...],
+    "geometry": "0=...;N=...", "geometry_start",
+    "geometry_end"}. يرفع MltError عند لحظة/اتجاه/مدة غير
+    صالحة. صيغة الهندسة `rect` في MLT ‏(«X/Y:WxH») وتُمرَّر
+    للمرشح عبر `transition.rect` (لا `geometry` — انظر
+    `_affine_filter`).
+    """
+    if moment in MOMENT_MOTION:
+        base = dict(MOMENT_MOTION[moment])
+        motion = base["motion"]
+    elif moment in MOTION_KINDS:
+        base = {}
+        motion = moment
+    else:
+        raise MltError("لحظة/حركة غير معروفة: %s (اللحظات: %s؛ "
+                       "والحركات: %s)"
+                       % (moment, "/".join(sorted(MOMENT_MOTION)),
+                          "/".join(MOTION_KINDS)))
+    if direction is None:
+        direction = "forward"
+    if direction not in ("forward", "back"):
+        raise MltError("اتجاه pan غير صالح: %s (المقبول: "
+                       "forward/back)" % direction)
+    try:
+        duration = float(duration)
+    except (TypeError, ValueError):
+        raise MltError("مدة مقطع Ken Burns غير صالحة: %s"
+                       % (duration,))
+    if duration <= 0:
+        raise MltError("مدة مقطع Ken Burns يجب أن تكون موجبة: %s"
+                       % duration)
+    width = int(width)
+    height = int(height)
+    fps = int(fps)
+    if width <= 0 or height <= 0 or fps <= 0:
+        raise MltError("أبعاد/معدل إطارات Ken Burns غير صالح: "
+                       "%dx%d @%d" % (width, height, fps))
+    end_frame = max(1, int(round(duration * fps)) - 1)
+    z_to = float(zoom_to) if zoom_to is not None \
+        else float(base.get(
+            "zoom_to", _MOTION_DEFAULT_ZOOM.get(motion, 1.0)))
+    z_from = float(base.get("zoom_from", 1.0))
+    if motion == "zoom_in":
+        z_from, z_to = 1.0, z_to
+    elif motion == "zoom_out":
+        z_from = float(base.get("zoom_from", 1.15))
+        z_to = 1.0
+    elif motion == "hold":
+        z_from = z_to = 1.0
+    elif motion == "punch_hold":
+        z_from, z_to = 1.0, z_to
+    elif motion == "pan":
+        z_from = z_to = _PAN_ZOOM
+    elif motion == "drift_up":
+        z_from = z_to = z_to
+    if z_from < 1.0 or z_to < 1.0:
+        raise MltError("تكبير Ken Burns لا يقل عن 1.0: %s ← %s"
+                       % (z_from, z_to))
+    # --- keyframes ---
+    keyframes = []
+    if motion == "punch_hold":
+        # اقتراب سريع ثم تثبيت على الأقصى: التثبيت بعد
+        # الـpunchline لا قبله (النقطتان الأخيرتان بنفس
+        # التكبير — ثبات تام بعد الكشف).
+        punch = max(1, int(round(
+            end_frame * float(base.get("punch_fraction", 0.4)))))
+        keyframes = [(0, _zoom_rect(width, height, z_from)),
+                     (punch, _zoom_rect(width, height, z_to)),
+                     (end_frame, _zoom_rect(width, height, z_to))]
+    elif motion == "pan":
+        # الـpan يجري ضمن هامش التكبير: slack = w − W.
+        # RTL: forward ‏(تقدّم) x تتناقص (يمين ← يسار)،
+        # وback ‏(رجوع/ذكرى) x تتزايد (يسار ← يمين)؛
+        # وLTR عكس ذلك تمامًا.
+        w = int(round(width * _PAN_ZOOM))
+        slack = w - width
+        if rtl:
+            x0, x1 = (0, -slack) if direction == "forward" \
+                else (-slack, 0)
+        else:
+            x0, x1 = (-slack, 0) if direction == "forward" \
+                else (0, -slack)
+        keyframes = [(0, _zoom_rect(width, height, _PAN_ZOOM,
+                                    dx=x0)),
+                     (end_frame, _zoom_rect(width, height, _PAN_ZOOM,
+                                            dx=x1))]
+    elif motion == "drift_up":
+        # انجراف للأعلى: المستطيل يصعد (y تتناقص) عند
+        # forward، ويهبط عند back؛ والعمودي لا يتأثر بـRTL.
+        h = int(round(height * z_to))
+        slack = (h - height) // 2
+        y0, y1 = (slack, -slack) if direction == "forward" \
+            else (-slack, slack)
+        keyframes = [(0, _zoom_rect(width, height, z_to, dy=y0)),
+                     (end_frame, _zoom_rect(width, height, z_to,
+                                            dy=y1))]
+    else:
+        # zoom_in / zoom_out / hold: مستطيل متمركز.
+        keyframes = [(0, _zoom_rect(width, height, z_from)),
+                     (end_frame, _zoom_rect(width, height, z_to))]
+    geometry = ";".join("%d=%s" % (f, r) for f, r in keyframes)
+    return {"moment": moment, "motion": motion, "rtl": bool(rtl),
+            "direction": direction,
+            "zoom_from": z_from, "zoom_to": z_to,
+            "keyframes": keyframes, "geometry": geometry,
+            "geometry_start": keyframes[0][1],
+            "geometry_end": keyframes[-1][1]}
+
+
+def _affine_filter(parent, fid, params, start_tc, end_tc):
+    """مرشح affine بهندسة keyframes على منتج صورة.
+
+    الصيغة الصحيحة (وثائق MLT الرسمية FilterAffine /
+    TransitionAffine): المرشح `affine` لا يملك خاصية
+    `geometry` إطلاقًا — هندسته تُمرَّر عبر
+    `transition.rect` بصيغة «X/Y:WxH» مع keyframes
+    «إطار=X/Y:WxH»؛ و`transition.fill=1` يملأ المستطيل
+    بالتكبير، و`transition.distort=0` يحفظ نسبة الأبعاد.
+    (`geometry` بلا أثر هنا — مثبّت بالريندر الحي: فرق
+    بكسلات 0.0 معها مقابل حركة مرئية مع `transition.rect`.)
+    """
+    filt = ET.SubElement(parent, "filter", {"id": fid})
+    _prop(filt, "transition.rect", params["geometry"])
+    _prop(filt, "transition.fill", 1)
+    _prop(filt, "transition.distort", 0)
+    _prop(filt, "mlt_service", "affine")
+    _prop(filt, "in", start_tc)
+    _prop(filt, "out", end_tc)
+    return filt
+
+
+# ------------------------------------------------------------------
+# جولة أنماط 2026-12-01 — تراكبات مربوطة بالكلمات في الريندر
+# (ai-shorts §6.7، الجزء الخاص بـlib/mlt_stage.py).
+#
+# ظهور كل تراكب يُحسب من توقيتات الكلمات المقاسة
+# (lib/caption_timing.py — نفس مخطط captions.json:
+# {"word","startMs","endMs"} — أو مخطط Whisper {"w",
+# "start","end"} بالثواني كما في عبارات البيان) لا من
+# توقيت ثابت. تعريفات التراكبات نفسها (kinds وحقولها) في
+# lib/caption_templates.py (عامل آخر) — وهنا العقد الذي
+# يُقرأ منه: كل تراكب قاموس فيه "kind" (hook/glow/list/
+# counter/cta) و"text" وحقل توقيت واحد: "at_word" (نص
+# الكلمة المنطوقة) أو "word_index" (فهرسها في توقيتات
+# الكلمات) أو "start"/"end" صريحان بالثواني (مطلقان —
+# يغلبان الكلمة). "duration" اختياري يغلب مدة النوع
+# الافتراضية. كلمة لا تُنطق لا تُسقَط بصمت: تُستبعد من
+# الريندر مع تحذير يسمّيها (نمط §6.2 من المسح نفسه).
+# موضع CTA الافتراضي فوق منطقة أزرار المنصة: y = ثلثي
+# الارتفاع (top ‏1280 من 1920 في المسح — أي الكسر 2/3)،
+# داخل النطاق الأوسط فوق منطقة الكابشنات وتحت الثلث
+# العلوي المحظور؛ وباقي التراكبات في صندوق الهوك
+# الافتراضي أسفل الصورة (y = height−420).
+# ------------------------------------------------------------------
+
+OVERLAY_KINDS = ("hook", "glow", "list", "counter", "cta")
+OVERLAY_DEFAULT_DURATIONS = {"hook": 3.0, "glow": 1.5,
+                             "list": 2.0, "counter": 2.0,
+                             "cta": 3.0}
+_OVERLAY_FONTSIZE = {"hook": 58, "glow": 58, "cta": 58,
+                     "list": 44, "counter": 44}
+# كسر موضع CTA: top ‏1280 من 1920 في ai-shorts §6.7.
+CTA_Y_FRACTION = 1280.0 / 1920.0
+
+
+def overlay_cta_y(height):
+    """y الافتراضي لتراكب CTA: فوق منطقة أزرار المنصة
+    (ثلثا الارتفاع)."""
+    return int(int(height) * CTA_Y_FRACTION)
+
+
+def _overlay_word_time(entry):
+    """(نص الكلمة، بداية ث، نهاية ث) من إدخال توقيت —
+    يقبل مخطط captions.json (startMs/endMs) ومخطط Whisper
+    / عبارات البيان (start/end بالثواني)."""
+    word = entry.get("word", entry.get("w", ""))
+    if "startMs" in entry or "endMs" in entry:
+        start = float(entry.get("startMs", 0)) / 1000.0
+        end = float(entry.get("endMs", 0)) / 1000.0
+    else:
+        start = float(entry.get("start", 0))
+        end = float(entry.get("end", 0))
+    return (word or ""), start, end
+
+
+def _normalize_overlay_word(word):
+    """تطبيع كلمة للمطابقة — عبر lib.caption_timing
+    (تجريد التشكيل والترقيم وتوحيد الألف/الياء/التاء)،
+    مع رجوع لتنظيف بسيط عند تعذّر الاستيراد."""
+    try:
+        from lib.caption_timing import normalize_word
+        return normalize_word(word)
+    except Exception:
+        return (word or "").strip().strip("،؛؟.!…\"'()[]{}«»")
+
+
+def resolve_overlay_timings(overlays, word_timings,
+                            scene_start=0.0, height=1280):
+    """احسب ظهور كل تراكب من توقيتات الكلمات المقاسة.
+
+    overlays: قائمة قواميس تراكب (انظر العقد أعلاه).
+    word_timings: قائمة توقيتات كلمات (مخطط captions.json
+    أو Whisper). scene_start: إزاحة تُضاف لأزمنة الكلمات
+    حين تكون نسبية لمشهد (0.0 = مطلقة كما في البيان).
+    height: ارتفاع الإطار لحساب y (CTA ثلثا الارتفاع).
+    يرجع (resolved, warnings): resolved قواميس {kind,
+    text, start, end, y, source} بالثواني المطلقة؛ وكل
+    تراكب بلا توقيت (كلمة لم تُنطق / فهرس خارج النطاق)
+    يُستبعد مع تحذير عربي يسمّيه. يرفع MltError عند نوع
+    تراكب غير معروف أو نص فارغ.
+    """
+    words = []
+    for entry in (word_timings or []):
+        try:
+            words.append(_overlay_word_time(entry))
+        except (TypeError, ValueError, KeyError):
+            continue
+    norm_words = [_normalize_overlay_word(w) for w, _s, _e in words]
+    resolved = []
+    warnings = []
+    for ov in (overlays or []):
+        if not isinstance(ov, dict):
+            raise MltError("تعريف التراكب يجب أن يكون قاموسًا "
+                           "(وصل: %s)" % type(ov).__name__)
+        # تطبيع شكل تراكب مخطط القصة (camelCase/مللي ثانية) إلى
+        # شكل هذا المحلل (snake_case/ثوانٍ): lib/caption_templates.py
+        # يبني {"kind": "reveal", "atWord": ..., "startMs": ...}
+        # ومخطط القصة في lib/story_schema.py يستخدم reveal لا glow.
+        ov = dict(ov)
+        if ov.get("kind") == "reveal":
+            ov["kind"] = "glow"
+        if ov.get("at_word") is None and ov.get("atWord") is not None:
+            ov["at_word"] = ov.get("atWord")
+        if ov.get("word_index") is None and ov.get("wordIndex") is not None:
+            ov["word_index"] = ov.get("wordIndex")
+        if ov.get("start") is None and ov.get("startMs") is not None:
+            try:
+                ov["start"] = float(ov["startMs"]) / 1000.0
+            except (TypeError, ValueError):
+                raise MltError("بداية تراكب %s غير صالحة: %s"
+                               % (ov.get("kind"), ov.get("startMs")))
+        if ov.get("end") is None and ov.get("endMs") is not None:
+            try:
+                ov["end"] = float(ov["endMs"]) / 1000.0
+            except (TypeError, ValueError):
+                raise MltError("نهاية تراكب %s غير صالحة: %s"
+                               % (ov.get("kind"), ov.get("endMs")))
+        kind = ov.get("kind")
+        if kind not in OVERLAY_KINDS:
+            raise MltError("نوع التراكب غير معروف: %s (المقبول: %s)"
+                           % (kind, "/".join(OVERLAY_KINDS)))
+        text = (ov.get("text") or "")
+        if not isinstance(text, str):
+            text = str(text)
+        text = text.strip()
+        if not text:
+            raise MltError("تراكب %s بلا نص" % kind)
+        start = ov.get("start")
+        source = "explicit"
+        if start is not None:
+            try:
+                start = float(start)
+            except (TypeError, ValueError):
+                raise MltError("بداية تراكب %s غير صالحة: %s"
+                               % (kind, start))
+            word_start = None
+        else:
+            word_start = None
+            if ov.get("at_word") is not None:
+                target = _normalize_overlay_word(ov.get("at_word"))
+                if target and target in norm_words:
+                    word_start = words[norm_words.index(target)][1]
+                    source = "word:%s" % ov.get("at_word")
+                else:
+                    warnings.append(
+                        "تراكب «%s» عند كلمة «%s» لم تُنطق — "
+                        "يُتخطى" % (kind, ov.get("at_word")))
+                    continue
+            elif ov.get("word_index") is not None:
+                try:
+                    idx = int(ov.get("word_index"))
+                except (TypeError, ValueError):
+                    raise MltError("فهرس كلمة تراكب %s غير صالح: %s"
+                                   % (kind, ov.get("word_index")))
+                if 0 <= idx < len(words):
+                    word_start = words[idx][1]
+                    source = "word_index:%d" % idx
+                else:
+                    warnings.append(
+                        "تراكب «%s» عند فهرس كلمة %d خارج "
+                        "النطاق (%d كلمة) — يُتخطى"
+                        % (kind, idx, len(words)))
+                    continue
+            else:
+                warnings.append(
+                    "تراكب «%s» («%s») بلا حقل توقيت "
+                    "(at_word/word_index/start) — يُتخطى"
+                    % (kind, text[:30]))
+                continue
+            start = float(word_start) + float(scene_start or 0.0)
+        end = ov.get("end")
+        if end is not None:
+            try:
+                end = float(end)
+            except (TypeError, ValueError):
+                raise MltError("نهاية تراكب %s غير صالحة: %s"
+                               % (kind, end))
+        else:
+            try:
+                dur = float(ov.get("duration")) \
+                    if ov.get("duration") is not None \
+                    else OVERLAY_DEFAULT_DURATIONS[kind]
+            except (TypeError, ValueError):
+                raise MltError("مدة تراكب %s غير صالحة: %s"
+                               % (kind, ov.get("duration")))
+            end = start + dur
+        if end <= start:
+            warnings.append(
+                "تراكب «%s» («%s») ينتهي (%.2f) قبل بدايته "
+                "(%.2f) — يُتخطى" % (kind, text[:30], end, start))
+            continue
+        y = overlay_cta_y(height) if kind == "cta" \
+            else int(height) - 420
+        resolved.append({"kind": kind, "text": text,
+                         "start": round(float(start), 3),
+                         "end": round(float(end), 3), "y": y,
+                         "source": source})
+    return resolved, warnings
+
+
+def _manifest_word_timings(manifest):
+    """توقيتات كلمات البيان (عبارات → كلمات w/start/end)."""
+    timings = []
+    for p in (manifest.get("phrases") or []):
+        for w in (p.get("words") or []):
+            if isinstance(w, dict) and w.get("w") is not None:
+                timings.append(w)
+    return timings
 
 
 def _image_producer(root, pid, path, ttl_frames, start_tc, end_tc):
@@ -205,7 +636,8 @@ def prepare_fill_images(manifest, assets_dir, out_dir, width, height):
 
 
 def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
-              as_hook_title=False, subscribe_cta=False, cold_open=None):
+              as_hook_title=False, subscribe_cta=False, cold_open=None,
+              moments=None, overlays=None, word_timings=None):
     """ابنِ نص XML لمشروع MLT من بيان studio (دالة نقية).
 
     images_dir (اختياري): مجلد فيه نسخ الصور بمقاس الإطار
@@ -227,6 +659,21 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
     المسماة يجب أن تكون في sequence وإلا MltError عربي.
     (prepare_fill_images يقصّ الصور لتملأ الإطار أصلًا —
     فالافتتاح البارد يستخدم النسخة المقصوصة نفسها.)
+    moments (اختياري — جولة أنماط 2026-12-01): لحظة/حركة
+    لكل مشهد — قائمة موازية لـsequence (لحظة من
+    MOMENT_MOTION أو نوع حركة من MOTION_KINDS) أو قاموس
+    {اسم الصورة: لحظة}؛ وكل مقطع يُرفق به مرشح affine
+    بمعلمات `ken_burns_params` (اتجاه الـpan افتراضيًا
+    RTL معكوس). بلا moments لا مرشحات حركة إطلاقًا —
+    سلوك اليوم نفسه. طول قائمة لا يساوي sequence →
+    MltError.
+    overlays (اختياري — جولة أنماط 2026-12-01): قائمة
+    قواميس تراكب (العقد في `resolve_overlay_timings`)؛
+    وظهور كل تراكب يُحسب من توقيتات الكلمات المقاسة
+    (word_timings — أو كلمات عبارات البيان إن غابت)،
+    والـCTA في y الافتراضي فوق منطقة أزرار المنصة
+    (overlay_cta_y). تراكب بلا توقيت يُتخطى مع تحذير
+    stderr؛ وتراكب يتجاوز المدة الكلية → MltError.
     """
     clip_seconds = float(manifest.get(
         "image_clip_seconds",
@@ -291,14 +738,40 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
         segments = ([(cold_image, cold_seconds),
                      (seq[0], clip_durs[0] - cold_seconds)]
                     + segments[1:])
+    # خريطة الحركة حسب الموقف (جولة أنماط 2026-12-01):
+    # moments قائمة موازية لـsequence أو قاموس بالاسم —
+    # تُطبَّع إلى {اسم الصورة: لحظة}؛ والافتتاح البارد يأخذ
+    # لحظة صورته نفسها (المطابقة بالاسم لا بالفهرس).
+    moment_by_name = None
+    if moments is not None:
+        if isinstance(moments, dict):
+            moment_by_name = dict(moments)
+        elif isinstance(moments, (list, tuple)):
+            if len(moments) != len(seq):
+                raise MltError("عدد اللحظات (%d) لا يساوي عدد "
+                               "مشاهد التسلسل (%d)"
+                               % (len(moments), len(seq)))
+            moment_by_name = {name: moments[i]
+                              for i, name in enumerate(seq)}
+        else:
+            raise MltError("لحظات الحركة يجب أن تكون قائمة موازية "
+                           "للتسلسل أو قاموسًا بالاسم (وصل: %s)"
+                           % type(moments).__name__)
     for i, (name, dur) in enumerate(segments):
         clip_end_tc = format_timecode(dur - 1.0 / fps)
         img_path = (os.path.join(images_dir, name) if images_dir
                     else os.path.join(assets_dir, "images", name))
-        _image_producer(
+        prod = _image_producer(
             root, "img%d" % i, img_path,
             int(round(dur * fps)),
             format_timecode(0), clip_end_tc)
+        if moment_by_name is not None:
+            moment = moment_by_name.get(name)
+            if moment is not None:
+                params = ken_burns_params(moment, dur, width,
+                                           height, fps=fps)
+                _affine_filter(prod, "filter-kb%d" % i, params,
+                               format_timecode(0), clip_end_tc)
     # السرد
     if duration > 0:
         narration = os.path.join(assets_dir, "audio", "narration-full.wav")
@@ -437,6 +910,32 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
                 format_timecode(w_start),
                 format_timecode(step_out),
                 CAPTION_FONTSIZE, height - 230, 170, pw, px)
+    if overlays:
+        # تراكبات مربوطة بالكلمات (جولة أنماط 2026-12-01):
+        # الظهور من توقيتات الكلمات المقاسة لا من توقيت
+        # ثابت؛ والـCTA في y الافتراضي فوق منطقة أزرار
+        # المنصة. بلا word_timings تُشتق من كلمات عبارات
+        # البيان نفسها.
+        timings = word_timings if word_timings is not None \
+            else _manifest_word_timings(manifest)
+        resolved, ov_warnings = resolve_overlay_timings(
+            overlays, timings, height=height)
+        for warn in ov_warnings:
+            print("تحذير: %s" % warn, file=sys.stderr)
+        for j, ov in enumerate(resolved):
+            if ov["start"] < 0 or ov["end"] > total \
+                    or ov["end"] <= ov["start"]:
+                raise MltError("توقيت تراكب «%s» («%s»: %.2f–%.2f ث) "
+                               "خارج مدة الفيديو (%.2f ث)"
+                               % (ov["kind"], ov["text"][:30],
+                                  ov["start"], ov["end"], total))
+            fontsize = _OVERLAY_FONTSIZE[ov["kind"]]
+            ox, ow = _centered_geometry(ov["text"], fontsize, width)
+            _text_filter(
+                tractor, "filter-overlay-%s%d" % (ov["kind"], j),
+                ov["text"], format_timecode(ov["start"]),
+                format_timecode(ov["end"] - 1.0 / fps),
+                fontsize, ov["y"], HOOK_TITLE_BOX_HEIGHT, ow, ox)
     # قائمة main_bin أخيرًا: نقطة دخول melt إلى التراكتور.
     main_bin = ET.SubElement(root, "playlist", {"id": "main_bin"})
     ET.SubElement(main_bin, "entry", {

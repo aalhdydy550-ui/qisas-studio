@@ -26,7 +26,7 @@ GuinRank أداة تجارية مغلقة بلا مستودع وبلا API): ا�
     «اشترك» أو «تابعنا» (أو «تابعونا»)؛ لطيفة لا بوابة
     متابعة — الوحدة تكتفي برصد الوجود، ولا تقترح أبدًا
     صيغة بوابة متابعة.
- 9. المدة في نطاق الشورت 40–60 ثانية إن أُعطيت — 10 نقاط؛
+ 9. المدة في نطاق الشورت 50–60 ثانية إن أُعطيت — 10 نقاط؛
     وإن غابت فهي «غير مقاس» وصفر نقاط مع ذكرها صراحة —
     لا تُخترع مدة.
 10. رابط موجود بصيغة سليمة (http(s):// + مضيف فيه نقطة) —
@@ -81,7 +81,7 @@ DESC_MAX = 400
 DESC_KEYWORD_CHARS = 120
 TAGS_MIN = 5
 TAGS_MAX = 15
-SHORT_MIN = 40
+SHORT_MIN = 50
 SHORT_MAX = 60
 
 # أوزان الفحوصات (المجموع 100).
@@ -464,13 +464,13 @@ def analyze_page(page):
             "أضف دعوة لطيفة واحدة («انتظر الجزء الثاني» أو «اشترك» أو «تابعنا») — بلا بوابة متابعة.",
             PRIORITY_LOW, W_CTA, 8))
 
-    # 9. المدة في نطاق الشورت 40–60ث إن أُعطيت — 10.
+    # 9. المدة في نطاق الشورت 50–60ث إن أُعطيت — 10.
     if duration is None:
         total += _add(CHECK_DURATION, W_DURATION, 0, STATUS_UNMEASURED,
                       "غير مقاس — بلا مدة.")
         suggestions.append(_suggestion(
             CHECK_DURATION, "بلا مدة — نطاق الشورت غير مقاس.",
-            "أضف مدة الفيديو بالثواني ليُقاس نطاق الشورت (40–60 ثانية).",
+            "أضف مدة الفيديو بالثواني ليُقاس نطاق الشورت (50–60 ثانية).",
             PRIORITY_LOW, W_DURATION, 9))
     elif SHORT_MIN <= duration <= SHORT_MAX:
         total += _add(CHECK_DURATION, W_DURATION, W_DURATION, STATUS_PASS,
@@ -481,7 +481,7 @@ def analyze_page(page):
         suggestions.append(_suggestion(
             CHECK_DURATION,
             f"المدة {duration:g} ثانية — خارج نطاق الشورت ({SHORT_MIN}–{SHORT_MAX}).",
-            "اجعل مدة الفيديو بين 40 و60 ثانية.",
+            "اجعل مدة الفيديو بين 50 و60 ثانية.",
             PRIORITY_MEDIUM, W_DURATION, 9))
 
     # 10. رابط موجود بصيغة سليمة — 5.

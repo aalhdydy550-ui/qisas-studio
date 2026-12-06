@@ -344,6 +344,226 @@ def write_youtube_bundle(bundle_dir, video, title, description, tags,
     return bundle_dir
 
 
+# ------------------------------------------------ حزمة الفيديو
+# (جولة أنماط v0.1.68): تصدير SRT مع كل ريندر (ai-shorts §6.13)
+# + نسخة هاتف تحت 10 ميجابايت + نسخة رئيسية + غلاف + post.md
+# (story-video §6.14) — مع كل فيديو، بلا خطوة يدوية إضافية.
+PHONE_MAX_BYTES = 10 * 1024 * 1024
+PHONE_MAX_MB = 10
+# CRF تصاعدي: يبدأ بجودة عالية ويرفع الضغط حتى تدخل النسخة
+# تحت 10 ميجابايت؛ وإن لم تدخل بأي قيمة يُرفض صراحةً.
+PHONE_CRFS = (23, 26, 28, 30, 32, 35)
+MASTER_CRF = 18
+
+
+def _default_captions_path(video):
+    """مسار captions.json المرافق للفيديو (المتعارف عليه في
+    خط الإنتاج): <stem>.captions.json ثم captions.json بجانبه."""
+    stem = os.path.splitext(os.path.abspath(video))[0]
+    for cand in (stem + ".captions.json",
+                 os.path.join(os.path.dirname(stem), "captions.json")):
+        if os.path.isfile(cand):
+            return cand
+    return stem + ".captions.json"
+
+
+def export_srt(video, captions_json_path=None, srt_path=None,
+               write_srt_fn=None):
+    """صدّر SRT بجانب MP4 — يُستدعى مع كل ريندر/نشر.
+
+    يفوّض `write_srt(captions_json_path, srt_path)` من
+    lib.caption_timing (ملف عامل آخر — الواجهة المطلوبة منه:
+    الدالة بالاسم والتوقيع نفسيهما). write_srt_fn قابلة
+    للحقن في الاختبارات. يرجع مسار ملف SRT. يرفع
+    PublishError إن غاب ملف الكابشن أو غابت الدالة (واجهة
+    مطلوبة لم تُسلَّم بعد — لا SRT صامت بلا كابشن).
+    """
+    captions = (captions_json_path or _default_captions_path(video))
+    if not os.path.isfile(captions):
+        raise PublishError(
+            "ملف الكابشن غير موجود — لا يمكن تصدير SRT: %s"
+            % captions)
+    srt = srt_path or (os.path.splitext(os.path.abspath(video))[0]
+                       + ".srt")
+    fn = write_srt_fn
+    if fn is None:
+        try:
+            from lib import caption_timing as caption_timing_lib
+            fn = caption_timing_lib.write_srt
+        except (ImportError, AttributeError) as e:
+            raise PublishError(
+                "واجهة مطلوبة: lib.caption_timing.write_srt غير "
+                "موجودة بعد — يعرّفها عامل lib/caption_timing.py "
+                "(التوقيع: write_srt(captions_json_path, srt_path))؛ "
+                "فلم يُصدَّر SRT (%s)" % e)
+    fn(captions, srt)
+    if not os.path.isfile(srt):
+        raise PublishError(
+            "تصدير SRT لم ينتج ملفًا: %s" % srt)
+    return srt
+
+
+def _encode_with_ffmpeg(src, dst, crf):
+    """رمّب نسخة بـffmpeg (libx264 + CRF) — يرجع حجم الملف."""
+    import shutil as _shutil
+    if not _shutil.which("ffmpeg"):
+        raise PublishError("ffmpeg غير متاح — لا يمكن ترميب نسخة "
+                           "من الفيديو")
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i",
+           os.path.abspath(src), "-c:v", "libx264", "-crf", str(crf),
+           "-preset", "veryfast", "-c:a", "copy",
+           os.path.abspath(dst)]
+    proc = _run(cmd, "ترميب نسخة فيديو", timeout=1200)
+    if proc.returncode != 0:
+        raise PublishError(
+            "فشل ترميب نسخة الفيديو (CRF %d): %s"
+            % (crf, (proc.stderr or proc.stdout or "")[-300:]))
+    if not os.path.isfile(dst):
+        raise PublishError("الترميب لم ينتج ملفًا: %s" % dst)
+    return os.path.getsize(dst)
+
+
+def _encode_size(encode_fn, crf, src, dst):
+    """شغّل دالة ترميب محقونة أو الافتراضية — يرجع الحجم."""
+    if encode_fn is not None:
+        size = encode_fn(crf, src, dst)
+        if size is not None:
+            return int(size)
+        if not os.path.isfile(dst):
+            raise PublishError("الترميب لم ينتج ملفًا: %s" % dst)
+        return os.path.getsize(dst)
+    return _encode_with_ffmpeg(src, dst, crf)
+
+
+def build_phone_version(video, out_path=None, encode_fn=None,
+                        crfs=PHONE_CRFS, max_bytes=PHONE_MAX_BYTES):
+    """نسخة الهاتف: CRF تصاعدي حتى تدخل تحت 10 ميجابايت.
+
+    يرجع {"path", "crf", "size_bytes"}. يرفع PublishError إن
+    لم تدخل بأي CRF (يسمّي آخر حجم مقاس) — بلا نسخة فوق الحد
+    صامتة. encode_fn(crf, src, dst) -> حجم أو None — للحقن
+    في الاختبارات بلا ffmpeg حقيقي.
+    """
+    if not os.path.isfile(video):
+        raise PublishError("ملف الفيديو غير موجود: %s" % video)
+    stem = os.path.splitext(os.path.abspath(video))[0]
+    out = out_path or (stem + "-phone.mp4")
+    last_size = None
+    for crf in crfs:
+        size = _encode_size(encode_fn, crf, video, out)
+        last_size = size
+        if size < max_bytes:
+            return {"path": out, "crf": int(crf),
+                    "size_bytes": int(size)}
+    raise PublishError(
+        "نسخة الهاتف لم تدخل تحت %d ميجابايت بأي CRF (آخر حجم "
+        "مقاس: %d بايت عند CRF %d) — الفيديو الأصلي كبير جدًا؛ "
+        "قصّره قبل إعادة المحاولة"
+        % (PHONE_MAX_MB, last_size, crfs[-1]))
+
+
+def build_master_version(video, out_path=None, encode_fn=None,
+                         crf=MASTER_CRF):
+    """النسخة الرئيسية عالية الجودة (CRF 18 افتراضيًا).
+
+    يرجع {"path", "crf", "size_bytes"}."""
+    if not os.path.isfile(video):
+        raise PublishError("ملف الفيديو غير موجود: %s" % video)
+    stem = os.path.splitext(os.path.abspath(video))[0]
+    out = out_path or (stem + "-master.mp4")
+    size = _encode_size(encode_fn, crf, video, out)
+    return {"path": out, "crf": int(crf), "size_bytes": int(size)}
+
+
+def _extract_first_frame(video, out_path):
+    """استخرج الإطار الأول بـffmpeg — يرجع المسار."""
+    import shutil as _shutil
+    if not _shutil.which("ffmpeg"):
+        raise PublishError("ffmpeg غير متاح — لا يمكن استخراج "
+                           "غلاف الفيديو")
+    cmd = ["ffmpeg", "-y", "-v", "error", "-ss", "0", "-i",
+           os.path.abspath(video), "-frames:v", "1",
+           os.path.abspath(out_path)]
+    proc = _run(cmd, "استخراج غلاف الفيديو", timeout=300)
+    if proc.returncode != 0 or not os.path.isfile(out_path):
+        raise PublishError(
+            "فشل استخراج غلاف الفيديو: %s"
+            % ((proc.stderr or proc.stdout or "")[-300:]
+               or "بلا تفاصيل"))
+    return out_path
+
+
+def extract_cover(video, out_path=None, frame_fn=None):
+    """غلاف الفيديو من الإطار الأول — يرجع مسار الغلاف.
+
+    frame_fn(video, out_path) -> مسار — للحقن في الاختبارات.
+    """
+    if not os.path.isfile(video):
+        raise PublishError("ملف الفيديو غير موجود: %s" % video)
+    stem = os.path.splitext(os.path.abspath(video))[0]
+    out = out_path or (stem + "-cover.jpg")
+    if frame_fn is not None:
+        result = frame_fn(video, out)
+        path = result or out
+        if not os.path.isfile(path):
+            raise PublishError("استخراج الغلاف لم ينتج ملفًا: %s"
+                               % path)
+        return path
+    return _extract_first_frame(video, out)
+
+
+def build_video_package(video, title, caption, moral="",
+                        out_dir=None, captions_json_path=None,
+                        encode_fn=None, frame_fn=None,
+                        write_srt_fn=None, include_srt=True,
+                        first_comment=None):
+    """ابنِ حزمة الفيديو الكاملة مع كل ريندر/نشر:
+
+    - ملف .srt بجانب الـmp4 (عبر export_srt — واجهة
+      lib.caption_timing.write_srt)؛
+    - نسخة هاتف تحت 10 ميجابايت (CRF تصاعدي)؛
+    - نسخة رئيسية عالية الجودة (CRF 18)؛
+    - غلاف من الإطار الأول؛
+    - ملف post.md (نص منشور جاهز — محتواه من
+      lib.social_publish.build_post_md).
+    يرجع قاموسًا بكل المسارات (srt/phone/master/cover/
+    post_md). أي خطوة تفشل ترفع PublishError قبل إرجاع
+    حزمة ناقصة. include_srt=False يتخطى SRT (لفيديو بلا
+    كابشن مقاس — يُستخدم صراحةً فقط).
+    """
+    if not os.path.isfile(video):
+        raise PublishError("ملف الفيديو غير موجود: %s" % video)
+    stem = os.path.splitext(os.path.abspath(video))[0]
+    base = stem
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        base = os.path.join(os.path.abspath(out_dir),
+                            os.path.basename(stem))
+    package = {"video": os.path.abspath(video)}
+    if include_srt:
+        package["srt"] = export_srt(
+            video, captions_json_path=captions_json_path,
+            srt_path=base + ".srt", write_srt_fn=write_srt_fn)
+    phone = build_phone_version(video, out_path=base + "-phone.mp4",
+                                encode_fn=encode_fn)
+    package["phone"] = phone
+    master = build_master_version(video, out_path=base + "-master.mp4",
+                                  encode_fn=encode_fn)
+    package["master"] = master
+    package["cover"] = extract_cover(
+        video, out_path=base + "-cover.jpg", frame_fn=frame_fn)
+    from lib import social_publish as social_publish_lib
+    post_text = social_publish_lib.build_post_md(
+        title, caption, moral=moral,
+        video_name=os.path.basename(video),
+        first_comment=first_comment)
+    post_path = base + "-post.md"
+    with open(post_path, "w", encoding="utf-8") as f:
+        f.write(post_text)
+    package["post_md"] = post_path
+    return package
+
+
 def youtube_venv_python(studio_dir=None):
     """مفسّر بيئة YouTube (.venv-youtube) إن وُجد، وإلا None."""
     path = os.path.join(studio_dir or STUDIO_DIR, ".venv-youtube",
