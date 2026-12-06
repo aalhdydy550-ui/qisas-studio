@@ -37,6 +37,7 @@
 import datetime
 import json
 import os
+import sys
 
 from lib import analyze as analyze_lib
 from lib import balance as balance_lib
@@ -50,7 +51,11 @@ TOKEN_WARN_DAYS = 3
 TOKEN_ERROR_DAYS = 2
 VEO_ONE_VIDEO_UNITS = 120
 YT_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
-DEFAULT_TOKEN_PATH = "~/workspace/studio/youtube-token.json"
+# المسار الافتراضي لتوكن يوتيوب خارج شجرة المستودع (ع4 — 2026-12-01):
+# التوكن سرّ، فلا يعيش داخل مجلد منشور. المسار القديم داخل
+# المستودع يُقبل كبديل قديم فقط حتى لا ينكسر توكن موجود.
+DEFAULT_TOKEN_PATH = "~/.config/qisas-studio/youtube-token.json"
+LEGACY_TOKEN_PATH = "~/workspace/studio/youtube-token.json"
 
 
 def _check(name, ok, level, detail, fix=""):
@@ -95,9 +100,18 @@ def check_youtube_token(cfg, today=None):
     """توكن يوتيوب: الصلاحية وعمر الموافقة في وضع الاختبار."""
     name = "توكن يوتيوب (OAuth)"
     today = today or datetime.date.today()
-    token_path = os.path.expanduser(
-        (cfg.get("publish") or {}).get("youtube_token")
-        or DEFAULT_TOKEN_PATH)
+    configured = (cfg.get("publish") or {}).get("youtube_token")
+    token_path = os.path.expanduser(configured or DEFAULT_TOKEN_PATH)
+    if not configured and not os.path.isfile(token_path):
+        # البديل القديم يُفحص فقط عند غياب مسار صريح في الإعداد:
+        # مسار صريح مفقود يُبلَّغ مفقودًا ولا يُستبدل بصمت بملف
+        # آخر (وإلا أخفى الفحص غياب التوكن المُعدّ).
+        legacy_path = os.path.expanduser(LEGACY_TOKEN_PATH)
+        if os.path.isfile(legacy_path):
+            print("تنبيه: توكن يوتيوب في موقعه القديم داخل المستودع "
+                  "(%s) — انقله إلى %s"
+                  % (legacy_path, token_path), file=sys.stderr)
+            token_path = legacy_path
     if not os.path.isfile(token_path):
         return _check(name, False, "warn",
                       "لا يوجد توكن يوتيوب — النشر على يوتيوب يدوي",

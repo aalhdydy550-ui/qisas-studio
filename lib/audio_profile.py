@@ -234,6 +234,220 @@ def save_profile(profile, path):
     return path
 
 
+# ------------------------------------------------------------------
+# فحص الصوت قبل النشر (story-video §6.9، جولة v0.1.68).
+#
+# العتبات: جهارة -14 LUFS (±1 تحذير)؛ قمّة حقيقية ≤ -3.3 dBFS.
+# ملاحظة توثيقية: جدول §8 في المسح يقول ≤ -0.3 dBFS، بينما
+# §6.9 يقول -3.3 dBFS — اعتُمدت -3.3 من §6 كعتبة تحذير أشد
+# (قمة أعلى منها تحذير لا منع).
+# مسح الانقطاع: صمت 100ms داخل سطر منطوق يعني قطعًا خاطئًا
+# (التوقف الطبيعي أقل من 0.7ث) — يحتاج عبارات موقوتة؛ وبلاها
+# يكون «غير مقاس». سرعة الكلام 130–185 كلمة/دقيقة. وضوح
+# 0.88 فأكثر — يُمرَّر كقيمة مقاسة من ASR (faster-whisper)
+# لا يُخترع هنا؛ وبلاها «غير مقاس».
+# ------------------------------------------------------------------
+
+TARGET_LUFS = -14.0
+LUFS_TOLERANCE = 1.0
+MAX_TRUE_PEAK_DBFS = -3.3
+MIN_WPM = 130.0
+MAX_WPM = 185.0
+MIN_CLARITY = 0.88
+INTERNAL_SILENCE_SECONDS = 0.1
+
+
+def _measure_loudness(path):
+    """قِس الجهارة والقمة الحقيقية عبر ffmpeg loudnorm.
+
+    يرجع {"loudness_lufs"، "true_peak_dbfs"} (أو None لكل
+    قيمة تعذّر قياسها). يرفع AudioProfileError عند غياب الملف
+    أو تعذر تشغيل ffmpeg.
+    """
+    if not os.path.isfile(path):
+        raise AudioProfileError("ملف الصوت غير موجود: %s" % path)
+    cmd = ["ffmpeg", "-v", "info", "-i", path, "-af",
+           "loudnorm=print_format=json", "-f", "null", "-"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=600)
+    except FileNotFoundError:
+        raise AudioProfileError("الأمر غير موجود: ffmpeg")
+    except subprocess.TimeoutExpired:
+        raise AudioProfileError("انتهت المهلة أثناء قياس الجهارة: %s"
+                                % path)
+    out = proc.stderr or ""
+    match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", out, re.DOTALL)
+    if not match:
+        return {"loudness_lufs": None, "true_peak_dbfs": None}
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return {"loudness_lufs": None, "true_peak_dbfs": None}
+
+    def _num(key):
+        try:
+            return float(data.get(key))
+        except (TypeError, ValueError):
+            return None
+
+    return {"loudness_lufs": _num("input_i"),
+            "true_peak_dbfs": _num("input_tp")}
+
+
+def eval_audio_metrics(loudness_lufs=None, true_peak_dbfs=None,
+                       wpm=None, clarity=None, internal_silences=None):
+    """قيّم مقاييس صوت قبل النشر (دالة خالصة بلا ملفات).
+
+    كل فحص {"name","ok","detail"} — ok True/False/None (None =
+    غير مقاس: القيمة غائبة). يرجع {"ok","checks"}: ok False إن
+    فشل أي فحص مقاس؛ وTrue إن نجحت كل الفحوصات المقاسة وكانت
+    الجهارة مقاسة؛ وNone إن بقي شيء غير مقاس بلا فشل.
+    internal_silences: قائمة (بداية، نهاية، مدة) لصمت ≥100ms
+    داخل سطر منطوق.
+    """
+    checks = []
+
+    def _check(name, ok, detail):
+        checks.append({"name": name, "ok": ok, "detail": detail})
+
+    if loudness_lufs is None:
+        _check("الجهارة", None, "غير مقاسة — بلا قيمة LUFS")
+    elif abs(loudness_lufs - TARGET_LUFS) <= LUFS_TOLERANCE:
+        _check("الجهارة", True,
+               "%.1f LUFS — ضمن -14 ±%.0f" % (loudness_lufs,
+                                              LUFS_TOLERANCE))
+    else:
+        _check("الجهارة", False,
+               "%.1f LUFS — خارج -14 ±%.0f؛ طبّع الجهارة إلى "
+               "-14 LUFS" % (loudness_lufs, LUFS_TOLERANCE))
+    if true_peak_dbfs is None:
+        _check("القمة الحقيقية", None, "غير مقاسة — بلا قيمة dBFS")
+    elif true_peak_dbfs <= MAX_TRUE_PEAK_DBFS:
+        _check("القمة الحقيقية", True,
+               "%.1f dBFS — ضمن ≤ %.1f" % (true_peak_dbfs,
+                                           MAX_TRUE_PEAK_DBFS))
+    else:
+        _check("القمة الحقيقية", False,
+               "%.1f dBFS — فوق %.1f؛ اخفض القمة (عتبة §6: "
+               "-3.3، أشد من -0.3 في جدول §8)"
+               % (true_peak_dbfs, MAX_TRUE_PEAK_DBFS))
+    if wpm is None:
+        _check("سرعة الكلام", None,
+               "غير مقاسة — بلا نص ومدة لحساب كلمة/دقيقة")
+    elif MIN_WPM <= wpm <= MAX_WPM:
+        _check("سرعة الكلام", True,
+               "%.0f كلمة/دقيقة — ضمن 130–185" % wpm)
+    else:
+        _check("سرعة الكلام", False,
+               "%.0f كلمة/دقيقة — خارج 130–185؛ أبطئ أو سرّع "
+               "السرد" % wpm)
+    if clarity is None:
+        _check("الوضوح", None,
+               "غير مقاس — مرّر قيمة وضوح من ASR (faster-whisper)")
+    elif clarity >= MIN_CLARITY:
+        _check("الوضوح", True,
+               "%.2f — ضمن ≥ %.2f" % (clarity, MIN_CLARITY))
+    else:
+        _check("الوضوح", False,
+               "%.2f — أقل من %.2f؛ أعد التسجيل أو راجع النطق"
+               % (clarity, MIN_CLARITY))
+    silences = internal_silences or []
+    if internal_silences is None:
+        _check("مسح الانقطاع", None,
+               "غير مقاس — بلا عبارات موقوتة لتحديد السطور "
+               "المنطوقة")
+    elif not silences:
+        _check("مسح الانقطاع", True,
+               "بلا صمت ≥100ms داخل سطر منطوق")
+    else:
+        _check("مسح الانقطاع", False,
+               "%d صمت داخل سطر منطوق: %s"
+               % (len(silences),
+                  "، ".join("%.1f–%.1fث (%.2fث)" % (s, e, d)
+                            for s, e, d in silences[:5])))
+    measured = [c for c in checks if c["ok"] is not None]
+    if any(c["ok"] is False for c in checks):
+        ok = False
+    elif measured and any(c["name"] == "الجهارة"
+                          and c["ok"] is True for c in measured) \
+            and all(c["ok"] is True for c in checks):
+        ok = True
+    else:
+        ok = None
+    return {"ok": ok, "checks": checks}
+
+
+def find_internal_silences(audio_path, phrases, duration=None):
+    """صمت ≥100ms داخل سطر منطوق: قائمة (بداية، نهاية، مدة).
+
+    phrases: عبارات [{"start","end"}] (من ASS أو timed_text).
+    صمت يبدأ عند بداية السطر أو ينتهي عند نهايته توقف طبيعي
+    لا يُحتسب — الداخلي وحده هو ما يقع كاملًا داخل السطر.
+    """
+    if not phrases:
+        return []
+    if duration is None:
+        duration = _audio_duration(audio_path)
+    silences = check_lib.detect_silences(
+        audio_path, min_seconds=INTERNAL_SILENCE_SECONDS)
+    internal = []
+    for start, end, dur in silences:
+        end = duration if end is None else end
+        dur = end - start if dur is None else dur
+        if dur < INTERNAL_SILENCE_SECONDS:
+            continue
+        for phrase in phrases:
+            try:
+                p_start = float(phrase["start"])
+                p_end = float(phrase["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if start > p_start + 0.05 and end < p_end - 0.05:
+                internal.append((round(start, 2), round(end, 2),
+                                 round(dur, 2)))
+                break
+    return internal
+
+
+def check_audio_prepublish(audio_path, text=None, phrases=None,
+                           clarity=None, duration_seconds=None):
+    """افحص صوتًا قبل النشر (story-video §6.9).
+
+    يقيس الجهارة والقمة الحقيقية عبر loudnorm، ويحسب سرعة
+    الكلام من `text` والمدة، ويمسح الانقطاع داخل السطور من
+    `phrases`. يرجع eval_audio_metrics + {"loudness_lufs"،
+    "true_peak_dbfs"، "wpm"، "duration_seconds"،
+    "internal_silences"}.
+    """
+    audio_path = os.path.abspath(os.path.expanduser(audio_path))
+    duration = duration_seconds
+    if duration is None:
+        duration = _audio_duration(audio_path)
+    loudness = _measure_loudness(audio_path)
+    wpm = None
+    if text is not None and duration:
+        words = len((text or "").split())
+        if words:
+            wpm = round(words / duration * 60.0, 1)
+    if phrases:
+        internal = find_internal_silences(audio_path, phrases,
+                                          duration=duration)
+    else:
+        internal = None
+    result = eval_audio_metrics(
+        loudness_lufs=loudness["loudness_lufs"],
+        true_peak_dbfs=loudness["true_peak_dbfs"],
+        wpm=wpm, clarity=clarity, internal_silences=internal)
+    result["loudness_lufs"] = loudness["loudness_lufs"]
+    result["true_peak_dbfs"] = loudness["true_peak_dbfs"]
+    result["wpm"] = wpm
+    result["duration_seconds"] = round(duration, 2)
+    result["internal_silences"] = internal if internal is not None \
+        else []
+    return result
+
+
 def load_profile(path):
     """اقرأ ملف أداء JSON؛ ارجع القاموس."""
     if not os.path.isfile(path):

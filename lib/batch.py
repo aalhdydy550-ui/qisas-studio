@@ -30,11 +30,13 @@
 """
 import json
 import os
+import sys
 import time
 
 from lib import ab as ab_lib
 from lib import balance as balance_lib
 from lib import errors as errors_lib
+from lib import idempotency as idempotency_lib
 from lib import queue as queue_lib
 from lib import render_cache as render_cache_lib
 from lib import job_registry as job_registry_lib
@@ -50,9 +52,284 @@ MAX_CLIPS_PER_PART = 12
 MIN_PARTS = 1
 MAX_PARTS = 2
 
+# ------------------------------------------------ فتحات الريندر والتوازي
+# (جولة أنماط v0.1.68، shorts-studio §6.11) — مقاسة على هذه
+# الـVM في 2026-12-01: الذاكرة الكلية 7934 ميجابايت
+# (free: total 7934M) أي أقل من 8 جيجابايت كاملة، فالقسمة
+# 7934 // 8192 = 0 وتُثبَّت القيمة الدنيا 1: ريندر واحد
+# متزامن كحد أقصى على هذه الـVM. القاعدة: ريندر واحد لكل
+# 8 جيجا ذاكرة؛ و3 طلبات متزامنة لكل مزود كحد أقصى.
+BYTES_PER_RENDER_SLOT = 8 * 1024 * 1024 * 1024
+MEASURED_TOTAL_RAM_MB = 7934
+MAX_PROVIDER_CONCURRENT = 3
+
+
+def total_ram_bytes():
+    """الذاكرة الكلية للجهاز بالبايت (sysconf — بلا أي اعتماد)."""
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        if pages > 0 and page_size > 0:
+            return int(pages) * int(page_size)
+    except (ValueError, OSError, AttributeError):
+        pass
+    return MEASURED_TOTAL_RAM_MB * 1024 * 1024
+
+
+def max_render_slots(total_ram=None):
+    """عدد فتحات الريندر المتزامنة: ريندر واحد لكل 8 جيجا
+    ذاكرة، بحد أدنى 1 (على هذه الـVM: 7934 ميجا → فتحة
+    واحدة)."""
+    total = total_ram if total_ram is not None else total_ram_bytes()
+    return max(1, int(total) // BYTES_PER_RENDER_SLOT)
+
+
+MAX_RENDER_SLOTS = max_render_slots()
+
+
+def max_provider_concurrent(cfg=None):
+    """الحد الأقصى للطلبات المتزامنة لكل مزود (3 افتراضيًا —
+    قابل للتعديل من batch.max_provider_concurrent)."""
+    raw = ((cfg or {}).get("batch") or {}).get(
+        "max_provider_concurrent") if isinstance(cfg, dict) else None
+    if raw is None:
+        return MAX_PROVIDER_CONCURRENT
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise BatchError(
+            "batch.max_provider_concurrent غير صالح: %s (عدد صحيح "
+            "1 أو أكثر)" % (raw,))
+    if value < 1:
+        raise BatchError(
+            "batch.max_provider_concurrent يجب أن يكون 1 أو أكثر "
+            "(وصل: %d)" % value)
+    return value
+
+
+def batch_max_concurrency(cfg=None):
+    """حد تزامن طابور الدفعات (1 افتراضيًا — طلب واحد قيد
+    التنفيذ؛ قابل للتعديل من batch.max_concurrency)."""
+    raw = ((cfg or {}).get("batch") or {}).get("max_concurrency") \
+        if isinstance(cfg, dict) else None
+    if raw is None:
+        return 1
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise BatchError(
+            "batch.max_concurrency غير صالح: %s (عدد صحيح 1 أو "
+            "أكثر)" % (raw,))
+    if value < 1:
+        raise BatchError(
+            "batch.max_concurrency يجب أن يكون 1 أو أكثر (وصل: %d)"
+            % value)
+    return value
+
+
+class RenderSlots:
+    """فتحات ريندر مسمّاة تحت runs_dir (ملف لكل فتحة).
+
+    acquire(holder): (True, None) عند الحصول على فتحة، أو
+    (False, holder الحالي) عند امتلائها — والمنتظر يرجع
+    conflict مسمّيًا الحائز. release(holder) تحرر فتحات
+    الحائز. الحجز ملف O_EXCL ذري (عمليتان متوازيتان لا
+    تحجزان الفتحة نفسها). عدد الفتحات من max_render_slots
+    (مقاس على الـVM: 1).
+    """
+
+    def __init__(self, runs_dir, slots=None):
+        self.runs_dir = os.path.abspath(os.path.expanduser(runs_dir))
+        self.slots = slots if slots is not None else MAX_RENDER_SLOTS
+        self.dir = os.path.join(self.runs_dir, "render-slots")
+
+    def holders(self):
+        """قائمة الحائزين الحاليين (مرتبة)."""
+        if not os.path.isdir(self.dir):
+            return []
+        out = []
+        for name in sorted(os.listdir(self.dir)):
+            path = os.path.join(self.dir, name)
+            if not os.path.isfile(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    holder = f.read().strip()
+            except OSError:
+                continue
+            if holder:
+                out.append(holder)
+        return out
+
+    def acquire(self, holder):
+        """احجز فتحة باسم holder — (نجح؟، الحائز الحالي أو None)."""
+        os.makedirs(self.dir, exist_ok=True)
+        current = self.holders()
+        if holder in current:
+            return True, None
+        if len(current) >= max(1, int(self.slots)):
+            return False, current[0] if current else None
+        for index in range(max(1, int(self.slots))):
+            path = os.path.join(self.dir, "slot-%d.lock" % index)
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT
+                             | os.O_EXCL, 0o600)
+            except FileExistsError:
+                continue
+            except OSError:
+                continue
+            try:
+                os.write(fd, str(holder).encode("utf-8"))
+            finally:
+                os.close(fd)
+            return True, None
+        current = self.holders()
+        return False, current[0] if current else None
+
+    def release(self, holder):
+        """حرر كل فتحات holder (آمنة عند غيابها)."""
+        if not os.path.isdir(self.dir):
+            return
+        for name in os.listdir(self.dir):
+            path = os.path.join(self.dir, name)
+            if not os.path.isfile(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    owner = f.read().strip()
+            except OSError:
+                continue
+            if owner == str(holder):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+
+def try_acquire_render_slot(runs_dir, holder, slots=None):
+    """محاولة حجز فتحة ريندر — (نجح؟، الحائز الحالي أو None)."""
+    return RenderSlots(runs_dir, slots=slots).acquire(holder)
+
+
+# ------------------------------------------------ طابور الدفعات
+# (جولة أنماط v0.1.68، flow-agent §9.4.5): طلب واحد قيد
+# التنفيذ + التالي عند اكتماله، مع حد تزامن قابل للتعديل.
+# السجل: lib.job_registry (runs/jobs.jsonl — واجهة الطوابير
+# المتاحة: register_job/update_job/get_job/list_jobs)؛ و
+# lib/queue.py بلا واجهة إدراج/سحب دفعات (انظر تقرير العامل:
+# واجهة مطلوبة من عامل آخر إن أراد المنسق طابورًا دائمًا
+# عبرها). التنفيذ هنا متسلسل داخل العملية الواحدة فيبقى
+# التزامن الفعلي ≤ الحد المضبوط دائمًا.
+class BatchQueue:
+    """طابور دفعات: عنصر واحد قيد التنفيذ في كل لحظة.
+
+    items: قائمة عناصر الخطة (قواميس فيها number/title).
+    max_concurrency: حد التزامن القابل للتعديل (1 افتراضيًا
+    — طلب واحد قيد التنفيذ)؛ والتنفيذ المتسلسل في drain
+    يلتزم به (لا يبدأ التالي إلا بعد اكتمال الحالي بنجاح
+    أو فشل). كل عنصر يُسجَّل في سجل المهام الدائم
+    (job_registry: running → done/failed/skipped).
+    """
+
+    def __init__(self, runs_dir, items, max_concurrency=1,
+                 kind="batch"):
+        if isinstance(max_concurrency, bool) \
+                or not isinstance(max_concurrency, int) \
+                or max_concurrency < 1:
+            raise BatchError(
+                "حد تزامن الطابور يجب أن يكون عددًا صحيحًا 1 أو "
+                "أكثر (وصل: %s)" % (max_concurrency,))
+        self.runs_dir = runs_dir
+        self.items = list(items or [])
+        self.max_concurrency = max_concurrency
+        self.kind = kind
+        self._index = 0
+        self._running = None
+        self._job_ids = {}
+
+    def pending_count(self):
+        """عدد العناصر التي لم تبدأ بعد (بلا الجاري)."""
+        return len(self.items) - self._index - (
+            1 if self._running is not None else 0)
+
+    def running_item(self):
+        """العنصر قيد التنفيذ الآن أو None."""
+        return self._running
+
+    def next_item(self):
+        """العنصر التالي — أو None إن كان عنصر قيد التنفيذ
+        (طلب واحد قيد التنفيذ) أو نفد الطابور.
+
+        الاستدعاء نفسه لا يبدأ العنصر؛ وmark_running يعلن
+        بدءه في السجل الدائم.
+        """
+        if self._running is not None:
+            return None
+        if self._index >= len(self.items):
+            return None
+        item = self.items[self._index]
+        self._index += 1
+        self._running = item
+        return item
+
+    def mark_running(self, item):
+        """سجّل بدء عنصر في سجل المهام (running) — يرجع job_id."""
+        job_id = _safe_register(
+            self.runs_dir, self.kind,
+            story=str(item.get("number") or item.get("title") or "?"),
+            title=item.get("title") or "",
+            fingerprint=None)
+        self._job_ids[id(item)] = job_id
+        return job_id
+
+    def mark_done(self, item, status="done", error=None,
+                  outputs=None):
+        """اختم عنصرًا (done/failed/skipped) وحرر خانة التنفيذ
+        فيحرر التالي — يرجع job_id."""
+        job_id = self._job_ids.pop(id(item), None)
+        if job_id:
+            _safe_update(self.runs_dir, job_id, status=status,
+                         error=error, outputs=outputs)
+        if self._running is item:
+            self._running = None
+        return job_id
+
+    def drain(self, item_fn, continue_on_error=False):
+        """فرّغ الطابور عنصرًا بعد عنصر: التالي لا يبدأ إلا
+        بعد اكتمال الحالي. item_fn(item) -> (status, error,
+        outputs). يرجع قائمة نتائج (item, status, error).
+        فشل عنصر يوقف التفريغ إلا مع continue_on_error.
+        """
+        results = []
+        while True:
+            item = self.next_item()
+            if item is None:
+                break
+            self.mark_running(item)
+            try:
+                status, error, outputs = item_fn(item)
+            except Exception as e:
+                status, error, outputs = "failed", str(e), None
+            self.mark_done(item, status=status, error=error,
+                           outputs=outputs)
+            results.append((item, status, error))
+            if status == "failed" and not continue_on_error:
+                break
+        return results
+
 
 class BatchError(Exception):
     """خطأ في الدفعة (رسالته عربية)."""
+
+
+class RenderConflictError(BatchError):
+    """ريندر ينتظر فتحة مشغولة — يسمّي الحائز (.holder)."""
+
+    def __init__(self, holder, message=None):
+        self.holder = holder
+        super().__init__(message or
+                         "فتحة الريندر مشغولة — الحائز الحالي: %s"
+                         % holder)
 
 
 def plan_batch(cfg, count, source="openmontage", ready_fn=None,
@@ -579,8 +856,11 @@ def validate_batch(cfg, plan, runs_dir=None, fingerprint_fn=None,
                         entry["reused_from"] = cached.get("output")
                         entry["estimated_units"] = 0
                         reused_count += 1
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print("تحذير: تعذّر البحث في كاش الريندر أثناء "
+                          "التحقق لقصة «%s» — تُخطَّط للإنتاج بدل "
+                          "إعادة الاستخدام: %s"
+                          % (entry["title"], exc), file=sys.stderr)
         if entry["reused"]:
             entry["status"] = "reused"
             task_reports.append(entry)
@@ -801,7 +1081,9 @@ def _fingerprint_for(cfg, item, source, fingerprint_fn):
     fingerprint_fn(cfg, item) — اختياري — يرجع قاموس مدخلات
     (يُبصم عبر fingerprint_inputs) أو بصمة جاهزة (نص) أو None
     (بلا كاش لهذه القصة). بلا دالة يُستخدم الافتراضي أعلاه.
-    أي خطأ هنا ← None (الكاش لا يكسر الدفعة أبدًا).
+    أي خطأ هنا ← None مع تحذير stderr (الكاش لا يكسر الدفعة
+    أبدًا — لكن تعطيله الصامت كان يعيد إنتاج قصة كان يمكن
+    إعادة استخدامها بلا أي أثر).
     """
     try:
         if fingerprint_fn is not None:
@@ -816,35 +1098,52 @@ def _fingerprint_for(cfg, item, source, fingerprint_fn):
         if item.get("scene_plan") is not None:
             inputs["scene_plan"] = item["scene_plan"]
         return render_cache_lib.fingerprint_inputs(inputs)
-    except Exception:
+    except Exception as exc:
+        print("تحذير: تعذّر حساب بصمة الكاش لقصة «%s» — "
+              "يُعطَّل الكاش لهذه القصة وتُعاد إنتاجها: %s"
+              % (item.get("title") or item.get("number") or "?",
+                 exc), file=sys.stderr)
         return None
 
 
 def _safe_register(runs_dir, kind, story, title, fingerprint):
-    """سجّل مهمة بلا كسر للدفعة عند أي خطأ (يرجع المعرّف أو None)."""
+    """سجّل مهمة بلا كسر للدفعة عند أي خطأ (يرجع المعرّف أو
+    None) — مع تحذير stderr عند الفشل، فغياب المهمة من سجل
+    المهام الدائم كان يمرّ بصمت."""
     try:
         job = job_registry_lib.register_job(
             runs_dir, kind, story=story, title=title,
             input_fingerprint=fingerprint)
         return job["job_id"]
-    except Exception:
+    except Exception as exc:
+        print("تحذير: تعذّر تسجيل المهمة في سجل المهام "
+              "(قصة %s «%s») — تُستكمل الدفعة بلا تسجيل: %s"
+              % (story, title, exc), file=sys.stderr)
         return None
 
 
 def _safe_update(runs_dir, job_id, **kwargs):
-    """حدّث مهمة بلا كسر للدفعة عند أي خطأ."""
+    """حدّث مهمة بلا كسر للدفعة عند أي خطأ — مع تحذير stderr
+    عند الفشل، فبقاء حالة المهمة قديمة في السجل الدائم كان
+    يمرّ بصمت."""
     if not job_id:
         return
     try:
         job_registry_lib.update_job(runs_dir, job_id, **kwargs)
-    except Exception:
-        pass
+    except Exception as exc:
+        print("تحذير: تعذّر تحديث المهمة %s في سجل المهام "
+              "(الحالة المطلوبة: %s) — يبقى السجل على حالته "
+              "القديمة: %s"
+              % (job_id, kwargs.get("status", "?"), exc),
+              file=sys.stderr)
 
 
 def execute_batch(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                   runs_dir, continue_on_error=False,
                   record_spend_fn=None, use_cache=True,
-                  fingerprint_fn=None, probe_fn=None):
+                  fingerprint_fn=None, probe_fn=None,
+                  max_concurrency=None, idempotency_store=None,
+                  use_render_slots=True):
     """نفّذ خطة الدفعة (بعد --execute الصريح).
 
     الدوال المحقونة (قابلة للاختبار بلا تنفيذ حقيقي):
@@ -866,10 +1165,38 @@ def execute_batch(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     lib.check.probe). كل مهمة تُسجَّل في سجل المهام الدائم
     (runs/jobs.jsonl — lib/job_registry).
     يرجع (رمز الخروج، قاموس النتائج المحفوظ في runs/batch-*.json).
+    جولة الأنماط v0.1.68:
+    - max_concurrency: حد تزامن الطابور (None ← من
+      batch.max_concurrency في الإعداد، الافتراضي 1 — طلب
+      واحد قيد التنفيذ؛ والتنفيذ هنا متسلسل فيلتزم بالحد)؛
+    - idempotency_store: مخزن lib.idempotency (الافتراضي:
+      يُبنى من runs_dir) — إنتاج مكتمل سابقًا يُتخطَّى بلا
+      إعادة إنفاق، وخصم Veo لا يتكرر؛ وFalse يلغي العلامات؛
+    - use_render_slots: حجز فتحة ريندر مسمّاة قبل الإنتاج
+      (ريندر واحد لكل 8 جيجا — مقاس على الـVM: فتحة واحدة)؛
+      والمنتظر عند الامتلاء يُسجَّل "render-conflict" مسمّيًا
+      الحائز.
     """
     result = {"date": time.strftime("%Y-%m-%d %H:%M:%S"),
               "count": plan["count"], "source": plan["source"],
               "stories": [], "total_spent_units": 0}
+    if max_concurrency is None:
+        concurrency = batch_max_concurrency(cfg)
+    elif isinstance(max_concurrency, bool) \
+            or not isinstance(max_concurrency, int) \
+            or max_concurrency < 1:
+        raise BatchError(
+            "حد تزامن الطابور يجب أن يكون عددًا صحيحًا 1 أو "
+            "أكثر (وصل: %s)" % (max_concurrency,))
+    else:
+        concurrency = max_concurrency
+    result["max_concurrency"] = concurrency
+    result["max_render_slots"] = MAX_RENDER_SLOTS
+    idem_store = None
+    if idempotency_store is not False:
+        idem_store = (idempotency_store
+                      or idempotency_lib.IdempotencyStore(runs_dir))
+    slots = RenderSlots(runs_dir) if use_render_slots else None
     overall = 0
     video_cfg = (cfg.get("video") or {}) if isinstance(cfg, dict) else {}
     expected_width = video_cfg.get("width")
@@ -919,8 +1246,24 @@ def execute_batch(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                         os.path.expanduser(cached.get("output") or "")) \
                         != os.path.abspath(os.path.expanduser(video)):
                     cached = None
-            except Exception:
+            except Exception as exc:
+                print("تحذير: تعذّر البحث في كاش الريندر لقصة %d "
+                      "«%s» — تُعاد إنتاجها: %s"
+                      % (item["number"], item["title"], exc),
+                      file=sys.stderr)
                 cached = None
+        # أمان إعادة التشغيل (جولة الأنماط): إنتاج مكتمل سابقًا
+        # (علامة إنجاز + ملف موجود) يُعامل كمخرج معاد استخدامه
+        # بلا إعادة إنتاج وبلا إعادة إنفاق — فيمرّ بفرع الكاش
+        # أدناه (فحص جودة كامل على المخرج).
+        batch_key = idempotency_lib.batch_run_key(
+            item["number"], fingerprint=fingerprint,
+            title=item["title"])
+        if cached is None and idem_store is not None:
+            done = idem_store.is_done(batch_key, "produce")
+            if done is not None and os.path.isfile(video):
+                cached = {"output": video, "thumbnail": None}
+                entry["idempotent_reused"] = True
         t0 = time.time()
         if cached is not None:
             print("قصة %d (%s): مخرج سابق بنفس البصمة — أُعيد "
@@ -939,8 +1282,13 @@ def execute_batch(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             if not check.get("passed"):
                 try:
                     render_cache_lib.invalidate(runs_dir, fingerprint)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print("تحذير: تعذّر إبطال إدخال الكاش للمخرج "
+                          "المعاد استخدامه الفاشل (قصة %d «%s») — "
+                          "قد يُعاد استخدام المخرج التالف في الدفعة "
+                          "التالية: %s"
+                          % (item["number"], item["title"], exc),
+                          file=sys.stderr)
                 entry["status"] = "failed"
                 entry["reason"] = ("فشل فحص الجودة على المخرج "
                                    "المعاد استخدامه")
@@ -971,8 +1319,39 @@ def execute_batch(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             continue
         print("قصة %d (%s): الإنتاج (%s)…"
               % (item["number"], item["title"], plan["source"]))
-        rc = produce_fn(cfg, item["slug"], item["project"], video)
+        # فتحة ريندر مسمّاة: ريندر واحد لكل 8 جيجا (فتحة واحدة
+        # على هذه الـVM) — والمنتظر عند الامتلاء يُسجَّل
+        # conflict مسمّيًا الحائز بلا إنتاج صامت فوق السعة.
+        slot_holder = "batch-%s-%s" % (
+            item["number"], item.get("slug") or item["title"])
+        slot_ok, slot_current = (True, None)
+        if slots is not None:
+            slot_ok, slot_current = slots.acquire(slot_holder)
+        if not slot_ok:
+            entry["status"] = "render-conflict"
+            entry["reason"] = (
+                "فتحة الريندر مشغولة — الحائز الحالي: %s"
+                % (slot_current or "غير معروف"))
+            entry["seconds"] = round(time.time() - t0, 1)
+            result["stories"].append(entry)
+            overall = 1
+            print("  %s" % entry["reason"])
+            _safe_update(runs_dir, job_id, status="failed",
+                         error=entry["reason"])
+            if not continue_on_error:
+                print("توقفت الدفعة — استخدم --continue-on-error "
+                      "للمتابعة بعد الفشل")
+                break
+            continue
+        try:
+            rc = produce_fn(cfg, item["slug"], item["project"], video)
+        finally:
+            if slots is not None:
+                slots.release(slot_holder)
         entry["produce"] = "done" if rc == 0 else "failed"
+        if rc == 0 and idem_store is not None:
+            idem_store.mark_done(batch_key, "produce",
+                                 result={"video": video})
         if rc != 0:
             entry["status"] = "failed"
             entry["seconds"] = round(time.time() - t0, 1)
@@ -1011,11 +1390,25 @@ def execute_batch(cfg, plan, produce_fn, check_fn, thumbnail_fn,
         entry["status"] = "done"
         # الجولة 8: فيديو Veo مكتمل فعلًا — يُخصم إنفاقه (120
         # وحدة) من الرصيد المسجَّل ويُختم الوقت.
+        # جولة الأنماط: علامة إنجاز تمنع الخصم الثاني عند
+        # إعادة التشغيل بعد اكتمال الفيديو.
         if plan["source"] == "veo" and record_spend_fn is not None:
             entry["units_spent"] = VEO_UNITS_PER_VIDEO
-            entry["new_balance"] = record_spend_fn(
-                VEO_UNITS_PER_VIDEO)
-            result["total_spent_units"] += VEO_UNITS_PER_VIDEO
+            done_spend = (idem_store.is_done(batch_key, "spend")
+                          if idem_store is not None else None)
+            if done_spend is not None:
+                entry["new_balance"] = (done_spend.get("result")
+                                        or {}).get("new_balance")
+                entry["spend_reused"] = True
+            else:
+                entry["new_balance"] = record_spend_fn(
+                    VEO_UNITS_PER_VIDEO)
+                result["total_spent_units"] += VEO_UNITS_PER_VIDEO
+                if idem_store is not None:
+                    idem_store.mark_done(
+                        batch_key, "spend",
+                        result={"units_spent": VEO_UNITS_PER_VIDEO,
+                                "new_balance": entry["new_balance"]})
         entry["seconds"] = round(time.time() - t0, 1)
         result["stories"].append(entry)
         _safe_update(runs_dir, job_id, status="done",
@@ -1027,8 +1420,12 @@ def execute_batch(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                 render_cache_lib.store(runs_dir, fingerprint, video,
                                        thumbnail=thumb,
                                        probe_fn=probe_fn)
-            except Exception:
-                pass
+            except Exception as exc:
+                print("تحذير: تعذّر حفظ المخرج في كاش الريندر "
+                      "(قصة %d «%s») — لن يُعاد استخدامه في دفعة "
+                      "لاحقة: %s"
+                      % (item["number"], item["title"], exc),
+                      file=sys.stderr)
         print("  تمت: %s" % video)
     os.makedirs(runs_dir, exist_ok=True)
     out_path = os.path.join(

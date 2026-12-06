@@ -363,3 +363,261 @@ async def _assemble_async(concat_bin, projects_root, project_name, assets_dir,
             raise ConcatError("انتهى التصدير لكن ملف الخرج غير موجود: %s"
                               % out_path)
         return out_path
+
+
+# ------------------------------------------------------------------
+# واجهة أدوات داخلية صغيرة مسماة بأفعال (google-flow-mcp §6.10
+# بند 10 + §8.3.1 بند 3.1) — «بروح MCP دون MCP خارجي»: لا خادم
+# ولا اتصال شبكي، بل سجل أدوات داخل العملية يربط كل فعل صغير
+# بدالة عامل في lib/، بعقود إدخال/إخراج موثقة. أوامر CLI في
+# studio.py أغلفة رقيقة فوق هذا السجل.
+#
+# الدوال الست تستدعي دوال عمال آخرين في جولة الأنماط نفسها
+# بالأسماء والتوقيعات المتفق عليها بالضبط؛ وإن غابت دالة
+# عامل بعدُ يرفع الاستدعاء ConcatError عربية تسمّي الواجهة
+# المطلوبة بدل فشل صامت أو ادعاء نجاح.
+# ------------------------------------------------------------------
+
+def _missing_tool_interface(module, function, signature):
+    """خطأ الواجهة المطلوبة: دالة عامل لم تُعرَّف بعد."""
+    return ConcatError(
+        "واجهة مطلوبة: الدالة %s في %s لم تُعرَّف بعد "
+        "(التوقيع المتفق عليه: %s) — أكملها عاملها في جولة "
+        "الأنماط ثم أعد المحاولة" % (function, module, signature))
+
+
+def _worker_call(label, func, *args, **kwargs):
+    """استدعِ دالة عامل وحوّل أي خطأ منها إلى ConcatError
+    عربية بنفس رسالة العامل (بلا تتبّع مكدس في CLI)."""
+    try:
+        return func(*args, **kwargs)
+    except ConcatError:
+        raise
+    except Exception as e:
+        raise ConcatError("%s: %s" % (label, e)) from e
+
+
+def tool_generate_clip(prompt, aspect="9:16", duration_seconds=8):
+    """ابدأ توليد مقطع (يستدعي start_job من lib/job_registry).
+
+    التوقيع الفعلي (جولة الأنماط): `start_job(kind, payload,
+    runs_dir=None, job_id=None)` — يرجع job_id (سلسلة)
+    فورًا بحالة queued. المقطع فيديو دائمًا (kind="video")؛
+    والحمولة قاموس {prompt, aspect, duration_seconds}؛
+    والمدة المدعومة 4/6/8/10 ثوانٍ (يفحصها العامل ويرفع
+    JobRegistryError عربيًا عند مخالفتها)."""
+    if not (prompt or "").strip():
+        raise ConcatError("generate-clip يحتاج prompt غير فارغ")
+    try:
+        from lib.job_registry import start_job
+    except (ImportError, AttributeError) as e:
+        raise _missing_tool_interface(
+            "lib/job_registry.py", "start_job",
+            "start_job(kind, payload, runs_dir=None, job_id=None)"
+            ) from e
+    return _worker_call(
+        "start_job", start_job, "video",
+        {"prompt": prompt, "aspect": aspect,
+         "duration_seconds": duration_seconds})
+
+
+def tool_check_job(job_id, wait_seconds=45):
+    """افحص مهمة (يستدعي check_job(job_id, wait_seconds=45)
+    من lib/job_registry) — ينتظر حتى 45 ثانية لكل استدعاء."""
+    if not (job_id or "").strip():
+        raise ConcatError("check-job يحتاج job_id غير فارغ")
+    try:
+        from lib.job_registry import check_job
+    except (ImportError, AttributeError) as e:
+        raise _missing_tool_interface(
+            "lib/job_registry.py", "check_job",
+            "check_job(job_id, wait_seconds=45)") from e
+    return _worker_call("check_job", check_job, job_id,
+                        wait_seconds=wait_seconds)
+
+
+def tool_show_latest(kind=None):
+    """اعرض أحدث مخرج (يستدعي show_latest(kind=None) من
+    lib/job_registry)."""
+    try:
+        from lib.job_registry import show_latest
+    except (ImportError, AttributeError) as e:
+        raise _missing_tool_interface(
+            "lib/job_registry.py", "show_latest",
+            "show_latest(kind=None)") from e
+    return _worker_call("show_latest", show_latest, kind=kind)
+
+
+def _shot_field(shot, field):
+    if isinstance(shot, dict):
+        return shot.get(field)
+    return getattr(shot, field, None)
+
+
+def tool_build_storyboard(brief, target_seconds=50):
+    """ابنِ ستوريبورد من موجز (يستدعي build_storyboard(brief,
+    target_seconds=50) من lib/scene_plan.py) — يرجع قائمة
+    قواميس لقطات كل منها frame_prompt + motion_prompt +
+    narrator_text + duration_seconds؛ وأي لقطة ناقصة حقلًا
+    تُرفض بخطأ عربي يسمّي الحقل (عقد الإخراج لا يُرخَّى)."""
+    if not (brief or "").strip():
+        raise ConcatError("build-storyboard يحتاج brief غير فارغ")
+    try:
+        from lib.scene_plan import build_storyboard
+    except (ImportError, AttributeError) as e:
+        raise _missing_tool_interface(
+            "lib/scene_plan.py", "build_storyboard",
+            "build_storyboard(brief, target_seconds=50)") from e
+    shots = _worker_call("build_storyboard", build_storyboard,
+                         brief, target_seconds=target_seconds)
+    if not isinstance(shots, (list, tuple)):
+        raise ConcatError(
+            "build_storyboard رجع %s بدل قائمة لقطات"
+            % type(shots).__name__)
+    required = ("frame_prompt", "motion_prompt", "narrator_text",
+                "duration_seconds")
+    normalized = []
+    for i, shot in enumerate(shots):
+        missing = [f for f in required
+                   if _shot_field(shot, f) is None]
+        if missing:
+            raise ConcatError(
+                "اللقطة %d من الستوريبورد بلا حقل: %s"
+                % (i + 1, "، ".join(missing)))
+        # القاموس يُنسخ كاملًا (shot وfirst_frame يمران مع
+        # الحقول الأربعة)؛ والكائن يُمثَّل بالحقول الأربعة.
+        if isinstance(shot, dict):
+            normalized.append(dict(shot))
+        else:
+            normalized.append({f: _shot_field(shot, f)
+                               for f in required})
+    return normalized
+
+
+def tool_rank_ideas(ideas):
+    """رتّب أفكار قصص (يستدعي rank_story_ideas(ideas) من
+    lib/story_picker.py) — يرجع الأفكار مرتبة بالأفضل أولًا."""
+    if not isinstance(ideas, (list, tuple)) or not ideas:
+        raise ConcatError("rank-ideas يحتاج قائمة أفكار غير فارغة")
+    try:
+        from lib.story_picker import rank_story_ideas
+    except (ImportError, AttributeError) as e:
+        raise _missing_tool_interface(
+            "lib/story_picker.py", "rank_story_ideas",
+            "rank_story_ideas(ideas)") from e
+    return _worker_call("rank_story_ideas", rank_story_ideas, ideas)
+
+
+def tool_review_draft(draft_id, decision, note=""):
+    """راجع مسودة بقرار صريح (يستدعي review_draft(draft_id,
+    decision, note="") من lib/publish_guard.py) — القرار
+    approve | fix | reject فقط؛ وغيره يُرفض قبل الاستدعاء."""
+    if not (draft_id or "").strip():
+        raise ConcatError("review-draft يحتاج draft-id غير فارغ")
+    if decision not in ("approve", "fix", "reject"):
+        raise ConcatError(
+            "قرار مراجعة غير صالح: «%s» (المسموح: approve | fix | "
+            "reject)" % decision)
+    try:
+        from lib.publish_guard import review_draft
+    except (ImportError, AttributeError) as e:
+        raise _missing_tool_interface(
+            "lib/publish_guard.py", "review_draft",
+            "review_draft(draft_id, decision, note=\"\")") from e
+    return _worker_call("review_draft", review_draft, draft_id,
+                        decision, note=note)
+
+
+# سجل الأدوات: الاسم ← (الوصف، وسائط الإدخال، الدالة).
+# كل وسيط: {"name", "required", "default", "help"}.
+INTERNAL_TOOLS = [
+    {"name": "generate-clip",
+     "description": "ابدأ توليد مقطع من برومبت (يرجع job_id فورًا)",
+     "args": [
+         {"name": "prompt", "required": True, "default": None,
+          "help": "برومبت المقطع"},
+         {"name": "aspect", "required": False, "default": "9:16",
+          "help": "نسبة العرض (الافتراضي 9:16)"},
+         {"name": "duration_seconds", "required": False, "default": 8,
+          "help": "مدة المقطع بالثواني (الافتراضي 8)"},
+     ],
+     "call": tool_generate_clip},
+    {"name": "check-job",
+     "description": "افحص مهمة بالمعرّف مع انتظار حتى 45 ثانية",
+     "args": [
+         {"name": "job_id", "required": True, "default": None,
+          "help": "معرّف المهمة"},
+         {"name": "wait_seconds", "required": False, "default": 45,
+          "help": "مهلة الانتظار بالثواني (الافتراضي 45)"},
+     ],
+     "call": tool_check_job},
+    {"name": "show-latest",
+     "description": "اعرض أحدث مخرج (اختياريًا بنوع محدد)",
+     "args": [
+         {"name": "kind", "required": False, "default": None,
+          "help": "نوع المخرج (بلاه: أي نوع)"},
+     ],
+     "call": tool_show_latest},
+    {"name": "build-storyboard",
+     "description": "حوّل موجز قصة إلى ستوريبورد لقطات",
+     "args": [
+         {"name": "brief", "required": True, "default": None,
+          "help": "موجز القصة"},
+         {"name": "target_seconds", "required": False, "default": 50,
+          "help": "المدة المستهدفة بالثواني (الافتراضي 50)"},
+     ],
+     "call": tool_build_storyboard},
+    {"name": "rank-ideas",
+     "description": "رتّب أفكار قصص بالأفضل أولًا",
+     "args": [
+         {"name": "ideas", "required": True, "default": None,
+          "help": "قائمة أفكار (JSON)"},
+     ],
+     "call": tool_rank_ideas},
+    {"name": "review-draft",
+     "description": "راجع مسودة بقرار صريح (approve | fix | reject)",
+     "args": [
+         {"name": "draft_id", "required": True, "default": None,
+          "help": "معرّف المسودة"},
+         {"name": "decision", "required": True, "default": None,
+          "help": "القرار: approve | fix | reject"},
+         {"name": "note", "required": False, "default": "",
+          "help": "ملاحظة المراجعة (اختياري)"},
+     ],
+     "call": tool_review_draft},
+]
+
+
+def list_tools():
+    """عقود الأدوات الداخلية الست (اسم + وصف + وسائط) —
+    بلا استدعاء أي دالة عامل."""
+    return [{"name": t["name"], "description": t["description"],
+             "args": [dict(a) for a in t["args"]]}
+            for t in INTERNAL_TOOLS]
+
+
+def call_tool(name, **kwargs):
+    """استدعِ أداة داخلية بالاسم مع وسائطها؛ يرفع ConcatError
+    عربية عند اسم مجهول أو وسيط مطلوب غائب أو فشل الاستدعاء."""
+    tool = next((t for t in INTERNAL_TOOLS if t["name"] == name),
+                None)
+    if tool is None:
+        raise ConcatError(
+            "أداة داخلية غير معروفة: «%s» (المتاح: %s)"
+            % (name, "، ".join(t["name"] for t in INTERNAL_TOOLS)))
+    known = {a["name"] for a in tool["args"]}
+    extra = sorted(set(kwargs) - known)
+    if extra:
+        raise ConcatError(
+            "وسائط غير معروفة لأداة %s: %s"
+            % (name, "، ".join(extra)))
+    call_kwargs = {}
+    for arg in tool["args"]:
+        if arg["name"] in kwargs and kwargs[arg["name"]] is not None:
+            call_kwargs[arg["name"]] = kwargs[arg["name"]]
+        elif arg["required"]:
+            raise ConcatError(
+                "أداة %s تحتاج وسيطًا: %s" % (name, arg["name"]))
+        elif arg["default"] is not None:
+            call_kwargs[arg["name"]] = arg["default"]
+    return tool["call"](**call_kwargs)

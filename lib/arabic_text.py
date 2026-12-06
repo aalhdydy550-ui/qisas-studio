@@ -27,6 +27,12 @@ REPORT-AR.md`` §4.9 و§4.13)، منفَّذان من الصفر ببايثون
     الكود بمعزلات UAX #9 (FSI … PDI).
   - ``truncate_chars(text, max_chars)`` — اقتطاع واعٍ للغرافيم
     على حدود الأحرف (لا يقطع داخل غرافيم ولا بايتًا).
+  - ``spoken_form(text)`` — صيغة منطوقة (say) للأرقام والأوقات
+    («11:58 م» → «الحادية عشرة وثمانٍ وخمسون دقيقة مساءً»)
+    بينما يبقى نص الكابشن (text) بالأرقام — نمط story-video
+    §6.8 (الأرقام مرتين text/say).
+  - ``number_to_arabic_words(n, feminine=False)`` — عدد صحيح
+    إلى كلمات عربية (0–999999).
   - ``detect_text_lang(text)`` — تصنيف ar/en/mixed/other بعدّ
     الحروف العربية مقابل اللاتينية.
   - ``check_rtl(text)`` — فحص RTL: سطر عربي يبدأ برقم/لاتيني،
@@ -51,6 +57,8 @@ __all__ = [
     "isolate_latin_spans",
     "main",
     "normalize_for_render",
+    "number_to_arabic_words",
+    "spoken_form",
     "truncate_chars",
 ]
 
@@ -348,6 +356,210 @@ def detect_text_lang(text):
     if latin:
         return "en"
     return "other"
+
+
+# -- الأرقام مرتين: text/say (نمط story-video §6.8) ----------------
+# سطر الكابشن يحمل الأرقام كما تُعرض (text: «11:58 م»)، والراوي
+# ينطقها كلمات (say: «الحادية عشرة وثمانٍ وخمسون دقيقة مساءً»).
+# `spoken_form` تحوّل الأوقات والأرقام مع وحداتها والأرقام
+# المفردة إلى كلمات عربية؛ وما لا يُعرف جنسه أو يخرج عن
+# النطاق يبقى أرقامًا كما هو (لا تخمين بصوت خاطئ).
+# بايثون خالص بلا اعتماديات، والأرقام العربية المشرقية
+# (٠١٢٣) والإيرانية (۰۱۲۳) تُطبَّع إلى غربية أولًا.
+
+_ARABIC_DIGITS = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_DIACRITICS_RE = re.compile(r"[\u064b-\u0652\u0670\u0640]")
+
+_ONES_M = ["", "واحد", "اثنان", "ثلاثة", "أربعة", "خمسة",
+           "ستة", "سبعة", "ثمانية", "تسعة", "عشرة"]
+_ONES_F = ["", "واحدة", "اثنتان", "ثلاث", "أربع", "خمس",
+           "ست", "سبع", "ثمانٍ", "تسع", "عشر"]
+_TEENS_M = {11: "أحد عشر", 12: "اثنا عشر", 13: "ثلاثة عشر",
+            14: "أربعة عشر", 15: "خمسة عشر", 16: "ستة عشر",
+            17: "سبعة عشر", 18: "ثمانية عشر", 19: "تسعة عشر"}
+_TEENS_F = {11: "إحدى عشرة", 12: "اثنتا عشرة", 13: "ثلاث عشرة",
+            14: "أربع عشرة", 15: "خمس عشرة", 16: "ست عشرة",
+            17: "سبع عشرة", 18: "ثماني عشرة", 19: "تسع عشرة"}
+_TENS = {20: "عشرون", 30: "ثلاثون", 40: "أربعون", 50: "خمسون",
+         60: "ستون", 70: "سبعون", 80: "ثمانون", 90: "تسعون"}
+_HUNDREDS = {100: "مئة", 200: "مئتان", 300: "ثلاثمئة",
+             400: "أربعمئة", 500: "خمسمئة", 600: "ستمئة",
+             700: "سبعمئة", 800: "ثمانمئة", 900: "تسعمئة"}
+# الساعات بصيغة المؤنث (الساعة مؤنثة): 11 → الحادية عشرة.
+_HOURS_F = {1: "الواحدة", 2: "الثانية", 3: "الثالثة",
+            4: "الرابعة", 5: "الخامسة", 6: "السادسة",
+            7: "السابعة", 8: "الثامنة", 9: "التاسعة",
+            10: "العاشرة", 11: "الحادية عشرة",
+            12: "الثانية عشرة"}
+# وحدة تتبع الرقم → جنسها (m/f) لاتفاق العدد مع المعدود.
+# المفتاح بالصيغة المجرّدة من التشكيل؛ والصيغ المنوّنة
+# («لترًا») تُجرَّد عند البحث. وحدة غير معروفة = الرقم
+# يبقى أرقامًا (لا تخمين جنس).
+_SPOKEN_UNITS = {
+    "لتر": "m", "لترات": "m", "كيلو": "m", "كيلوغرام": "m",
+    "كيلوغرامات": "m", "غرام": "m", "متر": "m", "أمتار": "m",
+    "كيلومتر": "m", "كيلومترات": "m", "جنيه": "m", "دولار": "m",
+    "ريال": "m", "يوم": "m", "أيام": "m", "شهر": "m",
+    "أشهر": "m", "عام": "m", "أعوام": "m", "أسبوع": "m",
+    "كتاب": "m", "رجل": "m", "رجال": "m", "بيت": "m",
+    "باب": "m", "شارع": "m", "طفل": "m", "ولد": "m",
+    "مليون": "m", "مليار": "m",
+    "سنة": "f", "سنوات": "f", "ساعة": "f", "ساعات": "f",
+    "دقيقة": "f", "دقائق": "f", "ثانية": "f", "ثوان": "f",
+    "صفحة": "f", "صفحات": "f", "سيارة": "f", "ليلة": "f",
+    "ليال": "f", "مرة": "f", "مرات": "f",
+}
+
+_TIME_RE = re.compile(
+    r"(\d{1,2}):(\d{2})(?![:\d])\s*"
+    r"(م|ص|مساءً|صباحًا|PM|AM)?")
+_NUM_UNIT_RE = re.compile(r"(\d+)\s+([^\s\d،؛؟.!…]+)")
+_NUM_RE = re.compile(r"\d+")
+
+
+def _under_100(n, feminine=False):
+    """عدد 0–99 كلمات (feminine: اتفاق مع معدود مؤنث)."""
+    if n == 0:
+        return "صفر"
+    if n <= 10:
+        return (_ONES_F if feminine else _ONES_M)[n]
+    if n <= 19:
+        return (_TEENS_F if feminine else _TEENS_M)[n]
+    tens, ones = (n // 10) * 10, n % 10
+    if ones == 0:
+        return _TENS[tens]
+    one = (_ONES_F if feminine else _ONES_M)[ones]
+    return "%s و%s" % (one, _TENS[tens])
+
+
+def number_to_arabic_words(n, feminine=False):
+    """حوّل عددًا صحيحًا 0–999999 إلى كلمات عربية.
+
+    feminine=True للاتفاق مع معدود مؤنث (ثلاث/ثمانٍ…).
+    خارج النطاق أو غير عدد صحيح يرجع None (يبقى أرقامًا).
+    """
+    if isinstance(n, bool) or not isinstance(n, int):
+        return None
+    if n < 0 or n > 999999:
+        return None
+    if n < 100:
+        return _under_100(n, feminine)
+    if n < 1000:
+        hundreds, rest = (n // 100) * 100, n % 100
+        out = _HUNDREDS[hundreds]
+        if rest:
+            out += " و" + _under_100(rest, feminine)
+        return out
+    thousands, rest = n // 1000, n % 1000
+    if thousands == 1:
+        out = "ألف"
+    elif thousands == 2:
+        out = "ألفان"
+    elif thousands <= 10:
+        out = "%s آلاف" % _ONES_M[thousands]
+    elif thousands < 100:
+        out = "%s ألفًا" % _under_100(thousands)
+    else:
+        out = "%s ألف" % number_to_arabic_words(thousands)
+    if rest:
+        out += " و" + number_to_arabic_words(rest, feminine)
+    return out
+
+
+def _time_to_words(hour, minute, period):
+    """وقت «11:58 م» → «الحادية عشرة وثمانٍ وخمسون دقيقة
+    مساءً». بلا فترة: 0–11 صباحًا، 12 ظهرًا، 13–23 مساءً."""
+    period_word = {"م": "مساءً", "ص": "صباحًا",
+                   "مساءً": "مساءً", "صباحًا": "صباحًا",
+                   "PM": "مساءً", "AM": "صباحًا"}.get(period)
+    if period_word is None:
+        if hour == 0:
+            hour, period_word = 12, "صباحًا"
+        elif hour == 12:
+            period_word = "ظهرًا"
+        elif hour > 12:
+            hour, period_word = hour - 12, "مساءً"
+        else:
+            period_word = "صباحًا"
+    if hour < 1 or hour > 12 or minute < 0 or minute > 59:
+        return None
+    hour_word = _HOURS_F[hour]
+    if minute == 0:
+        return "%s تمامًا %s" % (hour_word, period_word)
+    if minute == 1:
+        return "%s ودقيقة واحدة %s" % (hour_word, period_word)
+    if minute == 2:
+        return "%s ودقيقتان %s" % (hour_word, period_word)
+    minutes = _under_100(minute, feminine=True)
+    # 3–10: جمع «دقائق»؛ 11 فأكثر: مفرد «دقيقة».
+    minute_noun = "دقائق" if 3 <= minute <= 10 else "دقيقة"
+    return "%s و%s %s %s" % (hour_word, minutes, minute_noun,
+                             period_word)
+
+
+def _unit_key(word):
+    """مفتاح وحدة مجرّد من التشكيل والتنوين للبحث في
+    _SPOKEN_UNITS (مثل «لترًا» → «لتر»)."""
+    w = _DIACRITICS_RE.sub("", word or "")
+    for cand in (w, w[:-1] if w.endswith("ا") else w):
+        if cand in _SPOKEN_UNITS:
+            return cand
+    return None
+
+
+def spoken_form(text):
+    """حوّل الأرقام والأوقات في نص عربي إلى صيغة منطوقة
+    (say) للراوي، مع إبقاء النص الأصلي للكابشن (text).
+
+    - «11:58 م» → «الحادية عشرة وثمانٍ وخمسون دقيقة مساءً»
+    - «150 لترًا» → «مئة وخمسون لترًا»
+    - رقم مفرد بلا معدود («رقم 7») → «سبعة»
+    - رقم متبوع بكلمة غير معروفة الجنس يبقى أرقامًا،
+      والأرقام فوق 999999 تبقى أرقامًا.
+    النص بلا أرقام يرجع كما هو.
+    """
+    if not text:
+        return ""
+    text = text.translate(_ARABIC_DIGITS)
+
+    def _time_repl(m):
+        words = _time_to_words(int(m.group(1)), int(m.group(2)),
+                               m.group(3))
+        return words if words is not None else m.group(0)
+
+    text = _TIME_RE.sub(_time_repl, text)
+
+    def _num_unit_repl(m):
+        key = _unit_key(m.group(2))
+        if key is None:
+            return m.group(0)
+        n = int(m.group(1))
+        # 1 و2 بعد المعدود لا قبله («سنة واحدة»)؛ والمثنى لا
+        # يُشتق آليًا بأمان فيُترك الرقم كما هو.
+        if n == 1:
+            one = ("واحدة" if _SPOKEN_UNITS[key] == "f" else "واحد")
+            return "%s %s" % (m.group(2), one)
+        if n == 2:
+            return m.group(0)
+        words = number_to_arabic_words(
+            n, feminine=_SPOKEN_UNITS[key] == "f")
+        if words is None:
+            return m.group(0)
+        return "%s %s" % (words, m.group(2))
+
+    text = _NUM_UNIT_RE.sub(_num_unit_repl, text)
+
+    def _num_repl(m):
+        # رقم متبوع بكلمة مباشرة (معدود مجهول الجنس) يُترك
+        # أرقامًا؛ الرقم المفرد أو المتبوع بترقيم/نهاية يُنطق.
+        rest = text[m.end():].lstrip()
+        if rest and (rest[0].isalpha() or "\u0600" <= rest[0] <= "\u06ff"):
+            return m.group(0)
+        words = number_to_arabic_words(int(m.group(0)))
+        return words if words is not None else m.group(0)
+
+    return _NUM_RE.sub(_num_repl, text)
 
 
 def _bidi_applies(text):

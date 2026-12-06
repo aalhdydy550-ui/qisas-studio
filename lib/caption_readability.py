@@ -32,6 +32,17 @@ from pathlib import Path
 FLASH_CPS = 17.0
 BORDERLINE_CPS = 15.0
 
+# عتبات BBC/Netflix (shorts §6.3) — تحذيرات فقط، لا رفض: التوقيت
+# المقاس (انحراف 0.043ث) يبقى المرجع، وهذه عتبات جودة قراءة
+# من ترجمة الأفلام لا قوانين لريلز عربية (دليلها moderate
+# حسب ملفات بحث shorts-studio نفسها).
+BBC_MAX_CHARS_PER_LINE = 25
+BBC_MAX_LINES = 2
+BBC_WPM_MIN = 160
+BBC_WPM_MAX = 180
+BBC_MIN_DURATION = 0.83
+BBC_MAX_DURATION = 7.0
+
 _TAG_RE = re.compile(r"\{[^}]*\}")
 _BREAK_RE = re.compile(r"\\[Nn]")
 
@@ -129,6 +140,60 @@ def analyze_ass_file(path) -> dict:
     """
     text = Path(path).read_text(encoding="utf-8-sig", errors="replace")
     return analyze_ass_text(text)
+
+
+def check_bbc_thresholds(phrases) -> list:
+    """فحص عتبات BBC/Netflix على عبارات كابشن (shorts §6.3).
+
+    phrases: قائمة عبارات {"text", "start", "end"} — كما يعيدها
+    `analyze_ass_text` (نصها بلا فواصل أسطر) أو عبارات خام
+    تحوي ``\\N`` كفاصل أسطر. كل مخالفة تحذير واحد
+    {"phrase", "rule", "detail"} — لا رفض أبدًا.
+
+    القواعد: نحو 25 حرفًا في السطر، سطران كحد أقصى، سرعة
+    قراءة 160–180 كلمة/دقيقة، بقاء القطعة 0.83–7 ثوانٍ.
+    عبارة بلا مدة صالحة تُتخطى بصمت (مثل محلل ASS).
+    """
+    warnings = []
+    for phrase in phrases or []:
+        text = (phrase or {}).get("text", "")
+        start = (phrase or {}).get("start")
+        end = (phrase or {}).get("end")
+        if not text or start is None or end is None:
+            continue
+        try:
+            duration = float(end) - float(start)
+        except (TypeError, ValueError):
+            continue
+        if duration <= 0:
+            continue
+        lines = re.split(r"\\[Nn]|\n", text)
+        if len(lines) > BBC_MAX_LINES:
+            warnings.append({
+                "phrase": text, "rule": "too_many_lines",
+                "detail": "العبارة %d أسطر (الحد %d) — قسّمها"
+                          % (len(lines), BBC_MAX_LINES)})
+        for line in lines:
+            if len(line) > BBC_MAX_CHARS_PER_LINE:
+                warnings.append({
+                    "phrase": text, "rule": "line_too_long",
+                    "detail": "سطر من %d حرفًا (الحد نحو %d): «%s»"
+                              % (len(line), BBC_MAX_CHARS_PER_LINE,
+                                 line.strip()[:40])})
+        words = len(text.replace("\\N", " ").replace("\\n", " ").split())
+        wpm = words / duration * 60.0
+        if wpm < BBC_WPM_MIN or wpm > BBC_WPM_MAX:
+            warnings.append({
+                "phrase": text, "rule": "reading_speed",
+                "detail": "سرعة القراءة %.0f كلمة/دقيقة (النطاق "
+                          "%d–%d)" % (wpm, BBC_WPM_MIN, BBC_WPM_MAX)})
+        if duration < BBC_MIN_DURATION or duration > BBC_MAX_DURATION:
+            warnings.append({
+                "phrase": text, "rule": "duration_out_of_range",
+                "detail": "بقاء القطعة %.2f ث (النطاق %.2f–%.2f ث)"
+                          % (duration, BBC_MIN_DURATION,
+                             BBC_MAX_DURATION)})
+    return warnings
 
 
 def format_report(report: dict) -> str:

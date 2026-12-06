@@ -516,3 +516,146 @@ def format_forecast(result):
         "في Flow.",
     ]
     return "\n".join(lines) + "\n"
+
+
+# ============================================================
+# بوابة ميزانية الكريدت قبل كل توليد
+# (جولة أنماط flow-agent §6.1/§9.1 + google-flow-mcp §9.1)
+#
+# `check_budget` هي الفحص الذي يستدعيه أي عامل قبل أي توليد
+# مدفوع: سقف لكل مهمة + سقف يومي + تنبيه عند نسبة قابلة
+# للإعداد + إيقاف صلب عند 100%. القيم الافتراضية اقتراح
+# بانتظار تأكيد المستخدم (سقف يومي 50 = 5 كليبات Lite، سقف
+# لكل مهمة 20، تنبيه 80%، إيقاف 100%) وتُقرأ من
+# `config/veo-budget.yaml` عند تمرير budget_path.
+# `check_cap` القديم أعلاه باقٍ كما هو: سقف كل توليد
+# (`veo.cap_units`) + الرصيد المسجَّل — والبوابة الجديدة
+# تُستدعى قبله، لا بدلًا منه.
+# ============================================================
+
+# القيم الافتراضية المقترحة (بانتظار تأكيد المستخدم) — مطابقة
+# لملف config/veo-budget.yaml.
+DEFAULT_DAILY_CREDIT_CAP = 50
+DEFAULT_PER_TASK_CREDIT_CAP = 20
+DEFAULT_WARN_RATIO = 0.8
+HARD_STOP_RATIO = 1.0
+
+
+def _resolve_budget_caps(budget_path):
+    """سقوف الميزانية: من ملف veo-budget.yaml إن مُرّر مساره،
+    وإلا القيم الافتراضية المقترحة أعلاه."""
+    if budget_path is None:
+        return {"daily_cap": DEFAULT_DAILY_CREDIT_CAP,
+                "per_task_cap": DEFAULT_PER_TASK_CREDIT_CAP,
+                "warn_ratio": DEFAULT_WARN_RATIO}
+    from lib import cost_ledger as _ledger
+    config = _ledger.load_budget_config(budget_path)
+    return {"daily_cap": config["daily_cap_credits"],
+            "per_task_cap": config["per_task_cap_credits"],
+            "warn_ratio": config["warn_ratio"]}
+
+
+def check_budget(estimated_credits, daily_cap=None,
+                 per_task_cap=None, spent_today=0, warn_ratio=None,
+                 balance_units=None, budget_path=None):
+    """افحص طلب توليد مقدَّر مقابل ميزانية الكريدت قبل إرساله.
+
+    estimated_credits: التكلفة المقدَّرة بالكريدت (من
+    `cost_ledger.estimate_generation_cost`) — إلزامية موجبة.
+    daily_cap / per_task_cap: السقف اليومي وسقف المهمة —
+    الافتراضي من veo-budget.yaml (50 / 20). spent_today:
+    ما أُنفق اليوم بالكريدت (من دفتر التكلفة). warn_ratio:
+    نسبة التنبيه (الافتراضي 0.8). balance_units: الرصيد
+    المسجَّل إن عُرف (يُرفض الطلب إن تجاوزه). budget_path:
+    مسار ملف ميزانية بديل (للاختبار).
+    يرجع (مقبول؟، رسالة عربية). الترتيب: سقف المهمة، ثم
+    السقف اليومي (إيقاف صلب عند 100%)، ثم الرصيد، ثم
+    التنبيه عند بلوغ النسبة (قبول مع تحذير). يرفع ValueError
+    عند تقدير/سقف غير صالح.
+    """
+    estimated = _as_int(estimated_credits, "التكلفة المقدَّرة")
+    if estimated <= 0:
+        raise ValueError("التكلفة المقدَّرة يجب أن تكون أكبر "
+                         "من صفر: %s" % estimated_credits)
+    caps = _resolve_budget_caps(budget_path)
+    daily = (caps["daily_cap"] if daily_cap is None
+             else _as_int(daily_cap, "السقف اليومي"))
+    per_task = (caps["per_task_cap"] if per_task_cap is None
+                else _as_int(per_task_cap, "سقف المهمة"))
+    ratio = (caps["warn_ratio"] if warn_ratio is None
+             else float(warn_ratio))
+    if daily <= 0 or per_task <= 0:
+        raise ValueError("سقوف الميزانية يجب أن تكون موجبة")
+    if not 0 < ratio <= 1.0:
+        raise ValueError("نسبة التنبيه يجب أن تكون بين 0 و1: %s"
+                         % ratio)
+    try:
+        spent = int(spent_today)
+    except (TypeError, ValueError):
+        raise ValueError("الإنفاق اليوم غير صالح: %s" % spent_today)
+    if spent < 0:
+        raise ValueError("الإنفاق اليوم لا يكون سالبًا")
+    if estimated > per_task:
+        return (False,
+                "التوليد المقدَّر (%d كريدت) يتجاوز سقف المهمة "
+                "(%d كريدت) — قلّل المدة/الجودة أو ارفع السقف "
+                "في config/veo-budget.yaml" % (estimated, per_task))
+    projected = spent + estimated
+    if projected > daily:
+        return (False,
+                "التوليد المقدَّر (%d كريدت) يتجاوز السقف اليومي "
+                "(%d كريدت؛ أُنفق اليوم %d) — إيقاف صلب عند "
+                "100%%؛ أجّل التوليد ليوم آخر"
+                % (estimated, daily, spent))
+    if balance_units is not None:
+        balance = _as_int(balance_units, "الرصيد")
+        if estimated > balance:
+            return (False,
+                    "التوليد المقدَّر (%d كريدت) يتجاوز الرصيد "
+                    "المسجَّل (%d كريدت) — حدّث الرصيد أو استخدم "
+                    "OpenMontage" % (estimated, balance))
+    used_ratio = projected / daily if daily else 0.0
+    if used_ratio >= ratio:
+        return (True,
+                "تحذير: التوليد المقدَّر (%d كريدت) يبلغ بالإنفاق "
+                "اليوم إلى %d%% من السقف اليومي (%d من %d كريدت) — "
+                "مسموح لكن راجع الميزانية قبل توليدات أخرى"
+                % (estimated, int(used_ratio * 100), projected,
+                   daily))
+    return (True,
+            "التوليد المقدَّر (%d كريدت) ضمن الميزانية "
+            "(%d من %d كريدت اليوم)"
+            % (estimated, projected, daily))
+
+
+def stored_balance(veo_cfg, now=None):
+    """قراءة الرصيد المخزَّنة (الفورية) — للفحص السريع قبل كل طلب.
+
+    veo_cfg: قسم `veo` من الإعداد. يرجع قاموسًا فيه
+    balance_units وupdated_at وage_label وage_hours وstale
+    وsource="stored" (مسجَّل لا حي — لا يوجد API رسمي لرصيد
+    Flow). رصيد غير مضبوط ← balance_units=None.
+    """
+    veo_cfg = veo_cfg or {}
+    label, hours, stale = balance_age(veo_cfg.get("updated_at"),
+                                      now=now)
+    return {"balance_units": veo_cfg.get("balance_units"),
+            "updated_at": veo_cfg.get("updated_at"),
+            "age_label": label,
+            "age_hours": hours,
+            "stale": stale,
+            "source": "stored"}
+
+
+def refresh_balance(veo_cfg, new_units, now=None):
+    """حدّث الرصيد المخزَّن بقراءة حية (يدوية/مجدولة).
+
+    new_units: الرصيد الفعلي المقروء من Flow يدويًا (لا يوجد
+    API حي — القراءة الحية هنا تعني: المستخدم/الكرون يقرأ
+    الرقم من Flow ويمرّره). يرجع نسخة جديدة من قسم veo فيها
+    الرصيد الجديد + updated_at + source="live". لا يعدّل
+    القاموس الأصلي.
+    """
+    updated = record_balance_update(veo_cfg, new_units, now=now)
+    updated["source"] = "live"
+    return updated

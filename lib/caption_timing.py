@@ -53,7 +53,7 @@ import wave
 from lib.check import detect_silences
 
 __all__ = ["measured_word_timings", "normalize_word", "split_chunks",
-           "TranscriptionError"]
+           "TranscriptionError", "write_srt"]
 
 # بيئة faster-whisper: سكربتات البناء تعمل ببايثون النظام و
 # faster-whisper في .venv-whisper — فيُنفَّذ النسخ عبر subprocess
@@ -438,6 +438,70 @@ def _align_and_time(words, text, heard, start0, endN, inner,
     if timed:
         timed[-1]["endMs"] = int(round((start_offset + endN) * 1000))
     return timed
+
+
+# ------------------------------------------------------------------
+# تصدير SRT (ai-shorts §6.13)
+# ------------------------------------------------------------------
+def _srt_timestamp(ms):
+    """مللي ثانية → طابع SRT (HH:MM:SS,mmm)."""
+    ms = int(round(ms))
+    if ms < 0:
+        ms = 0
+    h, rem = divmod(ms, 3600000)
+    m, rem = divmod(rem, 60000)
+    s, ms = divmod(rem, 1000)
+    return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+
+
+def write_srt(captions_json_path, srt_path):
+    """اقرأ `captions.json` واكتب ملف `.srt` بنفس الاسم.
+
+    كل عبارة (كلمات حتى `pageBreakAfter`) تصبح إشارة SRT
+    واحدة: رقم، ثم `start --> end` بطوابع SRT، ثم نص العبارة
+    (الكلمات مفصولة بمسافات). ملف كتابة فارغ يكتب ملف SRT
+    فارغًا؛ وبنية تالفة ترفع ValueError عربيًا. يرجع
+    `srt_path` نفسه (المسار الممرَّر، لا المشتق) — عامل النشر
+    يستدعيها من مسار الريندر ويسمّي ملف الإخراج.
+
+    التزم بهذا الاسم والتوقيع بالضبط — واجهة متفق عليها مع
+    عامل النشر (يستدعيها من مسار النشر؛ لا تعديل هنا).
+    """
+    try:
+        with open(captions_json_path, encoding="utf-8") as f:
+            words = json.load(f)
+    except (ValueError, OSError) as exc:
+        raise ValueError("ملف الكتابة تالف أو لا يُقرأ (%s): %s"
+                         % (captions_json_path, exc))
+    if not isinstance(words, list):
+        raise ValueError(
+            "بنية ملف الكتابة غير متوقعة (ليست قائمة): %s"
+            % captions_json_path)
+    for w in words:
+        if (not isinstance(w, dict)
+                or not all(k in w for k in ("word", "startMs",
+                                            "endMs"))):
+            raise ValueError(
+                "كلمة ناقصة الحقول في ملف الكتابة: %s"
+                % captions_json_path)
+    phrases, cur = [], []
+    for w in words:
+        cur.append(w)
+        if w.get("pageBreakAfter"):
+            phrases.append(cur)
+            cur = []
+    if cur:
+        phrases.append(cur)
+    lines = []
+    for i, p in enumerate(phrases, 1):
+        lines.append(str(i))
+        lines.append("%s --> %s" % (_srt_timestamp(p[0]["startMs"]),
+                                    _srt_timestamp(p[-1]["endMs"])))
+        lines.append(" ".join(w["word"] for w in p))
+        lines.append("")
+    with open(srt_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return srt_path
 
 
 # ------------------------------------------------------------------

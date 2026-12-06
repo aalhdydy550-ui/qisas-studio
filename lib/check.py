@@ -7,7 +7,7 @@
 يفحص فيديوًا جاهزًا قبل رفعه ويطبع تقريرًا عربيًا PASS/FAIL
 لكل فحص، ويرجع كود خروج غير صفري عند أي فشل:
 
-  1. المدة: 40–60 ثانية للعمودي اليومي، أو 60–100 ثانية
+  1. المدة: 50–60 ثانية للعمودي اليومي، أو 60–100 ثانية
      للشورت المقطوع من فيديو طويل، أو 8–12 دقيقة للأفقي الطويل.
   2. الصمت عند فواصل المشاهد: أي صمت شبه كامل ≥1 ثانية في
      منتصف الفيديو يُبلَّغ (فكرة من تجربة ViralForge 2026-11-21:
@@ -51,7 +51,7 @@ SILENCE_MIN_SECONDS = 1.0
 # الفيديو الطويل: بطاقات عناوين الفصول حتى 3 ثوانٍ، فلا يُرفض
 # إلا صمت أطول من 4 ثوانٍ.
 LONG_SILENCE_FAIL_SECONDS = 4.0
-VERTICAL_DURATION = (40.0, 60.0)
+VERTICAL_DURATION = (50.0, 60.0)
 # الشورت المقطوع من فيديو طويل (60–100ث) — نطاق مستقل عن
 # الشورت اليومي؛ يُفحص به فقط مع cut_mode (أمر check --cut).
 CUT_VERTICAL_DURATION = (60.0, 100.0)
@@ -94,7 +94,7 @@ class CheckError(Exception):
 # الاسم ← (المعرّف، رسالة الإصلاح عند الفشل).
 _CHECK_META = {
     "المدة": ("CHK-DUR-001",
-              "أعد إنتاج الفيديو بمدة 40–60 ثانية (عمودي يومي) أو "
+              "أعد إنتاج الفيديو بمدة 50–60 ثانية (عمودي يومي) أو "
               "60–100 ثانية (شورت مقطوع من فيديو طويل) أو 8–12 "
               "دقيقة (طويل) ثم أعد الفحص."),
     "الصمت عند الفواصل": ("CHK-SIL-002",
@@ -369,7 +369,7 @@ def eval_duration(duration, long_mode, cut_mode=False):
     """قيّم المدة: (ناجح؟، تفصيل عربي).
 
     cut_mode: شورت مقطوع من فيديو طويل — النطاق 60–100 ثانية
-    بدل 40–60 ثانية للعمودي اليومي.
+    بدل 50–60 ثانية للعمودي اليومي.
     """
     if long_mode:
         low, high = LONG_DURATION
@@ -379,7 +379,7 @@ def eval_duration(duration, long_mode, cut_mode=False):
         label = "60–100 ثانية (مقطوع)"
     else:
         low, high = VERTICAL_DURATION
-        label = "40–60 ثانية"
+        label = "50–60 ثانية"
     if low <= duration <= high:
         return True, "المدة %.1f ثانية (ضمن %s)" % (duration, label)
     return False, "المدة %.1f ثانية — خارج النطاق %s" % (duration, label)
@@ -441,6 +441,184 @@ def eval_logo(gold_counts):
     if all(n >= LOGO_MIN_GOLD_PIXELS for _, n in gold_counts):
         return True, "الشارة ظاهرة أعلى اليمين (%s)" % detail
     return False, "الشارة غير ظاهرة أعلى اليمين (%s)" % detail
+
+
+# ------------------------------------------------------------------
+# حارس الطول + فحص الإطار الأول + فحص الإيقاع (جولة v0.1.68).
+#
+# حارس الطول (shorts §6.19): يُستدعى في خط الإنتاج بعد الصوت
+# وقبل الصور — عامل آخر يوصّله؛ وهنا التعريف فقط.
+# الإطار الأول (story-video §6.4): وكيل بكسل إرشادي — يقيس
+# فراغ الإطار (تشخيص «الإطار الافتتاحي 82% فارغ») ووجود كابشن
+# على الشاشة؛ وحجم البطل/الخطر نفسه لا يُقاس بكسلًا فيُراجَع
+# بشريًا. الإيقاع (story-video §6.10): من أزمنة القطع
+# (dna.detect_cuts) — الفجوة بلا قطع وكيل للفترة الثابتة بلا
+# حركة، لا قياس حركة مباشر.
+# هذه الفحوصات مستقلة — ليست ضمن فحوصات run_checks الستة
+# ولا تؤثر في `passed` أو كود الخروج.
+# ------------------------------------------------------------------
+
+# حد الشورت بالثواني لحارس الطول قبل الإنفاق.
+SHORT_LIMIT_SECONDS = 60.0
+# الإطار الأول: أكثر من نصف صفوفه بلا حواف = إطار فارغ.
+FIRST_FRAME_MAX_EMPTY_FRACTION = 0.5
+# كثافة حواف الصف ليُحسب «محتوى»: 0.005 (معايرة تجريبية على
+# إطارين مولّدين: testsrc فارغ 11% مقابل لون ثابت 97% —
+# بعتبة 0.05 القديمة كان testsrc نفسه «فارغًا 98%»).
+FIRST_FRAME_ROW_DENSITY = 0.005
+# الإيقاع: ≥3.3 قطعة كل 10 ثوانٍ؛ تحذير عند ثابت >2.5ث؛ وفشل
+# عند فجوة >5ث بلا قطع.
+PACING_MIN_CUTS_PER_10S = 3.3
+PACING_STATIC_WARN_SECONDS = 2.5
+PACING_GAP_FAIL_SECONDS = 5.0
+
+
+def guard_duration(total_seconds, limit=60.0, allow_long=False):
+    """حارس الطول قبل الإنفاق (shorts §6.19).
+
+    يرفع CheckError (رسالة عربية) عند تجاوز `total_seconds`
+    للحد `limit` (60 ثانية افتراضيًا) إلا بإذن صريح
+    (`allow_long=True`). يرجع True عند الاجتياز. يُستدعى في
+    خط الإنتاج بعد الصوت وقبل الصور.
+    """
+    if isinstance(total_seconds, bool) \
+            or not isinstance(total_seconds, (int, float)):
+        raise CheckError("المدة يجب أن تكون رقمًا (وصل: %r)"
+                         % (total_seconds,))
+    if total_seconds < 0:
+        raise CheckError("المدة لا تكون سالبة (وصل: %s)"
+                         % (total_seconds,))
+    if isinstance(limit, bool) \
+            or not isinstance(limit, (int, float)) or limit <= 0:
+        raise CheckError("الحد يجب أن يكون رقمًا موجبًا (وصل: %r)"
+                         % (limit,))
+    if total_seconds > limit and not allow_long:
+        raise CheckError(
+            "المدة %.1f ثانية تتجاوز حد %.0f ثانية للشورت — "
+            "أوقف قبل أي إنفاق؛ قصّر الفيديو أو مرّر "
+            "allow_long=True بإذن صريح من المستخدم"
+            % (total_seconds, limit))
+    return True
+
+
+def eval_first_frame(image_path, width, height, caption_text=None):
+    """قيّم الإطار الأول من صورة: (ناجح؟، تفصيل).
+
+    ناجح إن كان الإطار ممتلئًا (صفوف بلا حواف ≤50% — عكس
+    تشخيص «الإطار الافتتاحي 82% فارغ») وكان كابشن ظاهرًا على
+    الشاشة (شريط نصي مكتشف بكسلًا، أو `caption_text` معلن).
+    يرفع CheckError إن غابت PIL/numpy أو تعذّرت قراءة الصورة.
+    """
+    if not os.path.isfile(image_path):
+        raise CheckError("صورة الإطار الأول غير موجودة: %s"
+                         % image_path)
+    try:
+        from PIL import Image
+    except ImportError:
+        raise CheckError("مكتبة PIL غير متاحة — لا يمكن فحص "
+                         "الإطار الأول")
+    try:
+        import numpy as np
+    except ImportError:
+        raise CheckError("مكتبة numpy غير متاحة — لا يمكن فحص "
+                         "الإطار الأول")
+    im = Image.open(image_path).convert("L")
+    a = np.asarray(im, dtype=np.float32)
+    gx = np.zeros_like(a)
+    gy = np.zeros_like(a)
+    gx[:, 1:] = np.abs(np.diff(a, axis=1))
+    gy[1:, :] = np.abs(np.diff(a, axis=0))
+    edge = (gx > QA_EDGE_THRESHOLD) | (gy > QA_EDGE_THRESHOLD)
+    row = edge.mean(axis=1)
+    empty_fraction = 1.0 - float(
+        (row > FIRST_FRAME_ROW_DENSITY).mean())
+    bands = detect_text_bands(image_path)
+    has_caption = bool(bands) or bool(
+        caption_text and caption_text.strip())
+    detail = "الإطار فارغ بنسبة %.0f%%؛ والكابشن %s" % (
+        empty_fraction * 100,
+        "ظاهر على الشاشة" if has_caption else "غائب عن الشاشة")
+    if empty_fraction > FIRST_FRAME_MAX_EMPTY_FRACTION:
+        return False, detail + " — إطار افتتاحي فارغ: البطل والخطر ليسا كبيرين في الإطار"
+    if not has_caption:
+        return False, detail + " — بلا كابشن على الشاشة في الإطار الأول"
+    return True, detail
+
+
+def check_first_frame(video_path, caption_text=None):
+    """افحص الإطار الأول لفيديو: (ناجح؟، تفصيل).
+
+    يستخرج إطار الثانية 0 ويقيّمه بـ eval_first_frame.
+    """
+    path = os.path.abspath(os.path.expanduser(video_path))
+    info = probe(path)
+    with tempfile.TemporaryDirectory() as td:
+        frame = os.path.join(td, "first-frame.png")
+        extract_frame(path, 0.0, frame)
+        return eval_first_frame(frame, info["width"],
+                                info["height"],
+                                caption_text=caption_text)
+
+
+def eval_pacing(cut_times, duration, cuts_per_10s=None):
+    """قيّم الإيقاع من أزمنة القطع: (ناجح؟، تفصيل، معلومات).
+
+    معلومات: {"cuts_per_10s"، "max_gap"، "static_periods":
+    [{start,end,duration}] — الفترات الثابتة هي الفجوات بين
+    القطع >2.5ث (وكيل للفترة بلا حركة). ناجح إن كان الإيقاع
+    ≥3.3 قطعة كل 10 ثوانٍ ولا فجوة >5ث بلا قطع؛ وفجوة 2.5–5ث
+    تحذير في التفصيل لا فشل.
+    """
+    if isinstance(duration, bool) \
+            or not isinstance(duration, (int, float)) \
+            or duration <= 0:
+        raise CheckError("مدة الفيديو يجب أن تكون رقمًا موجبًا")
+    cuts = sorted(float(t) for t in (cut_times or []))
+    if cuts_per_10s is None:
+        cuts_per_10s = len(cuts) / duration * 10.0
+    bounds = [0.0] + cuts + [duration]
+    gaps = [(a, b) for a, b in zip(bounds, bounds[1:])]
+    static = [{"start": round(a, 2), "end": round(b, 2),
+               "duration": round(b - a, 2)}
+              for a, b in gaps
+              if b - a > PACING_STATIC_WARN_SECONDS]
+    max_gap = max((b - a for a, b in gaps), default=0.0)
+    warnings = []
+    if cuts_per_10s < PACING_MIN_CUTS_PER_10S:
+        warnings.append("الإيقاع %.2f قطعة كل 10 ثوانٍ — أقل من "
+                        "%.1f" % (cuts_per_10s,
+                                  PACING_MIN_CUTS_PER_10S))
+    for period in static:
+        warnings.append("فترة ثابتة %.1fث بلا حركة عند %.1f–%.1fث"
+                        % (period["duration"], period["start"],
+                           period["end"]))
+    big_gaps = [p for p in static
+                if p["duration"] > PACING_GAP_FAIL_SECONDS]
+    ok = cuts_per_10s >= PACING_MIN_CUTS_PER_10S and not big_gaps
+    detail = "الإيقاع %.2f قطعة كل 10 ثوانٍ؛ أطول فجوة بلا قطع "
+    detail += "%.1fث" % max_gap
+    if warnings:
+        detail += " — " + "؛ ".join(warnings)
+    info = {"cuts_per_10s": round(cuts_per_10s, 2),
+            "max_gap": round(max_gap, 2),
+            "static_periods": static}
+    return ok, detail, info
+
+
+def check_pacing(video_path):
+    """افحص إيقاع فيديو من أزمنة قطعه: (ناجح؟، تفصيل، معلومات).
+
+    يكشف القطع عبر dna.detect_cuts (استيراد كسول — dna يستورد
+    check أصلًا). يرفع CheckError عند تعذر القراءة.
+    """
+    from lib import dna as dna_lib
+
+    path = os.path.abspath(os.path.expanduser(video_path))
+    try:
+        detected = dna_lib.detect_cuts(path)
+    except dna_lib.DnaError as e:
+        raise CheckError(str(e))
+    return eval_pacing(detected["cuts"], detected["duration"])
 
 
 # ------------------------------------------------------------------
@@ -910,7 +1088,7 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None):
      "caption_readability": ملخص المقروئية أو None بلا ASS}
     long_mode يُستنتج تلقائيًا من المقاس الأفقي إن لم يُمرَّر.
     cut_mode يفحص المدة بنطاق الشورت المقطوع (60–100ث) بدل
-    نطاق العمودي اليومي (40–60ث) — للشورتات المقطوعة من
+    نطاق العمودي اليومي (50–60ث) — للشورتات المقطوعة من
     فيديو طويل فقط (أمر check --cut).
     ass_path ملف ASS اختياري لفحص مواضع العبارات؛ وبلاه
     يُكتشف ملف بجانب الفيديو بنفس الاسم تلقائيًا.

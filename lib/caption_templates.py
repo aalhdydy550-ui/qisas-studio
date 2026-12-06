@@ -28,7 +28,22 @@ Instagram خارج النطاق في هذه الجولة — يبقى على ا�
 الدوال المعدّة لأمر المعاينة `caption-templates` (يُربط في T4):
 `render_platform_caption` لمنصة واحدة و`render_all` للثلاث معًا.
 """
+from lib.caption_timing import normalize_word
 from lib.supertonic_voice import DISCLOSURE_LINE
+
+# تراكبات مربوطة بالكلمات (ai-shorts §6.7) — تعريفات فقط هنا؛
+# عامل الريندر يطبّق ظهورها في MLT. كل توقيت يأتي من توقيتات
+# كلمات مقاسة (قوائم {"word","startMs","endMs"} من
+# lib.caption_timing) لا من توقيت ثابت — فلا يظهر تراكب
+# أبدًا في فراغ، وأي كلمة غير منطوقة ترفع خطأ يسمّيها
+# (يُفحص مسبقًا بـ lib.caption_check.check_sync_fields).
+OVERLAY_KINDS = ("hook", "reveal", "list", "counter", "cta")
+
+# موضع CTA الافتراضي فوق منطقة أزرار المنصة (top ‏1280 من
+# 1920 حسب ai-shorts §6.7) — ثابت موضع لا توقيت.
+CTA_TOP = 1280
+# الهوك ظاهر من الإطار الأول (startMs ‏0) فيصبح الغلاف.
+HOOK_START_MS = 0
 
 PLATFORMS = ("facebook", "youtube", "tiktok")
 PLATFORM_NAMES_AR = {"facebook": "فيسبوك",
@@ -201,3 +216,153 @@ def render_all(title, caption, moral="", part_tag=None, ai_voice=False):
                 platform, title, caption, moral=moral,
                 part_tag=part_tag, ai_voice=ai_voice)
             for platform in PLATFORMS}
+
+
+# ------------------------------------------------------------------
+# تراكبات مربوطة بالكلمات (ai-shorts §6.7)
+# ------------------------------------------------------------------
+def _find_word_span(value, timings):
+    """موضع كلمة/عبارة في توقيتات كلمات مقاسة: (startMs, endMs)
+    لأول تطابق متصل بعد تطبيع التشكيل — أو None إن لم تُنطق."""
+    want = [normalize_word(w) for w in (value or "").split()]
+    if not want or any(not w for w in want):
+        return None
+    heard = [normalize_word(t.get("word", "")) for t in timings]
+    n = len(want)
+    for i in range(len(heard) - n + 1):
+        if heard[i:i + n] == want:
+            return (timings[i]["startMs"], timings[i + n - 1]["endMs"])
+    return None
+
+
+def _overlay(kind, text, start_ms, end_ms=None, at_word=None,
+             extra=None):
+    """قاموس تراكب واحد بالشكل الذي يقبله مخطط القصة
+    (lib.story_schema: kind/text/atWord/startMs/endMs/position)."""
+    ov = {"kind": kind, "text": text}
+    if at_word:
+        ov["atWord"] = at_word
+    if start_ms is not None:
+        ov["startMs"] = int(start_ms)
+    if end_ms is not None:
+        ov["endMs"] = int(end_ms)
+    if extra:
+        ov.update(extra)
+    return ov
+
+
+def hook_overlay(text, timings=None):
+    """تراكب الهوك: ظاهر من الإطار 0 (startMs ‏0) حتى نهاية
+    أول كلمة منطوقة إن وُجدت توقيتات — فيصبح الغلاف/المصغّرة."""
+    text = _clean(text)
+    if not text:
+        raise CaptionTemplateError("نص الهوك فارغ — لا تراكب بلا نص")
+    end_ms = None
+    if timings:
+        end_ms = timings[0].get("endMs")
+    return _overlay("hook", text, HOOK_START_MS, end_ms)
+
+
+def reveal_overlay(word, timings):
+    """تراكب كلمة الكشف (glow): يكبّر الكلمة لحظة نطقها —
+    startMs/endMs من توقيت الكلمة المقاس نفسه. كلمة غير
+    منطوقة ترفع خطأ يسمّيها (لا تراكب في فراغ)."""
+    word = _clean(word)
+    if not word:
+        raise CaptionTemplateError("كلمة الكشف فارغة")
+    span = _find_word_span(word, timings or [])
+    if span is None:
+        raise CaptionTemplateError(
+            "كلمة الكشف «%s» غير منطوقة في التوقيتات المقاسة — "
+            "لا تراكب بلا نطق" % word)
+    return _overlay("reveal", word, span[0], span[1], at_word=word)
+
+
+def list_overlay(items, timings):
+    """تراكبات قائمة: كل عنصر يظهر مع نطقه — توقيته من
+    توقيت كلماته المقاسة. عنصر غير منطوق يرفع خطأ يسمّيه."""
+    overlays = []
+    for item in items or []:
+        item = _clean(item)
+        if not item:
+            raise CaptionTemplateError("عنصر قائمة فارغ")
+        span = _find_word_span(item, timings or [])
+        if span is None:
+            raise CaptionTemplateError(
+                "عنصر القائمة «%s» غير منطوق في التوقيتات "
+                "المقاسة — لا تراكب بلا نطق" % item)
+        overlays.append(_overlay("list", item, span[0], span[1],
+                                 at_word=item))
+    return overlays
+
+
+def counter_overlay(text, start_word, end_word, timings):
+    """تراكب عدّاد متحرك: يبدأ مع نطق كلمة البداية وينتهي
+    مع نطق كلمة النهاية — الحدود من توقيتاتهما المقاسة."""
+    text = _clean(text)
+    span_start = _find_word_span(start_word, timings or [])
+    span_end = _find_word_span(end_word, timings or [])
+    if span_start is None:
+        raise CaptionTemplateError(
+            "كلمة بداية العدّاد «%s» غير منطوقة" % start_word)
+    if span_end is None:
+        raise CaptionTemplateError(
+            "كلمة نهاية العدّاد «%s» غير منطوقة" % end_word)
+    return _overlay("counter", text, span_start[0], span_end[1],
+                    at_word=start_word)
+
+
+def cta_overlay(text, timings=None, at_word=None):
+    """تراكب CTA (زر متابعة نابض) فوق منطقة واجهة المنصة
+    (top ‏CTA_TOP): يظهر مع نطق atWord إن أُعطيت، وإلا مع
+    نهاية آخر كلمة منطوقة. بلا توقيتات يُترك startMs غائبًا
+    — يحدده عامل الريندر، لا توقيت ثابت هنا."""
+    text = _clean(text)
+    if not text:
+        raise CaptionTemplateError("نص CTA فارغ")
+    start_ms = None
+    if timings:
+        if at_word:
+            span = _find_word_span(at_word, timings)
+            if span is None:
+                raise CaptionTemplateError(
+                    "كلمة CTA «%s» غير منطوقة" % at_word)
+            start_ms = span[0]
+        else:
+            start_ms = timings[-1].get("endMs")
+    return _overlay("cta", text, start_ms, at_word=at_word,
+                    extra={"position": "above-platform-ui",
+                           "top": CTA_TOP})
+
+
+def build_overlays(spec, timings):
+    """ابنِ كل تراكبات قصة من مواصفة + توقيتات كلمات مقاسة.
+
+    spec: قاموس اختياري الحقول {"hook": نص، "reveal": كلمة،
+    "list": [عناصر]، "counter": {"text"، "start_word"،
+    "end_word"}، "cta": نص أو {"text"، "at_word"}}.
+    timings: توقيتات الكلمات المقاسة نفسها (قائمة
+    {"word","startMs","endMs"}). يرجع قائمة تراكبات بالشكل
+    الذي يقبله مخطط القصة — وكل توقيت فيها مقاس لا ثابت.
+    """
+    spec = spec or {}
+    overlays = []
+    if spec.get("hook"):
+        overlays.append(hook_overlay(spec["hook"], timings))
+    if spec.get("reveal"):
+        overlays.append(reveal_overlay(spec["reveal"], timings))
+    if spec.get("list"):
+        overlays.extend(list_overlay(spec["list"], timings))
+    counter = spec.get("counter")
+    if counter:
+        overlays.append(counter_overlay(
+            counter.get("text", ""), counter.get("start_word", ""),
+            counter.get("end_word", ""), timings))
+    cta = spec.get("cta")
+    if cta:
+        if isinstance(cta, dict):
+            overlays.append(cta_overlay(cta.get("text", ""), timings,
+                                        cta.get("at_word")))
+        else:
+            overlays.append(cta_overlay(cta, timings))
+    return overlays

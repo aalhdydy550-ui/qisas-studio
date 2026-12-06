@@ -22,6 +22,17 @@
 DEFAULT_WIDTH = 720
 DEFAULT_HEIGHT = 1280
 
+# النسبة الافتراضية للتوليد (جولة أنماط v0.1.68 —
+# flow-agent §9.3.1): 9:16 في كل القوالب والإعدادات،
+# والأفقي 16:9 خيار صريح. مقاسات التوليد من الخريطة
+# المركزية الواحدة في lib.capabilities (1024×1792
+# للعمودي)؛ ومقاس الريندر النهائي للريلز يبقى 720×1280.
+DEFAULT_ASPECT_RATIO = "9:16"
+DEFAULT_GENERATION_SIZE = {"width": 1024, "height": 1792}
+
+# مقاس إطار البداية الافتراضي (عمودي 9:16 من الخريطة).
+FIRST_FRAME_SIZE = {"width": 1024, "height": 1792}
+
 # ملفا المخرج الرسميان في سكربت LongCat (أفقيان فقط).
 OFFICIAL_PROFILES = {
     "480p": {"width": 480, "height": 832},
@@ -78,6 +89,27 @@ def validate_aspect(width, height):
 def default_aspect():
     """الأبعاد الافتراضية: 720×1280."""
     return {"width": DEFAULT_WIDTH, "height": DEFAULT_HEIGHT}
+
+
+def default_aspect_ratio():
+    """النسبة الافتراضية للتوليد: 9:16 (عمودي)."""
+    return DEFAULT_ASPECT_RATIO
+
+
+def generation_size(aspect_ratio=None):
+    """مقاس التوليد لنسبة معطاة من الخريطة المركزية الواحدة
+    (lib.capabilities) — الافتراضي 9:16 ← 1024×1792.
+
+    النسبة المجهولة تُرفض بخطأ عربي (بلا تحويل صامت).
+    هذه مقاسات توليد لا مقاس ريندر (الريلز 720×1280).
+    """
+    from lib import capabilities as caps_lib
+    return caps_lib.generation_size(aspect_ratio)
+
+
+def first_frame_size():
+    """مقاس إطار البداية الافتراضي: 1024×1792 (عمودي 9:16)."""
+    return dict(FIRST_FRAME_SIZE)
 
 
 def parse_aspect(text):

@@ -4,19 +4,27 @@
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """توصيل أصول صوتية/بصرية إلى فيديوهات الاستوديو.
 
-الأصول (مؤثرات SFX وتراكبات فيلم) تعيش خارج شجرة
-الاستوديو في مجلد أصول — افتراضيًا
-``~/workspace/studio-work/drive-assets/adapted/`` — ولا يُنسخ أي
-ملف صوتي إلى المستودع إطلاقًا. مصدر الأصول وتراخيصها
-موثقة في ``ADAPTED-AR.md`` داخل مجلد الأصول نفسه: المؤثرات
+الأصول (مؤثرات SFX وتراكبات فيلم) تعيش في مجلد أصول
+خارج المستودع يضبطه المشغّل عبر متغير البيئة
+``QISAS_ASSETS_DIR`` أو عبر ``--assets-dir`` — ولا افتراضي
+مضبوط إطلاقًا (``DEFAULT_ASSETS_DIR = None``)، فنسخة
+جديدة بلا ضبط لا تلتقط مسارًا خاصًا بجهاز آخر ولا تفقد
+الأصول بصمت. ولا يُنسخ أي ملف صوتي إلى المستودع إطلاقًا:
+ملفات ``assets/music/`` داخل المستودع ملك عام (شوبان)
+فقط، أما مؤثرات Mixkit وFreesound فإعادة توزيعها
+ممنوعة ترخيصيًا. مصدر الأصول وتراخيصها موثقة في
+``ADAPTED-AR.md`` داخل مجلد الأصول نفسه: المؤثرات
 من Mixkit (Mixkit Free License — استخدام تجاري بلا
 إسناد، ومنع إعادة التوزيع كما هي أو التسجيل في Content ID)،
 وصوت الصرّاف من Freesound برخصة CC0 (ملك عام)، والتراكبان
 مولّدان محليًا بـffmpeg من الصفر.
 
-السلوك العام (fail-open):
-  * مجلد أصول غائب أو ملف أصل غائب → تحذير مطبوع ويُرجع الفيديو
-    نفسه بلا أي إعادة ترميز (لا فشل)، فخط النشر لا يتوقف على أصل.
+السلوك العام (fail-open مع تحذير صريح):
+  * مجلد أصول غير مضبوط أو غائب، أو ملف أصل غائب →
+    تحذير مطبوع يسمّي ``QISAS_ASSETS_DIR`` (والبديل
+    ``--assets-dir``) قبل أي ريندر، ويُرجع الفيديو
+    نفسه بلا أي إعادة ترميز (لا فشل)، فخط النشر لا
+    يتوقف على أصل — لكن الغياب لا يمرّ بصمت أبدًا.
   * فيديو مدخل غير موجود → ``AssetsError`` (خطأ حقيقي).
   * كل عملية ناجحة: ملف مؤقت + ``os.replace``، ومهلة تشغيل
     900 ثانية — نفس نمط ``lib/fix_audio.py``.
@@ -46,7 +54,11 @@ import subprocess
 from lib import paths as paths_lib
 
 ASSETS_DIR_ENV = "QISAS_ASSETS_DIR"
-DEFAULT_ASSETS_DIR = "~/workspace/studio-work/drive-assets/adapted/"
+# لا افتراضي لمجلد الأصول: مسار خاص بجهاز كافتراضي وظيفي
+# كان يجعل نسخة جديدة تفقد الموسيقى/المؤثرات بصمت.
+# من يحتاج الأصول يضبط QISAS_ASSETS_DIR أو يمرّر
+# --assets-dir؛ وبلا ضبط يُحذَّر صراحة باسم المتغير.
+DEFAULT_ASSETS_DIR = None
 
 BURN_OPACITY = 0.85
 GRAIN_OPACITY = 0.12
@@ -182,8 +194,10 @@ def _finish(cmd, tmp_out, out_path, action):
 def resolve_assets_dir(explicit=None) -> str | None:
     """مجلد الأصول: صريح > بيئة QISAS_ASSETS_DIR > الافتراضي.
 
-    يرجع المسار الحقيقي لأول مرشح موجود كمجلد، أو None عند
-    غياب المجلد (fail-open — المتصل يطبع تحذيرًا ويتخطى).
+    الافتراضي ``None`` — أي بلا صريح وبلا بيئة لا مجلد
+    أصول مضبوط إطلاقًا ويرجع None. يرجع المسار الحقيقي
+    لأول مرشح موجود كمجلد، أو None عند غياب المجلد
+    (fail-open — المتصل يطبع تحذيرًا يسمّي المتغير ويتخطى).
     مسار صريح/بيئة غائب لا يسقط إلى الافتراضي: من حدّد مجلدًا
     لا يُستبدل به مجلد آخر بصمت.
     """
@@ -193,8 +207,10 @@ def resolve_assets_dir(explicit=None) -> str | None:
         env = os.environ.get(ASSETS_DIR_ENV, "").strip()
         if env:
             candidate = paths_lib.realpath(env)
-        else:
+        elif DEFAULT_ASSETS_DIR:
             candidate = paths_lib.realpath(DEFAULT_ASSETS_DIR)
+        else:
+            return None
     if os.path.isdir(candidate):
         return candidate
     return None
@@ -205,7 +221,9 @@ def asset_path(kind, name, assets_dir=None) -> str | None:
 
     kind في {"sfx", "overlay"}؛ وname مفتاح من قاموس
     ذلك النوع. يرفع AssetsError عند kind/name غير صالح.
-    الغياب (مجلد أو ملف) يُطبع تحذيرًا ويرجع None — لا استثناء.
+    الغياب (مجلد غير مضبوط/غير موجود، أو ملف) يُطبع
+    تحذيرًا صريحًا يسمّي QISAS_ASSETS_DIR ويرجع None —
+    لا استثناء ولا مرور بصمت.
     """
     if kind not in _CATALOGS:
         raise AssetsError("نوع الأصل غير صالح: %s (المقبول: %s)"
@@ -217,8 +235,9 @@ def asset_path(kind, name, assets_dir=None) -> str | None:
                           % (kind, name, "/".join(sorted(catalog))))
     directory = resolve_assets_dir(assets_dir)
     if directory is None:
-        _warn("مجلد الأصول غير موجود — تُخطّى %s (%s)"
-              % (kind, name))
+        _warn("مجلد الأصول غير مضبوط أو غير موجود — حدّد "
+              "مسارًا صالحًا عبر %s أو مرّر --assets-dir؛ "
+              "تُتخطى %s (%s)" % (ASSETS_DIR_ENV, kind, name))
         return None
     path = os.path.join(directory, catalog[name])
     if not os.path.isfile(path):
@@ -545,4 +564,143 @@ __all__ = ["ASSETS_DIR_ENV", "DEFAULT_ASSETS_DIR",
            "BURN_OPACITY", "GRAIN_OPACITY",
            "CAPTION_BAND_PX", "SFX", "OVERLAYS",
            "AssetsError", "resolve_assets_dir", "asset_path",
-           "add_sfx", "apply_overlay", "apply_assets"]
+           "add_sfx", "apply_overlay", "apply_assets",
+           "IMAGE_SOURCE_ENV", "DEFAULT_IMAGE_SOURCE",
+           "IMAGE_PROVIDER_KINDS", "IMAGE_PROVIDERS",
+           "register_image_provider", "image_provider_info",
+           "list_image_providers", "resolve_scene_image"]
+
+
+# ------------------------------------------------------------------
+# سجل مزودي صور (جولة أنماط 2026-12-01 — ai-shorts §6.10).
+#
+# فصل مصدر الصورة عن التجميع: المشهد الذي له ملف صورة
+# جاهز (PNG/JPG) لا يستدعي مولّدًا أبدًا — يُستخدم ملفه
+# مباشرة؛ وتبديل المصدر (مولّد/جاهز/نائب) قرار إعداد
+# (معامل `source` أو متغير البيئة QISAS_IMAGE_SOURCE)
+# لا تعديل كود. المزودون الافتراضيون الثلاثة هم الأصناف
+# نفسها؛ ومزود جديد يُسجَّل بـ`register_image_provider`
+# بصنفه لا بكود جديد في التجميع.
+# ------------------------------------------------------------------
+
+IMAGE_SOURCE_ENV = "QISAS_IMAGE_SOURCE"
+DEFAULT_IMAGE_SOURCE = "generated"
+IMAGE_PROVIDER_KINDS = ("generated", "ready", "placeholder")
+_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg")
+
+IMAGE_PROVIDERS = {
+    "generated": {
+        "kind": "generated",
+        "description": "صور مولّدة (مسار الاستوديو الحالي — "
+                       "توليد صورة لكل مشهد بلا ملف جاهز)"},
+    "ready": {
+        "kind": "ready",
+        "description": "صور جاهزة من ملف — لا توليد إطلاقًا؛ "
+                       "المشهد بلا ملف صورة يرفض بهذا المصدر"},
+    "placeholder": {
+        "kind": "placeholder",
+        "description": "صورة نائبة (تدرّج لوني) بلا توليد — "
+                       "للاختبار الدخاني والمسودات"},
+}
+
+
+def register_image_provider(name, kind, description=None):
+    """سجّل مزود صور جديدًا بصنفه.
+
+    name: اسم المزود (نص غير فارغ)؛ وkind في
+    IMAGE_PROVIDER_KINDS (generated/ready/placeholder)؛
+    وdescription: وصف عربي اختياري. يرفع AssetsError عند
+    اسم مسجّل أصلًا أو صنف غير معروف أو اسم فارغ — فلا
+    يُستبدل مزود بصمت.
+    """
+    if not name or not isinstance(name, str) or not name.strip():
+        raise AssetsError("اسم مزود الصور فارغ — حدّد اسمًا غير فارغ")
+    name = name.strip()
+    if name in IMAGE_PROVIDERS:
+        raise AssetsError("مزود الصور «%s» مسجّل أصلًا" % name)
+    if kind not in IMAGE_PROVIDER_KINDS:
+        raise AssetsError("صنف مزود الصور غير صالح: %s (المقبول: %s)"
+                          % (kind, "/".join(IMAGE_PROVIDER_KINDS)))
+    IMAGE_PROVIDERS[name] = {
+        "kind": kind,
+        "description": description or ""}
+    return dict(IMAGE_PROVIDERS[name])
+
+
+def image_provider_info(name):
+    """معلومات مزود مسجّل (نسخة)؛ يرفع AssetsError عند
+    اسم غير مسجّل ويسمّي المسجّلين."""
+    info = IMAGE_PROVIDERS.get(name)
+    if info is None:
+        raise AssetsError("مزود الصور غير معروف: %s (المسجّلون: %s)"
+                          % (name, "، ".join(sorted(IMAGE_PROVIDERS))))
+    return dict(info)
+
+
+def list_image_providers(kind=None):
+    """أسماء المزودين المسجلين (مرتبة)؛ وkind اختياري
+    يصفّي بصنف واحد. يرفع AssetsError عند صنف غير معروف."""
+    if kind is not None and kind not in IMAGE_PROVIDER_KINDS:
+        raise AssetsError("صنف مزود الصور غير صالح: %s (المقبول: %s)"
+                          % (kind, "/".join(IMAGE_PROVIDER_KINDS)))
+    return sorted(n for n, info in IMAGE_PROVIDERS.items()
+                  if kind is None or info["kind"] == kind)
+
+
+def _scene_image_file(scene):
+    """ملف صورة جاهز في المشهد، أو None.
+
+    يفحص مفاتيح "image" و"image_path" و"png" و"file"
+    بالترتيب؛ وأول قيمة تشير لملف صورة موجود (png/jpg)
+    تُرجع مساره المطلق. قيمة تشير لملف غير موجود تُتجاهل
+    (ليست صورة جاهزة — والمولّد قد يولّدها لاحقًا).
+    """
+    if not isinstance(scene, dict):
+        return None
+    for key in ("image", "image_path", "png", "file"):
+        value = scene.get(key)
+        if not value or not isinstance(value, str):
+            continue
+        path = os.path.abspath(os.path.expanduser(value.strip()))
+        if os.path.isfile(path) and path.lower().endswith(
+                _IMAGE_EXTENSIONS):
+            return path
+    return None
+
+
+def resolve_scene_image(scene, source=None):
+    """قرر مصدر صورة مشهد: {provider, kind, path, generate,
+    placeholder}.
+
+    القاعدة الأولى (لا استثناء): المشهد الذي له ملف صورة
+    موجود يُستخدم ملفه مباشرة — provider ‏"ready" و
+    generate ‏False — ولا يستدعي مولّدًا أبدًا، أيًا كان
+    المصدر المضبوط. بلا ملف: المصدر من المعامل `source`
+    أو متغير البيئة QISAS_IMAGE_SOURCE أو الافتراضي
+    "generated"؛ ومصدر غير مسجّل يرفع AssetsError يسمّي
+    المسجّلين. مصدر بصنف "ready" بلا ملف في المشهد يرفع
+    AssetsError (مصدر «جاهز» بلا صورة جاهزة خطأ إعداد لا
+    صمت)؛ و"placeholder" يرجع generate ‏False مع
+    placeholder ‏True؛ و"generated" يرجع generate ‏True
+    وpath ‏None (التوليد نفسه خارج هذه الوحدة).
+    """
+    ready_path = _scene_image_file(scene)
+    if ready_path is not None:
+        return {"provider": "ready", "kind": "ready",
+                "path": ready_path, "generate": False,
+                "placeholder": False}
+    name = (source or "").strip() if isinstance(source, str) \
+        else None
+    if not name:
+        env = os.environ.get(IMAGE_SOURCE_ENV, "").strip()
+        name = env or DEFAULT_IMAGE_SOURCE
+    info = image_provider_info(name)
+    kind = info["kind"]
+    if kind == "ready":
+        raise AssetsError(
+            "مصدر الصور «%s» جاهز — والمشهد بلا ملف صورة "
+            "(أضف ملف PNG/JPG للمشهد أو بدّل المصدر إلى "
+            "«generated» أو «placeholder»)" % name)
+    return {"provider": name, "kind": kind, "path": None,
+            "generate": kind == "generated",
+            "placeholder": kind == "placeholder"}

@@ -96,3 +96,105 @@ def profile_for_job(job):
         if isinstance(settings, dict) and settings.get("profile"):
             name = settings["profile"]
     return get_profile(name)
+
+
+# --- بطاقات الشخصية الثابتة (جولة أنماط v0.1.68) ---
+# google-flow-mcp §9.4.6/§6.6: «بطاقة شخصية» ثابتة لكل بطل
+# رواية — الملامح والملابس والألوان (+ علامة البطل،
+# story-video §6.16) — تُرفق مع كل برومبت توليد لثبات
+# الشخصية عبر الحلقات. السجل يبدأ فارغًا؛ تُسجَّل البطاقات
+# بـ register_character_card (بلا بطاقة مخترعة لبطل قائم).
+# الحقول الإنجليزية للتوليد؛ والاسم العربي مفتاح السجل.
+CHARACTER_CARDS = {}
+
+
+class CharacterCardError(Exception):
+    """خطأ بطاقة شخصية — رسالة عربية."""
+
+
+def _card_field(value, name):
+    """حقل بطاقة: نص غير فارغ وإلا خطأ عربي."""
+    if not isinstance(value, str) or not value.strip():
+        raise CharacterCardError(
+            "حقل بطاقة الشخصية «%s» فارغ — اكتب وصفًا إنجليزيًا "
+            "غير فارغ" % name)
+    return value.strip()
+
+
+def build_character_card(name, features, clothing, colors,
+                         hero_mark=None):
+    """ابنِ بطاقة شخصية ثابتة لبطل رواية.
+
+    name: اسم البطل (عربي — مفتاح السجل). features/clothing/
+    colors: الملامح والملابس والألوان (نص إنجليزي للتوليد،
+    غير فارغ). hero_mark (اختياري): علامة البطل الواحدة
+    المميزة (قبعة/وشاح/لون). يرجع قاموس البطاقة.
+    """
+    card = {
+        "name": _card_field(name, "الاسم"),
+        "features": _card_field(features, "الملامح"),
+        "clothing": _card_field(clothing, "الملابس"),
+        "colors": _card_field(colors, "الألوان"),
+    }
+    if hero_mark is not None:
+        card["hero_mark"] = _card_field(hero_mark, "علامة البطل")
+    return card
+
+
+def register_character_card(card):
+    """سجّل بطاقة شخصية (تستبدل بطاقة بنفس الاسم).
+
+    يرجع نسخة من البطاقة المسجَّلة.
+    """
+    if not isinstance(card, dict) or not card.get("name"):
+        raise CharacterCardError(
+            "بطاقة الشخصية غير صالحة — قاموس فيه اسم غير فارغ")
+    for field in ("features", "clothing", "colors"):
+        if not isinstance(card.get(field), str) \
+                or not card[field].strip():
+            raise CharacterCardError(
+                "بطاقة الشخصية «%s» بلا حقل «%s» صالح"
+                % (card["name"], field))
+    stored = dict(card)
+    CHARACTER_CARDS[stored["name"]] = stored
+    return dict(stored)
+
+
+def get_character_card(name):
+    """بطاقة شخصية بالاسم (نسخة) أو خطأ عربي إن مجهولة."""
+    if not isinstance(name, str) or name not in CHARACTER_CARDS:
+        raise CharacterCardError(
+            "بطاقة شخصية غير معروفة: %s (المسجَّل: %s)"
+            % (name, "، ".join(list_character_cards())
+               or "لا شيء بعد"))
+    return dict(CHARACTER_CARDS[name])
+
+
+def list_character_cards():
+    """أسماء البطاقات المسجَّلة (مرتبة)."""
+    return sorted(CHARACTER_CARDS)
+
+
+def character_card_text(card):
+    """نص مرجع البطاقة الإنجليزي — يُلحق ببرومبت التوليد.
+
+    يقبل قاموس بطاقة أو اسمًا مسجَّلًا.
+    """
+    if isinstance(card, str):
+        card = get_character_card(card)
+    if not isinstance(card, dict):
+        raise CharacterCardError(
+            "بطاقة الشخصية يجب أن تكون قاموسًا أو اسمًا مسجَّلًا")
+    for field in ("name", "features", "clothing", "colors"):
+        if not isinstance(card.get(field), str) \
+                or not card[field].strip():
+            raise CharacterCardError(
+                "بطاقة الشخصية بلا حقل «%s» صالح" % field)
+    text = ("%s: %s, wearing %s, colors %s"
+            % (card["name"].strip(), card["features"].strip(),
+               card["clothing"].strip(), card["colors"].strip()))
+    if isinstance(card.get("hero_mark"), str) \
+            and card["hero_mark"].strip():
+        text += ", hero mark: %s" % card["hero_mark"].strip()
+    return text
+
