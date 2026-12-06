@@ -38,7 +38,7 @@ _ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
 # (مرآة روح العربي بصياغة إنجليزية أصلية).
 REQUIRED_RULES_EN = (
     "always a man",          # الراوي رجل دائمًا
-    "40–60 seconds",         # مدة الفيديو
+    "50–60 seconds",         # مدة الفيديو
     "one shocking sentence",  # هوك جملة واحدة
     "never a sermon",        # العبرة تُستنتج لا تُلَقَّن
     "closing question",      # سؤال ختامي محيّر
@@ -82,7 +82,7 @@ def check_story_structure(story):
 
 
 # 3 قصص عينة إنجليزية أصلية (fixtures) — أمانة، برّ والدين،
-# وظلم قريب؛ كل واحدة ببنية الخمس ضربات ومدة 40–60 ثانية.
+# وظلم قريب؛ كل واحدة ببنية الخمس ضربات ومدة 50–60 ثانية.
 SAMPLE_STORIES_EN = (
     {
         "title": "The bag in the trash",

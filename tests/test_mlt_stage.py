@@ -4,6 +4,8 @@
 """اختبارات وحدة render_mlt في lib/mlt_stage (بلا ريندر حقيقي):
 إعادة المحاولة مرة واحدة عند انتهاء المهلة (عيب 2026-11-28:
 ريندر علّق 900ث مرة واحدة أثناء المجموعة الكاملة تحت ضغط)."""
+import contextlib
+import io
 import os
 import subprocess
 import tempfile
@@ -369,6 +371,63 @@ class TestRenderMltRetry(unittest.TestCase):
                 with self.assertRaises(mlt_stage.MltError):
                     mlt_stage.render_mlt(mlt, out, timeout=900)
             self.assertEqual(popen.call_count, 1)
+
+
+class TestMeasureTextWidthWarning(unittest.TestCase):
+    """انحدار: فشل قياس عرض النص كان يُبتلع بصمت (return None)
+    فيرجع _centered_geometry للهندسة القديمة (0, width) — ومع
+    تجاهل dynamictext لـhalign يلتصق النص بالحافة اليسرى بدل
+    توسيطه، بلا أي أثر. الفشل الآن تحذير stderr صريح مع بقاء
+    الرجوع الآمن (fail-open)."""
+
+    def test_measure_failure_warns_and_returns_none(self):
+        # اسم خط غير موجود إطلاقًا (لا ملف ولا fontconfig) —
+        # ملاحظة: اسم «NotoNaskhArabic-Bold.ttf» وحده يُحلّ
+        # عبر fontconfig حتى بمسار وهمي، فلا يفشل القياس.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            result = mlt_stage._measure_text_width(
+                "نص تجريبي", 44,
+                font_file="/nonexistent/NoSuchFontXYZ.ttf")
+        self.assertIsNone(result)
+        self.assertIn("تعذّر قياس", err.getvalue())
+        self.assertIn("نص تجريبي", err.getvalue())
+        self.assertIn("/nonexistent/NoSuchFontXYZ.ttf", err.getvalue())
+
+    def test_measure_success_is_silent(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            result = mlt_stage._measure_text_width("مليون مرة", 44)
+        self.assertIsNotNone(result)
+        self.assertGreater(result, 0)
+        self.assertEqual(err.getvalue(), "")
+
+    def test_centered_geometry_falls_back_with_warning(self):
+        # الخط مفقود → تحذير + هندسة قديمة (0, width).
+        err = io.StringIO()
+        with mock.patch("PIL.ImageFont.truetype",
+                        side_effect=OSError("خط مفقود")), \
+                contextlib.redirect_stderr(err):
+            geometry = mlt_stage._centered_geometry("عبارة", 44, 720)
+        self.assertEqual(geometry, (0, 720))
+        self.assertIn("تعذّر قياس", err.getvalue())
+        self.assertIn("خط مفقود", err.getvalue())
+
+    def test_build_mlt_hook_uncentered_with_warning(self):
+        # أثر المخرجات: الهوك بلا قياس يفقد توسيطه (x=0 وعرض
+        # كامل) — والآن مع تحذير يسمّي السبب بدل الصمت.
+        err = io.StringIO()
+        with mock.patch("PIL.ImageFont.truetype",
+                        side_effect=OSError("خط مفقود")), \
+                contextlib.redirect_stderr(err):
+            xml_text = mlt_stage.build_mlt(
+                _manifest([]), "فجأة مات الملك", "/tmp/assets",
+                dict(VIDEO))
+        hooks = _hook_filters(xml_text)
+        self.assertEqual(len(hooks), 1)
+        x, y, w, h = _geometry(hooks[0])
+        self.assertEqual((x, w), (0, 720))
+        self.assertIn("تعذّر قياس", err.getvalue())
 
 
 if __name__ == "__main__":

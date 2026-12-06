@@ -20,7 +20,7 @@ class TestResolveSettings(unittest.TestCase):
         self.assertEqual(settings["voice"], "piper")
         self.assertEqual(settings["atempo"], 1.0)
         self.assertEqual(settings["backend"], "concat")
-        self.assertEqual(settings["duration_min_seconds"], 40)
+        self.assertEqual(settings["duration_min_seconds"], 50)
         self.assertEqual(settings["duration_max_seconds"], 60)
         self.assertIsNone(settings["veo_balance_units"])
 

@@ -484,11 +484,11 @@ class TestQuickArgParsing(unittest.TestCase):
 
 
 class TestQuickChapterBudget(unittest.TestCase):
-    """ميزانية مدة فصل quick (40ث — الفيديو الكامل 40–60ث)."""
+    """ميزانية مدة فصل quick (40ث — الفيديو الكامل 50–60ث)."""
 
     def test_quick_prompts_cap_body_at_250_chars(self):
         # العربي أبطأ سردًا (~6.5 حرف/ث) من الإنجليزي (~20 حرف/ث)،
-        # فالسقف الإنجليزي أعلى ليصل الفيديو الكامل إلى 40–60ث.
+        # فالسقف الإنجليزي أعلى ليصل الفيديو الكامل إلى 50–60ث.
         self.assertIn("250", studio._QUICK_PROMPT_AR)
         self.assertIn("450", studio._QUICK_PROMPT_EN)
         self.assertIn("600", studio._QUICK_PROMPT_EN)

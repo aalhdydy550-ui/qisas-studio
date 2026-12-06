@@ -271,7 +271,8 @@ class TestDoctorProtectCheck(unittest.TestCase):
             checks = doctor.run_checks(fake_cfg)
         names = [c["name"] for c in checks]
         self.assertIn("حماية المشروع (protect)", names)
-        self.assertEqual(len(checks), 29)
+        # بوابة العتاد (W5، جولة أنماط Mimvox): 34 + 1 فحص موارد = 35 — تغيير مقصود.
+        self.assertEqual(len(checks), 35)
         protect_check = [c for c in checks
                          if c["name"] == "حماية المشروع (protect)"][0]
         self.assertTrue(protect_check["ok"], protect_check)

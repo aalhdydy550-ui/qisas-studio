@@ -26,6 +26,14 @@ import studio
 
 STUDIO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEMO = os.path.expanduser("~/workspace/videos/demo-20261122-130448.mp4")
+# فيديو الفحص الكامل (50–60ث): «سرقة القات» 57.9ث — الديمو 48.3ث
+# خرج من صيغة الشورت اليومي حين صارت 50–60ث (2026-12-04)، فصار
+# `check` يرفضه في المدة؛ وبيانه الجانبي مولَّد بأمر `manifest`
+# بهوكه الحقيقي من كابشن الإنتاج (~/workspace/goals/goal/
+# hidden_files/saraqat-alqat-caption-final.txt).
+CHECK_VIDEO = os.path.expanduser(
+    "~/workspace/videos/2026-12-01-saraqat-alqat/"
+    "saraqat-alqat-main-logo.mp4")
 NAJJAR = os.path.expanduser("~/workspace/videos/najjar-full-fixed.mp4")
 SUBS_DIR = os.path.expanduser("~/workspace/videos/subs")
 MORAL = "الظلم مهما طال ليله، الحق بيظهر."
@@ -40,10 +48,12 @@ def _run_cli(*args):
 
 class TestCheckCaptionsWiring(unittest.TestCase):
     @unittest.skipUnless(
-        os.path.isfile(DEMO) and os.path.isdir(SUBS_DIR),
-        "فيديو الديمو/الكابشنات غائبة — بيئة CI")
+        os.path.isfile(CHECK_VIDEO) and os.path.isdir(SUBS_DIR)
+        and os.path.isfile(CHECK_VIDEO + ".manifest.json"),
+        "فيديو الفحص/الكابشنات غائبة — بيئة CI")
     def test_check_captions_real_subs_pass(self):
-        proc = _run_cli("check", "--video", DEMO, "--captions", SUBS_DIR)
+        proc = _run_cli("check", "--video", CHECK_VIDEO,
+                        "--captions", SUBS_DIR)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("تدقيق تشكيل الكابشن", proc.stdout)
         self.assertIn("لا مشاكل تشكيل", proc.stdout)

@@ -180,7 +180,7 @@ class TestRequestToStory(unittest.TestCase):
         self.assertIn("الأمانة", chat_fn.calls[0])
         self.assertIn("هوك صادم", chat_fn.calls[0])
         self.assertIn("قصة حقيقية", chat_fn.calls[0])
-        self.assertIn("40–60", chat_fn.calls[0])
+        self.assertIn("50–60", chat_fn.calls[0])
 
     def test_topic_without_chat_fn_raises(self):
         with self.assertRaises(RequestFlowError):

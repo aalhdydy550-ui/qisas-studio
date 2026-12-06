@@ -48,7 +48,7 @@ def _row(order_id, status, **extra):
            "contact": CLIENT_A,
            "whatsapp": CLIENT_A,
            "description": "قصة اختبار قصيرة عن الأمانة.",
-           "duration": "40-60", "size": "vertical", "logo": "page",
+           "duration": "50-60", "size": "vertical", "logo": "page",
            "created_at": "2026-11-22T10:00:00"}
     row.update(extra)
     return row

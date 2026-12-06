@@ -180,5 +180,142 @@ class TestRequestApproval(unittest.TestCase):
             input_fn=lambda prompt: "لا"))
 
 
+class TestShotMotion(unittest.TestCase):
+    """حقول حركة اللقطات + بوابة «الستوريبورد أولًا»
+    (جولة «الفيديو ككود» 5 ديسمبر 2026)."""
+
+    def _board(self):
+        return scene_plan.build_storyboard(TEXT_8, target_seconds=50)
+
+    def test_valid_motion_fields_accepted(self):
+        board = scene_plan.apply_shot_motion(
+            self._board(),
+            {1: {"motion_in": "zoom_in", "easing": "ease_out",
+                 "motion_timing": {"start": 0.0, "end": 5.0},
+                 "motion_hold": 1.0, "motion_target": "title"},
+             2: {"motion_in": "pan_left", "easing": "linear",
+                 "motion_target": "caption"}})
+        self.assertEqual(board[0]["motion_in"], "zoom_in")
+        self.assertEqual(board[0]["easing"], "ease_out")
+        self.assertEqual(board[0]["motion_timing"],
+                         {"start": 0.0, "end": 5.0})
+        self.assertEqual(board[0]["motion_hold"], 1.0)
+        self.assertEqual(board[0]["motion_target"], "title")
+        self.assertEqual(board[1]["motion_in"], "pan_left")
+        # الغائب يُملأ افتراضيًا من مدة اللقطة.
+        self.assertEqual(board[1]["motion_timing"],
+                         {"start": 0.0,
+                          "end": board[1]["duration_seconds"]})
+        self.assertEqual(board[1]["easing"], "linear")
+        self.assertEqual(board[1]["motion_hold"], 0.0)
+        self.assertEqual(board[1]["motion_target"], "caption")
+        # افتراضيات كاملة بلا motions.
+        defaults = scene_plan.apply_shot_motion(self._board())
+        for shot in defaults:
+            self.assertEqual(shot["motion_in"], "none")
+            self.assertEqual(shot["motion_timing"],
+                             {"start": 0.0,
+                              "end": shot["duration_seconds"]})
+
+    def test_apply_by_shot_number_and_no_mutation(self):
+        original = self._board()
+        snapshot = [dict(shot) for shot in original]
+        moved = scene_plan.apply_shot_motion(
+            original, {3: {"motion_in": "slide_up"}})
+        self.assertEqual(moved[2]["motion_in"], "slide_up")
+        self.assertEqual(moved[0]["motion_in"], "none")
+        # اللوحة الأصلية بلا مساس — ومفاتيحها كما يثبّتها
+        # اختبار انحدار الستوريبورد بالضبط.
+        self.assertEqual(original, snapshot)
+        self.assertEqual(
+            set(original[0]),
+            {"shot", "frame_prompt", "motion_prompt",
+             "narrator_text", "duration_seconds", "first_frame"})
+
+    def test_unknown_motion_field_rejected(self):
+        with self.assertRaises(ValueError) as cm:
+            scene_plan.apply_shot_motion(
+                self._board(),
+                {1: {"motion_speed": "fast"}})
+        message = str(cm.exception)
+        self.assertIn("1", message)
+        self.assertIn("motion_speed", message)
+        # motion_prompt القائم ليس حقل حركة مجهولًا.
+        board = self._board()
+        self.assertTrue(scene_plan.validate_shot_motion(board[0]))
+
+    def test_invalid_easing_motion_target_rejected(self):
+        for bad in ({"easing": "bounce"},
+                    {"motion_in": "spin"},
+                    {"motion_target": "hero"},
+                    {"motion_in": 42},
+                    {"motion_timing": {"start": 5.0, "end": 5.0}},
+                    {"motion_timing": {"start": -1.0, "end": 2.0}},
+                    {"motion_timing": {"start": 0.0, "end": 99.0}},
+                    {"motion_timing": {"start": 0.0}},
+                    {"motion_hold": -0.5},
+                    {"motion_hold": "still"},
+                    {"motion_timing": {"start": 0.0, "end": 6.0},
+                     "motion_hold": 2.0}):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                scene_plan.apply_shot_motion(self._board(), {1: bad})
+
+    def test_motion_spec_length_mismatch_rejected(self):
+        with self.assertRaises(ValueError):
+            scene_plan.apply_shot_motion(self._board(), [{}])
+        with self.assertRaises(ValueError):
+            scene_plan.apply_shot_motion(self._board(), {99: {}})
+
+    def test_gate_blocks_motion_plan_when_unlocked(self):
+        board = self._board()
+        self.assertFalse(scene_plan.timings_locked(board))
+        with self.assertRaises(ValueError) as cm:
+            scene_plan.build_motion_plan(board)
+        message = str(cm.exception)
+        self.assertIn("الستوريبورد أولًا", message)
+        self.assertIn("1", message)
+
+    def test_gate_passes_when_locked(self):
+        locked = scene_plan.lock_timings(self._board())
+        self.assertTrue(scene_plan.timings_locked(locked))
+        self.assertEqual(locked[0]["start_seconds"], 0.0)
+        self.assertEqual(locked[0]["end_seconds"],
+                         locked[0]["duration_seconds"])
+        self.assertEqual(locked[1]["start_seconds"],
+                         locked[0]["end_seconds"])
+        plan = scene_plan.build_motion_plan(locked)
+        self.assertEqual(len(plan), 7)
+        self.assertEqual(plan[0]["motion_in"], "none")
+        self.assertEqual(plan[0]["motion_timing"],
+                         {"start": 0.0,
+                          "end": plan[0]["duration_seconds"]})
+        self.assertEqual(plan[0]["start_seconds"], 0.0)
+        total = round(sum(p["duration_seconds"] for p in plan), 1)
+        self.assertEqual(total, 50.0)
+
+    def test_gate_rejects_gap_and_bad_duration(self):
+        locked = scene_plan.lock_timings(self._board())
+        gapped = [dict(s) for s in locked]
+        gapped[1]["start_seconds"] = gapped[1]["start_seconds"] + 1.0
+        self.assertFalse(scene_plan.timings_locked(gapped))
+        with self.assertRaises(ValueError):
+            scene_plan.build_motion_plan(gapped)
+        broken = [dict(s) for s in locked]
+        broken[0]["end_seconds"] = broken[0]["end_seconds"] + 0.5
+        self.assertFalse(scene_plan.timings_locked(broken))
+
+    def test_locked_plan_carries_explicit_motion(self):
+        moved = scene_plan.apply_shot_motion(
+            self._board(),
+            {2: {"motion_in": "pan_right", "easing": "ease_in_out",
+                 "motion_target": "caption"}})
+        plan = scene_plan.build_motion_plan(
+            scene_plan.lock_timings(moved))
+        self.assertEqual(plan[1]["motion_in"], "pan_right")
+        self.assertEqual(plan[1]["easing"], "ease_in_out")
+        self.assertEqual(plan[1]["motion_target"], "caption")
+        self.assertEqual(plan[0]["motion_in"], "none")
+
+
 if __name__ == "__main__":
     unittest.main()
