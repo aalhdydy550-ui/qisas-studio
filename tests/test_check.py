@@ -6,7 +6,7 @@
 
 تعمل بـ `python3 -m unittest discover -s tests -v`.
 تولّد مقاطع اختبار صغيرة بـffmpeg (بلا Veo وبلا شبكة):
-سليم 45 ثانية، وصمت مُصطنع وسط السرد، وبلا صوت، ومقاس
+سليم 55 ثانية، وصمت مُصطنع وسط السرد، وبلا صوت، ومقاس
 خاطئ، وبلا شعار، وقصير، وصمت ختامي يُستثنى من فحص الصمت.
 وفحص النص والمنطقة الآمنة (qa_safe_area — جولة v0.1.39):
 نص أسفل سليم ينجح، ونص أعلى يفشل، ونص مقصوص عند الحافة
@@ -114,7 +114,7 @@ class TestCheckFixtures(unittest.TestCase):
     def setUpClass(cls):
         cls.td = tempfile.mkdtemp(prefix="check-test-")
         cls.good = os.path.join(cls.td, "good.mp4")
-        _make_video(cls.good, duration=45, gold=True)
+        _make_video(cls.good, duration=55, gold=True)
         cls.silent_gap = os.path.join(cls.td, "silent-gap.mp4")
         _make_video(cls.silent_gap, duration=10, gold=True,
                     mute_between=(4, 6))
@@ -151,7 +151,7 @@ class TestCheckFixtures(unittest.TestCase):
         finally:
             os.chdir(old_cwd)
         self.assertTrue(result["passed"], check_lib.format_report(result))
-        self.assertEqual(result["duration"], 45)
+        self.assertEqual(result["duration"], 55)
         self.assertEqual((result["width"], result["height"]),
                          (720, 1280))
         for c in result["checks"]:
@@ -214,10 +214,12 @@ class TestCheckFixtures(unittest.TestCase):
 
 class TestCheckRules(unittest.TestCase):
     def test_duration_ranges(self):
-        self.assertTrue(check_lib.eval_duration(45, False)[0])
-        self.assertTrue(check_lib.eval_duration(40, False)[0])
+        self.assertFalse(check_lib.eval_duration(45, False)[0])
+        self.assertTrue(check_lib.eval_duration(55, False)[0])
+        self.assertTrue(check_lib.eval_duration(50, False)[0])
+        self.assertFalse(check_lib.eval_duration(40, False)[0])
         self.assertTrue(check_lib.eval_duration(60, False)[0])
-        self.assertFalse(check_lib.eval_duration(39.9, False)[0])
+        self.assertFalse(check_lib.eval_duration(49.9, False)[0])
         self.assertFalse(check_lib.eval_duration(60.1, False)[0])
         self.assertTrue(check_lib.eval_duration(600, True)[0])
         self.assertFalse(check_lib.eval_duration(300, True)[0])
@@ -471,7 +473,7 @@ class TestQaSafeAreaVideo(unittest.TestCase):
         # أولًا بالترتيب الأبجدي للفئات) — وإن غابت يُعاد بناؤها.
         cls.td = tempfile.mkdtemp(prefix="qa-video-")
         cls.bottom_text = os.path.join(cls.td, "bottom-text.mp4")
-        _make_video(cls.bottom_text, duration=45, gold=True,
+        _make_video(cls.bottom_text, duration=55, gold=True,
                     drawtext=_drawtext("BOTTOM CAPTION TEXT",
                                        "(w-text_w)/2", 1100))
         cls.top_text = os.path.join(cls.td, "top-text.mp4")
@@ -483,7 +485,7 @@ class TestQaSafeAreaVideo(unittest.TestCase):
                     drawtext=_drawtext("CLIPPED CAPTION TEXT HERE",
                                        -30, 1100))
         cls.good = os.path.join(cls.td, "good.mp4")
-        _make_video(cls.good, duration=45, gold=True)
+        _make_video(cls.good, duration=55, gold=True)
         cls.ass_bottom = _write_ass(
             os.path.join(cls.td, "bottom.ass"))
         cls.ass_top = _write_ass(

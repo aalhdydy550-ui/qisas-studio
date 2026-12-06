@@ -331,5 +331,37 @@ class TestReportAndJson(unittest.TestCase):
                          {"hook", "self_contained", "value_peak"})
 
 
+class TestLengthPoint(unittest.TestCase):
+    """نقطة الطول في المُقيِّم (جولة 50–60ث): حدود النطاقات.
+
+    50–60ث = 10 (كاملة)، 40–49ث = 5 (تحت المثالي — تُعلَّم)،
+    60–100ث (مقطوع) = 7، والباقي كما كان.
+    """
+
+    def _score(self, duration):
+        return clip_evaluator._score_length_point(duration)[0]
+
+    def test_ideal_band_full_marks(self):
+        for duration in (50.0, 55.0, 60.0):
+            self.assertEqual(self._score(duration), 10, duration)
+
+    def test_below_ideal_band_flagged(self):
+        for duration in (40.0, 45.0, 49.9):
+            self.assertEqual(self._score(duration), 5, duration)
+        _score, detail = clip_evaluator._score_length_point(45.0)
+        self.assertIn("تحت النطاق المثالي", detail)
+
+    def test_cut_band_unchanged(self):
+        for duration in (60.1, 80.0, 100.0):
+            self.assertEqual(self._score(duration), 7, duration)
+
+    def test_outer_bands_unchanged(self):
+        self.assertEqual(self._score(35.0), 5)
+        self.assertEqual(self._score(110.0), 5)
+        self.assertEqual(self._score(25.0), 2)
+        self.assertEqual(self._score(130.0), 2)
+        self.assertEqual(self._score(None), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

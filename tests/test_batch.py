@@ -9,11 +9,14 @@
 أي منشور، وبلا أي إنفاق Veo (الإنتاج والفحص والمصغرة كلها
 دوال مزيفة محقونة).
 """
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -358,7 +361,12 @@ class TestExecuteBatchCacheAndJobs(unittest.TestCase):
                 batch.execute_batch(
                     cfg, plan, produce_fn, check_fn, thumb_fn,
                     cfg["paths"]["runs_dir"], probe_fn=self._probe_ok,
-                    use_cache=False)
+                    use_cache=False,
+                    # جولة أنماط v0.1.68: علامات الإنجاز تتخطى
+                    # الإنتاج المكتمل عند إعادة التشغيل — وهنا
+                    # المقصود قياس الكاش وحده، فتُلغى العلامات
+                    # صراحةً ليبقى تأكيد «أنتج مرتين» قائمًا.
+                    idempotency_store=False)
             self.assertEqual(calls["produce"], 2)
 
     def test_jobs_recorded_for_skipped_story(self):
@@ -403,6 +411,198 @@ class TestExecuteBatchCacheAndJobs(unittest.TestCase):
             # إنتاج مرة واحدة وخصم مرة واحدة؛ الثانية reused.
             self.assertEqual(calls["produce"], 1)
             self.assertEqual(calls["spend"], 1)
+
+
+class TestSilentFailuresWarn(unittest.TestCase):
+    """انحدار: أخطاء تسجيل المهام والكاش كانت تُبتلع بصمت
+    (except: pass/return None) بلا أي أثر — فلا أحد يعرف أن
+    مهمة لم تُسجَّل، أو أن كاشًا لم يُحفظ/يُبحث/يُبطل. كل فشل
+    هنا يجب أن يترك تحذير stderr صريحًا مع بقاء الدفعة تعمل
+    (fail-open — لا يكسر التحذير المسار الناجح)."""
+
+    def _probe_ok(self, video):
+        return {"duration": 50.0, "width": 720, "height": 1280,
+                "has_audio": True}
+
+    def test_safe_register_warns_on_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            err = io.StringIO()
+            with mock.patch.object(
+                    batch.job_registry_lib, "register_job",
+                    side_effect=RuntimeError("قفل السجل مشغول")), \
+                    contextlib.redirect_stderr(err):
+                job_id = batch._safe_register(
+                    td, "batch", story="4", title="العنزة المباركة",
+                    fingerprint=None)
+            self.assertIsNone(job_id)
+            self.assertIn("تعذّر تسجيل", err.getvalue())
+            self.assertIn("العنزة المباركة", err.getvalue())
+            self.assertIn("قفل السجل مشغول", err.getvalue())
+
+    def test_safe_update_warns_on_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            err = io.StringIO()
+            with mock.patch.object(
+                    batch.job_registry_lib, "update_job",
+                    side_effect=RuntimeError("سجل تالف")), \
+                    contextlib.redirect_stderr(err):
+                # لا استثناء يصعد — الدفعة تستمر.
+                batch._safe_update(td, "job-123", status="done")
+            self.assertIn("تعذّر تحديث", err.getvalue())
+            self.assertIn("job-123", err.getvalue())
+            self.assertIn("done", err.getvalue())
+            self.assertIn("سجل تالف", err.getvalue())
+
+    def test_safe_update_no_job_id_stays_silent(self):
+        # بلا معرّف مهمة لا يوجد ما يفشل أصلًا — فلا تحذير.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            batch._safe_update("/tmp/nope", None, status="done")
+            batch._safe_update("/tmp/nope", "", status="done")
+        self.assertEqual(err.getvalue(), "")
+
+    def test_fingerprint_failure_warns_and_still_produces(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _cfg(td)
+            calls = {"produce": 0}
+
+            def produce_fn(cfg, slug, project, out_path):
+                calls["produce"] += 1
+                return 0
+
+            def bad_fingerprint(cfg, item):
+                raise RuntimeError("دالة البصمة معطوبة")
+
+            plan = batch.plan_batch(cfg, 1, source="openmontage",
+                                    ready_fn=_ready)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc, result = batch.execute_batch(
+                    cfg, plan, produce_fn,
+                    lambda v: {"passed": True, "checks": []},
+                    lambda v, h, o: o, cfg["paths"]["runs_dir"],
+                    fingerprint_fn=bad_fingerprint)
+            self.assertEqual(rc, 0)
+            self.assertEqual(result["stories"][0]["status"], "done")
+            self.assertEqual(calls["produce"], 1)
+            self.assertIn("تعذّر حساب بصمة", err.getvalue())
+            self.assertIn("دالة البصمة معطوبة", err.getvalue())
+
+    def test_cache_lookup_failure_warns_and_rerenders(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _cfg(td)
+            calls = {"produce": 0}
+            produce_fn, check_fn, thumb_fn = \
+                TestExecuteBatchCacheAndJobs._fns(self, calls)
+            plan = batch.plan_batch(cfg, 1, source="openmontage",
+                                    ready_fn=_ready)
+            batch.execute_batch(
+                cfg, plan, produce_fn, check_fn, thumb_fn,
+                cfg["paths"]["runs_dir"], probe_fn=self._probe_ok)
+            self.assertEqual(calls["produce"], 1)
+            # الدفعة الثانية: البحث في الكاش يفشل — تحذير
+            # وإعادة إنتاج بدل إعادة الاستخدام الصامتة.
+            plan2 = batch.plan_batch(cfg, 1, source="openmontage",
+                                     ready_fn=_ready)
+            err = io.StringIO()
+            with mock.patch.object(
+                    batch.render_cache_lib, "lookup",
+                    side_effect=RuntimeError("فهرس الكاش تالف")), \
+                    contextlib.redirect_stderr(err):
+                rc, result2 = batch.execute_batch(
+                    cfg, plan2, produce_fn, check_fn, thumb_fn,
+                    cfg["paths"]["runs_dir"],
+                    probe_fn=self._probe_ok,
+                    # جولة أنماط v0.1.68: المقصود هنا فشل البحث
+                    # في الكاش وحده — فتُلغى علامات الإنجاز
+                    # صراحةً (وإلا تخطت العلامة الإنتاج وأعادت
+                    # "reused" بدل "done" المقصودة).
+                    idempotency_store=False)
+            self.assertEqual(rc, 0)
+            self.assertEqual(result2["stories"][0]["status"], "done")
+            self.assertEqual(calls["produce"], 2)
+            self.assertIn("تعذّر البحث في كاش", err.getvalue())
+            self.assertIn("فهرس الكاش تالف", err.getvalue())
+
+    def test_cache_store_failure_warns_but_story_succeeds(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _cfg(td)
+            calls = {"produce": 0}
+            produce_fn, check_fn, thumb_fn = \
+                TestExecuteBatchCacheAndJobs._fns(self, calls)
+            plan = batch.plan_batch(cfg, 1, source="openmontage",
+                                    ready_fn=_ready)
+            err = io.StringIO()
+            with mock.patch.object(
+                    batch.render_cache_lib, "store",
+                    side_effect=RuntimeError("القرص ممتلئ")), \
+                    contextlib.redirect_stderr(err):
+                rc, result = batch.execute_batch(
+                    cfg, plan, produce_fn, check_fn, thumb_fn,
+                    cfg["paths"]["runs_dir"], probe_fn=self._probe_ok)
+            self.assertEqual(rc, 0)
+            self.assertEqual(result["stories"][0]["status"], "done")
+            self.assertIn("تعذّر حفظ", err.getvalue())
+            self.assertIn("القرص ممتلئ", err.getvalue())
+
+    def test_cache_invalidate_failure_warns(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _cfg(td)
+            calls = {"produce": 0}
+            produce_fn, _, thumb_fn = \
+                TestExecuteBatchCacheAndJobs._fns(self, calls)
+            plan = batch.plan_batch(cfg, 1, source="openmontage",
+                                    ready_fn=_ready)
+            batch.execute_batch(
+                cfg, plan, produce_fn,
+                lambda v: {"passed": True, "checks": []}, thumb_fn,
+                cfg["paths"]["runs_dir"], probe_fn=self._probe_ok)
+            # الدفعة الثانية تعيد الاستخدام لكن الفحص يفشل —
+            # فإبطال الإدخال التالف يفشل هو الآخر.
+            plan2 = batch.plan_batch(cfg, 1, source="openmontage",
+                                     ready_fn=_ready)
+            err = io.StringIO()
+            with mock.patch.object(
+                    batch.render_cache_lib, "invalidate",
+                    side_effect=RuntimeError("تعذّرت الكتابة")), \
+                    contextlib.redirect_stderr(err):
+                rc, result2 = batch.execute_batch(
+                    cfg, plan2, produce_fn,
+                    lambda v: {"passed": False, "checks": []},
+                    thumb_fn, cfg["paths"]["runs_dir"],
+                    probe_fn=self._probe_ok)
+            self.assertEqual(rc, 1)
+            self.assertEqual(result2["stories"][0]["status"], "failed")
+            self.assertIn("تعذّر إبطال", err.getvalue())
+            self.assertIn("تعذّرت الكتابة", err.getvalue())
+
+    def test_validate_lookup_failure_warns(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _cfg(td)
+            calls = {"produce": 0}
+            produce_fn, check_fn, thumb_fn = \
+                TestExecuteBatchCacheAndJobs._fns(self, calls)
+            plan = batch.plan_batch(cfg, 1, source="openmontage",
+                                    ready_fn=_ready)
+            batch.execute_batch(
+                cfg, plan, produce_fn, check_fn, thumb_fn,
+                cfg["paths"]["runs_dir"], probe_fn=self._probe_ok)
+            # الفحص الجاف: كاش سليم موجود، لكن البحث يفشل.
+            plan2 = batch.plan_batch(cfg, 1, source="openmontage",
+                                     ready_fn=_ready)
+            err = io.StringIO()
+            with mock.patch.object(
+                    batch.render_cache_lib, "lookup",
+                    side_effect=RuntimeError("فهرس الكاش تالف")), \
+                    contextlib.redirect_stderr(err):
+                report = batch.validate_batch(
+                    cfg, plan2, runs_dir=cfg["paths"]["runs_dir"],
+                    probe_fn=self._probe_ok)
+            self.assertIn("تعذّر البحث في كاش", err.getvalue())
+            # الفحص نفسه يكمل — القصة تُخطَّط للإنتاج لا
+            # لإعادة الاستخدام.
+            self.assertEqual(report["tasks"][0]["reused"], False)
+            self.assertEqual(report["tasks"][0]["status"], "ready")
 
 
 if __name__ == "__main__":

@@ -332,8 +332,9 @@ class TestAssets(unittest.TestCase):
     def test_05_resolve_assets_dir_priority(self):
         """صريح > بيئة > افتراضي."""
         self.assertEqual(ASSETS_DIR_ENV, "QISAS_ASSETS_DIR")
-        self.assertEqual(DEFAULT_ASSETS_DIR,
-                         "~/workspace/studio-work/drive-assets/adapted/")
+        self.assertEqual(DEFAULT_ASSETS_DIR, None,
+                         "لا افتراضي لمجلد الأصول — مسار خاص "
+                         "بجهاز كافتراضي مرفوض")
         dir_a = os.path.join(self.dir, "env-assets")
         dir_b = os.path.join(self.dir, "explicit-assets")
         os.makedirs(dir_a)
@@ -354,10 +355,10 @@ class TestAssets(unittest.TestCase):
                 "workspace", "studio-work", "drive-assets", "adapted")
             os.makedirs(os.path.join(home, default_rel))
             os.environ["HOME"] = home
-            expected = os.path.join(home, default_rel)
-            self.assertEqual(os.path.normpath(resolve_assets_dir()),
-                             os.path.normpath(expected),
-                             "بلا صريح وبلا بيئة يجب إرجاع الافتراضي")
+            self.assertIsNone(
+                resolve_assets_dir(),
+                "بلا صريح وبلا بيئة لا افتراضي — حتى مع وجود "
+                "مسار المالك القديم تحت HOME يجب ألا يُستخدم")
         finally:
             if old_env is None:
                 os.environ.pop(ASSETS_DIR_ENV, None)
@@ -500,6 +501,51 @@ class TestAssets(unittest.TestCase):
         with self.assertRaises(AssetsError):
             apply_overlay(missing, "burn", out, assets_dir=assets)
         self.assertFalse(os.path.exists(out))
+
+
+    # -- 12) غياب مجلد الأصول: لا افتراضي ولا مرور بصمت --
+
+    def test_12_missing_assets_dir_warns_naming_env_var(self):
+        """بلا صريح وبلا بيئة (لا افتراضي): resolve يرجع None،
+        وasset_path يرجع None مع تحذير يسمّي QISAS_ASSETS_DIR
+        صراحةً، وapply_assets يرجع الفيديو نفسه بلا ملف جديد
+        وبلا صمت — التحذير يسبق أي ريندر."""
+        video = self._make_video()
+        old_env = os.environ.get(ASSETS_DIR_ENV)
+        try:
+            os.environ.pop(ASSETS_DIR_ENV, None)
+            self.assertIsNone(resolve_assets_dir(),
+                              "بلا صريح وبلا بيئة يجب ألا يوجد مجلد")
+            buf_out, buf_err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(buf_out), \
+                    contextlib.redirect_stderr(buf_err):
+                found = asset_path("sfx", "pop")
+            self.assertIsNone(found)
+            warned = buf_out.getvalue() + buf_err.getvalue()
+            self.assertIn(ASSETS_DIR_ENV, warned,
+                          "تحذير غياب المجلد لا يسمّي متغير البيئة")
+            self.assertIn("pop", warned,
+                          "التحذير لا يسمّي الأصل المتخطَّى")
+            out = os.path.join(self.dir, "no-dir.mp4")
+            buf_out, buf_err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(buf_out), \
+                    contextlib.redirect_stderr(buf_err):
+                result = apply_assets(
+                    video, out,
+                    sfx=[("pop", 0.5)],
+                    overlays=["burn"])
+            self.assertEqual(os.path.abspath(result),
+                             os.path.abspath(video))
+            self.assertFalse(os.path.exists(out),
+                             "ملف جديد رغم غياب مجلد الأصول")
+            warned = buf_out.getvalue() + buf_err.getvalue()
+            self.assertIn(ASSETS_DIR_ENV, warned,
+                          "التخطي بلا تسمية QISAS_ASSETS_DIR")
+        finally:
+            if old_env is None:
+                os.environ.pop(ASSETS_DIR_ENV, None)
+            else:
+                os.environ[ASSETS_DIR_ENV] = old_env
 
 
 if __name__ == "__main__":

@@ -154,6 +154,7 @@ from lib import whisper_captions
 from lib import ref_analyzer
 from lib import watermark
 from lib import long_narration
+from lib import audiobook
 from lib import long_video
 from lib import motion_clips
 from lib import doctor
@@ -166,6 +167,7 @@ from lib import first_scene
 from lib import run_record
 from lib import run_resume
 from lib import manifest as manifest_lib
+from lib import redub as redub_lib
 from lib import coverage as coverage_lib
 from lib import autoweek
 from lib import analyze
@@ -175,6 +177,7 @@ from lib import license as license_lib
 from lib import star_gate as star_gate_lib
 from lib import request_flow
 from lib import check as check_lib
+from lib import narration_gate as narration_gate_lib
 from lib import fix_audio as fix_audio_lib
 from lib import lut_grade as lut_grade_lib
 from lib import openreel_render as openreel_lib
@@ -256,7 +259,7 @@ def _print_translated(prefix, exc, context, lang="ar"):
     else:
         print(errors_lib.format_error(explained))
 
-VERSION = "0.1.68"
+VERSION = "0.1.69"
 # قيد ترخيص الصوت الإنجليزي (الموجة الأولى — W3، مقروء من بطاقة
 # الموديل en_US-ryan-medium: CC BY-NC-SA 4.0، انظر docs/voices.md):
 # يظهر حرفيًا في نص مساعدة --lang في أوامر run/long-video/
@@ -323,10 +326,12 @@ DEFAULTS = {
                     "projects_dir": "~/workspace/openmontage/projects"},
     "concat": {"bin": "~/workspace/concat/squashfs-root/usr/bin/concat",
                "projects_dir": "~/workspace/concat/projects"},
-    "headless": {"root": "~/workspace/headless-editor",
-                 "editor": "~/workspace/headless-editor/editor.py"},
-    "openreel": {"root": "~/workspace/openreel-auto",
-                 "render": "~/workspace/openreel-auto/render.py"},
+    # headless/openreel أدوات خاصة بالمالك خارج المستودع — بلا
+    # مسار افتراضي (None): من يضبطها في config.yaml تعمل له،
+    # ومن لا يضبطها يرفع الاستخدام خطأً بدل مسار ميت؛ والبديل
+    # `--backend mlt` أو `concat` (جولة v0.1.68).
+    "headless": {"root": None, "editor": None},
+    "openreel": {"root": None, "render": None},
     "video": {"width": 720, "height": 1280, "fps": 30,
               "codec": "h264", "crf": 20, "image_clip_seconds": 5},
     "paths": {"workspace": "~/workspace",
@@ -679,7 +684,10 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
                  "wait", "events", "brief", "workers", "export",
                  "features", "triage", "recipe", "webhook", "setup",
                  "router", "clip-rank", "round-state",
-                 "caption-templates")
+                 "caption-templates",
+                 # أوامر قراءة فقط من الأدوات الداخلية الصغيرة
+                 # (جولة أنماط v0.1.68): بلا استرداد بيئة وبلا خادم.
+                 "check-job", "show-latest", "rank-ideas")
 _READONLY_COMMANDS = ("version",) + _NEW_COMMANDS
 
 
@@ -1153,8 +1161,8 @@ def cmd_assemble(cfg, run_dir, title, out_path, watermark_on=True,
                  overlays=(), assets_dir=None, no_title=False):
     """تجميع وتصدير، ثم (افتراضيًا) شعار الصفحة أعلى اليمين، ثم
     بطاقات الاقتباس الختامية إن أُعطي مجلدها. البطاقات تحمل الشعار
-    أصلًا، فتُلحق بعد الشعار. المدة الكلية المستهدفة 40-60 ثانية:
-    المحتوى 31-51 ثانية + 9 ثوانٍ بطاقات. الأصول الاختيارية
+    أصلًا، فتُلحق بعد الشعار. المدة الكلية المستهدفة 50-60 ثانية:
+    المحتوى 41-51 ثانية + 9 ثوانٍ بطاقات. الأصول الاختيارية
     (sfx_events/overlays/assets_dir) تُطبَّق بعد الإنهاء
     عبر lib/assets.py؛ وبلا أي منها لا يُستدعى شيء.
     no_title=True (جولة v0.1.62): لا يُحرق عنوان الهوك في Concat
@@ -1259,6 +1267,16 @@ def _write_assemble_manifest(cfg, run_dir, title, out_path,
                 "voice": (cfg.get("narration") or {}).get("voice", "piper"),
                 "atempo": (cfg.get("narration") or {}).get("atempo", 1.0),
                 "duration_seconds": produce.get("narration_duration")}
+            # تسجيل مسار السرد (جولة Mimvox — W4): بيان الإنتاج
+            # يحمل «narration» مسارًا نسبيًا إلى run_dir
+            # (assets/audio/narration-full.wav)؛ يُسجَّل مطلقًا
+            # في بيان المصدر ليقرأه أمر redub كـstem. بلا ملف
+            # موجود لا يُسجَّل شيء (البيان القديم يبقى كما هو).
+            if isinstance(produce.get("narration"), str):
+                _narr_path = os.path.abspath(os.path.join(
+                    run_dir, produce["narration"]))
+                if os.path.isfile(_narr_path):
+                    narration["file"] = _narr_path
         # مقروئية الكابشن (جولة v0.1.55): عبارات الإنتاج هي نفسها
         # الممرَّرة إلى الكابشنات وقت التجميع — تحذير + تقرير فقط،
         # لا يفشل التجميع أبدًا؛ وتُسجَّل النتيجة في بيان المصدر.
@@ -1961,7 +1979,7 @@ def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
 _QUICK_PROMPT_AR = (
     "اكتب قصة قصيرة بعنوان «{title}» بصيغة الاستوديو: هوك صادم من "
     "جملة واحدة يخفي النهاية، ثم القصة في 3–4 جمل قصيرة (الجسم كله "
-    "≤ 250 حرفًا — الفيديو الكامل 40–60 ثانية فقط)، قرار أخلاقي "
+    "≤ 250 حرفًا — الفيديو الكامل 50–60 ثانية فقط)، قرار أخلاقي "
     "واحد ثم انقلاب أو عوض، ثم عبرة من سطر واحد تُستنتج من الأحداث "
     "لا تُلَقَّن، ثم سؤال ختامي محيّر. أرجعها بهذا الشكل بالضبط:\n"
     "هوك: <جملة واحدة>\n"
@@ -1972,7 +1990,7 @@ _QUICK_PROMPT_EN = (
     "Write a short story titled \"{title}\" in the studio format: a "
     "shocking one-sentence hook that hides the ending, then the story "
     "in 3-4 short sentences (the story body between 450 and 600 "
-    "characters — the whole video is only 40-60 seconds), one moral "
+    "characters — the whole video is only 50-60 seconds), one moral "
     "decision, "
     "then a twist or a reward, then a one-line moral drawn from the "
     "events, then a puzzling closing question. Return it in exactly "
@@ -2094,7 +2112,7 @@ _QUICK_CHAPTER_MAX_SECONDS = 40.0
 
 def _fit_quick_chapter(story, chapter_text, chapter_info, narr_dir,
                        voice_engine, model_path, lang):
-    """قصّر فصل quick لميزانية 40 ثانية (الفيديو الكامل 40–60 ثانية).
+    """قصّر فصل quick لميزانية 40 ثانية (الفيديو الكامل 50–60 ثانية).
 
     المقدمة (الهوك) ~13ث والخاتمة (السؤال) ~7ث ثابتتان تقريبًا،
     فيبقى للفصل (جسم + عبرة) 40ث. إن تجاوزت مدته المقاسة الحد،
@@ -2123,13 +2141,35 @@ def _fit_quick_chapter(story, chapter_text, chapter_info, narr_dir,
               % (info["duration"], _QUICK_CHAPTER_MAX_SECONDS))
     else:
         print("قُصّر فصل quick من %.1f إلى %.1f ثانية ليبقى الفيديو "
-              "الكامل ضمن 40–60 ثانية"
+              "الكامل ضمن 50–60 ثانية"
               % (chapter_info["duration"], info["duration"]))
     return text, info
 
 
+def _guard_total_duration(total_seconds, allow_long=False):
+    """حارس الطول بعد الصوت (ai-shorts §6.4): يستدعي
+    `guard_duration` من lib/check.py — يعرّفه عامل آخر في
+    جولة الأنماط نفسها — بالاسم والتوقيع المتفق عليهما
+    بالضبط: `guard_duration(total_seconds, limit=60.0,
+    allow_long=False)`. يرفع خطأً عربيًا واضحًا عند تجاوز
+    60 ثانية إلا بإذن صريح (`--allow-long`). غياب الحارس
+    نفسه خطأ صريح لا تخطٍّ صامت — فلا يُنتج فيديو فوق الحد
+    بلا حارس طول."""
+    try:
+        from lib.check import guard_duration
+    except (ImportError, AttributeError) as e:
+        raise RuntimeError(
+            "حارس الطول غير متاح بعد: الدالة guard_duration في "
+            "lib/check.py لم تُعرَّف بعد (واجهة مطلوبة من عامل "
+            "آخر في جولة الأنماط) — لا يمكن إكمال quick بلا "
+            "حارس طول") from e
+    return guard_duration(total_seconds, limit=60.0,
+                          allow_long=allow_long)
+
+
 def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
-              dry_run=False, allow_fallback=False, publish=False):
+              dry_run=False, allow_fallback=False, publish=False,
+              allow_long=False):
     """أمر واحد `quick`: عنوان ← فيديو قصة قصيرة كامل بلا أسئلة.
 
     LLM بالموجّه حسب اللغة (أو قالب مدمج مع --allow-fallback عند
@@ -2139,6 +2179,9 @@ def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
     الصفحة؛ والكتابة أسفل الصورة فقط (مسار build_project نفسه)؛
     وبلا موسيقى أبدًا؛ وبلا نشر تلقائي — النشر فقط مع --publish
     الصريح. مع lang="en" يُكتب أيضًا ملف ASS لاتيني جانبي.
+    الترتيب (ai-shorts §6.4): الصوت أولًا لمعرفة الطول قبل
+    إنفاق أي حصة صور، ثم حارس الطول (إيقاف فوق 60 ثانية إلا
+    مع --allow-long)، ثم الصور، ثم الريندر.
     يرجع 0 عند النجاح، و1 عند فشل الإنتاج، و2 عند وسائط غير صالحة.
     """
     lang = i18n_lib.normalize_lang(lang)
@@ -2172,6 +2215,10 @@ def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
         print("النشر: %s" % ("مطلوب بعد الإنتاج (--publish)"
                              if publish
                              else "لا — لاحق بأمر publish الصريح"))
+        print("حارس الطول: %s"
+              % ("مسموح بتجاوز 60 ثانية (--allow-long)"
+                 if allow_long
+                 else "إيقاف فوق 60 ثانية إلا مع --allow-long"))
         if lang == "en":
             print(EN_VOICE_LICENSE_NOTE)
         return 0
@@ -2197,12 +2244,8 @@ def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
         print("الهوك: %s" % story["hook"])
         width = int(cfg["video"]["width"])
         height = int(cfg["video"]["height"])
-        images = []
-        for i, hue in enumerate(("gold", "earth", "green")):
-            img_path = os.path.join(run_dir, "scene-%d.jpg" % (i + 1))
-            demo.make_scene_image(img_path, width, height,
-                                  hue=hue, seed=7 + i)
-            images.append(img_path)
+        # الصوت أولًا (ai-shorts §6.4 + AGENTS.md §8): يُعرف
+        # الطول قبل إنفاق أي حصة صور؛ والصور بعد الحارس فقط.
         narr_dir = os.path.join(run_dir, "narration")
         os.makedirs(narr_dir, exist_ok=True)
         intro_info = long_narration.synthesize_long(
@@ -2215,12 +2258,23 @@ def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
         chapter_text, chapter_info = _fit_quick_chapter(
             story, chapter_text, chapter_info, narr_dir,
             voice_engine, model_path, lang)
-        chapter = long_video.chapter_from_text(
-            title, chapter_text, chapter_info, images,
-            moral=story["moral"])
         outro_info = long_narration.synthesize_long(
             story["question"], os.path.join(narr_dir, "outro.wav"),
             voice=voice_engine, model=model_path, lang=lang)
+        total_seconds = (intro_info["duration"]
+                         + chapter_info["duration"]
+                         + outro_info["duration"])
+        print("الطول الكلي من الصوت: %.1f ثانية" % total_seconds)
+        _guard_total_duration(total_seconds, allow_long=allow_long)
+        images = []
+        for i, hue in enumerate(("gold", "earth", "green")):
+            img_path = os.path.join(run_dir, "scene-%d.jpg" % (i + 1))
+            demo.make_scene_image(img_path, width, height,
+                                  hue=hue, seed=7 + i)
+            images.append(img_path)
+        chapter = long_video.chapter_from_text(
+            title, chapter_text, chapter_info, images,
+            moral=story["moral"])
         spec = {"title": title, "hook": story["hook"],
                 "intro": {"text": story["hook"],
                           "narration": intro_info["output"],
@@ -2231,8 +2285,14 @@ def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
                 "chapters": [chapter],
                 "width": width, "height": height,
                 "fps": int(cfg["video"]["fps"])}
+        # المحرر المضبوط في الإعدادات يُمرَّر صراحةً (بلا افتراضي
+        # — DEFAULT_HEADLESS_EDITOR ‏None): عند غيابه يرفع
+        # build_fast_draft خطأه الواضح بدل ريندر بمسار ميت.
+        # الوصول الآمن: اختبارات cmd_quick تبني cfg بلا headless.
+        _quick_editor = (cfg.get("headless") or {}).get("editor")
         result = long_video.build_fast_draft(
-            spec, out, voice=voice_engine, work_dir=run_dir)
+            spec, out, voice=voice_engine, work_dir=run_dir,
+            editor_path=expand(_quick_editor) if _quick_editor else None)
         video = _finish_video(result["output"], True, None)
         log["steps"]["video"] = {"status": "ok", "output": video,
                                  "duration": result["duration"]}
@@ -2291,7 +2351,7 @@ def cmd_check(cfg, video, long_mode=False, cut_mode=False,
 
     يرجع 0 إن نجحت كل الفحوصات، و1 عند أي فشل (أو تعذر القراءة).
     مع --cut تُفحص المدة بنطاق الشورت المقطوع (60–100ث) بدل
-    نطاق العمودي اليومي (40–60ث).
+    نطاق العمودي اليومي (50–60ث).
     مع --captions يُدقَّق أيضًا تشكيل الكابشنات العربية في
     ملفات ASS بالمجلد (حروف متصلة، RTL، بلا U+FFFD).
     مع --avatar-image تُقارن نسبة أبعاد الفيديو بنسبة صورة
@@ -2352,6 +2412,18 @@ def cmd_check(cfg, video, long_mode=False, cut_mode=False,
         except Exception as e:
             if not _json:
                 print("تحذير: تعذرت تأكيدات التغطية (%s)" % e)
+    # بوابة السرد (جولة الأنماط — مسح #2): تُلحق كفحص إضافي
+    # مثل تأكيدات التغطية تمامًا؛ بلا WAV شقيق تُتخطى بصمت.
+    try:
+        narration_check = narration_gate_lib.check_narration_gate(
+            expand(video))
+        if narration_check is not None:
+            result["checks"].append(narration_check)
+            result["passed"] = all(c["ok"]
+                                   for c in result["checks"])
+    except Exception as e:
+        if not _json:
+            print("تحذير: تعذرت بوابة السرد (%s)" % e)
     # عيّنة سلوكية (جولة v0.1.37 — مقترح tinker رقم 6): 3 لقطات
     # + معاينة 3 ثوانٍ في runs/samples/<اسم الفيديو>/ — للمراجعة
     # البصرية السريعة بلا فتح الفيديو كاملًا. لا تؤثر في النتيجة.
@@ -2425,6 +2497,26 @@ def cmd_check(cfg, video, long_mode=False, cut_mode=False,
     return 0 if (result["passed"] and manifest_ok) else 1
 
 
+def cmd_narration_gate(wav, fail_on="bad"):
+    """فحص ملف سرد WAV قبل الريندر (بوابة السرد، جولة الأنماط).
+
+    يطبع تقريرًا عربيًا ويرجع 0 إن كان الحكم ok (أو warn مع
+    --fail-on bad)، و1 عند الحكم bad (أو warn مع --fail-on warn)،
+    و2 عند خيار --fail-on غير صالح.
+    """
+    if fail_on not in ("bad", "warn"):
+        print("قيمة --fail-on غير صالحة: %s (المسموح: bad أو warn)"
+              % fail_on)
+        return 2
+    gate = narration_gate_lib.gate_narration(expand(wav))
+    print(narration_gate_lib.format_gate_report(gate))
+    if gate["verdict"] == "bad":
+        return 1
+    if gate["verdict"] == "warn" and fail_on == "warn":
+        return 1
+    return 0
+
+
 def cmd_avatar_job(cfg, args):
     """أمر تحقق نحيف لوظيفة أفاتار (جولة v0.1.38 §1+5).
 
@@ -2490,6 +2582,24 @@ def cmd_manifest(cfg, video, title=None, hook=None, story=None):
         return 1
     path = manifest_lib.write_manifest(video, man)
     print("بيان المصدر: %s" % path)
+    return 0
+
+
+def cmd_redub(cfg, video, narration, music=None, out_path=None):
+    """أعد دبلجة فيديو بسرد جديد من مساراته المنفصلة (جولة Mimvox).
+
+    غلاف رقيق فوق lib/redub.redub — لا منطق هنا: الوحدة ترفض
+    الفيديو بلا stems برسالة عربية (RedubError) وتتحقق من الخرج
+    بـffprobe. أي RedubError يُطبع ورمز الخروج 1.
+    """
+    try:
+        out = redub_lib.redub(expand(video), expand(narration),
+                              music_wav=expand(music) if music else None,
+                              out_path=expand(out_path) if out_path else None)
+    except redub_lib.RedubError as e:
+        print(str(e))
+        return 1
+    print("الخرج: %s" % out)
     return 0
 
 
@@ -2643,6 +2753,36 @@ def cmd_debug_config(profile=None, cli_overrides=None):
     return 0
 
 
+def cmd_voice_roster(args, out):
+    """voice-roster validate — تحقق قراءة فقط من ملف قائمة أصوات.
+
+    (جولة Mimvox — W2: غلاف رقيق فوق lib/voice_roster؛ لا يغيّر
+    أي افتراضي ولا يولّد صوتًا.)
+    """
+    if args.voice_roster_cmd == "validate":
+        from lib import voice_roster as _voice_roster
+        try:
+            roster = _voice_roster.load_roster(args.file)
+            warnings = _voice_roster.validate_roster(roster)
+        except _voice_roster.RosterError as e:
+            out.result({"ok": False, "error": str(e)},
+                       human_lines=["FAIL: %s" % e])
+            return 1
+        lines = ["PASS: قائمة الأصوات صالحة: %s (%d أصوات)"
+                 % (args.file, len(roster["voices"]))]
+        for voice in roster["voices"]:
+            lines.append("- %s (%s — %s)"
+                         % (voice["id"], voice["provider"],
+                            voice["scope"]))
+        lines.extend("تحذير: %s" % w for w in warnings)
+        out.result({"ok": True,
+                    "voices": [v["id"] for v in roster["voices"]],
+                    "warnings": warnings},
+                   human_lines=lines)
+        return 0
+    return 2
+
+
 def cmd_doctor(cfg, fix=False, accounts_flag=False, llm_flag=False,
                lang="ar", as_json=False):
     """فحص بيئة studio (تقرير PASS/FAIL صادق).
@@ -2693,7 +2833,7 @@ def cmd_doctor(cfg, fix=False, accounts_flag=False, llm_flag=False,
     else:
         checks = doctor.run_checks(cfg)
     # فحص الترخيص (جولة v0.1.43): حالة التجربة/الرخصة — يرفع
-    # عدّاد doctor الكلي إلى 30 (29 في run_checks + هذا الفحص).
+    # عدّاد doctor الكلي إلى 36 (35 في run_checks + هذا الفحص).
     checks = checks + [license_lib.doctor_check()]
     text, errors, warnings = doctor.format_report(checks)
     print(text)
@@ -2714,6 +2854,142 @@ def cmd_doctor(cfg, fix=False, accounts_flag=False, llm_flag=False,
         errors += llm_errors
         warnings += llm_warnings
     return 0 if errors == 0 else 1
+
+
+# ------------------------------------------------- أدوات داخلية صغيرة
+# أوامر CLI مسماة بأفعال (google-flow-mcp §6.10 بند 10 +
+# §8.3.1 بند 3.1): أغلفة رقيقة فوق سجل الأدوات الداخلية في
+# lib/concat_mcp.py — بلا منطق جديد هنا؛ المنطق والربط بدوال
+# العمال في concat_mcp. كل أمر يرجع 0 عند النجاح، و1 عند فشل
+# الاستدعاء (ومنها غياب دالة عامل — «واجهة مطلوبة»)، و2 عند
+# مدخل باطل.
+def _json_safe(value):
+    """حوّل نتيجة أداة إلى قيمة صالحة لـJSON (dict/list/
+    أوليات؛ والكائنات ← قاموس سماتها العامة؛ والباقي ← نص)."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if hasattr(value, "__dict__"):
+        return _json_safe(vars(value))
+    return str(value)
+
+
+def _tool_result_text(result):
+    """نص بشري قصير لنتيجة أداة (dict ← الحالة أولًا ثم
+    المعرّف، وإلا str)."""
+    if isinstance(result, dict):
+        for key in ("status", "state", "job_id", "id"):
+            if result.get(key) is not None:
+                return "%s=%s" % (key, result[key])
+        return json.dumps(result, ensure_ascii=False)
+    if result is None:
+        return "لا نتيجة"
+    return str(result)
+
+
+def _run_internal_tool(name, human, out=None, **kwargs):
+    """استدعِ أداة داخلية واصدر نتيجتها (JSON آمن + سطر بشري)."""
+    from lib import concat_mcp
+    try:
+        result = concat_mcp.call_tool(name, **kwargs)
+    except concat_mcp.ConcatError as e:
+        return _emit_err(out, str(e), code=1)
+    doc = {"ok": True, "tool": name, "result": _json_safe(result)}
+    return _emit_ok(out, doc, human=human(result))
+
+
+def cmd_generate_clip(prompt, aspect="9:16", duration_seconds=8,
+                      out=None):
+    """generate-clip: ابدأ توليد مقطع من برومبت (يرجع job_id فورًا)."""
+    return _run_internal_tool(
+        "generate-clip",
+        lambda r: "بدأ توليد المقطع: %s" % _tool_result_text(r),
+        out, prompt=prompt, aspect=aspect,
+        duration_seconds=duration_seconds)
+
+
+def cmd_check_job(job_id, wait_seconds=45, out=None):
+    """check-job: افحص مهمة بالمعرّف مع انتظار حتى 45 ثانية."""
+    return _run_internal_tool(
+        "check-job",
+        lambda r: "حالة المهمة %s: %s"
+                  % (job_id, _tool_result_text(r)),
+        out, job_id=job_id, wait_seconds=wait_seconds)
+
+
+def cmd_show_latest(kind=None, out=None):
+    """show-latest: اعرض أحدث مخرج (اختياريًا بنوع محدد)."""
+    return _run_internal_tool(
+        "show-latest",
+        lambda r: ("أحدث مخرج: %s" % _tool_result_text(r)
+                   if r else "لا مخرجات بعد"),
+        out, kind=kind)
+
+
+def cmd_build_storyboard(brief, target_seconds=50, out=None):
+    """build-storyboard: حوّل موجز قصة إلى ستوريبورد لقطات."""
+    from lib import concat_mcp
+    try:
+        shots = concat_mcp.call_tool(
+            "build-storyboard", brief=brief,
+            target_seconds=target_seconds)
+    except concat_mcp.ConcatError as e:
+        return _emit_err(out, str(e), code=1)
+    lines = ["الستوريبورد: %d لقطة (المدة المستهدفة %d ثانية)"
+             % (len(shots), target_seconds)]
+    for i, shot in enumerate(shots, 1):
+        lines.append("%d) إطار: %s | حركة: %s | راوٍ: %s (%.0f ث)"
+                     % (i, shot["frame_prompt"], shot["motion_prompt"],
+                        shot["narrator_text"],
+                        float(shot["duration_seconds"])))
+    doc = {"ok": True, "tool": "build-storyboard",
+           "result": _json_safe(shots)}
+    return _emit_ok(out, doc, human="\n".join(lines))
+
+
+def cmd_rank_ideas(ideas_file=None, ideas=None, out=None):
+    """rank-ideas: رتّب أفكار قصص من ملف JSON (قائمة أفكار)."""
+    if ideas is None:
+        if not ideas_file:
+            return _emit_err(
+                out, "rank-ideas يحتاج --ideas-file "
+                     "(ملف JSON بقائمة أفكار)",
+                hint="مثال: rank-ideas --ideas-file ideas.json",
+                code=2)
+        try:
+            with open(expand(ideas_file), encoding="utf-8") as f:
+                ideas = json.load(f)
+        except OSError as e:
+            return _emit_err(out, "تعذّرت قراءة ملف الأفكار: %s" % e,
+                             code=1)
+        except ValueError as e:
+            return _emit_err(out, "ملف الأفكار ليس JSON صالحًا: %s" % e,
+                             code=2)
+    from lib import concat_mcp
+    try:
+        ranked = concat_mcp.call_tool("rank-ideas", ideas=ideas)
+    except concat_mcp.ConcatError as e:
+        return _emit_err(out, str(e), code=1)
+    lines = ["الأفكار مرتبة (الأفضل أولًا):"]
+    for i, idea in enumerate(_json_safe(ranked), 1):
+        text = (idea if isinstance(idea, str)
+                else json.dumps(idea, ensure_ascii=False))
+        lines.append("%d) %s" % (i, text))
+    doc = {"ok": True, "tool": "rank-ideas",
+           "result": _json_safe(ranked)}
+    return _emit_ok(out, doc, human="\n".join(lines))
+
+
+def cmd_review_draft(draft_id, decision, note="", out=None):
+    """review-draft: راجع مسودة بقرار صريح (approve | fix | reject)."""
+    return _run_internal_tool(
+        "review-draft",
+        lambda r: "رُوجعت المسودة %s: القرار %s"
+                  % (draft_id, decision),
+        out, draft_id=draft_id, decision=decision, note=note)
 
 
 def cmd_protect(cfg):
@@ -2744,8 +3020,8 @@ def cmd_demo(cfg, out_path=None, backend="headless", dry_run=False):
         print("القصة: %s" % _plan["title"])
         print("الهوك: %s" % _plan["hook"])
         print("المشاهد: %d — الخلفية: %s — الأبعاد: %dx%d"
-              % (_plan["scenes"], backend, _plan["width"],
-                 _plan["height"]))
+              % (_plan["scenes"], _plan.get("backend", backend),
+                 _plan["width"], _plan["height"]))
         print("المخرج المتوقع: %s (لن يُنشأ في الوضع التجريبي)"
               % expand(out_path))
         return _plan
@@ -2774,7 +3050,7 @@ def cmd_demo(cfg, out_path=None, backend="headless", dry_run=False):
             scenes=_demo_scenes,
             narration={"voice": (cfg.get("narration") or {}).get(
                 "voice", "piper")},
-            extra={"backend": backend})
+            extra={"backend": result.get("backend", backend)})
         _mp = manifest_lib.write_manifest(result["output"], _man)
         print("بيان المصدر: %s" % _mp)
     except Exception as e:
@@ -3204,8 +3480,9 @@ def cmd_youtube_auth(cfg, client_secrets=None, token=None):
     secrets = expand(client_secrets or
                      cfg.get("publish", {}).get("youtube_client_secrets")
                      or "~/workspace/studio/client_secrets.json")
+    from lib import accounts as accounts_lib
     token = expand(token or cfg.get("publish", {}).get("youtube_token")
-                   or "~/workspace/studio/youtube-token.json")
+                   or accounts_lib.DEFAULT_TOKEN_PATH)
     if not os.path.isfile(secrets):
         print("ملف client_secrets غير موجود: %s" % secrets)
         print("أنشئ مشروعًا في Google Cloud Console وفعّل YouTube "
@@ -3341,6 +3618,42 @@ def cmd_long_narration(cfg, text, text_file, out_path, gap, atempo,
     print("سرد طويل (%s): %s (%.1f ثانية، %d جملة)"
           % (voice, result["output"], result["duration"],
              len(result["chunks"])))
+    return result
+
+
+def cmd_audiobook(cfg, book, out_dir, voice="piper", resume=False):
+    """كتاب صوتي: رواية إلى WAV مسوّى لكل فصل (Piper رجل افتراضيًا).
+
+    book: مسار ملف كتاب ماركداون، أو مجلد ملفات فصول
+    (chapter-*.md مرتبة، وإلا كل *.md مرتبة). out_dir: مجلد الإخراج
+    (chapter-NN.wav + manifest.json + state.json). resume: الاستئناف
+    سلوك افتراضي أصلًا (فصول مكتملة ومتحقق منها تُتخطى)؛ والعلم
+    توكيد صريح فقط. لإعادة بناء كاملة: احذف state.json وmanifest.json
+    من مجلد الإخراج أولًا. يرجع نتيجة build_audiobook (dict).
+    """
+    if os.path.isdir(expand(book)):
+        book_dir = expand(book)
+        chapter_files = sorted(
+            str(p) for p in Path(book_dir).glob("chapter-*.md")) or \
+            sorted(str(p) for p in Path(book_dir).glob("*.md"))
+        if not chapter_files:
+            raise audiobook.AudiobookError(
+                "مجلد الكتاب بلا ملفات فصول: %s" % book_dir)
+        source = chapter_files
+    else:
+        source = expand(book)
+    result = audiobook.build_audiobook(
+        source, expand(out_dir), voice=voice)
+    done = [c for c in result["chapters"] if c["status"] == "done"]
+    skipped = [c for c in done if c.get("skipped")]
+    print("كتاب صوتي (%s): %s — %d فصلًا مكتملًا (%d منها مُستأنف)، "
+          "%d فاشلًا؛ المانيفست: %s"
+          % (result["voice"], result["title"], len(done),
+             len(skipped), len(result["failed"]), result["manifest"]))
+    for number in result["failed"]:
+        entry = next(c for c in result["chapters"]
+                     if c["number"] == number)
+        print("فشل الفصل %d: %s" % (number, entry.get("error", "")))
     return result
 
 
@@ -4231,7 +4544,7 @@ def cmd_queue_validate(cfg, queue_file=None):
 
 def cmd_queue_import(cfg, text_file, title, queue_file=None, start=None):
     """استورد قصة طويلة من ملف نصي إلى الطابور — مقسَّمة لأجزاء
-    ~40–60 ثانية سردًا، كل جزء بموعد مقترح (9:00/19:00 بالتناوب).
+    ~50–60 ثانية سردًا، كل جزء بموعد مقترح (9:00/19:00 بالتناوب).
 
     يرجع 0 عند النجاح، و1 عند أي رفض (ملف مفقود/نص فارغ/عنوان
     مكرر)، و2 عند تاريخ بداية غير صالح.
@@ -4774,6 +5087,28 @@ def _print_first_scene_sample(cfg, project):
     print("")
 
 
+def _doctor_gate(cfg):
+    """بوابة doctor قبل دفعة الإنتاج (flow-agent §6.8):
+    فحوصات doctor السريعة (fast=True — بلا الفحصين البطيئين
+    التحذيريين) + فحص الترخيص؛ أي FAIL بمستوى error يوقف
+    الدفعة قبل أي إنفاق. يرجع قائمة الأخطاء الأساسية
+    (فارغة = البوابة مفتوحة). التحذيرات لا توقف الدفعة."""
+    checks = doctor.run_checks(cfg, fast=True)
+    checks = checks + [license_lib.doctor_check()]
+    return [c for c in checks
+            if not c["ok"] and c["level"] == "error"]
+
+
+def _doctor_gate_error(errors):
+    """رسالة إيقاف الدفعة من أخطاء البوابة (عربي واضح)."""
+    lines = ["توقفت الدفعة: فحص doctor وجد %d خطأ أساسي — "
+             "أصلحها أولًا (`python3 studio.py doctor`):"
+             % len(errors)]
+    for c in errors:
+        lines.append("  - %s — %s" % (c["name"], c["detail"]))
+    return "\n".join(lines)
+
+
 def cmd_daily(cfg, slot="morning", execute=False, video=None,
               moral="", question="", queue_file=None,
               auto_approve=False, backend="concat", grade=None, out=None):
@@ -4829,6 +5164,14 @@ def cmd_daily(cfg, slot="morning", execute=False, video=None,
     def publish_fn(c, v, t, cap, thumb):
         return cmd_publish(c, v, t, cap, thumbnail=thumb,
                            skip_check=True)
+
+    # بوابة doctor (flow-agent §6.8): أي خطأ أساسي يوقف
+    # الدفعة قبل أي إنفاق — بعد التخطيط وقبل التنفيذ.
+    _gate_errors = _doctor_gate(cfg)
+    if _gate_errors:
+        return _emit_err(out, _doctor_gate_error(_gate_errors),
+                         hint="أصلح الأخطاء ثم أعد `daily --execute`",
+                         code=doctor.DOCTOR_FAIL_EXIT)
 
     try:
         rc, _result = daily.execute_daily(
@@ -4924,6 +5267,14 @@ def cmd_batch(cfg, count=1, source="openmontage", execute=False,
     def thumbnail_fn(v, hook, out):
         path, _sec, _lines = thumbnail.make_thumbnail(v, hook, out)
         return path
+
+    # بوابة doctor (flow-agent §6.8): أي خطأ أساسي يوقف
+    # الدفعة قبل أي إنفاق — بعد التخطيط وقبل التنفيذ.
+    _gate_errors = _doctor_gate(cfg)
+    if _gate_errors:
+        return _emit_err(out, _doctor_gate_error(_gate_errors),
+                         hint="أصلح الأخطاء ثم أعد `batch --execute`",
+                         code=doctor.DOCTOR_FAIL_EXIT)
 
     try:
         rc, _result = batch_lib.execute_batch(
@@ -5128,7 +5479,7 @@ def cmd_tiktok_status(cfg):
 
 # ------------------------------------------- tiktok-long (النسخة الطويلة)
 def cmd_tiktok_long(cfg, video_a, video_b, title, caption="",
-                    moral="", kind="full", out_dir=None,
+                    moral="", out_dir=None,
                     max_seconds=None, dry_run=False, part_tags=None):
     """ادمج فيديوهين قصيرين في النسخة الطويلة اليومية لـ TikTok
     (65–110 ثانية) + حزمة رفع لمهمة متصفح — بلا نشر وبلا شبكة.
@@ -5167,7 +5518,7 @@ def cmd_tiktok_long(cfg, video_a, video_b, title, caption="",
     try:
         result = tiktok_long_lib.write_long_bundle(
             bundle_dir, expand(video_a), expand(video_b),
-            title, caption or "", moral=moral, kind=kind,
+            title, caption or "", moral=moral,
             part_tags=part_tags, max_seconds=max_seconds)
     except (tiktok_long_lib.TikTokLongError,
             tiktok_lib.TikTokPublishError) as e:
@@ -5178,8 +5529,8 @@ def cmd_tiktok_long(cfg, video_a, video_b, title, caption="",
     print("الفيديو المدمج: %s (%.1f ثانية، %d×%d، %d بايت)"
           % (info["video"], info["duration"],
              info["width"], info["height"], info["size"]))
-    print("النوع: %s — العنوان: %s"
-          % (kind, tiktok_long_lib.long_title(title, kind)))
+    print("العنوان: %s"
+          % tiktok_long_lib.long_title(title))
     print("عدد حروف الكابشن: %d / %d"
           % (len(result["caption"]), tiktok_lib.TIKTOK_CAPTION_LIMIT))
     print("البيانات: %s" % result["metadata_path"])
@@ -7102,6 +7453,7 @@ STAR_GATED_COMMANDS = frozenset((
 
 COMMERCIAL_COMMANDS = frozenset((
     "run", "produce", "assemble", "long-video", "long-narration",
+    "audiobook",
     "daily", "batch", "run-queue", "publish", "schedule",
     "client-run", "process-queue", "orders", "script", "thumbnail",
     "quote-cards", "scene-plan", "ideas", "fix-audio", "grade",
@@ -8769,6 +9121,35 @@ def cmd_arabic_text(args, out):
     return _at.main(argv)
 
 
+def cmd_phoneme_coverage(args, out):
+    """تحليل تغطية الفونيمات لنص تسجيل عربي (النمط 8 من Mimvox)."""
+    from lib import phoneme_coverage as _pc
+    argv = []
+    if args.text is not None:
+        argv += ["--text", args.text]
+    else:
+        argv += ["--file", args.file]
+    if args.json:
+        argv += ["--json"]
+    return _pc.main(argv)
+
+
+def cmd_tts_serve(args, out):
+    """خدمة TTS محلية بصوت Piper: خادم HTTP متوافق مع OpenAI (النمط 6).
+
+    أمر حاجب (يعمل حتى Ctrl-C) — هذا متعمَّد لخادم.
+    """
+    from lib import tts_service as _ts
+    return _ts.main(["serve", "--port", str(args.port),
+                     "--host", args.host])
+
+
+def cmd_tts_mcp(args, out):
+    """خدمة TTS محلية بصوت Piper: خادم MCP على stdio (النمط 6)."""
+    from lib import tts_service as _ts
+    return _ts.main(["mcp"])
+
+
 def cmd_model_router(args, out):
     """موجّه النماذج: generate|budget|usage|review|bakeoff."""
     from lib import bakeoff as _bakeoff
@@ -9114,6 +9495,14 @@ def main():
     sub.add_parser("llm-status",
                    help="حالة مزودي الذكاء: السلسلة + التهدئة + "
                         "عدادات اليوم (قراءة فقط)")
+    p = sub.add_parser("voice-roster",
+                       help="قائمة الأصوات: تحقق من ملف roster "
+                            "(قراءة فقط)")
+    vr = p.add_subparsers(dest="voice_roster_cmd", required=True)
+    p_val = vr.add_parser("validate",
+                          help="تحقق من ملف قائمة أصوات (PASS/FAIL)")
+    p_val.add_argument("--file", required=True,
+                       help="مسار ملف YAML لقائمة الأصوات")
     p = sub.add_parser("debug-config",
                        help="الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)")
     p.add_argument("--profile", default=None,
@@ -9130,7 +9519,7 @@ def main():
                    help="فيديو طويل أفقي 1280×720 (8–12 دقيقة)")
     p.add_argument("--cut", action="store_true",
                    help="شورت مقطوع من فيديو طويل — المدة 60–100 "
-                        "ثانية بدل 40–60 ثانية للعمودي اليومي")
+                        "ثانية بدل 50–60 ثانية للعمودي اليومي")
     p.add_argument("--json", action="store_true",
                    default=argparse.SUPPRESS,
                    help="اطبع التقرير JSON بدل النص العربي — "
@@ -9147,12 +9536,29 @@ def main():
                    default="native",
                    help="سياسة نسبة الأبعاد مع --avatar-image "
                         "(الافتراضي: native)")
+    p = sub.add_parser("narration-gate",
+                       help="فحص ملف سرد WAV قبل الريندر (بوابة السرد)")
+    p.add_argument("--wav", required=True, help="ملف السرد WAV")
+    p.add_argument("--fail-on", choices=["bad", "warn"], default="bad",
+                   help="متى يفشل الأمر: bad (الافتراضي — القطع أو "
+                        "القمة أو الهمس أو الضجيج) أو warn (أي تحذير)")
     p = sub.add_parser("manifest",
                        help="ولّد بيان مصدر لفيديو موجود (مصدر يدوي)")
     p.add_argument("--video", required=True, help="ملف الفيديو mp4")
     p.add_argument("--title", help="عنوان الفيديو (افتراضي: اسم الملف)")
     p.add_argument("--hook", default="", help="هوك الفيديو")
     p.add_argument("--story", default="", help="نص القصة")
+    p = sub.add_parser("redub",
+                       help="أعد دبلجة فيديو بسرد جديد من مساراته "
+                            "المنفصلة (يرفض الفيديو المخلوط بلا stems)")
+    p.add_argument("--video", required=True, help="ملف الفيديو mp4")
+    p.add_argument("--narration", required=True,
+                   help="ملف السرد الجديد WAV")
+    p.add_argument("--music",
+                   help="ملف موسيقى اختياري — يُمزج بمستوى موسيقى "
+                        "المصدر المقاس (أو الافتراضي بلا stem)")
+    p.add_argument("--out", help="ملف الفيديو الناتج (الافتراضي: "
+                                 "<الاسم>.redub.mp4 بجانب الأصلي)")
     p = sub.add_parser("avatar-job",
                        help="تحقق من وظيفة أفاتار ناطق (JSON) أو اطبع "
                             "مثالًا أو اعرض ملفات العتاد")
@@ -9317,8 +9723,7 @@ def main():
                    help="طبقة بصرية فوق الفيديو: burn أو grain — "
                         "قابلة للتكرار")
     p.add_argument("--assets-dir",
-                   help="مجلد أصول بديل (يتجاوز QISAS_ASSETS_DIR "
-                        "والمجلد الافتراضي)")
+                   help="مجلد أصول بديل (يتجاوز QISAS_ASSETS_DIR)")
     p = sub.add_parser("clean-audio",
                          help="قص صمت الصوت الخام عبر Auto-Editor "
                               "(أبدًا على السرد النهائي)")
@@ -9455,11 +9860,56 @@ def main():
     p.add_argument("--allow-fallback", action="store_true",
                    help="اسمح بقصة مدمجة من القوالب عند فشل LLM "
                         "(بدونه: يتوقف quick عند الفشل)")
+    p.add_argument("--allow-long", action="store_true",
+                   help="اسمح بفيديو يتجاوز 60 ثانية (بدونه: يوقف "
+                        "حارس الطول الإنتاج بعد الصوت وقبل أي صور)")
     p.add_argument("--dry-run", action="store_true",
                    help="اطبع الخطة فقط دون إنتاج")
     p.add_argument("--publish", action="store_true",
                    help="انشر الفيديو بعد إنتاجه (بدونه: بلا نشر — "
                         "انشر لاحقًا بأمر publish الصريح)")
+    # أوامر داخلية صغيرة مسماة بأفعال (google-flow-mcp §6.10 +
+    # §8.3.1): أغلفة CLI فوق سجل الأدوات الداخلية في
+    # lib/concat_mcp.py — بلا خادم MCP خارجي.
+    p = sub.add_parser("generate-clip",
+                       help="ابدأ توليد مقطع من برومبت (يرجع job_id فورًا)")
+    p.add_argument("--prompt", required=True,
+                   help="برومبت المقطع")
+    p.add_argument("--aspect", default="9:16",
+                   help="نسبة العرض (الافتراضي 9:16)")
+    p.add_argument("--duration-seconds", type=int, default=8,
+                   help="مدة المقطع بالثواني (الافتراضي 8)")
+    p = sub.add_parser("check-job",
+                       help="افحص مهمة بالمعرّف مع انتظار حتى 45 ثانية")
+    p.add_argument("--job-id", required=True,
+                   help="معرّف المهمة")
+    p.add_argument("--wait-seconds", type=int, default=45,
+                   help="مهلة الانتظار بالثواني (الافتراضي 45)")
+    p = sub.add_parser("show-latest",
+                       help="اعرض أحدث مخرج (اختياريًا بنوع محدد)")
+    p.add_argument("--kind", default=None,
+                   help="نوع المخرج (بلاه: أي نوع)")
+    p = sub.add_parser("build-storyboard",
+                       help="حوّل موجز قصة إلى ستوريبورد لقطات")
+    p.add_argument("--brief", required=True,
+                   help="موجز القصة")
+    p.add_argument("--target-seconds", type=int, default=50,
+                   help="المدة المستهدفة بالثواني (الافتراضي 50)")
+    p = sub.add_parser("rank-ideas",
+                       help="رتّب أفكار قصص من ملف JSON (الأفضل أولًا)")
+    p.add_argument("--ideas-file", required=True,
+                   help="ملف JSON بقائمة أفكار (كل فكرة قاموس فيه "
+                        "title وscores بالمعايير الخمسة)")
+    p = sub.add_parser("review-draft",
+                       help="راجع مسودة بقرار صريح "
+                            "(approve | fix | reject)")
+    p.add_argument("--draft-id", required=True,
+                   help="معرّف المسودة")
+    p.add_argument("--decision", required=True,
+                   choices=["approve", "fix", "reject"],
+                   help="القرار: approve | fix | reject")
+    p.add_argument("--note", default="",
+                   help="ملاحظة المراجعة (اختياري)")
     p = sub.add_parser("expand-motion-prompts",
                        help="وسّع موجّهات حركة قصيرة من JSON إلى "
                             "موجّهات مفصلة (أمر صريح — بلا إنتاج)")
@@ -9919,6 +10369,21 @@ def main():
                    dest="cmd_lang",
                    help="لغة السرد: ar (العربية، الافتراضي) أو en "
                         "(الإنجليزية). " + EN_VOICE_LICENSE_NOTE)
+    p = sub.add_parser("audiobook",
+                       help="كتاب صوتي: رواية إلى WAV مسوّى لكل فصل "
+                            "(Piper رجل افتراضيًا) + manifest.json")
+    p.add_argument("--book", required=True,
+                   help="ملف كتاب ماركداون، أو مجلد ملفات فصول "
+                        "(chapter-*.md)")
+    p.add_argument("--out", required=True,
+                   help="مجلد الإخراج (chapter-NN.wav + manifest.json "
+                        "+ state.json)")
+    p.add_argument("--resume", action="store_true",
+                   help="استئناف تشغيل سابق (سلوك افتراضي أصلًا؛ "
+                        "الفصول المكتملة والمتحقق منها تُتخطى)")
+    p.add_argument("--voice", default=None,
+                   help="صوت السرد: piper (الراوي الرجل، الافتراضي) "
+                        "أو gtts أو supertonic-M1 (صوت ثانٍ اختياري)")
     p = sub.add_parser("quote-cards",
                        help="توليد بطاقات الاقتباس الثلاث 720×1280")
     p.add_argument("--ibra", required=True, help="نص العبرة")
@@ -9992,7 +10457,7 @@ def main():
                     help="ملف طابور بديل (الافتراضي من config.yaml)")
     qi = qp.add_parser("import",
                        help="استيراد قصة طويلة من ملف نصي — تقسيم "
-                            "لأجزاء 40–60 ثانية سردًا")
+                            "لأجزاء 50–60 ثانية سردًا")
     qi.add_argument("--file", required=True, help="ملف نص القصة")
     qi.add_argument("--title", required=True, help="عنوان القصة")
     qi.add_argument("--queue-file",
@@ -10188,12 +10653,11 @@ def main():
                        help="دمج فيديوهين في النسخة الطويلة اليومية "
                             "لـ TikTok (65–110 ث) + حزمة رفع")
     p.add_argument("--video-a", required=True,
-                   help="الفيديو الأول (mp4 عمودي 40–60 ث)")
+                   help="الفيديو الأول (mp4 عمودي 50–60 ث)")
     p.add_argument("--video-b", required=True,
-                   help="الفيديو الثاني (mp4 عمودي 40–60 ث)")
+                   help="الفيديو الثاني (mp4 عمودي 50–60 ث)")
     p.add_argument("--title", required=True,
-                   help="عنوان القصة (لـ«القصة كاملة») أو وصف الزوج "
-                        "(مع --kind two)")
+                   help="عنوان القصة (لـ«القصة كاملة»)")
     p.add_argument("--caption", default=None,
                    help="نص القصة للكابشن (افتراضي: العنوان فقط)")
     p.add_argument("--moral", default="",
@@ -10202,9 +10666,6 @@ def main():
                    help="وسوم الأجزاء المدمجة مفصولة بمسافات "
                         "(مثال: \"#الجزء_الأول #الجزء_الثاني\") — "
                         "تُلحق سطرًا قبل الوسوم الأربعة")
-    p.add_argument("--kind", choices=["full", "two"], default="full",
-                   help="full: «القصة كاملة» لجزأي قصة واحدة؛ "
-                        "two: «قصتان مؤثرتان» لقصتين منفردتين")
     p.add_argument("--out-dir", default=None,
                    help="مجلد الحزمة (افتراضي: videos/tiktok-long-<وقت>)")
     p.add_argument("--max-seconds", type=float, default=None,
@@ -10861,6 +11322,25 @@ def main():
                    help="حد الاقتطاع مع --truncate (افتراضي 100)")
     p.add_argument("--ellipsis", default="",
                    help="لاحقة الاقتطاع مع --truncate (افتراضي بلا)")
+    p = sub.add_parser("phoneme-coverage",
+                       help="تحليل تغطية الفونيمات لنص تسجيل عربي")
+    _grp = p.add_mutually_exclusive_group(required=True)
+    _grp.add_argument("--text", metavar="TEXT",
+                      help="نص التسجيل مباشرة")
+    _grp.add_argument("--file", metavar="PATH",
+                      help="ملف نص التسجيل (UTF-8)")
+    p.add_argument("--json", action="store_true",
+                   help="اطبع التقرير كاملًا JSON")
+    p = sub.add_parser("tts-serve",
+                       help="خدمة TTS محلية بصوت Piper "
+                            "(HTTP متوافق مع OpenAI)")
+    p.add_argument("--port", type=int, default=8000,
+                   help="المنفذ (افتراضي 8000)")
+    p.add_argument("--host", default="127.0.0.1",
+                   help="المضيف (loopback فقط — افتراضي 127.0.0.1)")
+    sub.add_parser("tts-mcp",
+                   help="خدمة TTS محلية بصوت Piper "
+                        "(خادم MCP على stdio)")
     p = sub.add_parser("model-router",
                        help="موجّه النماذج (الحالي): توليد واحد + "
                             "ميزانيات + مراجعة ثانية + bakeoff")
@@ -11095,6 +11575,8 @@ def main():
         return cmd_doctor(cfg, fix=args.fix, accounts_flag=args.accounts,
                           llm_flag=args.llm, lang=lang,
                           as_json=bool(getattr(args, "json", False)))
+    if args.cmd == "voice-roster":
+        return cmd_voice_roster(args, _out)
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
     # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":
@@ -11171,6 +11653,12 @@ def main():
         return cmd_dep_audit(args, _out)
     if args.cmd == "arabic-text":
         return cmd_arabic_text(args, _out)
+    if args.cmd == "phoneme-coverage":
+        return cmd_phoneme_coverage(args, _out)
+    if args.cmd == "tts-serve":
+        return cmd_tts_serve(args, _out)
+    if args.cmd == "tts-mcp":
+        return cmd_tts_mcp(args, _out)
     if args.cmd == "model-router":
         return cmd_model_router(args, _out)
     if args.cmd == "stock-dashboard":
@@ -11409,6 +11897,9 @@ def main():
     if args.cmd == "manifest":
         return cmd_manifest(cfg, args.video, title=args.title,
                             hook=args.hook, story=args.story)
+    if args.cmd == "redub":
+        return cmd_redub(cfg, args.video, args.narration,
+                         music=args.music, out_path=args.out)
     if args.cmd == "avatar-job":
         return cmd_avatar_job(cfg, args)
     if args.cmd == "check":
@@ -11420,6 +11911,8 @@ def main():
                              avatar_image=args.avatar_image,
                              aspect_policy=args.aspect_policy,
                              out=_out)
+    if args.cmd == "narration-gate":
+        return cmd_narration_gate(args.wav, fail_on=args.fail_on)
     if args.cmd == "fix-audio":
         return cmd_fix_audio(cfg, args.video,
                              scene_audio=args.scene_audio or None,
@@ -11761,7 +12254,26 @@ def main():
                          out_path=expand(args.out) if args.out else None,
                          dry_run=args.dry_run,
                          allow_fallback=args.allow_fallback,
-                         publish=args.publish)
+                         publish=args.publish,
+                         allow_long=args.allow_long)
+    if args.cmd == "generate-clip":
+        return cmd_generate_clip(args.prompt, aspect=args.aspect,
+                                 duration_seconds=args.duration_seconds,
+                                 out=_out)
+    if args.cmd == "check-job":
+        return cmd_check_job(args.job_id,
+                             wait_seconds=args.wait_seconds, out=_out)
+    if args.cmd == "show-latest":
+        return cmd_show_latest(kind=args.kind, out=_out)
+    if args.cmd == "build-storyboard":
+        return cmd_build_storyboard(args.brief,
+                                    target_seconds=args.target_seconds,
+                                    out=_out)
+    if args.cmd == "rank-ideas":
+        return cmd_rank_ideas(ideas_file=args.ideas_file, out=_out)
+    if args.cmd == "review-draft":
+        return cmd_review_draft(args.draft_id, args.decision,
+                                note=args.note, out=_out)
     if args.cmd == "expand-motion-prompts":
         return cmd_expand_motion_prompts(cfg, args.prompts, args.out)
     if args.cmd == "seo-check":
@@ -12057,6 +12569,21 @@ def main():
             print(str(e))
             return 2
         return 0
+    if args.cmd == "audiobook":
+        try:
+            result = cmd_audiobook(cfg, args.book, args.out,
+                                   voice=args.voice or _default_voice(cfg),
+                                   resume=args.resume)
+        except audiobook.AudiobookError as e:
+            print("فشل الكتاب الصوتي: %s" % e)
+            return 1
+        except OSError as e:
+            print("فشل قراءة ملف الكتاب: %s" % e)
+            return 1
+        except ValueError as e:
+            print(str(e))
+            return 2
+        return 0 if result["ok"] else 1
     if args.cmd == "quote-cards":
         try:
             paths = watermark.generate_quote_cards(
@@ -12150,7 +12677,7 @@ def main():
     if args.cmd == "tiktok-long":
         return cmd_tiktok_long(
             cfg, args.video_a, args.video_b, args.title,
-            caption=args.caption, moral=args.moral, kind=args.kind,
+            caption=args.caption, moral=args.moral,
             out_dir=args.out_dir, max_seconds=args.max_seconds,
             dry_run=args.dry_run, part_tags=args.part_tags)
     if args.cmd == "ab":

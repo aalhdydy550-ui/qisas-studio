@@ -421,6 +421,12 @@ class TestRealStudioSchema(unittest.TestCase):
     (release-guard وworkflow-check وdep-audit وarabic-text) = 138،
     والأمر الفرعي الرابع ``publish-guard matrix``.
     جولة يوتيوب للربح: 138 + أمر واحد (subscribe-cta) = 139.
+    جولة أنماط المشاريع v0.1.68: 139 + 6 أوامر داخلية صغيرة
+    (generate-clip/check-job/show-latest/build-storyboard/
+    rank-ideas/review-draft) = 145.
+    جولة أنماط Mimvox: 145 + 7 أوامر جديدة
+    (narration-gate/voice-roster/audiobook/redub/
+    phoneme-coverage/tts-serve/tts-mcp) = 152.
     """
 
     def _live_schema(self):
@@ -432,10 +438,10 @@ class TestRealStudioSchema(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
         return json.loads(proc.stdout)
 
-    def test_live_schema_lists_new_commands_and_count_139(self):
+    def test_live_schema_lists_new_commands_and_count_152(self):
         doc = self._live_schema()
         names = [c["name"] for c in doc["commands"]]
-        self.assertEqual(len(names), 139)
+        self.assertEqual(len(names), 152)
         self.assertEqual(len(names), len(set(names)))
         for want in ("release-guard", "workflow-check",
                      "dep-audit", "arabic-text", "subscribe-cta"):

@@ -8,12 +8,14 @@ facebook-cli يُستبدل بمحاكاة؛ وتوكن يوتيوب ملف مؤ
 إنشاء مضبوط (os.utime)؛ ورصيد Veo من إعداد مؤقت.
 """
 import datetime
+import io
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -102,6 +104,36 @@ class TestYoutubeToken(unittest.TestCase):
             c = accounts.check_youtube_token(cfg, today=TODAY)
         self.assertFalse(c["ok"])
         self.assertEqual(c["level"], "warn")
+
+    def test_legacy_token_used_when_unconfigured(self):
+        # ع4: بلا مسار صريح في الإعداد، توكن في الموقع القديم
+        # داخل المستودع يُقبل مع تنبيه stderr يسمّي النقل.
+        with tempfile.TemporaryDirectory() as td:
+            legacy = _token_file(td, 1)
+            missing = os.path.join(td, "nope.json")
+            with mock.patch.object(accounts, "DEFAULT_TOKEN_PATH",
+                                   missing), mock.patch.object(
+                    accounts, "LEGACY_TOKEN_PATH", legacy):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    c = accounts.check_youtube_token({}, today=TODAY)
+            self.assertTrue(c["ok"])
+            self.assertIn("موقعه القديم", err.getvalue())
+
+    def test_explicit_missing_token_not_replaced_by_legacy(self):
+        # ع4: مسار صريح مفقود يُبلَّغ مفقودًا — لا يُستبدل بصمت
+        # بتوكن قديم في موقع آخر (وإلا أخفى الفحص الغياب).
+        with tempfile.TemporaryDirectory() as td:
+            legacy = _token_file(td, 1)
+            missing = os.path.join(td, "nope.json")
+            cfg = {"publish": {"youtube_token": os.path.join(
+                td, "other-missing.json")}}
+            with mock.patch.object(accounts, "DEFAULT_TOKEN_PATH",
+                                   missing), mock.patch.object(
+                    accounts, "LEGACY_TOKEN_PATH", legacy):
+                c = accounts.check_youtube_token(cfg, today=TODAY)
+            self.assertFalse(c["ok"])
+            self.assertEqual(c["level"], "warn")
 
     def test_fresh_token_passes_with_days_left(self):
         with tempfile.TemporaryDirectory() as td:
