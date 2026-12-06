@@ -39,6 +39,10 @@ __all__ = [
     "log_rate_limit", "call_with_retry",
     "routine_backoff_delay", "routine_backoff_sequence",
     "ROUTINE_BACKOFF_FIRST_SECONDS", "ROUTINE_BACKOFF_MAX_SECONDS",
+    "GENERATION_FAILURE_CLASSES", "GENERATION_MAX_ATTEMPTS",
+    "GENERATION_BASE_DELAY_SECONDS", "GENERATION_MAX_DELAY_SECONDS",
+    "generation_delay_for", "generation_delay_sequence",
+    "should_retry_generation", "GenerationRetryPolicy",
 ]
 
 _LOG = logging.getLogger("studio.retry_policy")
@@ -587,3 +591,113 @@ def routine_backoff_sequence(count, jitter=False, rng=None):
         return []
     return [routine_backoff_delay(i, jitter=jitter, rng=rng)
             for i in range(count)]
+
+
+# ============================================================
+# إعادة محاولة توليدات Veo/Flow — جولة أنماط ديسمبر 2026
+# (google-flow-mcp §6.3/§8 — البند 1.2 + flow-agent §6.6)
+#
+# تصنيف الأعطال نفسه في lib/failure_classify:
+# transient (مؤقت — يُعاد) / permanent (دائم — لا يُعاد) /
+# credits_exhausted (نفاد كريدت — لا يُعاد أبدًا، فإعادة
+# المحاولة هنا صرف جديد بلا رصيد). حد أقصى 3 محاولات
+# إجمالًا مع فاصل متزايد (10ث ثم 20ث ثم 40ث، سقف 120ث).
+# هذه الطبقة للتوليد فقط — قاعدة الإيقاف عند 429 في
+# lib/model_router.py لا تُمسّ إطلاقًا (طبقة توجيه نماذج
+# مستقلة).
+# ============================================================
+
+GENERATION_FAILURE_CLASSES = ("transient", "permanent",
+                              "credits_exhausted")
+GENERATION_MAX_ATTEMPTS = 3
+GENERATION_BASE_DELAY_SECONDS = 10.0
+GENERATION_MAX_DELAY_SECONDS = 120.0
+
+
+def generation_delay_for(attempt, jitter=True, rng=None):
+    """فاصل الانتظار قبل إعادة محاولة التوليد رقم attempt
+    (0-based): أسّي 10 × 2**attempt مسقوفًا بـ120 ثانية.
+
+    مع jitter (الافتراضي): uniform(0, delay) — نفس نمط
+    RetryPolicy.delay_for فيمنع تزامن إعادة المحاولات.
+    attempt سالب يُعامل كصفر.
+    """
+    index = max(int(attempt), 0)
+    delay = min(GENERATION_BASE_DELAY_SECONDS * (2 ** index),
+                GENERATION_MAX_DELAY_SECONDS)
+    if jitter and delay > 0:
+        delay = (rng or random).uniform(0, delay)
+    return delay
+
+
+def generation_delay_sequence(count, jitter=False, rng=None):
+    """تسلسل فواصل إعادة محاولة التوليد لأول count محاولة.
+
+    بلا jitter (الافتراضي): [10, 20, 40] — القيم الدقيقة.
+    count ≤ 0 ← قائمة فارغة.
+    """
+    count = int(count)
+    if count <= 0:
+        return []
+    return [generation_delay_for(i, jitter=jitter, rng=rng)
+            for i in range(count)]
+
+
+def should_retry_generation(failure_class, attempts_made,
+                            max_attempts=GENERATION_MAX_ATTEMPTS):
+    """هل تُعاد محاولة التوليد؟
+
+    failure_class: من classify_generation_failure
+    (transient/permanent/credits_exhausted). يُعاد المؤقت
+    فقط، وما دام عدد المحاولات المنفَّذة دون الحد الأقصى
+    (3 افتراضيًا). نفاد الكريدت والدائم لا يُعادان أبدًا —
+    إعادة المحاولة هناك صرف جديد بلا فائدة.
+    """
+    if failure_class != "transient":
+        return False
+    try:
+        made = int(attempts_made)
+        limit = int(max_attempts)
+    except (TypeError, ValueError):
+        return False
+    return made < limit
+
+
+class GenerationRetryPolicy:
+    """سياسة إعادة محاولة توليد: حدّ محاولات + فاصل متزايد.
+
+    max_attempts: إجمالي المحاولات (الافتراضي 3).
+    base_delay / max_delay: الفاصل الأول وسقفه (ثوانٍ).
+    jitter: تراجع أسّي مع jitter كامل. rng: مولّد عشوائي
+    قابل للحقن (للاختبارات).
+    """
+
+    def __init__(self, max_attempts=GENERATION_MAX_ATTEMPTS,
+                 base_delay=GENERATION_BASE_DELAY_SECONDS,
+                 max_delay=GENERATION_MAX_DELAY_SECONDS,
+                 jitter=True, rng=None):
+        max_attempts = int(max_attempts)
+        if max_attempts < 1:
+            raise ValueError(
+                "max_attempts يجب أن يكون 1 أو أكثر (أُعطي %d)"
+                % max_attempts)
+        if base_delay < 0 or max_delay < 0:
+            raise ValueError("الفواصل الزمنية لا تكون سالبة")
+        self.max_attempts = max_attempts
+        self.base_delay = float(base_delay)
+        self.max_delay = float(max_delay)
+        self.jitter = bool(jitter)
+        self._rng = rng or random
+
+    def delay_for(self, attempt):
+        """فاصل الانتظار قبل إعادة المحاولة رقم attempt."""
+        index = max(int(attempt), 0)
+        delay = min(self.base_delay * (2 ** index), self.max_delay)
+        if self.jitter and delay > 0:
+            delay = self._rng.uniform(0, delay)
+        return delay
+
+    def should_retry(self, failure_class, attempts_made):
+        """هل تُعاد المحاولة؟ (انظر should_retry_generation)."""
+        return should_retry_generation(failure_class, attempts_made,
+                                       self.max_attempts)

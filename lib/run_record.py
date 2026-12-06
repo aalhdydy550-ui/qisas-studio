@@ -114,7 +114,7 @@ def resolve_settings(cfg, extra=None):
         "grade": extra.get("grade"),
         "watermark": extra.get("watermark", True),
         "video_size": "%sx%s" % (video.get("width"), video.get("height")),
-        "duration_min_seconds": video.get("duration_min_seconds", 40),
+        "duration_min_seconds": video.get("duration_min_seconds", 50),
         "duration_max_seconds": video.get("duration_max_seconds", 60),
         "veo_balance_units": veo.get("balance_units"),
         "veo_balance_updated_at": _iso(veo.get("updated_at")),
@@ -311,3 +311,39 @@ def detect_crashed(runs_dir, force=False):
         if updated is not None:
             crashed.append((path, updated))
     return crashed
+
+
+# ============================================================
+# محوّل إلى سجل التوليد الموحّد — جولة أنماط ديسمبر 2026
+# (flow-agent §6.2: توحيد cost_ledger + run_record +
+# job_registry في مخزن SQLite واحد — قرار المنسق: يُبنى فوق
+# القائم لا مخزن جديد منافس)
+#
+# سجلات التشغيل JSON أعلاه باقية كما هي (واجهتها وسلوكها
+# بلا مساس)؛ وهذه الدالة فقط تعكس طلب توليد في مخزن
+# `lib/job_registry` الموحّد (runs/flow.db) — best-effort:
+# تعذّر العكس لا يكسر التشغيل، ويرجع None عندها.
+# ============================================================
+
+def mirror_generation(runs_dir, job_id, prompt=None, kind="video",
+                      status="queued", file_path=None, model=None,
+                      quality=None, duration_seconds=None,
+                      credits_spent=None, credits_certain=True,
+                      error=None):
+    """اعكس طلب توليد في المخزن الموحّد (runs/flow.db).
+
+    runs_dir: مجلد runs. job_id: معرّف المهمة (من
+    job_registry.start_job). status: إحدى الحالات الخمس
+    الصريحة (queued/running/succeeded/failed/empty).
+    يرجع سجل التوليد بعد العكس، أو None إن تعذّر العكس.
+    """
+    try:
+        from lib import job_registry as _jr
+        return _jr.record_generation(
+            runs_dir, job_id, prompt=prompt, kind=kind,
+            status=status, file_path=file_path, model=model,
+            quality=quality, duration_seconds=duration_seconds,
+            credits_spent=credits_spent,
+            credits_certain=credits_certain, error=error)
+    except Exception:
+        return None

@@ -51,6 +51,14 @@
 رموز الخروج (مثل `seo-check`): 0 سليم، 1 تقرير غير سليم
 (بوابة قبل الإنتاج)، 2 مدخل فاسد.
 
+إضافة (جولة v0.1.68 — story-video §6.3/§6.5/§6.6): قائمة فحص
+القصة من 10 بنود (`check_story_checklist` — حقول معلنة
+اختيارية؛ البند غير المقاس لا يُفشل البوابة)، وعدّاد أسئلة
+مفتوحة «سؤال جديد كل 10 ثوانٍ» (`check_question_cadence`)،
+وحقل «قواعد/وعود» في السكريبت (`rules` + `numbered_fact` —
+كل قاعدة لها مشهد دفع موثّق). كلها مدمجة في `check_script`
+كفحوصات إضافية بنفس اتفاقية ok True/False/None.
+
 التوصيل كأمر `script-check` في `studio.py` ليس من هذه الوحدة؛
 `cmd_script_check(args)` جاهزة للتوصيل بنمط `cmd_*` المتبع.
 """
@@ -64,10 +72,10 @@ from lib import caption_check
 from lib import dna as dna_lib
 from lib import ideas as ideas_lib
 
-# نطاق مدة الشورت بالثواني (صيغة الاستوديو: 40–60 ثانية).
-MIN_DURATION_SECONDS = 40
+# نطاق مدة الشورت بالثواني (صيغة الاستوديو: 50–60 ثانية).
+MIN_DURATION_SECONDS = 50
 MAX_DURATION_SECONDS = 60
-# عدد المشاهد/النبضات لشورت 40–60ث (قواعد `lib/ideas.py`).
+# عدد المشاهد/النبضات لشورت 50–60ث (قواعد `lib/ideas.py`).
 MIN_SCENES = 5
 MAX_SCENES = 7
 # عتبة الهوك: أقل من 6 «ضعيف — يُستبعد» حسب جدول maquina.
@@ -100,7 +108,65 @@ _ISSUE_META = {
     "parts_ending": ("SC-PARTS-001", "high"),
     "parts_unmeasured": ("SC-PARTS-002", "medium"),
     "duration": ("SC-DURATION-001", "medium"),
+    "story_cold_open": ("SC-STORY-001", "medium"),
+    "story_dilemma": ("SC-STORY-002", "medium"),
+    "story_twist": ("SC-STORY-003", "medium"),
+    "story_rules": ("SC-STORY-004", "medium"),
+    "story_price": ("SC-STORY-005", "medium"),
+    "story_relief": ("SC-STORY-006", "medium"),
+    "story_last_line": ("SC-STORY-007", "medium"),
+    "story_choice": ("SC-STORY-008", "medium"),
+    "story_kid": ("SC-STORY-010", "medium"),
+    "question_cadence": ("SC-QUEST-001", "medium"),
 }
+
+# --- قائمة فحص القصة من 10 بنود (story-video §6.3، جولة v0.1.68) ---
+# البنود تُقاس من حقول معلنة اختيارية في السكريبت (انظر
+# check_story_checklist)؛ فالبند بلا حقل معلن «غير مقاس»
+# (ok=None) لا يُفشل البوابة — مثل المدة غير المقاسة — والبند
+# المعلن الفاشل وحده يُفشلها. البند 9 (بلا حشو) إرشادي دائمًا:
+# يُبلَّغ ولا يُفشل أبدًا.
+# الحقول الاختيارية: cold_open {moment, clock}، dilemma
+# {cost, text}، twist_fraction (0–1) أو twist_at_seconds،
+# rules [{rule, payoff_scene}] + numbered_fact، unpaid_price،
+# false_relief، last_line، choice {options: [أ، ب]}،
+# kid_test {ok, note}.
+_TWIST_MIN_FRACTION = 0.30
+_TWIST_MAX_FRACTION = 0.70
+_CLOCK_WORDS = ("الساعة", "منتصف الليل", "الفجر", "الظهر",
+                "العصر", "المغرب", "العشاء", "صباحًا", "مساءً",
+                "ليلًا", "فجرًا", "ظهرًا")
+_COST_WORDS = ("ماء", "ثقة", "أمان", "مال", "وقت", "حياة",
+               "سمعة", "كرامة", "بيت", "أهل")
+_DIALOGUE_MARKERS = ("«", "»", "قال", "قالت", "سأل", "سألت",
+                     "همس", "صرخ", "ردّ", "ردت", "قال:")
+_IMAGE_MARKERS = ("صورة", "مشهد", "يرى", "رأى", "نظر", "وقف",
+                  "جلس", "الباب", "النافذة", "أمامه", "خلفه",
+                  "ينظر", "يمد", "يسقط")
+_AR_DIGITS = "0123456789٠١٢٣٤٥٦٧٨٩"
+# كلمات وظيفية عربية لا تنتهي بها قطعة كابشن (المقابل العربي
+# لقاعدة story-video §6.7) — تُستخدم هنا لإشارة «الحشو» فقط.
+_FILLER_SIGNAL_WORDS = (_QUESTION_WORDS + dna_lib.CONFLICT_WORDS
+                        + dna_lib.SUSPENSE_WORDS
+                        + dna_lib.TWIST_WORDS
+                        + dna_lib.PAYOFF_WORDS)
+# فجوة بلا سؤال تُحذَّر (سؤال جديد كل ~10 ثوانٍ — story-video
+# §6.6): فجوة تتجاوز نافذتين متتاليتين تعني مقطعًا طويلًا
+# بلا سؤال.
+QUESTION_GAP_WARN_SECONDS = 20.0
+QUESTION_EVERY_SECONDS = 10.0
+
+
+def _has_clock(text):
+    """هل في النص ساعة/وقت محدد (رقم أو كلمة وقت)؟"""
+    text = text or ""
+    if any(ch in _AR_DIGITS for ch in text):
+        return True
+    return any(w in text for w in _CLOCK_WORDS)
+
+
+def _story_item(name, ok, detail):
+    return {"name": name, "ok": ok, "detail": detail}
 
 
 class ScriptCheckError(Exception):
@@ -419,6 +485,82 @@ def validate_script(script):
     endings = script.get("part_endings")
     if endings is not None and not isinstance(endings, list):
         raise ScriptCheckError("نهايات الأجزاء يجب أن تكون قائمة")
+    # حقول قائمة فحص القصة العشر (اختيارية — الأنواع فقط).
+    cold = script.get("cold_open")
+    if cold is not None:
+        if not isinstance(cold, dict):
+            raise ScriptCheckError("حقل cold_open يجب أن يكون قاموسًا")
+        for field in ("moment", "clock"):
+            value = cold.get(field)
+            if value is not None and not _is_str(value):
+                raise ScriptCheckError(
+                    "حقل cold_open.%s يجب أن يكون نصًا" % field)
+    dilemma = script.get("dilemma")
+    if dilemma is not None:
+        if not isinstance(dilemma, dict):
+            raise ScriptCheckError("حقل dilemma يجب أن يكون قاموسًا")
+        for field in ("cost", "text"):
+            value = dilemma.get(field)
+            if value is not None and not _is_str(value):
+                raise ScriptCheckError(
+                    "حقل dilemma.%s يجب أن يكون نصًا" % field)
+    fraction = script.get("twist_fraction")
+    if fraction is not None:
+        if isinstance(fraction, bool) \
+                or not isinstance(fraction, (int, float)) \
+                or fraction < 0 or fraction > 1:
+            raise ScriptCheckError(
+                "حقل twist_fraction يجب أن يكون رقمًا بين 0 و1")
+    twist_at = script.get("twist_at_seconds")
+    if twist_at is not None:
+        if isinstance(twist_at, bool) \
+                or not isinstance(twist_at, (int, float)) \
+                or twist_at < 0:
+            raise ScriptCheckError(
+                "حقل twist_at_seconds يجب أن يكون رقمًا موجبًا")
+    rules = script.get("rules")
+    if rules is not None:
+        if not isinstance(rules, list):
+            raise ScriptCheckError("حقل rules يجب أن يكون قائمة")
+        for rule in rules:
+            if not isinstance(rule, dict):
+                raise ScriptCheckError(
+                    "كل قاعدة يجب أن تكون قاموسًا {rule, "
+                    "payoff_scene}")
+            for field in ("rule", "payoff_scene"):
+                value = rule.get(field)
+                if value is not None and not _is_str(value):
+                    raise ScriptCheckError(
+                        "حقل rules.%s يجب أن يكون نصًا" % field)
+    fact = script.get("numbered_fact")
+    if fact is not None and not _is_str(fact):
+        raise ScriptCheckError("حقل numbered_fact يجب أن يكون نصًا")
+    for field in ("unpaid_price", "false_relief", "last_line"):
+        value = script.get(field)
+        if value is not None and not _is_str(value):
+            raise ScriptCheckError(
+                "حقل %s يجب أن يكون نصًا" % field)
+    choice = script.get("choice")
+    if choice is not None:
+        if not isinstance(choice, dict):
+            raise ScriptCheckError("حقل choice يجب أن يكون قاموسًا")
+        options = choice.get("options")
+        if options is not None:
+            if not isinstance(options, list) or any(
+                    not _is_str(o) for o in options):
+                raise ScriptCheckError(
+                    "حقل choice.options يجب أن يكون قائمة نصوص")
+    kid = script.get("kid_test")
+    if kid is not None:
+        if not isinstance(kid, dict):
+            raise ScriptCheckError("حقل kid_test يجب أن يكون قاموسًا")
+        if kid.get("ok") is not None \
+                and not isinstance(kid.get("ok"), bool):
+            raise ScriptCheckError("حقل kid_test.ok يجب أن يكون "
+                                   "صح/خطأ")
+        if kid.get("note") is not None \
+                and not _is_str(kid.get("note")):
+            raise ScriptCheckError("حقل kid_test.note يجب أن يكون نصًا")
 
 
 def _check(name, ok, detail):
@@ -429,6 +571,404 @@ def _issue(category, message, fix):
     fid, severity = _ISSUE_META[category]
     return {"id": fid, "severity": severity, "message": message,
             "fix": fix}
+
+
+def check_story_checklist(script):
+    """قائمة فحص القصة من 10 بنود (story-video §6.3 مترجمة).
+
+    يرجع {"items": [10 × {"name","ok","detail"}], "passed",
+    "failed", "unmeasured"} — ok True/False/None (None = غير
+    مقاس: البند يحتاج حقلًا معلنًا غائبًا). البنود:
+    1 افتتاح بارد لحظة بساعة لا تمهيد — `cold_open`
+      {moment, clock} أو ساعة في الهوك نفسه.
+    2 معضلة حقيقية (المساعدة تكلّف ماءً أو ثقةً أو أمانًا) —
+      `dilemma` {cost, text}.
+    3 انقلاب بين 30–70% — `twist_fraction` (0–1) أو
+      `twist_at_seconds` مع مدة السكريبت.
+    4 القواعد وحقيقة برقم تُدفع كلها على الشاشة — `rules`
+      [{rule, payoff_scene}] + `numbered_fact` برقم.
+    5 ثمن يبقى مفقودًا — `unpaid_price`.
+    6 ارتياح كاذب قبل النهاية — `false_relief`.
+    7 السطر الأخير صورة أو حوار — `last_line`.
+    8 الخيار يقسّم المشاهدين 50/50 — `choice` {options: [أ، ب]}
+      (التقسيم نفسه ادعاء الكاتب يُقاس بعد النشر من التعليقات).
+    9 بلا حشو — كل جملة في النص تحمل إشارة (سؤال/صراع/تشويق/
+      انقلاب/عبرة/رقم)؛ إرشادي: يُبلَّغ ولا يُفشل أبدًا.
+    10 اختبار «طفل 12 سنة» — `kid_test` {ok, note} يعلنه الكاتب.
+    """
+    hook = _clean(script.get("hook"))
+    text = _clean(script.get("text"))
+    items = []
+
+    # 1) الافتتاح البارد.
+    cold = script.get("cold_open")
+    if isinstance(cold, dict) and _clean(cold.get("moment")) \
+            and _clean(cold.get("clock")) \
+            and _has_clock(cold.get("clock")):
+        items.append(_story_item(
+            "الافتتاح البارد", True,
+            "لحظة «%s» بساعة «%s» — بلا تمهيد"
+            % (cold["moment"][:40], cold["clock"][:30])))
+    elif _has_clock(hook):
+        items.append(_story_item(
+            "الافتتاح البارد", True,
+            "الهوك نفسه يحمل ساعة محددة — افتتاح بارد"))
+    else:
+        items.append(_story_item(
+            "الافتتاح البارد", None,
+            "غير مقاس — أعلن `cold_open` {moment, clock} أو ضع "
+            "ساعة محددة في الهوك (مثال: «الساعة 2:14 بعد منتصف "
+            "الليل…»)"))
+
+    # 2) المعضلة الحقيقية.
+    dilemma = script.get("dilemma")
+    if isinstance(dilemma, dict):
+        cost = _clean(dilemma.get("cost"))
+        if cost:
+            known = [w for w in _COST_WORDS if w in cost]
+            detail = "المساعدة تكلّف «%s»" % cost
+            if known:
+                detail += " (ثمن من الثمن الثلاثة: ماء/ثقة/أمان)"
+            items.append(_story_item("المعضلة الحقيقية", True,
+                                     detail))
+        else:
+            items.append(_story_item(
+                "المعضلة الحقيقية", False,
+                "معضلة معلنة بلا ثمن — حدّد ما تكلّفه المساعدة "
+                "(ماء أو ثقة أو أمان) في `dilemma.cost`"))
+    else:
+        items.append(_story_item(
+            "المعضلة الحقيقية", None,
+            "غير مقاسة — أعلن `dilemma` {cost, text}: ما الذي "
+            "تكلّفه المساعدة؟"))
+
+    # 3) الانقلاب بين 30–70%.
+    fraction = script.get("twist_fraction")
+    if fraction is None and script.get("twist_at_seconds") is not None:
+        duration, _src = estimate_duration(script)
+        at = script.get("twist_at_seconds")
+        if (isinstance(at, (int, float)) and not isinstance(at, bool)
+                and duration):
+            fraction = at / duration
+    if isinstance(fraction, (int, float)) \
+            and not isinstance(fraction, bool):
+        if _TWIST_MIN_FRACTION <= fraction <= _TWIST_MAX_FRACTION:
+            items.append(_story_item(
+                "الانقلاب", True,
+                "الانقلاب عند %.0f%% من السكريبت — ضمن 30–70%%"
+                % (fraction * 100)))
+        else:
+            items.append(_story_item(
+                "الانقلاب", False,
+                "الانقلاب عند %.0f%% — خارج 30–70%%؛ انقله إلى "
+                "منتصف السكريبت" % (fraction * 100)))
+    else:
+        items.append(_story_item(
+            "الانقلاب", None,
+            "غير مقاس — أعلن `twist_fraction` (0–1) أو "
+            "`twist_at_seconds` مع مدة مقاسة"))
+
+    # 4) القواعد وحقيقة برقم تُدفع كلها على الشاشة.
+    rules = script.get("rules")
+    if isinstance(rules, list):
+        if not rules:
+            items.append(_story_item(
+                "القواعد تُدفع", False,
+                "قائمة قواعد فارغة — أعلن 3–4 قواعد قصيرة كأوامر"))
+        else:
+            missing = [r for r in rules
+                       if not (isinstance(r, dict)
+                               and _clean(r.get("rule"))
+                               and _clean(r.get("payoff_scene")))]
+            fact = _clean(script.get("numbered_fact"))
+            has_number = bool(fact) and any(
+                ch in _AR_DIGITS for ch in fact)
+            if missing:
+                items.append(_story_item(
+                    "القواعد تُدفع", False,
+                    "%d من %d قواعد بلا مشهد دفع موثّق "
+                    "(payoff_scene) — كل قاعدة لها مشهد يدفعها"
+                    % (len(missing), len(rules))))
+            elif not has_number:
+                items.append(_story_item(
+                    "القواعد تُدفع", False,
+                    "كل القواعد لها مشهد دفع، لكن حقيقة برقم "
+                    "غائبة — أعلن `numbered_fact` (مثال: «150 "
+                    "لترًا»)"))
+            else:
+                items.append(_story_item(
+                    "القواعد تُدفع", True,
+                    "%d قواعد كلها بمشهد دفع + حقيقة برقم «%s»"
+                    % (len(rules), fact[:40])))
+    else:
+        items.append(_story_item(
+            "القواعد تُدفع", None,
+            "غير مقاسة — أعلن `rules` [{rule, payoff_scene}] "
+            "(3–4 قواعد قصيرة كأوامر) + `numbered_fact` برقم"))
+
+    # 5) ثمن يبقى مفقودًا.
+    price = script.get("unpaid_price")
+    if _is_str(price) and price.strip():
+        items.append(_story_item(
+            "الثمن الباقي", True,
+            "ثمن يبقى مفقودًا: «%s»" % price.strip()[:60]))
+    elif price is not None:
+        items.append(_story_item(
+            "الثمن الباقي", False,
+            "`unpaid_price` فارغ — سمِّ ثمنًا يبقى مفقودًا حتى "
+            "بعد النهاية"))
+    else:
+        items.append(_story_item(
+            "الثمن الباقي", None,
+            "غير مقاس — أعلن `unpaid_price`: ما الذي يبقى "
+            "مفقودًا؟"))
+
+    # 6) ارتياح كاذب قبل النهاية.
+    relief = script.get("false_relief")
+    if _is_str(relief) and relief.strip():
+        items.append(_story_item(
+            "الارتياح الكاذب", True,
+            "ارتياح كاذب قبل النهاية: «%s»" % relief.strip()[:60]))
+    elif relief is not None:
+        items.append(_story_item(
+            "الارتياح الكاذب", False,
+            "`false_relief` فارغ — اكتب لحظة ارتياح كاذب قبل "
+            "النهاية"))
+    else:
+        items.append(_story_item(
+            "الارتياح الكاذب", None,
+            "غير مقاس — أعلن `false_relief`: لحظة يظن فيها "
+            "المشاهد أن الخطر انتهى"))
+
+    # 7) السطر الأخير صورة أو حوار.
+    last = script.get("last_line")
+    if _is_str(last) and last.strip():
+        line = last.strip()
+        is_dialogue = any(m in line for m in _DIALOGUE_MARKERS) \
+            or line.endswith(("؟", "?", "!"))
+        is_image = any(m in line for m in _IMAGE_MARKERS)
+        if is_dialogue:
+            items.append(_story_item(
+                "السطر الأخير", True,
+                "السطر الأخير حوار: «%s»" % line[:60]))
+        elif is_image:
+            items.append(_story_item(
+                "السطر الأخير", True,
+                "السطر الأخير صورة: «%s»" % line[:60]))
+        else:
+            items.append(_story_item(
+                "السطر الأخير", False,
+                "السطر الأخير «%s» ليس صورة ولا حوارًا — اختم "
+                "بصورة أو حوار" % line[:60]))
+    elif last is not None:
+        items.append(_story_item(
+            "السطر الأخير", False, "`last_line` فارغ"))
+    else:
+        items.append(_story_item(
+            "السطر الأخير", None,
+            "غير مقاس — أعلن `last_line`: آخر سطر في السكريبت"))
+
+    # 8) الخيار يقسّم المشاهدين 50/50.
+    choice = script.get("choice")
+    if isinstance(choice, dict):
+        options = choice.get("options")
+        if isinstance(options, list) and len(options) == 2 \
+                and all(_is_str(o) and o.strip() for o in options):
+            items.append(_story_item(
+                "الخيار 50/50", True,
+                "خيار بخيارين متقابلين: «%s» مقابل «%s» — "
+                "التقسيم الفعلي يُقاس بعد النشر من التعليقات"
+                % (options[0][:30], options[1][:30])))
+        else:
+            items.append(_story_item(
+                "الخيار 50/50", False,
+                "الخيار يحتاج خيارين اثنين بالضبط في "
+                "`choice.options`"))
+    else:
+        items.append(_story_item(
+            "الخيار 50/50", None,
+            "غير مقاس — أعلن `choice` {options: [أ، ب]}: خياران "
+            "متقابلان كلاهما مكلف"))
+
+    # 9) بلا حشو — إرشادي فقط (لا يُفشل أبدًا).
+    sentences = caption_check.split_sentences(text)
+    weak = []
+    for sentence in sentences:
+        has_signal = any(w in sentence for w in _FILLER_SIGNAL_WORDS) \
+            or any(ch in _AR_DIGITS for ch in sentence)
+        if not has_signal:
+            weak.append(sentence)
+    if not sentences:
+        items.append(_story_item("بلا حشو", None,
+                                 "غير مقاس — النص بلا جمل"))
+    elif not weak:
+        items.append(_story_item(
+            "بلا حشو", True,
+            "كل جملة (%d) ترفع الرهان أو تكشف أو تقرر"
+            % len(sentences)))
+    else:
+        items.append(_story_item(
+            "بلا حشو", None,
+            "إرشادي — %d جملة بلا إشارة (سؤال/صراع/تشويق/"
+            "انقلاب/عبرة/رقم): %s"
+            % (len(weak), "؛ ".join("«%s»" % w[:40]
+                                    for w in weak[:3]))))
+
+    # 10) اختبار «طفل 12 سنة».
+    kid = script.get("kid_test")
+    if isinstance(kid, dict):
+        if kid.get("ok") is True:
+            items.append(_story_item(
+                "اختبار طفل 12 سنة", True,
+                "كل خيار مفهوم بلا شرح%s"
+                % (" — %s" % kid.get("note")
+                   if _clean(kid.get("note")) else "")))
+        else:
+            items.append(_story_item(
+                "اختبار طفل 12 سنة", False,
+                "خيار غير مفهوم لطفل 12 سنة%s — بسّطه أو اشرحه "
+                "داخل القصة لا خارجها"
+                % (" — %s" % kid.get("note")
+                   if _clean(kid.get("note")) else "")))
+    else:
+        items.append(_story_item(
+            "اختبار طفل 12 سنة", None,
+            "غير مقاس — أعلن `kid_test` {ok, note}: هل كل خيار "
+            "مفهوم لطفل 12 سنة بلا شرح؟"))
+
+    return {"items": items,
+            "passed": sum(1 for i in items if i["ok"] is True),
+            "failed": sum(1 for i in items if i["ok"] is False),
+            "unmeasured": sum(1 for i in items if i["ok"] is None)}
+
+
+_STORY_ISSUE_KEYS = (
+    "story_cold_open", "story_dilemma", "story_twist",
+    "story_rules", "story_price", "story_relief",
+    "story_last_line", "story_choice", None, "story_kid")
+_STORY_FIXES = (
+    "أعلن `cold_open` {moment, clock} بساعة محددة، أو ضع ساعة "
+    "في الهوك.",
+    "حدّد في `dilemma.cost` ما تكلّفه المساعدة (ماء أو ثقة أو "
+    "أمان).",
+    "انقل الانقلاب إلى 30–70% من السكريبت (`twist_fraction`).",
+    "أعطِ كل قاعدة مشهد دفع في `payoff_scene`، وأضف "
+    "`numbered_fact` برقم.",
+    "سمِّ في `unpaid_price` ثمنًا يبقى مفقودًا حتى بعد النهاية.",
+    "اكتب في `false_relief` لحظة ارتياح كاذب قبل النهاية.",
+    "اختم بصورة أو حوار في `last_line`.",
+    "قدّم في `choice.options` خيارين متقابلين كلاهما مكلف.",
+    None,
+    "بسّط الخيار غير المفهوم داخل القصة (`kid_test`).")
+
+
+def check_question_cadence(script, duration_seconds=None,
+                           timed_phrases=None):
+    """سؤال جديد كل 10 ثوانٍ (story-video §6.6).
+
+    يعدّ الأسئلة المفتوحة في السكريبت ويحذّر عند مقاطع طويلة
+    بلا سؤال. المصدر الزمني: عبارات موقوتة أولًا (زمن كل سؤال
+    = بدايته)، وإلا جمل النص موزعة بالتساوي على المدة إن
+    عُرفت. بلا مدة ولا عبارات موقوتة: غير مقاس (ok=None).
+    يرجع {"ok","question_count","expected_min","questions":
+    [{time, text}], "gaps": [{start,end,seconds}], "detail"}.
+    «الإجابة بانقلاب أو سؤال أكبر» تُذكر في التفصيل: عدد
+    الأسئلة التي يليها انقلاب أو سؤال أكبر خلال جملتين.
+    """
+    phrases = timed_phrases if timed_phrases is not None \
+        else script.get("timed_phrases")
+    duration = duration_seconds
+    if duration is None:
+        try:
+            duration, _src = estimate_duration(script)
+        except ScriptCheckError:
+            duration = None
+    events = []  # (time, text)
+    phrase_texts = []
+    if isinstance(phrases, list) and phrases:
+        for phrase in phrases:
+            if isinstance(phrase, dict):
+                text = _clean(phrase.get("text"))
+                try:
+                    start = float(phrase.get("start",
+                                              phrase.get("start_seconds",
+                                                         0)))
+                except (TypeError, ValueError):
+                    continue
+            elif isinstance(phrase, (list, tuple)) \
+                    and len(phrase) == 2:
+                try:
+                    start = float(phrase[0])
+                except (TypeError, ValueError):
+                    continue
+                text = ""
+            else:
+                continue
+            if text:
+                phrase_texts.append(text)
+                if _is_question(text):
+                    events.append((start, text))
+    if not phrase_texts:
+        # عبارات موقوتة بلا نص (توقيت فقط) أو بلا عبارات:
+        # وزّع جمل النص بالتساوي على المدة إن عُرفت.
+        if duration is None:
+            return {"ok": None, "question_count": 0,
+                    "expected_min": None, "questions": [],
+                    "gaps": [],
+                    "detail": "غير مقاس — بلا مدة ولا عبارات "
+                              "موقوتة لتوزيع الأسئلة"}
+        sentences = caption_check.split_sentences(
+            _clean(script.get("text")))
+        for i, sentence in enumerate(sentences):
+            if _is_question(sentence):
+                events.append(((i + 0.5) / len(sentences) * duration
+                               if sentences else 0.0, sentence))
+    events.sort(key=lambda e: e[0])
+    if duration is None:
+        duration = (events[-1][0] + 10.0) if events else 0.0
+    expected = max(1, int(duration // QUESTION_EVERY_SECONDS))
+    bounds = [0.0] + [t for t, _ in events] + [duration]
+    gaps = []
+    for start, end in zip(bounds, bounds[1:]):
+        if end - start > QUESTION_GAP_WARN_SECONDS:
+            gaps.append({"start": round(start, 1),
+                         "end": round(end, 1),
+                         "seconds": round(end - start, 1)})
+    # الإجابة بانقلاب أو سؤال أكبر: سؤال يليه (خلال جملتين)
+    # كلمة انقلاب أو سؤال آخر.
+    sentences = caption_check.split_sentences(
+        _clean(script.get("text")))
+    answered = 0
+    for i, sentence in enumerate(sentences):
+        if not _is_question(sentence):
+            continue
+        following = " ".join(sentences[i + 1:i + 3])
+        if any(w in following for w in dna_lib.TWIST_WORDS) \
+                or _is_question(following):
+            answered += 1
+    count = len(events)
+    if gaps:
+        detail = "فجوة بلا سؤال: %s — سؤال جديد كل 10 ثوانٍ" % (
+            "، ".join("%.1f–%.1fث (%.1fث)" % (g["start"], g["end"],
+                                             g["seconds"])
+                      for g in gaps))
+        ok = False
+    elif count < expected:
+        detail = ("%d أسئلة فقط لمدة %.0fث (المتوقع ~%d) — سؤال "
+                  "جديد كل 10 ثوانٍ؛ و%d منها يُجاب بانقلاب أو "
+                  "سؤال أكبر" % (count, duration, expected, answered))
+        ok = False
+    else:
+        detail = ("%d أسئلة على %.0fث (سؤال كل ~%.0fث)؛ و%d منها "
+                  "يُجاب بانقلاب أو سؤال أكبر"
+                  % (count, duration,
+                     duration / count if count else 0, answered))
+        ok = True
+    return {"ok": ok, "question_count": count,
+            "expected_min": expected,
+            "questions": [{"time": round(t, 1), "text": x[:60]}
+                          for t, x in events],
+            "gaps": gaps, "detail": detail}
 
 
 def check_script(script, timed_phrases=None, narration_audio=None,
@@ -532,7 +1072,7 @@ def check_script(script, timed_phrases=None, narration_audio=None,
     else:
         checks.append(_check(
             "عدد المشاهد", False,
-            "%d مشاهد (%s) — خارج 5–7 لشورت 40–60ث"
+            "%d مشاهد (%s) — خارج 5–7 لشورت 50–60ث"
             % (scene_count, scene_source)))
         issues.append(_issue(
             "scenes",
@@ -642,18 +1182,45 @@ def check_script(script, timed_phrases=None, narration_audio=None,
     elif MIN_DURATION_SECONDS <= duration <= MAX_DURATION_SECONDS:
         checks.append(_check(
             "المدة المقدّرة", True,
-            "%.1f ثانية (%s) — ضمن 40–60 ثانية"
+            "%.1f ثانية (%s) — ضمن 50–60 ثانية"
             % (duration, duration_source)))
     else:
         checks.append(_check(
             "المدة المقدّرة", False,
-            "%.1f ثانية (%s) — خارج 40–60 ثانية"
+            "%.1f ثانية (%s) — خارج 50–60 ثانية"
             % (duration, duration_source)))
         issues.append(_issue(
             "duration",
-            "المدة المقدّرة %.1f ثانية خارج 40–60 ثانية (%s)"
+            "المدة المقدّرة %.1f ثانية خارج 50–60 ثانية (%s)"
             % (duration, duration_source),
-            "قصّر السكريبت أو طوّله ليقع بين 40 و60 ثانية."))
+            "قصّر السكريبت أو طوّله ليقع بين 50 و60 ثانية."))
+
+    # 9) قائمة فحص القصة من 10 بنود (story-video §6.3) —
+    # البند غير المقاس لا يُفشل؛ والمعلن الفاشل يُفشل.
+    story = check_story_checklist(script)
+    for i, item in enumerate(story["items"]):
+        checks.append(_check("قصة: " + item["name"], item["ok"],
+                             item["detail"]))
+        if item["ok"] is False:
+            key = _STORY_ISSUE_KEYS[i]
+            fix = _STORY_FIXES[i]
+            if key is not None:
+                issues.append(_issue(
+                    key, "قائمة القصة — %s: %s"
+                         % (item["name"], item["detail"]), fix))
+
+    # 10) إيقاع الأسئلة: سؤال جديد كل 10 ثوانٍ (story-video §6.6).
+    cadence = check_question_cadence(
+        script, duration_seconds=duration,
+        timed_phrases=timed_phrases)
+    checks.append(_check("إيقاع الأسئلة", cadence["ok"],
+                         cadence["detail"]))
+    if cadence["ok"] is False:
+        issues.append(_issue(
+            "question_cadence",
+            "إيقاع الأسئلة: %s" % cadence["detail"],
+            "أضف سؤالًا مفتوحًا جديدًا كل ~10 ثوانٍ، وأجب عنه "
+            "بانقلاب أو سؤال أكبر."))
 
     ok = all(c["ok"] is not False for c in checks)
     return {
@@ -664,6 +1231,8 @@ def check_script(script, timed_phrases=None, narration_audio=None,
         "scene_source": scene_source,
         "estimated_duration_seconds": duration,
         "duration_source": duration_source,
+        "story_checklist": story,
+        "question_cadence": cadence,
         "checks": checks,
         "issues": issues,
     }
@@ -699,6 +1268,18 @@ def format_report(result):
             "✗" if check["ok"] is False else "؟"
         lines.append("  [%s] %s: %s"
                      % (mark, check["name"], check["detail"]))
+    story = result.get("story_checklist") or {}
+    if story.get("items"):
+        lines.append("")
+        lines.append("-- قائمة فحص القصة (%d ناجح، %d فاشل، "
+                     "%d غير مقاس) --"
+                     % (story.get("passed", 0), story.get("failed", 0),
+                        story.get("unmeasured", 0)))
+        for item in story["items"]:
+            mark = "✓" if item["ok"] is True else \
+                "✗" if item["ok"] is False else "؟"
+            lines.append("  [%s] %s: %s"
+                         % (mark, item["name"], item["detail"]))
     issues = result.get("issues") or []
     lines.append("")
     lines.append("-- المشاكل (%d) --" % len(issues))

@@ -758,6 +758,58 @@ def dry_run_summary(platform, video, title, caption, ig_user_id=None,
             "video": validated, "checks": checks, "summary": summary}
 
 
+def build_post_md(title, caption, moral="", video_name=None,
+                  platforms=("facebook", "youtube", "tiktok",
+                             "instagram"),
+                  first_comment=None):
+    """نص منشور جاهز (post.md) يُكتب مع كل فيديو (جولة أنماط
+    v0.1.68، story-video §6.14).
+
+    عنوان + كابشن + عبرة + أول تعليق مقترح (سؤال المعضلة)
+    + قائمة منصات النشر — نص جاهز للنسخ، بلا أي نشر تلقائي.
+    يرجع نص Markdown كاملًا.
+    """
+    lines = ["# %s" % ((title or "").strip() or "فيديو جديد"), ""]
+    if (caption or "").strip():
+        lines.append((caption or "").strip())
+        lines.append("")
+    if (moral or "").strip():
+        lines.append("العبرة: %s" % (moral or "").strip())
+        lines.append("")
+    if (first_comment or "").strip():
+        lines.append("## أول تعليق (يُنسخ ويُنشر من المتصفح)")
+        lines.append("")
+        lines.append((first_comment or "").strip())
+        lines.append("")
+    if video_name:
+        lines.append("الفيديو: `%s`" % video_name)
+        lines.append("")
+    names = {"facebook": "فيسبوك", "youtube": "يوتيوب",
+             "tiktok": "تيك توك", "instagram": "إنستغرام"}
+    lines.append("## منصات النشر")
+    lines.append("")
+    for platform in platforms:
+        lines.append("- [ ] %s" % names.get(platform, platform))
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_post_md(path, title, caption, moral="", video_name=None,
+                  platforms=("facebook", "youtube", "tiktok",
+                             "instagram"),
+                  first_comment=None):
+    """اكتب ملف post.md — يرجع مساره."""
+    text = build_post_md(title, caption, moral=moral,
+                         video_name=video_name, platforms=platforms,
+                         first_comment=first_comment)
+    directory = os.path.dirname(os.path.abspath(path))
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
 def normalize_result(platform, raw):
     """وحّد نتيجة الرفع مع مسارات النشر القائمة.
 

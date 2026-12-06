@@ -48,7 +48,9 @@
 الثابت، وتُعاد فهرسة المجموعات (بُعد المتجه جزء من
 المجموعة).
 """
+import json
 import os
+import time
 import uuid
 
 try:
@@ -308,6 +310,205 @@ class StoryIndex:
                 "views": best.get("views"),
                 "hook_score": best.get("hook_score"),
                 "similarity": best.get("score")}
+
+
+# -- المنشور كحالة (جولة أنماط v0.1.68، shorts-studio §6.8) -----
+# حالة واحدة لكل فيديو/فصل، بلا أي اعتماد على Qdrant (منطق خالص
+# قابل للاختبار بلا تضمينات): صوت → صور → مسودة → نهائي →
+# منشور → مؤرشف. `post show` يسمّي الخطوة التالية دائمًا،
+# والمؤرشف غير قابل للتغيير ولا للإنفاق — أي أمر يغيّره أو
+# ينفق عليه يُرفض صراحةً.
+POST_STATES = ("audio", "images", "draft", "final", "published",
+               "archived")
+POST_STATE_LABELS = {
+    "audio": "صوت",
+    "images": "صور",
+    "draft": "مسودة",
+    "final": "نهائي",
+    "published": "منشور",
+    "archived": "مؤرشف",
+}
+# الانتقالات المسموحة (خطوة واحدة للأمام فقط؛ والأرشفة من أي
+# حالة غير مؤرشفة؛ والمؤرشف بلا خروج أبدًا).
+POST_TRANSITIONS = {
+    "audio": ("images", "archived"),
+    "images": ("draft", "archived"),
+    "draft": ("final", "archived"),
+    "final": ("published", "archived"),
+    "published": ("archived",),
+    "archived": (),
+}
+POST_NEXT_STEP = {
+    "audio": "سجّل/ولّد صوت الراوي للفيديو",
+    "images": "ولّد صور المشاهد للفيديو",
+    "draft": "ركّب المسودة (ريندر أولي) وراجعها",
+    "final": "أنتج النسخة النهائية وافحصها قبل النشر",
+    "published": "الفيديو منشور — أرشفه عند انتهاء دورته",
+    "archived": "لا خطوة تالية — المنشور مؤرشف ومغلق",
+}
+
+
+class PostStateError(ValueError):
+    """انتقال حالة منشور مرفوض (رسالته عربية)."""
+
+
+def validate_post_state(state):
+    """تحقق من حالة منشور — يرجع الحالة أو يرفع PostStateError."""
+    if state not in POST_STATES:
+        raise PostStateError(
+            "حالة منشور غير صالحة: %s (المسموح: %s)"
+            % (state, "/".join(POST_STATES)))
+    return state
+
+
+def next_post_state(state):
+    """الحالة التالية في الخط (None للمؤرشف — بلا خطوة تالية)."""
+    validate_post_state(state)
+    if state == "archived":
+        return None
+    if state == "published":
+        return "archived"
+    order = POST_STATES
+    return order[order.index(state) + 1]
+
+
+def next_step_text(state):
+    """الخطوة التالية لحالة — تُسمَّى دائمًا (حتى للمؤرشف)."""
+    validate_post_state(state)
+    return POST_NEXT_STEP[state]
+
+
+def transition_post_state(state, new_state):
+    """انتقل بحالة منشور — يرفع PostStateError عند الرفض.
+
+    المؤرشف غير قابل للتغيير إطلاقًا (حتى إلى مؤرشف)؛
+    والقفز فوق خطوة (صوت → نهائي) مرفوض؛ والرجوع مرفوض.
+    """
+    validate_post_state(state)
+    validate_post_state(new_state)
+    if state == "archived":
+        raise PostStateError(
+            "المنشور مؤرشف — غير قابل للتغيير إطلاقًا")
+    if new_state not in POST_TRANSITIONS[state]:
+        raise PostStateError(
+            "انتقال حالة مرفوض: «%s» → «%s» (المسموح من «%s»: %s)"
+            % (POST_STATE_LABELS[state], POST_STATE_LABELS[new_state],
+               POST_STATE_LABELS[state],
+               "، ".join(POST_STATE_LABELS[s]
+                          for s in POST_TRANSITIONS[state])
+               or "لا شيء"))
+    return new_state
+
+
+def post_state_allows_spend(state):
+    """هل يجوز الإنفاق (كريدت/صور/نشر) على هذه الحالة؟
+
+    المؤرشف وحده مرفوض — أي إنفاق عليه خطأ صريح لا تحذير.
+    """
+    validate_post_state(state)
+    return state != "archived"
+
+
+def require_post_spendable(state):
+    """ارفض الإنفاق على منشور مؤرشف — PostStateError صريح."""
+    if not post_state_allows_spend(state):
+        raise PostStateError(
+            "المنشور مؤرشف — الإنفاق عليه مرفوض (لا كريدت ولا "
+            "صور ولا نشر لمنشور مؤرشف)")
+    return True
+
+
+def format_post_status(slug, state):
+    """سطر عربي واحد: المنشور + حالته + خطوته التالية دائمًا."""
+    validate_post_state(state)
+    return ("المنشور «%s»: الحالة %s — الخطوة التالية: %s"
+            % (slug, POST_STATE_LABELS[state], POST_NEXT_STEP[state]))
+
+
+class PostStateStore:
+    """مخزن حالات المنشورات (JSON واحد، كتابة ذرية).
+
+    path: مسار ملف JSON صراحةً؛ أو runs_dir (فيُبنى
+    ``runs/post-states.json``). القيمة الافتراضية لمنشور
+    بلا سجل: "audio". كل تغيير يُسجَّل في history مع الطابع
+    الزمني. بلا Qdrant وبلا شبكة.
+    """
+
+    def __init__(self, path=None, runs_dir=None):
+        if path:
+            self.path = os.path.abspath(os.path.expanduser(path))
+        elif runs_dir:
+            self.path = os.path.join(
+                os.path.abspath(os.path.expanduser(runs_dir)),
+                "post-states.json")
+        else:
+            self.path = os.path.join(_studio_dir(), "runs",
+                                     "post-states.json")
+        self._data = None
+
+    def _load(self):
+        if self._data is not None:
+            return self._data
+        if os.path.isfile(self.path):
+            try:
+                with open(self.path, encoding="utf-8") as f:
+                    data = json.load(f)
+            except (ValueError, OSError):
+                data = {}
+        else:
+            data = {}
+        self._data = data if isinstance(data, dict) else {}
+        return self._data
+
+    def _save(self):
+        directory = os.path.dirname(self.path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        tmp_path = "%s.tmp-%d" % (self.path, os.getpid())
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(self._data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, self.path)
+
+    def get_state(self, slug):
+        """حالة منشور (الافتراضي "audio" لمنشور بلا سجل)."""
+        record = self._load().get(str(slug)) or {}
+        state = record.get("state") or "audio"
+        return state if state in POST_STATES else "audio"
+
+    def set_state(self, slug, new_state):
+        """انتقل بحالة منشور (يتحقق من الانتقال؛ يرفع
+        PostStateError عند الرفض). يرجع الحالة الجديدة."""
+        current = self.get_state(slug)
+        transition_post_state(current, new_state)
+        data = self._load()
+        record = data.setdefault(str(slug), {"history": []})
+        record["state"] = new_state
+        record["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        record.setdefault("history", []).append(
+            {"from": current, "to": new_state,
+             "at": record["updated_at"]})
+        self._save()
+        return new_state
+
+    def archive(self, slug):
+        """أرشف منشورًا (من أي حالة غير مؤرشفة)."""
+        return self.set_state(slug, "archived")
+
+    def next_step(self, slug):
+        """الخطوة التالية لمنشور — تُسمَّى دائمًا."""
+        return next_step_text(self.get_state(slug))
+
+    def spendable(self, slug):
+        """هل يجوز الإنفاق على هذا المنشور؟ (المؤرشف: لا)."""
+        return post_state_allows_spend(self.get_state(slug))
+
+    def require_spendable(self, slug):
+        """ارفض الإنفاق على منشور مؤرشف — PostStateError."""
+        return require_post_spendable(self.get_state(slug))
+
+    def status_line(self, slug):
+        """سطر الحالة الكامل لمنشور."""
+        return format_post_status(slug, self.get_state(slug))
 
 
 # -- دوال على مستوى الوحدة (فهرس افتراضي كسول) ----------------------

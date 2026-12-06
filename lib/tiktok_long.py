@@ -4,15 +4,15 @@
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """النسخة الطويلة اليومية لـ TikTok — دمج فيديوهين منتَجين أصلًا.
 
-خطة الـ30 يومًا (PLAN-AR.md §1، الخيار ج): شورتات القصص 40–60
+خطة الـ30 يومًا (PLAN-AR.md §1، الخيار ج): شورتات القصص 50–60
 ثانية لا تفي بشرط Creator Rewards (فيديوهات لا تقل عن دقيقة)،
 ويوتيوب Shorts لا يقبل أكثر من 60 ثانية — فالحل دمج فيديوهين
 منتَجين أصلًا في فيديو TikTok واحد 65–110 ثوانٍ: «القصة كاملة»
-(جزآ قصة واحدة) أو «قصتان مؤثرتان» (قصتان منفردتان). صفر وحدات
+(جزآ قصة واحدة). صفر وحدات
 Veo — دمج ffmpeg فقط، بلا مشاهد جديدة وبلا أي نشر من هنا.
 
 القواعد المطبقة:
-- كل مدخل: ملف mp4 عمودي 720×1280، مدته 40–60 ثانية، بصوت —
+- كل مدخل: ملف mp4 عمودي 720×1280، مدته 50–60 ثانية، بصوت —
   نفس مواصفات الشورت المنشور على فيسبوك/يوتيوب.
 - الدمج بمرشح concat مع إعادة ترميز (libx264 + aac) لتطبيع
   معدل الإطارات (30) ومعدل عيّنة الصوت (48k) — لأن المدخلين قد
@@ -33,7 +33,7 @@ from lib import tiktok_publish as tiktok_lib
 
 LONG_MIN_SECONDS = 65.0
 LONG_MAX_SECONDS = 110.0
-SHORT_MIN_SECONDS = 40.0
+SHORT_MIN_SECONDS = 50.0
 SHORT_MAX_SECONDS = 60.0
 LONG_WIDTH = 720
 LONG_HEIGHT = 1280
@@ -54,7 +54,7 @@ class TikTokLongError(Exception):
 def probe_short(path, min_seconds=SHORT_MIN_SECONDS,
                 max_seconds=SHORT_MAX_SECONDS):
     """افحص مدخلًا قصيرًا: موجود، mp4، عمودي 720×1280،
-    مدته min_seconds–max_seconds (افتراضيًا 40–60 ثانية)،
+    مدته min_seconds–max_seconds (افتراضيًا 50–60 ثانية)،
     بصوت. يرجع معلومات probe من `check.probe`
     مع مسار الفيديو. يرفع TikTokLongError برسالة عربية عند أي نقص.
     """
@@ -185,17 +185,11 @@ def merge_long_version(video_a, video_b, out_path, ffmpeg="ffmpeg",
             "sources": [info_a, info_b]}
 
 
-def long_title(story_title, kind="full"):
+def long_title(story_title):
     """عنوان النسخة الطويلة: «القصة كاملة: <القصة>» لجزأي قصة
-    واحدة، أو «قصتان مؤثرتان» لقصتين منفردتين (حينها story_title
-    هو وصف الزوج، مثل «عناد الأم + غيرة الضرة»)."""
-    kind = (kind or "full").strip().lower()
-    if kind not in ("full", "two"):
-        raise TikTokLongError(
-            "نوع النسخة الطويلة غير معروف: %s (المسموح: full أو two)"
-            % kind)
-    if kind == "two":
-        return "قصتان مؤثرتان"
+    واحدة — النوع الوحيد للنسخة الطويلة (تقاعد النوع `two`
+    بقرار المستخدم 2026-12-05: الفيديو الطويل قصة واحدة
+    كاملة دائمًا)."""
     title = (story_title or "").strip()
     if not title:
         raise TikTokLongError(
@@ -234,7 +228,7 @@ def _caption_with_part_tags(caption, part_tags):
     return text
 
 
-def build_long_caption(title, caption, moral="", kind="full",
+def build_long_caption(title, caption, moral="",
                        part_tags=None):
     """ابنِ كابشن النسخة الطويلة — مفوَّض كاملًا إلى
     `tiktok_publish.build_tiktok_caption` (الوسوم الأربعة
@@ -246,12 +240,12 @@ def build_long_caption(title, caption, moral="", kind="full",
     هي السطر الأخير دائمًا.
     """
     return tiktok_lib.build_tiktok_caption(
-        long_title(title, kind),
+        long_title(title),
         _caption_with_part_tags(caption, part_tags), moral=moral)
 
 
 def write_long_bundle(bundle_dir, video_a, video_b, title, caption,
-                      moral="", kind="full", out_name="long.mp4",
+                      moral="", out_name="long.mp4",
                       ffmpeg="ffmpeg", part_tags=None,
                       min_seconds=LONG_MIN_SECONDS,
                       max_seconds=LONG_MAX_SECONDS, timeout=900):
@@ -259,7 +253,7 @@ def write_long_bundle(bundle_dir, video_a, video_b, title, caption,
     `<bundle_dir>/<out_name>`، ثم اكتب حزمة رفع TikTok
     (metadata.json + caption.txt + steps.txt) عبر
     `tiktok_publish.write_tiktok_bundle`، ثم اكتب `long.json`
-    بتفاصيل الدمج (النوع والمصدرين والمدد).
+    بتفاصيل الدمج (المصدرين والمدد).
 
     لا ينسخ الفيديوين الأصليين ولا يمسّ الطابور ولا أي ملف
     خارج مجلد الحزمة. يرجع قاموسًا فيه {bundle_dir, caption,
@@ -271,14 +265,16 @@ def write_long_bundle(bundle_dir, video_a, video_b, title, caption,
     merged = merge_long_version(video_a, video_b, merged_path,
                                 ffmpeg=ffmpeg, min_seconds=min_seconds,
                                 max_seconds=max_seconds, timeout=timeout)
-    display_title = long_title(title, kind)
+    display_title = long_title(title)
     result = tiktok_lib.write_tiktok_bundle(
         bundle_dir, merged_path, display_title,
         _caption_with_part_tags(caption or "", part_tags),
         moral=moral)
     long_path = os.path.join(bundle_dir, "long.json")
     long_info = {
-        "kind": (kind or "full").strip().lower(),
+        # النوع الوحيد المتبقي؛ ثابت «full» للحفاظ على صيغة سجل
+        # long.json (والسجل long-versions.jsonl) بعد تقاعد `two`.
+        "kind": "full",
         "title": display_title,
         "part_tags": normalize_part_tags(part_tags),
         "video": merged["video"],

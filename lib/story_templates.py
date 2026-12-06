@@ -20,7 +20,7 @@ clips=6)` يرجع مخطط مشاهد: كل مشهد جملة سرد واحدة
 ملف نص قصة (`queue add --text-file`).
 
 القواعد الدائمة سارية على كل قالب: الراوي رجل، والهوك جملة
-واحدة صادمة تخفي النهاية، والمدة 40–60 ثانية، والعبرة واضحة،
+واحدة صادمة تخفي النهاية، والمدة 50–60 ثانية، والعبرة واضحة،
 والختام سؤال محيّر — انظر `lib/prompts/story_system.md`.
 
 ثنائية اللغة (الجولة v0.1.41): لكل قالب عربي قالب إنجليزي
@@ -37,6 +37,8 @@ clips=6)` يرجع مخطط مشاهد: كل مشهد جملة سرد واحدة
 بناء الخطة.
 """
 import re
+
+from lib.story_schema import StorySchemaError, validate_story
 
 # لغة القالب الافتراضية للعملية (ar دائمًا ما لم يضبطها
 # studio.py مؤقتًا لأمر scene-plan --template-lang).
@@ -314,7 +316,7 @@ def build_scene_outline(template, title, hero, situation,
                        "duration_seconds": CLIP_SECONDS})
     hook = scenes[0]["prompt"]
     closing_question = tpl["closing_question"].format(**values)
-    return {
+    outline = {
         "template": tpl["name"],
         "template_label": tpl["label"],
         "lang": lang,
@@ -329,6 +331,18 @@ def build_scene_outline(template, title, hero, situation,
         "total_duration_seconds": clips * CLIP_SECONDS,
         "scenes": scenes,
     }
+    # مخطط صارم (جولة الأنماط، ai-shorts §6.1): المخطط المُبنى
+    # يُتحقق منه قبل إرجاعه — حقل مجهول أو ناقص يفشل هنا
+    # باسم الحقل بدل فيديو معطوب صامت لاحقًا.
+    validate_story(outline)
+    return outline
+
+
+def validate_outline(outline):
+    """تحقق من مخطط قصة (أي قاموس بالبنية نفسها) ضد المخطط
+    الصارم — يرجع True إن سليم، ويرفع StorySchemaError يسمّي
+    الحقل الخاطئ إن لم يكن كذلك."""
+    return validate_story(outline)
 
 
 def render_story_text(outline):

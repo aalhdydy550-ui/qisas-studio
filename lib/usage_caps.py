@@ -53,6 +53,7 @@ __all__ = [
     "ENV_VARS", "load_caps", "current_totals",
     "check", "defer_one_shot", "next_reset",
     "format_caps", "ledger_summary", "reset_state",
+    "veo_budget_caps",
 ]
 
 DEFAULT_STOPS = "unattended"
@@ -64,6 +65,7 @@ ENV_VARS = {
     "monthlyUsd": "QISAS_USAGE_CAP_MONTHLY_USD",
     "dailyTokens": "QISAS_USAGE_CAP_DAILY_TOKENS",
     "monthlyTokens": "QISAS_USAGE_CAP_MONTHLY_TOKENS",
+    "dailyCredits": "QISAS_USAGE_CAP_DAILY_CREDITS",
     "stops": "QISAS_USAGE_CAP_STOPS",
 }
 
@@ -135,10 +137,19 @@ def load_caps(studio_root=None, config_path=None, env=None):
     ملف غائب أو تالف ← بلا حدود. قيمة بيئة ليست رقمًا
     تُتجاهل. حد فارغ أو 0 أو سالب = بلا حد.
     يرجع {"dailyUsd", "monthlyUsd", "dailyTokens",
-    "monthlyTokens", "stops"}.
+    "monthlyTokens", "dailyCredits", "stops"}.
+
+    سقف الكريدت اليومي (dailyCredits — جولة أنماط ديسمبر
+    2026): يُقاس مقابل `dailyUnits` من دفتر التكلفة (وحدات
+    Veo المسجلة) — وسقف كل مهمة (perTaskCredits) لا يدخل
+    هنا لأنه فحص كل طلب على حدة، مكانه
+    `lib/balance.check_budget`؛ والقيم الافتراضية المقترحة
+    (50 يوميًا / 20 للمهمة) في `config/veo-budget.yaml`
+    وتُقرأ عبر `veo_budget_caps` أدناه.
     """
     caps = {"dailyUsd": None, "monthlyUsd": None,
             "dailyTokens": None, "monthlyTokens": None,
+            "dailyCredits": None,
             "stops": DEFAULT_STOPS}
     path = _config_path(studio_root, config_path)
     try:
@@ -148,7 +159,8 @@ def load_caps(studio_root=None, config_path=None, env=None):
         raw = None
     if isinstance(raw, dict):
         for key in ("dailyUsd", "monthlyUsd",
-                    "dailyTokens", "monthlyTokens"):
+                    "dailyTokens", "monthlyTokens",
+                    "dailyCredits"):
             number = _to_number(raw.get(key))
             if number is not None and number > 0:
                 caps[key] = number
@@ -369,7 +381,27 @@ _CAP_FIELDS = (
     ("dailyTokens", "dailyTokens", "daily", "الحد اليومي بالرموز"),
     ("monthlyTokens", "monthlyTokens", "monthly",
      "الحد الشهري بالرموز"),
+    # سقف الكريدت اليومي: يُقاس مقابل وحدات Veo اليومية
+    # (dailyUnits من دفتر التكلفة) — جولة أنماط ديسمبر 2026.
+    ("dailyCredits", "dailyUnits", "daily",
+     "الحد اليومي بالكريدت"),
 )
+
+
+def veo_budget_caps(budget_path=None):
+    """سقوف الكريدت من ملف الميزانية (config/veo-budget.yaml).
+
+    يرجع {"dailyCredits", "perTaskCredits", "warn_ratio"} —
+    القيم الافتراضية المقترحة (50 / 20 / 0.8) عند غياب
+    الملف. سقف المهمة هنا للعرض والتمرير إلى
+    `balance.check_budget` — فحص `check` أدناه يومي/شهري
+    فقط (مجاميع دفتر)، لا فحص كل طلب.
+    """
+    from lib import cost_ledger
+    config = cost_ledger.load_budget_config(budget_path)
+    return {"dailyCredits": config["daily_cap_credits"],
+            "perTaskCredits": config["per_task_cap_credits"],
+            "warn_ratio": config["warn_ratio"]}
 
 
 def check(kind, scope="studio", studio_root=None, caps=None,

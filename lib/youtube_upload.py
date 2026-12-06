@@ -199,6 +199,11 @@ def run_auth(client_secrets, token_path):
     flow = InstalledAppFlow.from_client_secrets_file(client_secrets,
                                                      SCOPES)
     creds = flow.run_local_server(port=0)
+    parent = os.path.dirname(os.path.abspath(token_path))
+    if parent:
+        # المسار الافتراضي الجديد خارج المستودع — أنشئ مجلده
+        # عند أول تبادل (ع4 — 2026-12-01).
+        os.makedirs(parent, exist_ok=True)
     with open(token_path, "w", encoding="utf-8") as f:
         f.write(creds.to_json())
     print("حُفظ توكن يوتيوب في: %s" % token_path)

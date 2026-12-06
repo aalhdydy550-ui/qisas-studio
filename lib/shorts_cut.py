@@ -37,7 +37,7 @@ from lib import check as check_lib
 from lib.avatar_aspect import validate_aspect
 
 # حدود الشورت المقطوع من فيديو طويل (60–100ث) — نطاق مستقل
-# عن شورت القصة اليومي (40–60ث في lib.check).
+# عن شورت القصة اليومي (50–60ث في lib.check).
 SHORT_MIN_SECONDS = 60.0
 SHORT_MAX_SECONDS = 100.0
 DEFAULT_COUNT = 3

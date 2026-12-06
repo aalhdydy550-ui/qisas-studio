@@ -20,6 +20,15 @@
 - `request_approval(plan, auto_approve=False)`: التشغيل التفاعلي
   يتوقف ويسأل «نعم»؛ و`--auto-approve` أو التشغيل غير التفاعلي
   (كرون — stdin ليس tty) يمضي داخل السقف ويسجّل الموافقة بلا توقف.
+- حقول الحركة لكل لقطة (جولة «الفيديو ككود» 5 ديسمبر 2026):
+  `apply_shot_motion(board, motions)` يضيف لكل لقطة خمسة حقول
+  بيانات فقط — `motion_in` و`easing` و`motion_timing` و`motion_hold`
+  و`motion_target` — ويتحقق منها بصرامة (`validate_shot_motion`:
+  أي حقل حركة غير معروف أو قيمة غير صالحة يرفع ValueError يسمّي
+  اللقطة والحقل). وبوابة «الستوريبورد أولًا»: `lock_timings(board)`
+  يحسب start/end لكل لقطة من مدّتها، و`build_motion_plan(board)`
+  يرفض إصدار أي خطة حركة قبل قفل التوقيتات
+  (`timings_locked(board)`).
 """
 import json
 import os
@@ -27,7 +36,9 @@ import re
 import sys
 import time
 
+from lib import avatar_prompt as avatar_prompt_lib
 from lib import balance as balance_lib
+from lib import i18n as i18n_lib
 from lib import story_templates
 
 VEO_UNITS_PER_CLIP = 20
@@ -259,3 +270,517 @@ def request_approval(plan, auto_approve=False, input_fn=None,
         return True
     print("أُلغي التوليد قبل إنفاق أي رصيد.")
     return False
+
+
+# --- مولّد ستوريبورد (جولة أنماط v0.1.68) ---
+# google-flow-mcp §6.4 + §8.2.1: موجز قصة ← لقطات، لكل
+# لقطة برومبت إطار + برومبت حركة (إنجليزي للتوليد) + نص
+# الراوي العربي. اللقطة الواحدة = مشهد ≤ 8 ثوانٍ؛ وفيديو
+# 50–60 ثانية ← 7–8 لقطات (لهدف 50–56 ثانية حرفيًا؛ أما
+# هدف 57–60 ثانية فيحتاج 8 لقطات لأن 7 لقطات × 8 ثوانٍ
+# = 56 ثانية كحد أقصى — انظر build_storyboard).
+# الربط بأمر CLI مهمة عامل آخر — الاسم والتوقيع هنا
+# عقد ثابت: build_storyboard(brief, target_seconds=50).
+MAX_SHOT_SECONDS = 8
+STORYBOARD_MIN_SHOTS = 7
+STORYBOARD_MAX_SHOTS = 8
+# سقف اللقطات عند هدف يتجاوز 7×8 ثوانٍ (57–60 ثانية).
+STORYBOARD_HARD_MAX_SHOTS = 8
+
+# حركات كاميرا دورية للقطات (إنجليزية — جزء من برومبت
+# الحركة؛ وتُدوَّر حتميًا بلا عشوائية).
+_CAMERA_MOVES = (
+    "Slow push-in on the hero",
+    "Slow pan right across the scene",
+    "Static frame with subtle subject motion",
+    "Slow push-out revealing the setting",
+    "Gentle tilt up following the action",
+    "Slow tracking shot following the hero",
+    "Slow push-in on the key detail",
+    "Slow pan left across the scene",
+)
+
+# جمل إكمال حتمية إن كان الموجز أقصر من عدد اللقطات.
+_CONTINUATION_BEATS = (
+    "وتستمر الحكاية، ويكشف المشهد التالي المزيد.",
+    "وتتواصل الأحداث، والخطر يقترب خطوة أخرى.",
+    "ويبقى السؤال معلقًا، والمشهد يمضي إلى ذروته.",
+)
+
+
+def _brief_text(brief):
+    """نص الموجز من سلسلة أو قاموس {brief/text/story/title}."""
+    if isinstance(brief, str):
+        return brief.strip()
+    if isinstance(brief, dict):
+        for key in ("brief", "text", "story"):
+            value = brief.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        title = brief.get("title")
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+    raise ValueError("موجز القصة فارغ — اكتب موجزًا نصيًا غير فارغ")
+
+
+def _brief_title(brief):
+    """عنوان الموجز (من القاموس) أو سلسلة فارغة."""
+    if isinstance(brief, dict):
+        title = brief.get("title")
+        if isinstance(title, str):
+            return title.strip()
+    return ""
+
+
+def _storyboard_sentences(text, shots):
+    """وزّع جمل الموجز على عدد اللقطات.
+
+    جمل أكثر من اللقطات: تُجمَّع في حزم متتالية. جمل أقل:
+    تُقسَّم الطويلة على «،»/«؛» أولًا، ثم تُكمل بجمل
+    إكمال حتمية. يرجع قائمة بطول shots تمامًا.
+    """
+    sentences = _split_sentences(text)
+    while len(sentences) < shots:
+        split_at = None
+        for i, sentence in enumerate(sentences):
+            if "،" in sentence or "؛" in sentence:
+                split_at = i
+                break
+        if split_at is None:
+            break
+        sentence = sentences.pop(split_at)
+        parts = [p.strip() for p in re.split(r"[،؛]",
+                                             sentence) if p.strip()]
+        if len(parts) < 2:
+            break
+        sentences[split_at:split_at] = parts
+    if len(sentences) >= shots:
+        # تجميع حتمي: وزّع الجمل على حزم متتالية متوازنة.
+        groups = [[] for _ in range(shots)]
+        for i, sentence in enumerate(sentences):
+            groups[min(i * shots // len(sentences),
+                       shots - 1)].append(sentence)
+        return [" ".join(group) for group in groups]
+    padded = list(sentences)
+    i = 0
+    while len(padded) < shots:
+        padded.append(_CONTINUATION_BEATS[
+            i % len(_CONTINUATION_BEATS)])
+        i += 1
+    return padded
+
+
+def _distribute_seconds(target_seconds, shots):
+    """وزّع الهدف على اللقطات بأعشار الثانية (مجموعها
+    = الهدف بالضبط، وكل لقطة ≤ 8 ثوانٍ)."""
+    total_tenths = int(round(float(target_seconds) * 10))
+    base = total_tenths // shots
+    extra = total_tenths % shots
+    return [round((base + (1 if i < extra else 0)) / 10, 1)
+            for i in range(shots)]
+
+
+def build_storyboard(brief, target_seconds=50):
+    """حوّل موجز قصة إلى ستوريبورد لقطات.
+
+    brief: نص الموجز (سلسلة) أو قاموس {brief/text/story,
+    title?}. target_seconds: طول الفيديو المستهدف (1–120
+    ثانية؛ والمدى اليومي 50–60). يرجع قائمة لقطات، كل
+    لقطة قاموس {shot, frame_prompt, motion_prompt,
+    narrator_text, duration_seconds, first_frame}:
+    - frame_prompt: برومبت إطار إنجليزي بالقالب العمودي
+      9:16 الموحد (شخصيات ثابتة، أنمي قصصي، بلا نص مخبوز،
+      إضاءة دافئة) — وجملة المشهد فيه بعد تطبيق قاموس
+      المصطلحات الثابت (الأسماء والأماكن بالإنجليزي)؛
+      والترجمة الكاملة للجملة إلى الإنجليزية قبل التوليد
+      مهمة عامل ربط CLI (انظر التقرير).
+    - motion_prompt: برومبت حركة إنجليزي (حركة كاميرا
+      دورية + مدة اللقطة).
+    - narrator_text: نص الراوي العربي للقطة.
+    - duration_seconds: مدة اللقطة (≤ 8 ثوانٍ)؛ ومجموع
+      اللقطات = target_seconds بالضبط.
+    - first_frame: مواصفة إطار البداية (برومبت الإطار +
+      مسار None قبل التوليد + مقاس 1024×1792) — تُعاد
+      استخدامها عبر lib.first_scene بدل إعادة التوليد.
+    عدد اللقطات = ceil(الهدف/8): هدف 50–56 ثانية ← 7
+    لقطات؛ وهدف 57–60 ثانية ← 8 لقطات (7×8=56 لا تكفي).
+    يرفع ValueError برسالة عربية عند موجز فارغ أو هدف
+    خارج 1–120 ثانية. دالة نقية — بلا قراءة ملفات وبلا
+    إنفاق وبلا فحص سقف.
+    """
+    text = _brief_text(brief)
+    if not text:
+        raise ValueError("موجز القصة فارغ — اكتب موجزًا نصيًا غير فارغ")
+    if isinstance(target_seconds, bool) \
+            or not isinstance(target_seconds, (int, float)) \
+            or target_seconds < 1 or target_seconds > 120:
+        raise ValueError(
+            "طول الفيديو المستهدف يجب أن يكون بين 1 و120 ثانية "
+            "(وصل: %s)" % (target_seconds,))
+    from lib import first_scene as first_scene_lib
+    shots = -(-int(target_seconds) // MAX_SHOT_SECONDS) \
+        if float(target_seconds) == int(target_seconds) \
+        else int(target_seconds // MAX_SHOT_SECONDS) + 1
+    shots = max(1, min(shots, STORYBOARD_HARD_MAX_SHOTS))
+    durations = _distribute_seconds(target_seconds, shots)
+    beats = _storyboard_sentences(text, shots)
+    board = []
+    for i in range(shots):
+        narrator_text = beats[i]
+        # جملة المشهد للبرومبتات الإنجليزية: قاموس المصطلحات
+        # الثابت يثبّت الأسماء والأماكن بالإنجليزية.
+        beat_en = i18n_lib.apply_glossary(narrator_text)
+        frame_prompt = avatar_prompt_lib.build_frame_prompt(beat_en)
+        move = _CAMERA_MOVES[i % len(_CAMERA_MOVES)]
+        motion_prompt = avatar_prompt_lib.build_motion_prompt(
+            "%s: %s" % (move, beat_en),
+            duration_seconds=durations[i])
+        board.append({
+            "shot": i + 1,
+            "frame_prompt": frame_prompt,
+            "motion_prompt": motion_prompt,
+            "narrator_text": narrator_text,
+            "duration_seconds": durations[i],
+            "first_frame": first_scene_lib.build_first_frame_spec(
+                frame_prompt),
+        })
+    return board
+
+
+def first_frame_specs(board):
+    """مواصفات إطارات البداية للقطات ستوريبورد (قائمة
+    مواصفات lib.first_scene — الخطوة الأولى قبل التحريك)."""
+    if not isinstance(board, list):
+        raise ValueError("الستوريبورد يجب أن يكون قائمة لقطات")
+    return [dict(shot.get("first_frame") or {})
+            for shot in board if isinstance(shot, dict)]
+
+
+def shot_transition(board, index):
+    """مواصفة انتقال إطار أول/أخير (8 ثوانٍ) بين اللقطة
+    index واللقطة التالية في الستوريبورد.
+
+    index: رقم اللقطة الأولى (0-based). يرفع ValueError
+    عند ستوريبورد أقصر من لقطتين أو فهرس خارج النطاق.
+    """
+    if not isinstance(board, list) or len(board) < 2:
+        raise ValueError(
+            "الانتقال يحتاج ستوريبوردًا بلقطتين على الأقل")
+    if isinstance(index, bool) or not isinstance(index, int) \
+            or index < 0 or index >= len(board) - 1:
+        raise ValueError(
+            "فهرس الانتقال خارج النطاق (0–%d)" % (len(board) - 2))
+    from lib import first_scene as first_scene_lib
+    return first_scene_lib.build_first_last_frame_spec(
+        board[index]["frame_prompt"],
+        board[index + 1]["frame_prompt"])
+
+
+# --- حقول حركة اللقطات + بوابة «الستوريبورد أولًا» ---
+# (جولة «الفيديو ككود» 5 ديسمبر 2026 — نمط #3 تشريح
+# البرومبت + نمط #2 مواصفة مشهد منظمة + نمط #7 بوابة
+# الستوريبورد أولًا: التوقيتات تُقفل قبل أي كود تحريك.)
+# حقول بيانات فقط — بلا اعتماد جديد وبلا توليد: تُضاف
+# على نسخ من اللقطات (لا تُعدَّل لقطات build_storyboard
+# نفسها، فاختبار الانحدار يثبّت مجموعة مفاتيحها بالضبط).
+# motion_in: دخول الحركة داخل اللقطة.
+# easing: منحنى التسارع.
+# motion_timing: {start, end} بالثواني داخل اللقطة.
+# motion_hold: ثواني ثبات بعد انتهاء الحركة.
+# motion_target: ما الذي يتحرك (title/caption/image).
+MOTION_IN_VALUES = ("none", "slide_up", "slide_down", "zoom_in",
+                    "zoom_out", "pan_left", "pan_right")
+EASING_VALUES = ("linear", "ease_in", "ease_out", "ease_in_out")
+MOTION_TARGET_VALUES = ("title", "caption", "image")
+MOTION_FIELDS = ("motion_in", "easing", "motion_timing",
+                 "motion_hold", "motion_target")
+# «motion_prompt» حقل قائم في اللقطة (برومبت الحركة
+# الإنجليزي) وليس حقل حركة من هذه الحقول الخمسة — يُستثنى
+# من رفض الحقول المجهولة.
+_MOTION_PROMPT_FIELD = "motion_prompt"
+_TIMING_TOLERANCE = 0.05
+
+
+def _shot_label(shot, index=None):
+    """رقم اللقطة لرسائل الخطأ (من حقل shot أو الفهرس)."""
+    if isinstance(shot, dict):
+        number = shot.get("shot")
+        if isinstance(number, int) and not isinstance(number, bool):
+            return number
+    if index is not None:
+        return index + 1
+    return "؟"
+
+
+def _is_number(value):
+    """عدد حقيقي (int/float) — بلا bool."""
+    return isinstance(value, (int, float)) \
+        and not isinstance(value, bool)
+
+
+def _shot_duration(shot):
+    """مدة اللقطة الرقمية أو None إن غابت/غير صالحة."""
+    value = shot.get("duration_seconds") if isinstance(shot, dict) \
+        else None
+    return value if _is_number(value) and value > 0 else None
+
+
+def validate_shot_motion(shot, index=None):
+    """تحقّق صارم من حقول حركة لقطة واحدة.
+
+    الحقول الغائبة مقبولة (تُملأ افتراضيًا عند التطبيق)؛
+    وأي حقل حركة غير معروف (أي مفتاح يبدأ بـ«motion_»
+    خارج الحقول الخمسة — عدا `motion_prompt` القائم) أو
+    أي قيمة غير صالحة يرفع ValueError يسمّي اللقطة
+    والحقل. motion_timing يجب أن يكون {start, end}
+    رقميين و0 ≤ start < end ≤ مدة اللقطة (إن عُرفت)،
+    وmotion_hold ≥ 0 وend + hold ≤ مدة اللقطة.
+    """
+    if not isinstance(shot, dict):
+        raise ValueError("اللقطة يجب أن تكون قاموسًا")
+    label = _shot_label(shot, index)
+    duration = _shot_duration(shot)
+    for key in shot:
+        if isinstance(key, str) and key.startswith("motion_") \
+                and key not in MOTION_FIELDS \
+                and key != _MOTION_PROMPT_FIELD:
+            raise ValueError(
+                "اللقطة %s: حقل حركة غير معروف «%s» — "
+                "الحقول المسموح بها: %s"
+                % (label, key, ", ".join(MOTION_FIELDS)))
+    motion_in = shot.get("motion_in")
+    if motion_in is not None and motion_in not in MOTION_IN_VALUES:
+        raise ValueError(
+            "اللقطة %s: حقل الحركة «motion_in» غير صالح: %r — "
+            "القيم المسموح بها: %s"
+            % (label, motion_in, ", ".join(MOTION_IN_VALUES)))
+    easing = shot.get("easing")
+    if easing is not None and easing not in EASING_VALUES:
+        raise ValueError(
+            "اللقطة %s: حقل الحركة «easing» غير صالح: %r — "
+            "القيم المسموح بها: %s"
+            % (label, easing, ", ".join(EASING_VALUES)))
+    target = shot.get("motion_target")
+    if target is not None and target not in MOTION_TARGET_VALUES:
+        raise ValueError(
+            "اللقطة %s: حقل الحركة «motion_target» غير صالح: %r — "
+            "القيم المسموح بها: %s"
+            % (label, target, ", ".join(MOTION_TARGET_VALUES)))
+    timing = shot.get("motion_timing")
+    timing_end = None
+    if timing is not None:
+        if not isinstance(timing, dict) \
+                or set(timing) != {"start", "end"} \
+                or not _is_number(timing.get("start")) \
+                or not _is_number(timing.get("end")):
+            raise ValueError(
+                "اللقطة %s: حقل الحركة «motion_timing» يجب أن يكون "
+                "{start, end} رقميين (وصل: %r)" % (label, timing))
+        timing_end = timing["end"]
+        if timing["start"] < 0 or timing["end"] <= timing["start"]:
+            raise ValueError(
+                "اللقطة %s: حقل الحركة «motion_timing» غير صالح: "
+                "يجب أن يكون 0 ≤ start < end (وصل: %r)"
+                % (label, timing))
+        if duration is not None and timing["end"] > duration + 1e-9:
+            raise ValueError(
+                "اللقطة %s: حقل الحركة «motion_timing» يتجاوز مدة "
+                "اللقطة (%s ثانية): end=%s"
+                % (label, duration, timing["end"]))
+    hold = shot.get("motion_hold")
+    if hold is not None:
+        if not _is_number(hold) or hold < 0:
+            raise ValueError(
+                "اللقطة %s: حقل الحركة «motion_hold» يجب أن يكون "
+                "عددًا ≥ 0 (وصل: %r)" % (label, hold))
+        if duration is not None and timing_end is not None \
+                and timing_end + hold > duration + 1e-9:
+            raise ValueError(
+                "اللقطة %s: حقل الحركة «motion_hold» يتجاوز مدة "
+                "اللقطة: end + hold = %s > %s ثانية"
+                % (label, timing_end + hold, duration))
+    return True
+
+
+def _default_motion(shot):
+    """حقول الحركة الافتراضية للقطة (توقيتها = كامل مدتها
+    إن عُرفت، وإلا يُترك motion_timing غائبًا حتى يُقفل
+    التوقيت)."""
+    motion = {"motion_in": "none",
+              "easing": "ease_out",
+              "motion_hold": 0.0,
+              "motion_target": "image"}
+    duration = _shot_duration(shot)
+    if duration is not None:
+        motion["motion_timing"] = {"start": 0.0,
+                                   "end": float(duration)}
+    return motion
+
+
+def apply_shot_motion(board, motions=None):
+    """أضف حقول الحركة الخمسة لكل لقطة في الستوريبورد.
+
+    board: قائمة لقطات (من build_storyboard). motions:
+    None (افتراضيات لكل اللقطات) أو قائمة موازية للقطات
+    أو قاموس برقم اللقطة — كل عنصر قاموس حقول حركة
+    جزئي (الغائب يُملأ افتراضيًا). يرجع قائمة جديدة
+    بنسخ من اللقطات (لا يعدّل board)؛ ويرفع ValueError
+    يسمّي اللقطة والحقل عند حقل مجهول أو قيمة غير صالحة
+    أو motions بطول/مفاتيح لا تطابق اللقطات.
+    """
+    if not isinstance(board, list) or not board:
+        raise ValueError("الستوريبورد يجب أن يكون قائمة لقطات "
+                         "غير فارغة")
+    if motions is None:
+        motions = [{} for _ in board]
+    elif isinstance(motions, dict):
+        numbers = [s.get("shot") for s in board
+                   if isinstance(s, dict)]
+        unknown = sorted(set(motions) - set(numbers))
+        if unknown:
+            raise ValueError(
+                "حقول حركة للقطات غير موجودة: %s" % (unknown,))
+        motions = [motions.get(number, {}) for number in numbers]
+    elif isinstance(motions, list):
+        if len(motions) != len(board):
+            raise ValueError(
+                "عدد مواصفات الحركة (%d) لا يطابق عدد اللقطات (%d)"
+                % (len(motions), len(board)))
+    else:
+        raise ValueError("motions يجب أن تكون None أو قائمة أو "
+                         "قاموسًا برقم اللقطة")
+    result = []
+    for i, shot in enumerate(board):
+        if not isinstance(shot, dict):
+            raise ValueError("اللقطة %d ليست قاموسًا" % (i + 1))
+        spec = motions[i]
+        if not isinstance(spec, dict):
+            raise ValueError(
+                "اللقطة %s: مواصفة الحركة يجب أن تكون قاموسًا"
+                % _shot_label(shot, i))
+        for key in spec:
+            if key not in MOTION_FIELDS:
+                raise ValueError(
+                    "اللقطة %s: حقل حركة غير معروف «%s» — "
+                    "الحقول المسموح بها: %s"
+                    % (_shot_label(shot, i), key,
+                       ", ".join(MOTION_FIELDS)))
+        merged = dict(shot)
+        defaults = _default_motion(shot)
+        for field in MOTION_FIELDS:
+            if field in spec:
+                merged[field] = spec[field]
+            elif field not in merged:
+                if field in defaults:
+                    merged[field] = defaults[field]
+        validate_shot_motion(merged, i)
+        result.append(merged)
+    return result
+
+
+def lock_timings(board):
+    """اقفل توقيتات الستوريبورد: أضف لكل لقطة
+    start_seconds/end_seconds تراكميين من مدّتها
+    (start اللقطة الأولى 0، وend كل لقطة = start التالية).
+
+    يرجع قائمة جديدة بنسخ من اللقطات (لا يعدّل board)؛
+    ويرفع ValueError عند لقطة بلا مدة رقمية موجبة.
+    """
+    if not isinstance(board, list) or not board:
+        raise ValueError("الستوريبورد يجب أن يكون قائمة لقطات "
+                         "غير فارغة")
+    result = []
+    cursor = 0.0
+    for i, shot in enumerate(board):
+        if not isinstance(shot, dict):
+            raise ValueError("اللقطة %d ليست قاموسًا" % (i + 1))
+        duration = _shot_duration(shot)
+        if duration is None:
+            raise ValueError(
+                "اللقطة %s: لا يمكن قفل التوقيت بلا "
+                "duration_seconds رقمية موجبة"
+                % _shot_label(shot, i))
+        locked = dict(shot)
+        locked["start_seconds"] = round(cursor, 1)
+        locked["end_seconds"] = round(cursor + duration, 1)
+        result.append(locked)
+        cursor += duration
+    return result
+
+
+def timings_locked(board):
+    """هل توقيتات الستوريبورد مقفلة؟ كل لقطة لها
+    start/end/duration أرقامًا، وend − start = duration،
+    وأول start = 0، وكل start = end اللقطة السابقة."""
+    if not isinstance(board, list) or not board:
+        return False
+    previous_end = 0.0
+    for i, shot in enumerate(board):
+        if not isinstance(shot, dict):
+            return False
+        duration = _shot_duration(shot)
+        start = shot.get("start_seconds")
+        end = shot.get("end_seconds")
+        if duration is None or not _is_number(start) \
+                or not _is_number(end):
+            return False
+        if start < 0 or end <= start:
+            return False
+        if abs((end - start) - duration) > _TIMING_TOLERANCE:
+            return False
+        if abs(start - previous_end) > _TIMING_TOLERANCE:
+            return False
+        previous_end = end
+    return True
+
+
+def build_motion_plan(board):
+    """بوابة «الستوريبورد أولًا»: ابنِ خطة الحركة
+    (لقطة واحدة لكل مدخل) فقط بعد قفل التوقيتات.
+
+    يرفع ValueError يسمّي أول لقطة غير مقفلة إن كانت
+    التوقيتات غير مقفلة — فلا تُصدر أي خطة حركة قبل
+    `lock_timings`. عند القفل يرجع لكل لقطة قاموس
+    {shot, start_seconds, end_seconds, duration_seconds,
+    motion_in, easing, motion_timing, motion_hold,
+    motion_target} (حقول غائبة تُملأ افتراضيًا، وكلها
+    متحقق منها بصرامة).
+    """
+    if not isinstance(board, list) or not board:
+        raise ValueError("الستوريبورد يجب أن يكون قائمة لقطات "
+                         "غير فارغة")
+    if not timings_locked(board):
+        for i, shot in enumerate(board):
+            if not isinstance(shot, dict):
+                raise ValueError(
+                    "بوابة الستوريبورد أولًا: اللقطة %d ليست "
+                    "قاموسًا — اقفل التوقيتات بـ lock_timings "
+                    "قبل أي خطة حركة" % (i + 1))
+            single = [shot]
+            if not timings_locked(single):
+                raise ValueError(
+                    "بوابة الستوريبورد أولًا: توقيتات اللقطة %s "
+                    "غير مقفلة (يلزم start/end/duration "
+                    "متسقة) — اقفل التوقيتات بـ lock_timings "
+                    "قبل أي خطة حركة" % _shot_label(shot, i))
+    plan = []
+    for i, shot in enumerate(board):
+        merged = dict(shot)
+        defaults = _default_motion(shot)
+        for field in MOTION_FIELDS:
+            if field not in merged and field in defaults:
+                merged[field] = defaults[field]
+        validate_shot_motion(merged, i)
+        plan.append({
+            "shot": merged.get("shot", i + 1),
+            "start_seconds": merged["start_seconds"],
+            "end_seconds": merged["end_seconds"],
+            "duration_seconds": merged["duration_seconds"],
+            "motion_in": merged["motion_in"],
+            "easing": merged["easing"],
+            "motion_timing": merged["motion_timing"],
+            "motion_hold": merged["motion_hold"],
+            "motion_target": merged["motion_target"],
+        })
+    return plan
+
