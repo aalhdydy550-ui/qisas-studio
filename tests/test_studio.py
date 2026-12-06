@@ -799,7 +799,12 @@ class TestRunQueue(unittest.TestCase):
                 calls["n"] += 1
                 return 1
 
-            with mock.patch.object(studio, "cmd_run",
+            # البوابة تُتجاوز هنا عمدًا: هذا الاختبار يثبت سلوك
+            # حلقة التنفيذ عند الفشل، لا البوابة (طابوره فيه
+            # رقم مكرر يغلق البوابة الحقيقية).
+            with mock.patch.object(studio, "_doctor_gate",
+                                   return_value=[]), \
+                 mock.patch.object(studio, "cmd_run",
                                    side_effect=failing_run):
                 rc = studio.cmd_run_queue(cfg, continue_on_error=False)
             self.assertEqual(rc, 1)
