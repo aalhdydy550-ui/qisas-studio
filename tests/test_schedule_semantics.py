@@ -24,7 +24,7 @@ from lib import job_registry, schedule_watch
 
 STORY = {"moral": "الظلم مهما طال ليله، الحق بيظهر.",
          "question": "لو كنت مكانه، كنت عملت إيه؟",
-         "next_part_time": "بكرة 7 مساءً"}
+         "next_part_time": "بكرة 8:30 مساءً"}
 POST_ID = "122132235897269645"
 DUE = "2026-11-23T09:00"
 
@@ -224,7 +224,7 @@ class TestOccurrenceKey(unittest.TestCase):
         self.assertTrue(
             schedule_watch.default_due("morning").endswith("T09:00"))
         self.assertTrue(
-            schedule_watch.default_due("evening").endswith("T19:00"))
+            schedule_watch.default_due("evening").endswith("T20:30"))
 
 
 if __name__ == "__main__":

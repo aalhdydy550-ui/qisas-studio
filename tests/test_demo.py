@@ -61,6 +61,17 @@ class TestLoadDemo(unittest.TestCase):
         self.assertNotIn("Copyright", d["scenes"][0])
         self.assertNotIn("Licensed", d["scenes"][0])
 
+    def test_story_long_enough_for_duration_gate(self):
+        # ج1 — 2026-12-07: الديمو كان 48.5ث فيفشل بوابة المدة
+        # 50–60 في `check` و`publish --dry-run`. المعايرة الحية
+        # (Piper ‏ar_JO-kareem-medium): القصة القديمة 66 كلمة =
+        # 48.5ث (~0.73ث/كلمة)؛ فالحد الأدنى 70 كلمة ≈ 51ث —
+        # هامش أمان داخل النطاق. إن قصّرت القصة تحت الحد فشل
+        # هذا الاختبار قبل أن يفشل الديمو الحي.
+        d = demo.load_demo()
+        words = sum(len(s.split()) for s in d["scenes"])
+        self.assertGreaterEqual(words, 70, d["scenes"])
+
 
 class TestSceneImage(unittest.TestCase):
     def test_generates_720x1280_jpeg(self):

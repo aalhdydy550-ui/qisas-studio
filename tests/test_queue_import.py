@@ -49,12 +49,14 @@ class TestEstimateAndSplit(unittest.TestCase):
         self.assertEqual(queue_import.split_into_parts(""), [])
 
     def test_suggested_slots_alternate(self):
+        # ج10 — 2026-12-07: المساء 20:30 (كان 19:00) — يوافق
+        # config.example.yaml والأدلة وجدول النشر الحي.
         slots = queue_import.suggested_slots(
             4, datetime.date(2026, 11, 23))
         self.assertEqual(slots, ["2026-11-23 09:00",
-                                 "2026-11-23 19:00",
+                                 "2026-11-23 20:30",
                                  "2026-11-24 09:00",
-                                 "2026-11-24 19:00"])
+                                 "2026-11-24 20:30"])
 
 
 class TestImportStory(unittest.TestCase):

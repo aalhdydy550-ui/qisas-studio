@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from lib import caption_check
 
 
-GENTLE = ("الجزء الثاني بكرة 7 مساءً — اعمل متابعة عشان يوصلك "
+GENTLE = ("الجزء الثاني بكرة 8:30 مساءً — اعمل متابعة عشان يوصلك "
           "أول ما ينزل")
 STORY_LINE = caption_check.APPROVED_STORY_LINE
 GATE = ("لو عايز الجزء الثاني اعمل متابعة واكتب في التعليقات: "
@@ -26,7 +26,7 @@ class TestBannedSentences(unittest.TestCase):
         self.assertEqual(len(res["issues"]), 1)
         self.assertIn("المتابعة أو التعليق", res["issues"][0]["reason"])
         self.assertIsNotNone(res["fixed"])
-        self.assertIn("بكرة 7 مساء", res["fixed"])
+        self.assertIn("بكرة 8:30 مساء", res["fixed"])
         self.assertIn("اعمل متابعة عشان يوصلك أول ما ينزل",
                       res["fixed"])
 
@@ -116,7 +116,7 @@ class TestFixCaption(unittest.TestCase):
         fixed = caption_check.fix_caption(caption)
         self.assertIsNotNone(fixed)
         self.assertNotIn("لو عايز", fixed)
-        self.assertIn("بكرة 7 مساء", fixed)
+        self.assertIn("بكرة 8:30 مساء", fixed)
         self.assertIn("عنوان القصة", fixed)
         # الكابشن المصحح نفسه سليم
         self.assertTrue(caption_check.check_caption(fixed)["ok"])

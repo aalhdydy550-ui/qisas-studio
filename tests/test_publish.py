@@ -308,7 +308,7 @@ class TestCaptionComplianceGate(unittest.TestCase):
 
     GATE = ("لو عايز الجزء الثاني اعمل متابعة واكتب في التعليقات: "
             "الجزء الثاني")
-    GENTLE = ("الجزء الثاني بكرة 7 مساءً — اعمل متابعة عشان يوصلك "
+    GENTLE = ("الجزء الثاني بكرة 8:30 مساءً — اعمل متابعة عشان يوصلك "
               "أول ما ينزل")
 
     def _cfg(self, td):
@@ -339,7 +339,7 @@ class TestCaptionComplianceGate(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("مرفوض", out)
             self.assertIn("الكابشن المقترح", out)
-            self.assertIn("بكرة 7 مساء", out)
+            self.assertIn("بكرة 8:30 مساء", out)
             self.assertNotIn("وضع تجريبي", out)
 
     def test_skip_caption_check_allows_banned(self):
@@ -359,7 +359,7 @@ class TestCaptionComplianceGate(unittest.TestCase):
             rc, out = self._run(td, video, "عنوان", self.GENTLE)
             self.assertEqual(rc, 0)
             self.assertIn("الكابشن النهائي", out)
-            self.assertIn("بكرة 7 مساء", out)
+            self.assertIn("بكرة 8:30 مساء", out)
             self.assertNotIn("مرفوض", out)
 
     def test_gate_in_title_needs_full_rewrite(self):

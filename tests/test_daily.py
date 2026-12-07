@@ -83,7 +83,7 @@ class TestFirstComment(unittest.TestCase):
             "لو كنت مكانه، كنت عملت إيه؟", 2)
         self.assertIn("الصبر يحوّل الأرض البور إلى جنة", text)
         self.assertIn("لو كنت مكانه، كنت عملت إيه؟", text)
-        self.assertIn("الجزء الثاني بكرة 7 مساءً", text)
+        self.assertIn("الجزء الثاني بكرة 8:30 مساءً", text)
 
     def test_final_part_comment(self):
         text = daily.build_first_comment("قصة", "عبرة.", "سؤال؟", 1)
@@ -109,7 +109,7 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(plan["path"], "veo")
         self.assertTrue(plan["ready"])
         self.assertEqual(plan["project"], "anza-part1")
-        self.assertIn("الجزء الثاني بكرة 7 مساءً",
+        self.assertIn("الجزء الثاني بكرة 8:30 مساءً",
                       plan["first_comment"])
         self.assertIn("#قصص_وعبر", plan["caption"])
         self.assertIsNone(plan["fb_argv"])  # بلا فيديو جاهز بعد

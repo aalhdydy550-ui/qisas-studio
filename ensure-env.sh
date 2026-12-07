@@ -19,6 +19,12 @@
 #  - أي إصلاح بطيء (استعادة lynis، تحديث قاعدة ClamAV، أو ما تبقى من setup-env.sh): يُطلق
 #    في الخلفية منفصلًا بلا حظر للمتصل، مع قفل flock واحد يمنع إصلاحين
 #    متزامنين، وانتظار قفل apt إن كان مشغولًا.
+#  - مشغّل Mesa Vulkan (lavapipe) الغائب: تُعاد حزمة
+#    mesa-vulkan-drivers عبر apt في الخلفية (بعد انتظار قفل apt
+#    حتى 20 دقيقة) — استثناء وحيد من «بلا إعادة تثبيت apt»، لأن
+#    المشغّل نظامي (ملف ICD في /usr/share/vulkan/icd.d) ولا يعيش
+#    في الـhome؛ وبدونه يفشل تجميع Concat/MLT برسالة
+#    STUDIO-CONCAT-001.
 # آمن عند الاستدعاء المتكرر (idempotent)، ولا يفشل المتصل أبدًا.
 #
 # الربط: ~/.bashrc و~/.profile (عند الدخول) + studio.py (عند كل تشغيل،
@@ -50,6 +56,17 @@
 # في الاستدعاء نفسه، وعتبة تقادم قفل الإصلاح 45 دقيقة بدل 30 حتى لا
 # يُحذف قفل إصلاح ما زال يعمل. ما زال المسح نفسه حتميًا بالتصميم
 # (حزم apt لا تعيش في الـhome)، لكن الاستعادة صارت في استدعاء واحد.
+#
+# (2026-12-07 — الحل الدائم لـMesa Vulkan): مشغّل lavapipe البرمجي
+# (حزمة mesa-vulkan-drivers) يُمسح مع كل ريستارت لأنه حزمة apt في
+# /usr، وبدونه يفشل أي تجميع Concat/MLT برسالة STUDIO-CONCAT-001
+# («no GPU or software renderer is available») — أُثبت حيًا في
+# تقييم المستخدم الجديد 2026-12-07 (تشغيل anza فشل قبله واكتمل
+# 55.9ث بعده). وهو استثناء وحيد من قاعدة «بلا إعادة تثبيت apt»:
+# المشغّل نظامي (ملف ICD في /usr/share/vulkan/icd.d) ولا يعيش
+# في الـhome؛ فالحارس يفحصه (الحزمة مثبّتة + ملف ICD موجود)
+# ويعيد تثبيته في الخلفية عبر apt بعد انتظار قفل apt — ولا يمسه
+# setup-env.sh إطلاقًا (اختبار T2: إغلاق melt مكتفٍ بذاته).
 #
 # إصلاحات 2026-11-22 (حل مشكلة التثبيت بعد إعادة التشغيل):
 #  1) حلقة انتظار قفل apt كانت عمياء: `flock -n` على /var/lib/dpkg/lock
@@ -226,6 +243,20 @@ melt_home_ok() { # نسخة home موجودة وتحمّل وحداتها بلا
     return 0
 }
 
+mesa_vulkan_ok() { # mesa-vulkan-drivers مثبّت + ملف ICD الخاص بـlavapipe موجود
+    # الفحص برجلين: حزمة apt مثبّتة فعلًا (dpkg -s) وملف ICD
+    # الذي يقرأه محرك Vulkan موجود (lvp_icd.json في الإصدارات
+    # الحالية، وlvp_icd.x86_64.json في أقدمها) — فحزمة مثبّتة
+    # بلا ICD أو ICD يتيم بلا حزمة لا تكفيان. مجلد ICD قابل
+    # للتجاوز عبر VULKAN_ICD_DIR للاختبار فقط (الافتراضي النظامي).
+    dpkg -s mesa-vulkan-drivers >/dev/null 2>&1 || return 1
+    local _icd
+    for _icd in "${VULKAN_ICD_DIR:-/usr/share/vulkan/icd.d}"/lvp_icd*.json; do
+        [ -e "$_icd" ] && return 0
+    done
+    return 1
+}
+
 link_target() { # link_target <tool> — الهدف المتوقع لرابط الأداة
     case "$1" in
         # melt: المنزلية (~/opt/mlt، الإغلاق الكامل — جولة
@@ -252,6 +283,7 @@ unit_missing=0
 server_down=0
 py_missing=0
 fclist_missing=0
+mesa_missing=0
 
 if [ "$APT_ONLY" -eq 0 ]; then
     # 1) ملف الخدمة
@@ -292,6 +324,11 @@ if [ "$APT_ONLY" -eq 0 ]; then
     command -v fc-list >/dev/null 2>&1 || fclist_missing=1
     # 2ج) مكتبتا بايثون النظاميتان PyYAML وPillow (حزمتا apt)
     python3 -c "import yaml, PIL" 2>/dev/null || py_missing=1
+    # 2د) Mesa Vulkan — مشغّل lavapipe البرمجي الذي يحتاجه تجميع
+    # Concat/MLT (يفشل بدونه برسالة STUDIO-CONCAT-001)؛ حزمة apt
+    # تُمسح مع كل ريستارت (اكتُشف 2026-11-26). الفحص: الحزمة
+    # مثبّتة + ملف ICD الخاص بـlavapipe موجود (mesa_vulkan_ok).
+    mesa_vulkan_ok || mesa_missing=1
     # 5) خادم OmniRoute — الفحص دائمًا عبر نقطة الصحة لا عبر وجود
     # الثنائي: غيابه لا يعني أن الخادم شغال، والرابط يُمسح مع الريستارت
     # والبحث في PATH يفشل في cron بمساره المختصر حتى والرابط موجود.
@@ -343,6 +380,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     say "links missing: ${missing_links[*]:-none}"
     say "fc-list: $([ "$fclist_missing" -eq 1 ] && echo MISSING || echo OK)"
     say "python-libs yaml/PIL: $([ "$py_missing" -eq 1 ] && echo MISSING || echo OK)"
+    say "mesa-vulkan: $([ "$mesa_missing" -eq 1 ] && echo MISSING || echo OK)"
     say "protect-tools missing: ${missing_protect[*]:-none}"
     say "clamav-db: $([ "$db_missing" -eq 1 ] && echo MISSING || echo OK)"
     say "clamav-paths: $([ "${#missing_clamav_paths[@]}" -eq 0 ] && echo OK || echo "MISSING: ${missing_clamav_paths[*]%%|*}")"
@@ -354,6 +392,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     { [ "${#missing_home[@]}" -gt 0 ] \
         || [ "$fclist_missing" -eq 1 ] || [ "$py_missing" -eq 1 ]; } \
         && say "WOULD: run setup-env.sh (background)"
+    [ "$mesa_missing" -eq 1 ] && say "WOULD: install mesa-vulkan-drivers (background, apt)"
     [ "$lynis_missing" -eq 1 ] && say "WOULD: run restore-lynis.sh (background)"
     [ "$db_missing" -eq 1 ] && [ "${#missing_protect[@]}" -eq 0 ] \
         && say "WOULD: run update-clamav-db.sh (background)"
@@ -513,8 +552,13 @@ if [ "$db_missing" -eq 1 ] && [ "${#missing_protect[@]}" -eq 0 ] \
     NEED+=("$UPDATE_DB")
 fi
 [ "$gitleaks_missing" -eq 1 ] && [ -f "$RESTORE_GITLEAKS" ] && NEED+=("$RESTORE_GITLEAKS")
+# Mesa Vulkan لا يُصلحه سكربت (setup-env.sh لا يثبّته عمدًا —
+# اختبار T2) بل تثبيت apt مباشر في الإصلاح الخلفي أدناه؛ فغيابه
+# وحده يكفي لإطلاق الإصلاح الخلفي حتى مع NEED فارغة.
+NEED_MESA=0
+[ "$mesa_missing" -eq 1 ] && NEED_MESA=1
 
-if [ "${#NEED[@]}" -gt 0 ]; then
+if [ "${#NEED[@]}" -gt 0 ] || [ "$NEED_MESA" -eq 1 ]; then
     (
         _repair_lockdir="/tmp/ensure-env.lock.d"
         if ! mkdir "$_repair_lockdir" 2>/dev/null; then
@@ -531,7 +575,7 @@ if [ "${#NEED[@]}" -gt 0 ]; then
         chmod 700 "$_repair_lockdir" 2>/dev/null || true
         trap 'rmdir "$_repair_lockdir" 2>/dev/null' EXIT
         # السجل يُكتب هنا (بعد الفوز بالقفل) حتى لا يتكرر إن استُدعي الحارس مرتين
-        log "repair: إطلاق إصلاح خلفي: ${NEED[*]} (أدوات home غائبة: ${missing_home[*]:-لا} | روابط غائبة: ${missing_links[*]:-لا} | fc-list: $([ "$fclist_missing" -eq 1 ] && echo غائب || echo موجود) | مكتبات بايثون: $([ "$py_missing" -eq 1 ] && echo غائبة || echo موجودة) | أدوات حماية غائبة: ${missing_protect[*]:-لا} | قاعدة ClamAV: $([ "$db_missing" -eq 1 ] && echo غائبة || echo موجودة) | gitleaks: $([ "$gitleaks_missing" -eq 1 ] && echo غائب || echo موجود))"
+        log "repair: إطلاق إصلاح خلفي: ${NEED[*]:-بلا سكربتات} (أدوات home غائبة: ${missing_home[*]:-لا} | روابط غائبة: ${missing_links[*]:-لا} | fc-list: $([ "$fclist_missing" -eq 1 ] && echo غائب || echo موجود) | مكتبات بايثون: $([ "$py_missing" -eq 1 ] && echo غائبة || echo موجودة) | Mesa Vulkan: $([ "$mesa_missing" -eq 1 ] && echo غائب || echo موجود) | أدوات حماية غائبة: ${missing_protect[*]:-لا} | قاعدة ClamAV: $([ "$db_missing" -eq 1 ] && echo غائبة || echo موجودة) | gitleaks: $([ "$gitleaks_missing" -eq 1 ] && echo غائب || echo موجود))"
         # انتظر قفل apt إن كان مشغولًا (حتى 20 دقيقة) — إعادة تشغيل
         # النظام تحتجزه ~20 دقيقة (os-intent replay)، فمهلة الدقيقتين
         # القديمة كانت تُؤجَّل الإصلاح دائمًا بعد الريستارت فيبقى
@@ -550,6 +594,25 @@ if [ "${#NEED[@]}" -gt 0 ]; then
         fi
         {
             echo "=== $(date '+%F %T') ensure-env background repair ==="
+            # Mesa Vulkan أولًا (قبل سكربتات NEED): تثبيت apt مباشر
+            # بمهل (update ‏300ث + install ‏600ث) بعد انتظار قفل
+            # apt أعلاه؛ والبروكسي مضبوط نظاميًا في
+            # /etc/apt/apt.conf.d/80hatch-egress-proxy فلا إعداد هنا.
+            # يعاد فحصه بعد التثبيت (الحزمة + ICD) ويُسجَّل الفشل
+            # صراحةً بدل افتراض النجاح من خروج apt وحده.
+            if [ "$NEED_MESA" -eq 1 ]; then
+                echo "--- mesa-vulkan-drivers (apt) ---"
+                if $SUDO timeout 300 apt-get update -qq \
+                    && $SUDO timeout 600 apt-get install -y mesa-vulkan-drivers; then
+                    if mesa_vulkan_ok; then
+                        echo "--- mesa-vulkan-drivers: installed + ICD present ---"
+                    else
+                        echo "--- mesa-vulkan-drivers: install exited 0 but check still fails ---"
+                    fi
+                else
+                    echo "--- mesa-vulkan-drivers: install FAILED ---"
+                fi
+            fi
             for s in "${NEED[@]}"; do
                 echo "--- $s ---"
                 /bin/bash "$s" >> "$BG_LOG" 2>&1

@@ -243,7 +243,9 @@ def _print_translated(prefix, exc, context, lang="ar"):
     «فشلت كل مزودات الذكاء» تُترجم حرفيًا؛ وجسم الخطأ المترجم
     في lib/errors.py يبقى عربيًا (خارج هذه الحزمة)."""
     from lib import errors as errors_lib
-    text = str(exc)
+    # ج13: فكّ مجموعات الاستثناءات قبل الطباعة — وإلا ظهر
+    # «TaskGroup (1 sub-exception)» بلا السبب الحقيقي.
+    text = errors_lib.flatten_error_text(exc)
     shown_prefix = i18n_lib.translate_prefix(prefix, lang)
     if i18n_lib.normalize_lang(lang) == "en":
         translated = i18n_lib.translate_llm_all_failed(text, "en")
@@ -303,8 +305,8 @@ def remote_status_line(sync_log=None):
                    str(last.get("commit_sha") or "?")[:8],
                    len(real)))
     except (OSError, ValueError, TypeError, KeyError):
-        return ("حالة البعيد: غير معروفة (بلا شبكة — سجل المزامنة "
-                "المحلي غير متاح)")
+        return ("حالة البعيد: غير معروفة (سجل المزامنة المحلي "
+                "غير متاح)")
 
 
 def cmd_version():
@@ -336,17 +338,26 @@ DEFAULTS = {
               "codec": "h264", "crf": 20, "image_clip_seconds": 5},
     "paths": {"workspace": "~/workspace",
               "videos_dir": "~/workspace/videos",
-              "runs_dir": "~/workspace/studio/runs",
-              "queue_file": "~/workspace/goals/goal/hidden_files/"
-                            "story-queue-2026-11-20.md"},
+              # ج5 — 2026-12-07: مسارات مشتقة من جذر النسخة
+              # (STUDIO_DIR) لا مثبتة على ~/workspace/studio —
+              # فنسخة في أي مكان تكتب تشغيلاتها داخل نفسها،
+              # وتطابق تخطيط المالك دون تثبيت مساره.
+              "runs_dir": os.path.join(STUDIO_DIR, "runs"),
+              # بلا ملف طابور افتراضي: المثال يقول اتركه فارغًا،
+              # و`queue add` ينشئ الطابور عند أول قصة.
+              "queue_file": ""},
     "publish": {"page_id": "",
                 "youtube_client_secrets":
-                    "~/workspace/studio/client_secrets.json",
-                "youtube_token": "~/workspace/studio/youtube-token.json",
+                    os.path.join(STUDIO_DIR, "client_secrets.json"),
+                "youtube_token": os.path.join(STUDIO_DIR,
+                                               "youtube-token.json"),
                 "youtube_privacy": "public",
-                "youtube_channel_id": "UCz5VeqN-eolCaCPGTpiWtJw"},
+                # بلا قناة افتراضية (ج5): كانت معرّف قناة المالك،
+                # فيحلّل `analyze` قناته بصمت؛ والفراغ يرجع
+                # «معرّف قناة يوتيوب غير مضبوط» صراحةً.
+                "youtube_channel_id": ""},
     "long_video": {"default_music": ""},
-    "schedule": {"morning": "09:00", "evening": "19:00"},
+    "schedule": {"morning": "09:00", "evening": "20:30"},
     "narration": {"voice": "piper"},
     # رصيد Veo مسجَّل يدويًا (ليس حيًا من API — لا واجهة رسمية
     # لرصيد Flow): يُحدَّث بعد كل توليد في Flow؛ والافتراضي
@@ -1963,8 +1974,11 @@ def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
         run_record.finish_record(_record_path, "done",
                                  outputs=[video_out])
     except Exception as e:
+        from lib import errors as errors_lib
         log["status"] = "failed"
-        log["error"] = str(e)
+        # ج13: نص مفكوك من مجموعات الاستثناءات (TaskGroup) —
+        # وإلا سجّل السجل «sub-exception» بلا السبب.
+        log["error"] = errors_lib.flatten_error_text(e)
         run_record.finish_record(_record_path, "failed", error=e)
         # المرحلة الفاشلة سجّلت الاستثناء نفسه أصلًا (عبر
         # stage()) — لا يُسجَّل مرة ثانية؛ والتسجيل هنا فقط
@@ -1976,7 +1990,8 @@ def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
         write_log(run_dir, log)
         return _emit_err(
             out, "%s: %s" % (i18n_lib.translate_prefix(
-                "فشل خط الإنتاج", lang), e),
+                "فشل خط الإنتاج", lang),
+                errors_lib.flatten_error_text(e)),
             hint="سجل التشغيل: %s" % os.path.join(
                 runs_dir, "run-log-%s.json" % _run_log.correlation_id),
             code=1, human=False)
@@ -3250,20 +3265,35 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 argv = publish.facebook_argv(page_id, video, fb_caption,
                                              schedule)
             except publish.PublishError as e:
-                return _emit_err(
-                    out, i18n_lib.t("publish_fb_build_fail", lang, e),
-                    hint="راجع بيانات النشر (الصفحة والفيديو "
-                         "والكابشن)",
-                    code=1)
-            import shlex
-            print(i18n_lib.t("publish_fb_reel", lang, page_id or "?"))
-            print("   " + " ".join(shlex.quote(a) for a in argv))
-            if schedule:
-                print(i18n_lib.t("publish_scheduled_at", lang,
-                                 publish.format_schedule(schedule)))
-            print(i18n_lib.t("publish_caption_chars", lang,
-                             len(fb_caption)))
-            print("   " + fb_caption.replace("\n", "\n   "))
+                # وضع تجريبي بلا page-id (أو بلا facebook-cli):
+                # المعاينة نفسها هي المطلوب، فاعرض الكابشن
+                # ونبّه إلى الناقص بدل الفشل (ج1 — 2026-12-07:
+                # كان أول `publish --dry-run` للمستخدم الجديد
+                # يفشل هنا دائمًا لأن `page_id` فارغ افتراضيًا).
+                # النشر الحقيقي (أدناه) يبقى صارمًا كما هو.
+                if not page_id or "facebook-cli غير متاح" in str(e):
+                    print(i18n_lib.t("publish_fb_reel", lang,
+                                     page_id or "?"))
+                    print(i18n_lib.t("publish_caption_chars", lang,
+                                     len(fb_caption)))
+                    print("   " + fb_caption.replace("\n", "\n   "))
+                    print(i18n_lib.t("publish_fb_dry_gap", lang, e))
+                else:
+                    return _emit_err(
+                        out, i18n_lib.t("publish_fb_build_fail", lang, e),
+                        hint="راجع بيانات النشر (الصفحة والفيديو "
+                             "والكابشن)",
+                        code=1)
+            else:
+                import shlex
+                print(i18n_lib.t("publish_fb_reel", lang, page_id or "?"))
+                print("   " + " ".join(shlex.quote(a) for a in argv))
+                if schedule:
+                    print(i18n_lib.t("publish_scheduled_at", lang,
+                                     publish.format_schedule(schedule)))
+                print(i18n_lib.t("publish_caption_chars", lang,
+                                 len(fb_caption)))
+                print("   " + fb_caption.replace("\n", "\n   "))
         if "youtube" in platforms:
             payload = publish.youtube_payload(
                 yt_title, yt_desc, tags, privacy, schedule,
@@ -4555,6 +4585,13 @@ def cmd_queue_validate(cfg, queue_file=None):
     مع طباعة المشكلات إن وجدت.
     """
     queue_path = expand(queue_file or cfg["paths"]["queue_file"])
+    if not queue_path or not os.path.isfile(queue_path):
+        # بلا ملف طابور بعد (ج5): ليس عطبًا — أخبر المستخدم
+        # كيف ينشئه بدل «مشكلات في بنية الطابور».
+        print("لا ملف طابور بعد — أنشئه بأول قصة: "
+              "python3 studio.py queue add --title \"عنوان القصة\" "
+              "--text-file <ملف-القصة>")
+        return 0
     ok, issues = queue_check.validate_queue_file(queue_path)
     if ok:
         print("الطابور سليم: %s" % queue_path)
@@ -4567,7 +4604,7 @@ def cmd_queue_validate(cfg, queue_file=None):
 
 def cmd_queue_import(cfg, text_file, title, queue_file=None, start=None):
     """استورد قصة طويلة من ملف نصي إلى الطابور — مقسَّمة لأجزاء
-    ~50–60 ثانية سردًا، كل جزء بموعد مقترح (9:00/19:00 بالتناوب).
+    ~50–60 ثانية سردًا، كل جزء بموعد مقترح (9:00/20:30 بالتناوب).
 
     يرجع 0 عند النجاح، و1 عند أي رفض (ملف مفقود/نص فارغ/عنوان
     مكرر)، و2 عند تاريخ بداية غير صالح.
@@ -5132,6 +5169,21 @@ def _doctor_gate_error(errors):
     return "\n".join(lines)
 
 
+def _queue_gate_ok(cfg):
+    """بوابة بنية الطابور لـ`daily` و`batch`: (سليم؟، مشكلات).
+
+    بلا مسار طابور (فارغ) أو بلا ملف بعد = لا بوابة أصلًا —
+    الطابور لم يُنشأ بعد لا معطوب (ج5 — 2026-12-07: الافتراضي
+    صار `queue_file: ""`)، فيصل المستخدم إلى رسالة
+    `plan_daily` الصادقة «لا توجد قصص في الانتظار» بدل
+    «بنية الطابور معطوبة». ملف موجود يُفحص كما كان.
+    """
+    path = expand(cfg["paths"]["queue_file"])
+    if not path or not os.path.isfile(path):
+        return True, []
+    return queue_check.validate_queue_file(path)
+
+
 def cmd_daily(cfg, slot="morning", execute=False, video=None,
               moral="", question="", queue_file=None,
               auto_approve=False, backend="concat", grade=None, out=None):
@@ -5145,8 +5197,7 @@ def cmd_daily(cfg, slot="morning", execute=False, video=None,
         cfg["paths"]["queue_file"] = queue_file
     # بوابة بنية الطابور (جولة v0.1.37): طابور معطوب = لا تخطيط
     # ولا إنتاج — أصلح الطابور أولًا بـ `queue validate`.
-    _ok, _issues = queue_check.validate_queue_file(
-        expand(cfg["paths"]["queue_file"]))
+    _ok, _issues = _queue_gate_ok(cfg)
     if not _ok:
         return _emit_err(
             out, "بنية الطابور معطوبة — أصلحها أولًا "
@@ -5244,8 +5295,7 @@ def cmd_batch(cfg, count=1, source="openmontage", execute=False,
                              code=1)
     else:
         # بوابة بنية الطابور (جولة v0.1.37) — انظر cmd_daily.
-        _ok, _issues = queue_check.validate_queue_file(
-            expand(cfg["paths"]["queue_file"]))
+        _ok, _issues = _queue_gate_ok(cfg)
         if not _ok:
             return _emit_err(
                 out, "بنية الطابور معطوبة — أصلحها أولًا "
@@ -5933,10 +5983,13 @@ def _save_veo_balance(balance_units, stamp):
     """احفظ رصيد Veo + وقت تحديثه في config.yaml بتعديل نصي.
 
     تعديل نصي (لا إعادة كتابة YAML) حتى تبقى تعليقات الملف.
-    يرجع True عند النجاح.
+    يرجع True عند النجاح. يُنشئ config.yaml الغائب أولًا
+    (ج3 — 2026-12-07: المسار القديم `balance --balance N` كان
+    يفشل بالسبب نفسه).
     """
     import re
     config_path = os.path.join(STUDIO_DIR, "config.yaml")
+    balance_lib.ensure_config_file(config_path)
     with open(config_path, encoding="utf-8") as f:
         text = f.read()
     bal_line = "  balance_units: %d" % balance_units

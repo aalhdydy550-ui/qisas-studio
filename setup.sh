@@ -17,7 +17,9 @@
 #   bash setup.sh --help
 #
 # ما يفعله، خطوة بخطوة (مع تقدّم [n/7]):
-#   [1/7] python3 (‏3.10+‏) وصلاحية إنشاء البيئات.
+#   [1/7] python3 (‏3.10+‏) وصلاحية إنشاء البيئات + متطلبات
+#         بايثون الخاصة بالاستوديو (requirements.txt: PyYAML
+#         وmcp وPillow — ج2، 2026-12-07).
 #   [2/7] حزم النظام: ffmpeg وffprobe وpython3-venv وfontconfig
 #         وخط عربي — يثبّتها تلقائيًا فقط إن وُجد sudo بلا كلمة
 #         سر؛ وإلا يطبع الأمر الدقيق ويكمل (تحذير لا فشل).
@@ -39,7 +41,8 @@
 #         يبدأ الخادم تلقائيًا عند أول أمر studio يحتاجه).
 #   [6/7] موديل صوت Piper (تنزيل idempotent من HuggingFace مع تحقق
 #         SHA-256، ثم ملاحظة أن headless-editor نواة خاصة بالمالك
-#         غير متاحة علنًا وبديلها --backend mlt) + فحص doctor
+#         غير متاحة علنًا وبديلها --backend mlt) + إنشاء config.yaml
+#         من المثال إن غاب (ج4 — 2026-12-07) + فحص doctor
 #         الكامل (مع --fix) + ملخص بالوضع النهائي.
 #   [7/7] كتلة PATH معلَّمة في ملفات بدء التشغيل (‏~/.local/bin
 #         و~/.npm-global/bin — نفس المجلدين اللذين يضيفهما
@@ -517,6 +520,29 @@ else
     fi
 fi
 
+# متطلبات بايثون الخاصة بالاستوديو (requirements.txt: PyYAML
+# وmcp وPillow — ج2، 2026-12-07: كان المثبّت لا يثبّتها
+# إطلاقًا، فكان `check` ينهار بـAttributeError على Pillow
+# النظامي 10.2.0 و`config.yaml` لا يُقرأ بلا PyYAML).
+if [ "$DRY_RUN" -eq 1 ]; then
+    would "تثبيت متطلبات بايثون: python3 -m pip install --user --break-system-packages -r requirements.txt (يتخطى المثبّت منها)"
+elif [ "$CHECK" -eq 1 ]; then
+    if python3 -c "import yaml, PIL, mcp" 2>/dev/null; then
+        pass "متطلبات بايثون موجودة (yaml وPillow وmcp)"
+    else
+        fail "متطلبات بايثون غائبة — ثبّتها: python3 -m pip install --user --break-system-packages -r requirements.txt"
+        CORE_OK=0
+    fi
+elif [ -f requirements.txt ] && python3 -m pip --version >/dev/null 2>&1; then
+    if python3 -m pip install --user --break-system-packages -r requirements.txt >/dev/null 2>&1; then
+        pass "متطلبات بايثون مثبّتة (requirements.txt)"
+    else
+        warn "تعذّر تثبيت متطلبات بايثون — ثبّتها يدويًا: python3 -m pip install --user --break-system-packages -r requirements.txt"
+    fi
+elif [ -f requirements.txt ]; then
+    warn "pip غائب (python3 -m pip) — ثبّت python3-pip ثم: python3 -m pip install --user --break-system-packages -r requirements.txt"
+fi
+
 # ---------- [2/7] حزم النظام ----------
 step 2 "حزم النظام (ffmpeg وffprobe وfontconfig وخط عربي)"
 SYS_MISSING=""
@@ -641,7 +667,7 @@ fi
 step 5 "خادم الذكاء المحلي (فحص فقط)"
 if ! command -v omniroute >/dev/null 2>&1; then
     warn "أمر omniroute غائب — سلسلة الذكاء تعمل بساق Gemini فقط حتى يُثبَّت"
-    echo "       (يُثبَّت عبر سكربت استعادة البيئة: bash ~/workspace/setup-env.sh)"
+    echo "       (يُثبَّت بـ: npm install -g omniroute — يحتاج Node.js ‏22+؛ انظر دليل البدء §3)"
 elif [ "$DRY_RUN" -eq 1 ]; then
     would "فحص خادم الذكاء على 127.0.0.1:20128 (قراءة فقط)"
 elif python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:20128/api/health', timeout=2)" >/dev/null 2>&1; then
@@ -656,9 +682,15 @@ step 6 "فحص doctor الكامل"
 # لها؛ والبديل لـ `run` هو `--backend mlt`.
 echo "[INFO] headless-editor نواة خاصة بالمالك غير متاحة علنًا — لا استنساخ لها؛ والبديل لـ \`run\` هو \`--backend mlt\`."
 if [ "$DRY_RUN" -eq 1 ]; then
+    would "إنشاء config.yaml من config.example.yaml إن غاب (مع ضبط مسارات النسخة على مجلدها الفعلي)"
     would "تنزيل موديل Piper من HuggingFace إلى ~/workspace/tts-models/ مع تحقق SHA-256 (يتخطى إن وُجد صحيحًا)"
     would "تشغيل: python3 studio.py doctor --fix"
 elif [ "$CHECK" -eq 1 ]; then
+    if [ -f config.yaml ]; then
+        pass "config.yaml موجود"
+    else
+        warn "config.yaml غائب — سيُنشأ من المثال عند التثبيت (أو انسخه يدويًا: cp config.example.yaml config.yaml)"
+    fi
     piper_model_ok || CORE_OK=0
     if [ -f studio.py ]; then
         python3 studio.py doctor || CORE_OK=0
@@ -666,6 +698,22 @@ elif [ "$CHECK" -eq 1 ]; then
         warn "studio.py غائب في هذا المجلد — فحص doctor متخطَّى"
     fi
 else
+    # إنشاء config.yaml من المثال إن غاب (ج4 — 2026-12-07: كان
+    # المثبّت لا ينشئه إطلاقًا رغم وعد الوثائق، فبقي كل جديد
+    # بلا إعداد وكان `balance --set` يفشل بلا ملف).
+    if [ -f config.yaml ]; then
+        pass "config.yaml موجود"
+    elif [ -f config.example.yaml ]; then
+        cp config.example.yaml config.yaml
+        # مسارات النسخة: المثال يفترض ~/workspace/studio؛
+        # فاضبطها على مجلد النسخة الفعلي حين يختلف.
+        if [ "$ROOT" != "$HOME/workspace/studio" ]; then
+            sed -i "s|~/workspace/studio|$ROOT|g" config.yaml
+        fi
+        pass "config.yaml أُنشئ من المثال"
+    else
+        warn "config.example.yaml غائب — بلا config.yaml (يعمل الاستوديو بالافتراضيات)"
+    fi
     # موديل Piper قبل doctor (doctor يفحصه فحصًا أساسيًا).
     if ! ensure_piper_model; then
         fail "موديل Piper غير مكتمل — نزّله يدويًا ثم أعد تشغيل setup.sh"
@@ -732,7 +780,7 @@ if [ "$CHECK" -eq 1 ]; then
 fi
 if [ "$CORE_OK" -eq 1 ]; then
     echo "التثبيت اكتمل — النظام جاهز."
-    echo "جرّب الآن:  python3 studio.py run --demo"
+    echo "جرّب الآن:  python3 studio.py --noncommercial run --demo"
     echo "الثقيلتان كسولتان: تُثبَّتان عند أول استخدام، أو بـ bash setup.sh --with whisper,moviepy"
     [ "$NO_PATH" -eq 0 ] && echo "افتح shell جديدة لتسري كتلة PATH (أو: source ~/.bashrc)"
     exit 0
