@@ -59,7 +59,7 @@ def require_post_spendable(slug, post_store):
 VEO_MIN_BALANCE = 120  # حد فحص الرصيد الصباحي (وحدة)
 
 DEFAULT_QUESTION = "لو كنت مكانه، كنت عملت إيه؟"
-NEXT_PART_LINE = ("الجزء الثاني بكرة 7 مساءً — اعمل متابعة "
+NEXT_PART_LINE = ("الجزء الثاني بكرة 8:30 مساءً — اعمل متابعة "
                   "عشان يوصلك أول ما ينزل")
 FINAL_PART_LINE = ("عندك قصة حصلتلك؟ ابعتها في رسائل الصفحة "
                    "وهنحكيها باسمك أو بدون اسم.")
@@ -220,7 +220,7 @@ def format_plan(plan):
     s = plan["story"]
     lines = ["== خطة اليوم — موعد %s =="
              % ("الصباح 09:00" if plan["slot"] == "morning"
-                else "المساء 19:00"),
+                else "المساء 20:30"),
              "القصة: %d. %s%s" % (
                  s["number"], s["title"],
                  (" (%d أجزاء)" % s["parts"]) if s["parts"] > 1 else ""),

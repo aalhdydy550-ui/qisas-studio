@@ -273,7 +273,7 @@ def suggest(fb, yt, index=None, embed_fn=None):
     if (fb_views is not None and yt_views is not None
             and yt_views > 0 and fb_views < yt_views // 2):
         tips.append("مشاهدات فيسبوك (%d) أقل من نصف يوتيوب (%d) — "
-                    "راجع توقيت النشر (9 صباحًا / 7 مساءً) ودعوة "
+                    "راجع توقيت النشر (9 صباحًا / 8:30 مساءً) ودعوة "
                     "المتفاعلين من Business Suite."
                     % (fb_views, yt_views))
     if fb_views is not None and fb_views < 100:

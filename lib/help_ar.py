@@ -10,7 +10,7 @@
 COMMANDS = [
     ("status", "فحص حالة الطبقات الثلاث (OmniRoute وOpenMontage وConcat)",
      "python3 studio.py status"),
-    ("doctor", "فحص بيئة studio كاملة (40 فحصًا في --json: 36 أساسية + 4 فحوص مضيف تظهر في JSON فقط) — PASS/FAIL صادق لكل فحص — ومع --accounts فحوصات الحسابات (فيسبوك/يوتيوب/Veo/TikTok/Instagram) في قسم منفصل، ومع --llm فحوصات سلسلة LLM (بوابة OmniRoute + مساعد Gemini + توفر Ollama المحلي) في قسم منفصل؛ وتوكن يوتيوب بقي له يومان أو أقل = خطأ يطلب إعادة الموافقة فورًا عبر youtube-reauth",
+    ("doctor", "فحص بيئة studio كاملة (40 فحصًا: 36 أساسية + 4 فحوص مضيف — وتظهر كلها في المخرج البشري وفي --json) — PASS/FAIL صادق لكل فحص — ومع --accounts فحوصات الحسابات (فيسبوك/يوتيوب/Veo/TikTok/Instagram) في قسم منفصل، ومع --llm فحوصات سلسلة LLM (بوابة OmniRoute + مساعد Gemini + توفر Ollama المحلي) في قسم منفصل؛ وتوكن يوتيوب بقي له يومان أو أقل = خطأ يطلب إعادة الموافقة فورًا عبر youtube-reauth",
      "python3 studio.py doctor --accounts"),
     ("llm-status", "حالة مزودي الذكاء: السلسلة المهيأة (OmniRoute (ddgw وGroq) ثم Gemini Flash-Lite ثم Gemini ثم Ollama المحلي كاحتياطي أخير) + أي مزود في تهدئة حصة + عدادات مكالمات اليوم + سطر توفر Ollama الحي (متاح/غير متاح) — قراءة فقط، بلا أي استدعاء توليد",
      "python3 studio.py llm-status"),
@@ -60,7 +60,7 @@ COMMANDS = [
      "python3 studio.py queue add --title \"قصة جديدة\" --text-file story.txt --parts 1"),
     ("queue validate", "تحقق بنية الطابور (قراءة فقط): سطور انتظار سليمة، بلا أرقام أو عناوين مكررة، بلا مواعيد Unix مكررة، وبلا ملفات mp4 مفقودة مشار إليها — طابور معطوب يوقف daily وbatch قبل أي تخطيط؛ ويُفحص تلقائيًا ضمن doctor",
      "python3 studio.py queue validate"),
-    ("queue import", "استيراد قصة طويلة من ملف نصي — تقسيم لأجزاء 50–60 ثانية سردًا مع مواعيد مقترحة (9:00/19:00 بالتناوب)",
+    ("queue import", "استيراد قصة طويلة من ملف نصي — تقسيم لأجزاء 50–60 ثانية سردًا مع مواعيد مقترحة (9:00/20:30 بالتناوب)",
      "python3 studio.py queue import --file story.txt --title \"قصة طويلة\" --start 2026-11-23"),
     ("logs", "آخر التشغيلات من runs/ ونتائجها بالعربي (نُشر/فشل/ولماذا) — اليوم افتراضيًا، و--all لكل الأيام",
      "python3 studio.py logs"),

@@ -624,15 +624,32 @@ _FACEBOOK_MARKERS = ("facebook", "فيسبوك", "fb ", "meta",
 
 
 def _as_text(exc_or_text):
-    """حوّل المدخل إلى نص آمن — بلا استثناء أبدًا."""
+    """حوّل المدخل إلى نص آمن — بلا استثناء أبدًا.
+
+    يفكّ مجموعات الاستثناءات (ExceptionGroup / TaskGroup —
+    ج13، 2026-12-07) تكراريًا: `str()` على المجموعة يطبع
+    «unhandled errors in a TaskGroup (1 sub-exception)» فقط
+    ويخفي السبب الحقيقي، فتُضمّ رسائل الاستثناءات الفرعية.
+    """
     if exc_or_text is None:
         return ""
     if isinstance(exc_or_text, str):
         return exc_or_text
     try:
+        subs = getattr(exc_or_text, "exceptions", None)
+        if subs:
+            parts = [_as_text(sub) for sub in subs]
+            parts = [p for p in parts if p]
+            if parts:
+                return "; ".join(parts)
         return str(exc_or_text)
     except Exception:
         return ""
+
+
+def flatten_error_text(exc_or_text):
+    """نص خطأ آمن مع فكّ مجموعات الاستثناءات (انظر _as_text)."""
+    return _as_text(exc_or_text)
 
 
 def _detect_category(text, context=None):

@@ -74,12 +74,13 @@ def split_into_parts(text, target_seconds=TARGET_SECONDS):
 
 
 def suggested_slots(n_parts, start_date=None):
-    """مواعيد مقترحة: 9:00 و19:00 بالتناوب من تاريخ البداية."""
+    """مواعيد مقترحة: 9:00 و20:30 بالتناوب من تاريخ البداية
+    (ج10 — 2026-12-07: المساء 20:30 لا 19:00)."""
     start = start_date or datetime.date.today()
     slots = []
     for i in range(n_parts):
         day = start + datetime.timedelta(days=i // 2)
-        hour = "09:00" if i % 2 == 0 else "19:00"
+        hour = "09:00" if i % 2 == 0 else "20:30"
         slots.append("%s %s" % (day.isoformat(), hour))
     return slots
 

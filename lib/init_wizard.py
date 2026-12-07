@@ -40,7 +40,9 @@ import tempfile
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 EGYPT_MOBILE_RE = re.compile(r"^(?:01[0-9]{9}|\+201[0-9]{9})$")
 DEFAULT_MORNING = "09:00"
-DEFAULT_EVENING = "19:00"
+# ج10 — 2026-12-07: المساء 20:30 لا 19:00 — يوافق
+# config.example.yaml والأدلة وجدول النشر الحي للمالك.
+DEFAULT_EVENING = "20:30"
 DEFAULT_VOICE = "piper"
 VOICES = ("piper", "gtts")
 

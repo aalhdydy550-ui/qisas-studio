@@ -363,11 +363,13 @@ def count_gold_pixels(image_path, width):
     im = Image.open(image_path).convert("RGB")
     region = im.crop((width - LOGO_REGION, 0, width, LOGO_REGION))
     gold = 0
-    # Pillow 13: get_flattened_data() على صورة RGB تُرجع ثلاثية
-    # لكل بكسل (نفس شكل getdata() — «مسطّحة» تعني الصفوف
+    # getdata() على صورة RGB تُرجع ثلاثية لكل بكسل (نفس شكل
+    # get_flattened_data() في Pillow 13 — «مسطّحة» تعني الصفوف
     # متتابعة لا القنوات)؛ فهي بديل حرفي هنا، والمنطق الذهبي
-    # أدناه لم يتغيّر. (تحقّق تجريبيًا على Pillow 13.0.0.)
-    for r, g, b in region.get_flattened_data():
+    # أدناه لم يتغيّر. (ج2 — 2026-12-07: get_flattened_data لا
+    # يوجد قبل Pillow 13، فكان الفحص ينهار بـAttributeError
+    # على Pillow النظامي 10.2.0؛ وgetdata موجود في كل الإصدارات.)
+    for r, g, b in region.getdata():
         if r >= 150 and g >= 90 and b <= 130 and r - b >= 40:
             gold += 1
     return gold
@@ -603,8 +605,8 @@ def eval_pacing(cut_times, duration, cuts_per_10s=None):
     big_gaps = [p for p in static
                 if p["duration"] > PACING_GAP_FAIL_SECONDS]
     ok = cuts_per_10s >= PACING_MIN_CUTS_PER_10S and not big_gaps
-    detail = "الإيقاع %.2f قطعة كل 10 ثوانٍ؛ أطول فجوة بلا قطع "
-    detail += "%.1fث" % max_gap
+    detail = ("الإيقاع %.2f قطعة كل 10 ثوانٍ؛ أطول فجوة بلا قطع "
+              "%.1fث" % (cuts_per_10s, max_gap))
     if warnings:
         detail += " — " + "؛ ".join(warnings)
     info = {"cuts_per_10s": round(cuts_per_10s, 2),

@@ -53,7 +53,7 @@ Vertical 720×1280 video ready to publish
 - **Developers** who want a tested, self-healing CLI pipeline they can extend
   (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-## Highlights (v0.1.68)
+## Highlights (v0.1.70)
 
 **Production — from text to a finished video**
 - One command (`python3 studio.py run`) turns a story into a 720×1280
@@ -85,7 +85,7 @@ Vertical 720×1280 video ready to publish
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **5790/5790 automated tests green** (v0.1.70), `doctor` 40/40 checks,
+- **5827/5827 automated tests green** (v0.1.70), `doctor` 40/40 checks,
   CI on GitHub.
 - A provenance manifest (`<video>.manifest.json`) with every video: title,
   hook, story, moral, source, scenes, word-timed phrases, sha256 fingerprint.
@@ -220,7 +220,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 5790 automated tests (standard library only)
+├── tests/               # 5827 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -474,6 +474,14 @@ does not change the license: personal use stays free.
 
 See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.70 (2026-12-06)**.
 
+- **0.1.70** — CI-fix round: the two red CI tests on v0.1.69 fixed
+  from the root (`schema` is now a read-only command; a
+  `STUDIO_CONFIG` override makes tests self-contained), the
+  clean-checkout parity gap closed (CI_STRICT mode), and the five
+  hidden defects from the full review fixed (pacing as an
+  informational `check` field, doctor gate on `run-queue`, the `say`
+  field wired to the narrator, voice thresholds recalibrated, measured
+  word timings in the six build scripts).
 - **0.1.69** — Duration round (50–60s shorts, one-story TikTok
   longs), code-motion round (animated hook title with 3-line autofit,
   scene motion fields, kinetic moral cards, export-verify gate, 19-card
@@ -499,5 +507,5 @@ See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.70 (2026-12-06)**.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **5790/5790**, `doctor` 40/40. The tool has **152
+Full test suite **5827/5827**, `doctor` 40/40. The tool has **152
 top-level commands** (verified with `python3 studio.py --help`).

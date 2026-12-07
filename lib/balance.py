@@ -143,6 +143,43 @@ def check_cap(expected_units, veo_cfg):
                   "(%d وحدة)" % (expected, balance))
 
 
+def ensure_config_file(config_path):
+    """أنشئ config.yaml الغائب قبل أول حفظ فيه (ج3 — 2026-12-07).
+
+    المستخدم الجديد بلا config.yaml إطلاقًا (setup.sh لا ينشئه
+    — انظر ج4)، فكان `balance --set/--cap` يفشل بـErrno خام.
+    ينسخ `config.example.yaml` المجاور إن وُجد (فيبقى الملف
+    الجديد إعدادًا كاملًا موثقًا لا هيكلًا فارغًا)، وإلا يكتب
+    حدًا أدنى سليمًا. يرجع True إن أنشأ الملف، وFalse إن كان
+    موجودًا. يرفع OSError عند تعذّر الكتابة (يمرّرها المتصل
+    برسالة عربية).
+    """
+    import os
+    import shutil
+    if os.path.isfile(config_path):
+        return False
+    parent = os.path.dirname(os.path.abspath(config_path))
+    example = os.path.join(parent, "config.example.yaml")
+    if os.path.isfile(example):
+        shutil.copyfile(example, config_path)
+        # مسارات النسخة: المثال يفترض ~/workspace/studio؛
+        # فاضبطها على مجلد النسخة الفعلي حين يختلف (كما يفعل
+        # setup.sh — ج5: بلا هذا كانت النسخة النظيفة تكتب
+        # تشغيلاتها في شجرة المالك).
+        studio_dir = os.path.dirname(os.path.abspath(config_path))
+        if studio_dir != os.path.expanduser("~/workspace/studio"):
+            with open(config_path, encoding="utf-8") as f:
+                seeded = f.read()
+            seeded = seeded.replace("~/workspace/studio", studio_dir)
+            with open(config_path, "w", encoding="utf-8") as f:
+                f.write(seeded)
+    else:
+        with open(config_path, "w", encoding="utf-8") as f:
+            f.write("# إعدادات studio — أُنشئ تلقائيًا عند أول حفظ "
+                    "رصيد (balance --set).\n")
+    return True
+
+
 def save_veo_value(key, value, config_path):
     """احفظ قيمة واحدة في قسم `veo` من config.yaml بتعديل نصي
     (لا إعادة كتابة YAML) حتى تبقى تعليقات الملف.
@@ -151,6 +188,7 @@ def save_veo_value(key, value, config_path):
     فقط. value: عدد صحيح أو نص بلا أسطر. يكتب ذريًا (ملف مؤقت
     + os.replace) ويضبط الصلاحية 600. يرجع True عند النجاح،
     ويرفع ValueError عند مفتاح/قيمة غير صالحة.
+    يُنشئ config.yaml الغائب أولًا (ensure_config_file).
     """
     import os
     import re
@@ -165,6 +203,7 @@ def save_veo_value(key, value, config_path):
     else:
         rendered = str(value)
     line = "  %s: %s" % (key, rendered)
+    ensure_config_file(config_path)
     with open(config_path, encoding="utf-8") as f:
         text = f.read()
     m = re.search(r"(?m)^veo:\n((?:  .*\n)*)", text)
@@ -197,6 +236,7 @@ def remove_veo_key(key, config_path):
     import re
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key or ""):
         raise ValueError("اسم مفتاح غير صالح في قسم veo: %r" % (key,))
+    ensure_config_file(config_path)
     with open(config_path, encoding="utf-8") as f:
         text = f.read()
     m = re.search(r"(?m)^veo:\n((?:  .*\n)*)", text)

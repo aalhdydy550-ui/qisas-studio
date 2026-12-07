@@ -1102,7 +1102,7 @@ def check_script(script, timed_phrases=None, narration_audio=None,
             "لغة بوابة متابعة في %d جملة: %s"
             % (len(gate_sentences), detail),
             "احذف الشرط؛ والدعوة اللطيفة الوحيدة المسموحة هي "
-            "بوقت معلن («الجزء الثاني بكرة 7 مساءً — اعمل متابعة "
+            "بوقت معلن («الجزء الثاني بكرة 8:30 مساءً — اعمل متابعة "
             "عشان يوصلك أول ما ينزل») — انظر "
             "lib/caption_check.py::approved_invite."))
     else:

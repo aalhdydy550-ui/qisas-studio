@@ -335,6 +335,11 @@ MESSAGES = {
                            "== Dry run — nothing will be published =="),
     "publish_fb_build_fail": ("فيسبوك: لا يمكن بناء الأمر — %s",
                               "Facebook: cannot build the command — %s"),
+    "publish_fb_dry_gap": ("   معاينة فقط — أمر فيسبوك الكامل يحتاج "
+                           "%s؛ ومرّر --page-id لعرضه (بلا نشر الآن)",
+                           "   Preview only — the full Facebook command "
+                           "needs %s; pass --page-id to show it "
+                           "(nothing published now)"),
     "publish_fb_reel": ("-- فيسبوك (Reel على الصفحة %s):",
                         "-- Facebook (Reel on page %s):"),
     "publish_scheduled_at": ("   موعد النشر المجدول: %s",

@@ -181,7 +181,8 @@ _CANARY_EXPECTED_STORY = (
     "\n"
     "جاء المطر أخيرًا، فأنبتت أرض سليم ضعف ما أنبتت أرض غيره، "
     "فقال جيرانه: من زرع الخير حصده. وعاد الخير إلى القرية كلها، "
-    "وصارت قصة سليم تُروى في كل مجلس، وصار جيرانه يزرعون معه أرضه كل عام.\n"
+    "وصارت قصة سليم تُروى في كل مجلس، وصار جيرانه يزرعون معه أرضه كل عام. "
+    "وصار سليم يطعم كل جائع يمر ببابه.\n"
 )
 
 
@@ -668,7 +669,8 @@ def _known_config_keys(example_path=None):
         if nested and current:
             known.add("%s.%s" % (current, nested.group(1)))
     known.update({"veo", "veo.balance_units", "veo.cap_units",
-                  "veo.updated_at"})
+                  "veo.updated_at", "veo.renews",
+                  "veo.daily_cost_min", "veo.daily_cost_max"})
     return known
 
 
@@ -725,7 +727,9 @@ def run_checks(cfg=None, fast=False):
     جولة أنماط المشاريع v0.1.68: 34 فحصًا (29 السابقة + 5
     تغطية: الإصدار، سجل المهام، الرصيد المخزَّن، مفاتيح API
     الرسمية، مفاتيح الإعداد)؛ وجولة أنماط Mimvox (W5):
-    +1 بوابة عتاد (رام/قرص) = 35.
+    +1 بوابة عتاد (رام/قرص) = 35؛ ثم فحوص لاحقة حتى 40
+    (جولة 2026-12-07: العدد الحي 40 — راجع `doctor --json`
+    و`scripts/sync_doc_numbers.py --check` بدل هذا التعليق).
 
     `fast=True` يتخطى الفحصين البطيئين التحذيريين فقط (PATH في
     shell جديدة + خادم OmniRoute — كلاهما warn لا error)؛

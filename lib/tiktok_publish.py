@@ -142,7 +142,7 @@ def _require_approval(action, scope="*"):
 
 def build_tiktok_caption(title, caption, moral="",
                          next_part=False,
-                         next_part_time="بكرة 7 مساءً",
+                         next_part_time="بكرة 8:30 مساءً",
                          ai_voice=False):
     """ابنِ كابشن TikTok: عنوان + نص + عبرة + دعوة لطيفة +
     إفصاح (لصوت Supertonic فقط) + الوسوم الأربعة.
@@ -232,7 +232,7 @@ def _browser_task_steps(video_abs):
 
 def write_tiktok_bundle(bundle_dir, video, title, caption, moral="",
                         next_part=False,
-                        next_part_time="بكرة 7 مساءً",
+                        next_part_time="بكرة 8:30 مساءً",
                         ai_voice=False, probe_info=None, duration=None):
     """اكتب حزمة رفع TikTok عبر مهمة متصفح: metadata.json +
     caption.txt + steps.txt.

@@ -114,7 +114,16 @@ def validate_queue_text(text):
 
 
 def validate_queue_file(path):
-    """حقّق ملف طابور؛ ارجع (سليم؟، قائمة مشكلات)."""
+    """حقّق ملف طابور؛ ارجع (سليم؟، قائمة مشكلات).
+
+    ملف غائب = غير سليم هنا عمدًا (اختبار
+    `test_validate_file_missing` يثبّت ذلك) — و`doctor`
+    و`queue validate` يميّزان الغياب برسائلهما الخاصة.
+    أما بوابتا `daily` و`batch` فتتخطيان هذه الدالة أصلًا
+    عند غياب الملف (انظر `_queue_gate_ok` في studio.py)،
+    فيصل المستخدم إلى رسالة `plan_daily` الصادقة:
+    «لا توجد قصص في الانتظار».
+    """
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()

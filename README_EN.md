@@ -12,8 +12,24 @@ the three tools and does not modify them.
 
 - Version: **0.1.70**
 - Commands: 152 top-level commands
-- Automated tests: **5790/5790 green**
+- Automated tests: **5827/5827 green**
 - Doctor: **40/40** checks passing
+
+## Recent rounds
+
+- **0.1.69** — Duration round (50–60s shorts, one-story TikTok
+  longs), code-motion round (animated hook title, scene motion
+  fields, kinetic moral cards, export-verify gate, 19-card prompt
+  library), and Mimvox-patterns round (narration quality gate, voice
+  roster, audiobook mode, redub, 7 new commands, 152 total).
+- **0.1.70** — CI-fix round: the two red CI tests on v0.1.69 fixed
+  from the root (`schema` is now a read-only command; a
+  `STUDIO_CONFIG` override makes tests self-contained), the
+  clean-checkout parity gap closed (CI_STRICT mode), and the five
+  hidden defects from the full review fixed (pacing as an
+  informational `check` field, doctor gate on `run-queue`, the `say`
+  field wired to the narrator, voice thresholds recalibrated, measured
+  word timings in the six build scripts).
 
 ## Architecture
 
