@@ -375,7 +375,7 @@ class TestStorySystemDoc(unittest.TestCase):
             self.assertIn(fragment, text, fragment)
         # القواعد الدائمة الست ما زالت موجودة.
         for rule in ("الراوي رجل", "لا يبدأ برقم", "50–60 ثانية",
-                     "بكرة 7 مساءً", "عندك قصة حصلتلك؟", "#قصص_وعبر"):
+                     "بكرة 8:30 مساءً", "عندك قصة حصلتلك؟", "#قصص_وعبر"):
             self.assertIn(rule, text, rule)
 
 

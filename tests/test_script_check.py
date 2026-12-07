@@ -224,7 +224,7 @@ class TestFollowGateAndMusic(unittest.TestCase):
     def test_approved_gentle_invite_passes(self):
         script = valid_script()
         script["text"] = valid_script()["text"] + (
-            " الجزء الثاني بكرة 7 مساءً — اعمل متابعة عشان "
+            " الجزء الثاني بكرة 8:30 مساءً — اعمل متابعة عشان "
             "يوصلك أول ما ينزل.")
         result = script_check.check_script(script)
         self.assertTrue(check_named(result, "بوابة المتابعة")["ok"])

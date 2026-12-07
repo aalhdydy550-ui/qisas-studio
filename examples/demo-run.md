@@ -30,16 +30,26 @@ python3 studio.py --noncommercial run --demo
 python3 studio.py --noncommercial run --demo --out runs/demo-first.mp4
 ```
 
-## المخرجات المتوقعة (نصية — الأزمنة والمسارات تختلف)
+## المخرجات المتوقعة (نصية — الأزمنة والمسارات والقيم من الإعداد تختلف)
 
+```text
+الإعدادات المحلولة:
+  voice: piper
+  atempo: 1.0
+  backend: headless
+  watermark: True
+  video_size: 720x1280
+  duration_min_seconds: 50
+  duration_max_seconds: 60
+محرر headless غير مضبوط — الديمو يُرنَّد عبر MLT (melt) بدلًا منه
+بيان المصدر: runs/demo-first.mp4.manifest.json
+فيديو التجربة: runs/demo-first.mp4 (52.4 ثانية، 3 مشاهد، 1.4 ميجا، 28 ثانية ريندر)
 ```
-[demo] building demo story (free path only: Piper + generated backgrounds + logo)
-[script] hook ready
-[produce] assets ready: images + narration + captions
-[assemble] backend: headless
-[assemble] export done in ~35s
-[done] video: runs/demo-<time>/demo.mp4 (720x1280, ~50s)
-```
+
+لاحظ أن سطر `backend: headless` هو الخلفية المطلوبة، أما
+الريندر الفعلي لمستخدم جديد فعبر MLT — والسطر التالي يعلن ذلك
+صراحةً. المدة داخل النطاق 50–60 ثانية (متحقق حيًا 2026-12-07:
+52.4 ثانية).
 
 ثم تحقق من الفيديو:
 
@@ -49,11 +59,22 @@ python3 studio.py check --video runs/demo-<time>/demo.mp4
 
 المخرجات المتوقعة:
 
-```
-[check] duration: OK (~50s, vertical 720x1280)
-[check] audio: OK (narration present)
-[check] manifest: OK
-[check] result: PASS
+```text
+فحص جودة: runs/demo-first.mp4
+المدة 52.4 ثانية — 720x1280
+
+[PASS] المدة — المدة 52.4 ثانية (ضمن 50–60 ثانية)
+[PASS] الصمت عند الفواصل — لا صمت ≥1 ثانية في منتصف الفيديو
+[PASS] الصوت — مستوى الصوت معقول (متوسط -20.5 ديسيبل، أقصى -3.0 ديسيبل)
+[PASS] المقاس — المقاس 720x1280 صحيح
+[PASS] شعار الصفحة — الشارة ظاهرة أعلى اليمين (…)
+[PASS] النص والمنطقة الآمنة — 3 إطارات: لا نص في الثلث العلوي، والنص الظاهر داخل المنطقة الآمنة (هوامش 5%) (…)
+[PASS] تغطية المشاهد — بلا مشاهد موقَّتة أو مدة سرد في البيان — يُتخطى
+
+إيقاع الفيديو:
+  الإيقاع 0.19 قطعة كل 10 ثوانٍ؛ أطول فجوة بلا قطع 52.4ث (…)
+
+النتيجة: كل الفحوصات ناجحة — الفيديو جاهز للنشر
 ```
 
 ## إن فشل شيء

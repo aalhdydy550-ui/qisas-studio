@@ -19,7 +19,7 @@ from lib import schedule_watch
 
 STORY = {"moral": "الظلم مهما طال ليله، الحق بيظهر.",
          "question": "لو كنت مكانه، كنت عملت إيه؟",
-         "next_part_time": "بكرة 7 مساءً"}
+         "next_part_time": "بكرة 8:30 مساءً"}
 POST_ID = "122132235897269645"
 
 
@@ -62,7 +62,7 @@ class TestDryRun(unittest.TestCase):
         self.assertTrue(plan["dry_run"])
         self.assertIn(STORY["moral"], plan["would_post"])
         self.assertIn(STORY["question"], plan["would_post"])
-        self.assertIn("بكرة 7 مساءً", plan["would_post"])
+        self.assertIn("بكرة 8:30 مساءً", plan["would_post"])
 
     def test_dry_run_evening_slot(self):
         read_fn, comment_fn, calls = _fakes()
@@ -157,7 +157,7 @@ class TestBuildFirstComment(unittest.TestCase):
         text = schedule_watch.build_first_comment(STORY)
         self.assertIn("«الظلم مهما طال ليله، الحق بيظهر.»", text)
         self.assertIn("لو كنت مكانه، كنت عملت إيه؟", text)
-        self.assertIn("بكرة 7 مساءً", text)
+        self.assertIn("بكرة 8:30 مساءً", text)
         self.assertIn("اعمل متابعة عشان يوصلك أول ما ينزل", text)
 
     def test_every_sentence_passes_caption_check(self):
@@ -187,7 +187,7 @@ class TestBuildFirstComment(unittest.TestCase):
     def test_uses_approved_invite_not_a_rewording(self):
         text = schedule_watch.build_first_comment(STORY)
         self.assertIn(
-            caption_check.approved_invite("بكرة 7 مساءً"), text)
+            caption_check.approved_invite("بكرة 8:30 مساءً"), text)
 
 
 class TestValidation(unittest.TestCase):

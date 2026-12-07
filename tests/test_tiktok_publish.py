@@ -76,9 +76,9 @@ class TestBuildCaption(unittest.TestCase):
 
     def test_gentle_invite_with_next_part(self):
         text = tp.build_tiktok_caption("عنوان", "نص.", next_part=True)
-        invite = caption_check.approved_invite("بكرة 7 مساءً")
+        invite = caption_check.approved_invite("بكرة 8:30 مساءً")
         self.assertIn(invite, text)
-        self.assertIn("بكرة 7 مساءً", text)
+        self.assertIn("بكرة 8:30 مساءً", text)
 
     def test_gentle_invite_custom_time(self):
         text = tp.build_tiktok_caption(
@@ -113,7 +113,7 @@ class TestBuildCaption(unittest.TestCase):
         self.assertEqual(lines[2], "العبرة: عبرة")
         self.assertEqual(
             lines[3],
-            caption_check.approved_invite("بكرة 7 مساءً"))
+            caption_check.approved_invite("بكرة 8:30 مساءً"))
         self.assertEqual(lines[4], "صوت مولّد بالذكاء الاصطناعي")
         self.assertEqual(lines[5], " ".join(EXPECTED_HASHTAGS))
 

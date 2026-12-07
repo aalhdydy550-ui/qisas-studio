@@ -1162,9 +1162,10 @@ class TestMoviePyFx(unittest.TestCase):
         img = moviepy_fx.render_arabic_text_image("عنزة صغيرة")
         self.assertEqual(img.mode, "RGBA")
         self.assertLessEqual(img.width, 660 + 20)
-        # فيها بكسلات نص غير شفافة فعلًا
+        # فيها بكسلات نص غير شفافة فعلًا (getdata متوافقة مع
+        # كل إصدارات Pillow — انظر ج2 في lib/check.py)
         alpha = img.split()[3]
-        self.assertGreater(max(alpha.get_flattened_data()), 0)
+        self.assertGreater(max(alpha.getdata()), 0)
         # نص طويل يُصغَّر ليدخل العرض الأقصى
         img2 = moviepy_fx.render_arabic_text_image(
             "عنزة صغيرة هزّت القاهرة كلها والناس ركعوا لها في 1184",

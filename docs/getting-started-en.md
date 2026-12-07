@@ -46,6 +46,9 @@ internet — the demo itself needs no internet once setup is done):
   On macOS it generally works, but the auto-restore layer is Linux-only.
 - Python 3 and ffmpeg (the installer checks them and prints an honest
   PASS/FAIL per check).
+- Node.js 22+ and npm — needed only to install OmniRoute
+  (`npm install -g omniroute`) in §3; without them the installer
+  skips the server step with an explicit warning.
 - No API key is needed to start: the free path works with no keys.
 
 ## 3) Install
@@ -181,13 +184,11 @@ Every run creates a folder in `runs/<story>-<time>/` containing:
 `assets/` (images + narration + writing), and `run-log.json`
 (steps and timings).
 
-> Note on `--dry-run`: it does not work with `--demo` — the command
-> dispatcher ignores it and the demo runs in full (verified live: a
-> `--dry-run` call with `--demo` produced a real video,
-> `runs/demo-first.mp4`, 48.2 seconds). That is safe because the demo
-> is a free path with no publishing anyway. The `--dry-run` mode that
-> prints the steps without executing works with
-> `run --story/--project` only.
+> Note on `--dry-run`: it works with `--demo` — it prints the plan
+> (the effective backend, mlt, and the steps) with no rendering and
+> no files (verified live: ~0.4 seconds). With
+> `run --story/--project` it prints what the run would do without
+> calling any layer.
 
 ## 6) Thumbnail
 
@@ -211,10 +212,11 @@ YouTube needs a one-time OAuth setup — see
 
 ## 8) The daily line — queue and batches
 
-Add a story to the queue in one line:
+Add a story to the queue in one line (ready-made example — the
+built-in demo story's own text):
 
 ```bash
-python3 studio.py queue add --title "Story title" --text-file ~/workspace/story.txt
+python3 studio.py queue add --title "He sold his cow and shared the seeds" --text-file demo/story.txt
 ```
 
 Print today's plan with no spend:
@@ -246,7 +248,7 @@ python3 studio.py batch --count 3 --source openmontage
 
 ### Discovering commands — a map of the 152 commands
 Current version: **0.1.70**.
-Automated tests green: **5790**.
+Automated tests green: **5827**.
 
 The tool has 152 commands; these three reveal the map:
 

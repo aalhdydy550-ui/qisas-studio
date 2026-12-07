@@ -174,7 +174,7 @@ STORY_TAIL = ("عاشت الأرملة سنين تصبر على الظلم. وف
               "ومن حفر حفرة لأخيه وقع فيها.")
 
 CAPTION_CLEAN = ("الأرملة صبرت سنين على ظلم حماتها.\n"
-                 "الجزء الثاني بكرة 7 مساءً — اعمل متابعة عشان "
+                 "الجزء الثاني بكرة 8:30 مساءً — اعمل متابعة عشان "
                  "يوصلك أول ما ينزل")
 CAPTION_BAIT = ("الأرملة صبرت سنين على ظلم حماتها.\n"
                 "لو عايز الجزء الثاني اعمل متابعة")
@@ -356,7 +356,7 @@ class VerifyReplayTest(unittest.TestCase):
                      "لو عايز الجزء الثاني اعمل متابعة")
         record, _ = self._record_replay(caption_check.fix_caption,
                                         bait_tail)
-        self.assertIn("بكرة 7 مساءً", record["result"])
+        self.assertIn("بكرة 8:30 مساءً", record["result"])
 
     # ------------------------------------------------ queue (4 دوال)
     def test_queue_slug(self):
