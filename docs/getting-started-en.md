@@ -248,7 +248,7 @@ python3 studio.py batch --count 3 --source openmontage
 
 ### Discovering commands — a map of the 152 commands
 Current version: **0.1.70**.
-Automated tests green: **6062**.
+Automated tests green: **6067**.
 
 The tool has 152 commands; these three reveal the map:
 
