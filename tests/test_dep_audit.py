@@ -97,7 +97,7 @@ class DepAuditTest(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         report = dep_audit.audit(root / "requirements.txt")
         names = [req["name"] for req in report["requirements"]]
-        self.assertEqual(["pillow", "mcp"], names)
+        self.assertEqual(["pillow", "mcp", "fonttools"], names)
         self.assertTrue(all(req["pinned"] for req in report["requirements"]))
         mcp = [req for req in report["requirements"]
                if req["name"] == "mcp"][0]
