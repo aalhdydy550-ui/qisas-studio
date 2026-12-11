@@ -24,6 +24,12 @@ TURATH = os.path.join(
     os.path.expanduser("~"), "workspace", "videos",
     "2026-12-07-turath-ep01-alajala", "turath-main-logo.mp4")
 
+try:
+    import fontTools  # noqa: F401
+    HAS_FONTTOOLS = True
+except ImportError:
+    HAS_FONTTOOLS = False
+
 
 def _make_small_clip(path):
     """كليب اصطناعي 320×240 ثانية واحدة مع صوت (للحالة السلبية)."""
@@ -303,17 +309,20 @@ class TestReviewExport(unittest.TestCase):
 @unittest.skipUnless(os.path.isfile(DEJAVU),
                      "خط DejaVuSans غائب")
 class TestCheckFontCoverage(unittest.TestCase):
+    @unittest.skipUnless(HAS_FONTTOOLS, "fontTools غائبة — بيئة CI")
     def test_arabic_text_passes_on_noto(self):
         result = export_verify.check_font_coverage(
             NOTO_BOLD, ARABIC_TEXT)
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["missing"], [])
 
+    @unittest.skipUnless(HAS_FONTTOOLS, "fontTools غائبة — بيئة CI")
     def test_quranic_alef_passes_on_noto(self):
         result = export_verify.check_font_coverage(
             NOTO_BOLD, QURANIC_TEXT)
         self.assertTrue(result["ok"], result)
 
+    @unittest.skipUnless(HAS_FONTTOOLS, "fontTools غائبة — بيئة CI")
     def test_same_text_fails_on_dejavu_and_lists_missing(self):
         result = export_verify.check_font_coverage(
             DEJAVU, QURANIC_TEXT)
@@ -363,6 +372,7 @@ class TestVerifyExportFontParams(unittest.TestCase):
     def _names(self, result):
         return [c["name"] for c in result["checks"]]
 
+    @unittest.skipUnless(HAS_FONTTOOLS, "fontTools غائبة — بيئة CI")
     def test_both_params_pass(self):
         result = export_verify.verify_export(
             self.small, expect_width=320, expect_height=240,
