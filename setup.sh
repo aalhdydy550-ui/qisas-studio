@@ -527,8 +527,8 @@ fi
 if [ "$DRY_RUN" -eq 1 ]; then
     would "تثبيت متطلبات بايثون: python3 -m pip install --user --break-system-packages -r requirements.txt (يتخطى المثبّت منها)"
 elif [ "$CHECK" -eq 1 ]; then
-    if python3 -c "import yaml, PIL, mcp" 2>/dev/null; then
-        pass "متطلبات بايثون موجودة (yaml وPillow وmcp)"
+    if python3 -c "import yaml, PIL, mcp, fontTools" 2>/dev/null; then
+        pass "متطلبات بايثون موجودة (yaml وPillow وmcp وfontTools)"
     else
         fail "متطلبات بايثون غائبة — ثبّتها: python3 -m pip install --user --break-system-packages -r requirements.txt"
         CORE_OK=0

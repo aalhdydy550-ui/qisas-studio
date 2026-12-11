@@ -381,5 +381,39 @@ class TestErrorCodes(unittest.TestCase):
             self.assertEqual(anchor, "#" + code.lower())
 
 
+class UnknownCommandMessageTest(unittest.TestCase):
+    """أمر خاطئ: اقتراح عربي بدل جدار 152 اختيارًا (2026-12-11)."""
+
+    COMMANDS = ["status", "doctor", "help-ar", "check", "publish"]
+
+    def test_typo_suggests_closest(self):
+        msg = errors.unknown_command_message(["statsu"], self.COMMANDS)
+        self.assertIn("statsu", msg)
+        self.assertIn("`status`", msg)
+        self.assertIn("help-ar", msg)
+
+    def test_known_command_is_silent(self):
+        self.assertIsNone(
+            errors.unknown_command_message(["status"], self.COMMANDS))
+
+    def test_root_flags_skipped(self):
+        self.assertIsNone(errors.unknown_command_message(
+            ["--noncommercial", "--lang", "ar", "doctor"],
+            self.COMMANDS))
+        msg = errors.unknown_command_message(
+            ["--json", "doctro"], self.COMMANDS)
+        self.assertIn("`doctor`", msg)
+
+    def test_help_and_version_not_intercepted(self):
+        for argv in (["--help"], ["-h"], ["--version"], []):
+            self.assertIsNone(
+                errors.unknown_command_message(argv, self.COMMANDS))
+
+    def test_far_unknown_still_guides(self):
+        msg = errors.unknown_command_message(["xyzzy"], self.COMMANDS)
+        self.assertIn("xyzzy", msg)
+        self.assertIn("help-ar", msg)
+
+
 if __name__ == "__main__":
     unittest.main()

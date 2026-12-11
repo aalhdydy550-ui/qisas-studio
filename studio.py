@@ -11553,6 +11553,14 @@ def main():
                    help="مسار الصورة (للفحص)")
     p.add_argument("--title", default=None,
                    help="عنوان الفيديو (للفحص)")
+    # أمر غير معروف (تدقيق مستخدم جديد 2026-12-11): argparse يطبع
+    # جدار 152 اختيارًا بلا اقتراح؛ رسالة عربية بأقرب الأوامر أولًا.
+    from lib import errors as _errors_lib
+    _unknown = _errors_lib.unknown_command_message(
+        sys.argv[1:], list(sub.choices))
+    if _unknown:
+        print(_unknown, file=sys.stderr)
+        return 2
     args = ap.parse_args()
     cfg = load_config()
     # لغة CLI (الجولة v0.1.41): --lang أولًا، ثم LANG/LANGUAGE،

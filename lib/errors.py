@@ -815,3 +815,52 @@ def clip_output(text, head_lines=_CLIP_HEAD_LINES,
     omitted = len(lines) - head_lines - tail_lines
     return "\n".join(
         head + ["... (حُذفت %d سطرًا) ..." % omitted] + tail)
+
+
+# رايات الجذر التي تستهلك قيمة تالية — حتى لا تُقرأ قيمتها أمرًا.
+_ROOT_FLAGS_WITH_VALUE = ("--lang",)
+
+
+def unknown_command_message(argv, commands):
+    """رسالة عربية لأمر غير معروف، أو None إن كان الأمر سليمًا.
+
+    argparse عند أمر خاطئ يطبع جدارًا من 152 اختيارًا بلا أي
+    اقتراح — المستخدم الجديد الذي أخطأ حرفًا (``statsu``) يضيع.
+    هنا: أول رمز غير راية في argv هو الأمر المقصود؛ إن لم يكن
+    في ``commands`` نرجع رسالة فيها أقرب الأوامر (difflib) وطريق
+    المساعدة. الرايات العامة (--noncommercial و--json و--quiet
+    و--lang بقيمتها) تُتخطى، و-h/--help/--version تعني أن
+    argparse سيتولى الأمر فلا نتدخل.
+    """
+    import difflib
+
+    tokens = list(argv or [])
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in ("-h", "--help", "--version"):
+            return None
+        if tok in _ROOT_FLAGS_WITH_VALUE:
+            i += 2
+            continue
+        if tok.startswith("--lang="):
+            i += 1
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        break
+    if i >= len(tokens):
+        return None  # لا أمر أصلًا — argparse يشرح المطلوب
+    cmd = tokens[i]
+    if cmd in commands:
+        return None
+    close = difflib.get_close_matches(cmd, sorted(commands),
+                                      n=3, cutoff=0.6)
+    lines = ["الأمر «%s» غير معروف." % cmd]
+    if close:
+        lines.append("هل تقصد: %s؟"
+                     % "، ".join("`%s`" % c for c in close))
+    lines.append("كل الأوامر ووظائفها بالعربية: "
+                 "python3 studio.py help-ar")
+    return "\n".join(lines)

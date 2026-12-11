@@ -31,3 +31,21 @@ mcp[cli]==2.3.0
 # بها؛ غيابها يجعل البوابة تفشل مغلقة (تصميم مقصود ضد مربعات
 # فارغة صامتة) وأسقط 4 اختبارات في CI #371 لأنها لم تكن هنا.
 fonttools==4.46.0
+# PyYAML (إلزامية — اكتُشفت 11 ديسمبر 2026 بتدقيق مستخدم جديد):
+# config.yaml نفسه يُقرأ بها (studio.py) وتستخدمها الوصفات
+# (lib/recipes.py) وحزم الجولات (lib/round_pack.py) وملف الفريق
+# (lib/team_file.py) وفحص سير العمل (lib/workflow_check.py يستوردها
+# على مستوى الوحدة). كانت غائبة من هنا رغم أن setup.sh يفترض
+# وجودها في هذا الملف ويثبّت منه فقط — فعلى جهاز جديد ينهار
+# `recipe save` بـImportError خام وconfig.yaml لا يُقرأ؛ وكانت
+# مخفية لأن CI يثبّت pyyaml منفصلة وجهاز التطوير فيه الحزمة.
+PyYAML==6.0.3
+# اعتماديات اختيارية (لا تُثبَّت قسرًا هنا — fail-open أو بيئات
+# منفصلة يديرها setup.sh):
+# - numpy: كشف البكسلات في فحص المنطقة الآمنة (lib/check.py)؛
+#   غيابها يتخطى الفحص فقط. التثبيت اليدوي: `pip install numpy`
+#   (1.26.4 متحقق محليًا؛ CI يثبّتها منفصلة).
+# - moviepy وfaster-whisper: بيئتان ثقيلتان منفصلتان
+#   (.venv-moviepy و.venv-whisper) عبر `bash setup.sh --with`.
+# - google-api-python-client وgoogle-auth-oauthlib: رفع يوتيوب،
+#   في .venv-youtube التي ينشئها setup.sh.
