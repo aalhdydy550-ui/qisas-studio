@@ -181,5 +181,86 @@ class TestMeasuredWordTimings(unittest.TestCase):
         self.assertEqual(timed[1]["endMs"], 13000)
 
 
+class TestGroupWordsIntoPhrases(unittest.TestCase):
+    def _timed(self, words, step=0.4, start=0.0):
+        """كلمات متتالية كل منها `step` ثانية."""
+        out = []
+        t = start
+        for w in words:
+            out.append({"word": w, "start": round(t, 3),
+                        "end": round(t + step, 3)})
+            t += step
+        return out
+
+    def test_durations_within_bounds(self):
+        timed = self._timed(["ذهب", "الرجل", "إلى", "السوق",
+                             "في", "الصباح", "الباكر", "ثم",
+                             "عاد", "إلى"])
+        phrases = caption_timing.group_words_into_phrases(timed)
+        self.assertTrue(phrases)
+        for p in phrases:
+            self.assertGreaterEqual(p["duration"], 1.2)
+            self.assertLessEqual(p["duration"], 2.2)
+            self.assertFalse(p["oversize"])
+        self.assertEqual(" ".join(p["text"] for p in phrases),
+                         "ذهب الرجل إلى السوق في الصباح الباكر ثم "
+                         "عاد إلى")
+
+    def test_no_phrase_ends_with_preposition_where_possible(self):
+        # تقسيم ساذج عند 1.2ث كان سينهي العبارة الأولى بـ«إلى»؛
+        # التجميع يوازن فينهيها بـ«السوق» بدلًا منها.
+        timed = self._timed(["ذهب", "الرجل", "إلى", "السوق",
+                             "في", "الصباح", "الباكر"])
+        phrases = caption_timing.group_words_into_phrases(timed)
+        self.assertEqual([p["text"] for p in phrases],
+                         ["ذهب الرجل إلى السوق", "في الصباح الباكر"])
+        for p in phrases:
+            last = p["text"].split()[-1]
+            self.assertNotIn(
+                caption_timing.normalize_word(last),
+                caption_timing._PHRASE_FUNCTION_WORDS)
+
+    def test_invalid_input_rejected(self):
+        with self.assertRaises(ValueError):
+            caption_timing.group_words_into_phrases([])
+        with self.assertRaises(ValueError):
+            caption_timing.group_words_into_phrases(
+                [{"word": "سالب", "start": -0.5, "end": 0.5}])
+        with self.assertRaises(ValueError):
+            caption_timing.group_words_into_phrases(
+                [{"word": "أول", "start": 1.0, "end": 1.4},
+                 {"word": "قبل", "start": 0.0, "end": 0.4}])
+        with self.assertRaises(ValueError):
+            caption_timing.group_words_into_phrases(
+                [{"word": "معكوس", "start": 1.0, "end": 0.5}])
+        with self.assertRaises(ValueError):
+            caption_timing.group_words_into_phrases(
+                [{"word": "بلا", "start": 0.0}])
+
+    def test_single_oversize_word_flagged(self):
+        phrases = caption_timing.group_words_into_phrases(
+            [{"word": "طويلة", "start": 0.0, "end": 3.0}])
+        self.assertEqual(len(phrases), 1)
+        self.assertEqual(phrases[0]["duration"], 3.0)
+        self.assertTrue(phrases[0]["oversize"])
+
+    def test_accepts_millisecond_timings(self):
+        timed = [{"word": w, "startMs": int(s * 1000),
+                  "endMs": int(e * 1000)}
+                 for w, s, e in
+                 [("قال", 0.0, 0.4), ("كلاما", 0.4, 0.8),
+                  ("جميلا", 0.8, 1.2), ("جدا", 1.2, 1.6)]]
+        phrases = caption_timing.group_words_into_phrases(timed)
+        self.assertEqual(len(phrases), 1)
+        self.assertEqual(phrases[0]["text"], "قال كلاما جميلا جدا")
+        self.assertAlmostEqual(phrases[0]["duration"], 1.6)
+
+    def test_bad_bounds_rejected(self):
+        timed = self._timed(["قال", "كلاما"])
+        with self.assertRaises(ValueError):
+            caption_timing.group_words_into_phrases(
+                timed, min_seconds=2.2, max_seconds=1.2)
+
+
 if __name__ == "__main__":
     unittest.main()

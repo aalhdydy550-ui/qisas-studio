@@ -991,7 +991,9 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
         self.assertIn("NEED_MESA", src)
         self.assertIn("apt-get install -y mesa-vulkan-drivers", src)
         self.assertIn("timeout 600 apt-get install", src)
-        self.assertIn("timeout 300 apt-get update", src)
+        # مهلة التحديث 900ث لا 300ث: apt-get update استغرق ~8.5 دقائق
+        # في 7 ديسمبر 2026 فتجاوز 300ث وفشل الإصلاح الخلفي قبل التثبيت.
+        self.assertIn("timeout 900 apt-get update", src)
         self.assertIn("install exited 0 but check still fails", src)
         # الإصلاح داخل الإصلاح الخلفي وبعد انتظار قفل apt لا قبله.
         self.assertLess(src.index("while apt_lock_held"),

@@ -53,7 +53,9 @@ class TestStoryboard(unittest.TestCase):
             self.assertEqual(
                 set(shot),
                 {"shot", "frame_prompt", "motion_prompt",
-                 "narrator_text", "duration_seconds", "first_frame"})
+                 "narrator_text", "duration_seconds", "first_frame",
+                 "pulse_phase", "change_points",
+                 "continuity_in", "continuity_out"})
             self.assertLessEqual(shot["duration_seconds"], 8)
             self.assertGreater(shot["duration_seconds"], 0)
             self.assertTrue(_has_arabic(shot["narrator_text"]))

@@ -11,7 +11,10 @@
 """
 import unittest
 
+from lib.failure_classify import RecoveryBudget
 from lib.failure_classify import classify_failure
+from lib.failure_classify import classify_generation_failure
+from lib.failure_classify import classify_mcp_failure
 
 
 class TestEmptyAndUnknown(unittest.TestCase):
@@ -293,6 +296,240 @@ class TestPriority(unittest.TestCase):
         self.assertIn("module_not_found_piper", result["signals"])
         self.assertIn("melt_missing", result["signals"])
         self.assertEqual(result["confidence"], "high")
+
+
+# ============================================================
+# تصنيف أعطال استدعاء MCP + ميزانية الاسترداد
+# (MCP-SuperAssistant-G §3 بند 4 — جولة أنماط ديسمبر 2026)
+# ============================================================
+
+class TestClassifyMcpFailureUnknownTool(unittest.TestCase):
+    def test_unknown_tool_phrase(self):
+        result = classify_mcp_failure(
+            "MCPError: unknown tool 'project_creat'")
+        self.assertEqual(result["class"], "unknown_tool")
+        self.assertIn("unknown_tool", result["signals"])
+        self.assertTrue(result["suggestion"])
+
+    def test_no_such_tool(self):
+        result = classify_mcp_failure("no such tool: clip_fly")
+        self.assertEqual(result["class"], "unknown_tool")
+        self.assertIn("no_such_tool", result["signals"])
+
+    def test_method_not_found(self):
+        result = classify_mcp_failure(
+            "JSON-RPC error -32601: method not found")
+        self.assertEqual(result["class"], "unknown_tool")
+        self.assertIn("method_not_found", result["signals"])
+
+    def test_concat_arabic_unknown_tool(self):
+        result = classify_mcp_failure(
+            "أداة داخلية غير معروفة: «clip-fly»")
+        self.assertEqual(result["class"], "unknown_tool")
+
+    def test_concat_missing_tools(self):
+        result = classify_mcp_failure(
+            "أدوات ناقصة في Concat: export_wait")
+        self.assertEqual(result["class"], "unknown_tool")
+        self.assertIn("missing_tools", result["signals"])
+
+
+class TestClassifyMcpFailureInvalidParams(unittest.TestCase):
+    def test_jsonrpc_32602(self):
+        result = classify_mcp_failure(
+            "JSON-RPC error -32602: invalid params")
+        self.assertEqual(result["class"], "invalid_params")
+        self.assertIn("jsonrpc_-32602", result["signals"])
+        self.assertTrue(result["suggestion"])
+
+    def test_http_400(self):
+        result = classify_mcp_failure(
+            "HTTP 400 Bad Request: invalid argument for media_import")
+        self.assertEqual(result["class"], "invalid_params")
+        self.assertIn("http_400", result["signals"])
+
+    def test_http_400_bare(self):
+        result = classify_mcp_failure("server replied 400")
+        self.assertEqual(result["class"], "invalid_params")
+
+
+class TestClassifyMcpFailureTransport(unittest.TestCase):
+    def test_timeout(self):
+        result = classify_mcp_failure(
+            "call timed out after 300 seconds")
+        self.assertEqual(result["class"], "transport")
+        self.assertIn("timeout", result["signals"])
+
+    def test_concat_no_response_arabic(self):
+        result = classify_mcp_failure(
+            "لا رد من Concat خلال 300 ثانية")
+        self.assertEqual(result["class"], "transport")
+        self.assertIn("no_response", result["signals"])
+
+    def test_connection_reset(self):
+        result = classify_mcp_failure(
+            "connection reset by peer on stdio pipe")
+        self.assertEqual(result["class"], "transport")
+        self.assertIn("connection_reset", result["signals"])
+
+    def test_connection_refused(self):
+        result = classify_mcp_failure(
+            "connection refused: localhost:3006")
+        self.assertEqual(result["class"], "transport")
+        self.assertIn("connection_refused", result["signals"])
+
+    def test_process_died(self):
+        result = classify_mcp_failure(
+            "server process died unexpectedly")
+        self.assertEqual(result["class"], "transport")
+        self.assertIn("process_dead", result["signals"])
+
+
+class TestClassifyMcpFailureUnknownAndPriority(unittest.TestCase):
+    def test_empty_string(self):
+        result = classify_mcp_failure("")
+        self.assertEqual(result["class"], "unknown")
+        self.assertEqual(result["signals"], [])
+        self.assertTrue(result["suggestion"])
+
+    def test_whitespace_only(self):
+        result = classify_mcp_failure("   \n  ")
+        self.assertEqual(result["class"], "unknown")
+        self.assertEqual(result["signals"], [])
+
+    def test_none_input(self):
+        result = classify_mcp_failure(None)
+        self.assertEqual(result["class"], "unknown")
+        self.assertEqual(result["signals"], [])
+
+    def test_no_signals(self):
+        result = classify_mcp_failure("export finished ok")
+        self.assertEqual(result["class"], "unknown")
+        self.assertEqual(result["signals"], [])
+
+    def test_unknown_tool_beats_invalid_params(self):
+        result = classify_mcp_failure(
+            "unknown tool 'x' — JSON-RPC error -32602")
+        self.assertEqual(result["class"], "unknown_tool")
+
+    def test_unknown_tool_beats_transport(self):
+        result = classify_mcp_failure(
+            "method not found; connection reset by peer")
+        self.assertEqual(result["class"], "unknown_tool")
+
+    def test_invalid_params_beats_transport(self):
+        result = classify_mcp_failure(
+            "HTTP 400 Bad Request after connection timed out")
+        self.assertEqual(result["class"], "invalid_params")
+
+    def test_signals_only_from_winning_class(self):
+        result = classify_mcp_failure(
+            "unknown tool 'x' — JSON-RPC error -32602, timed out")
+        self.assertEqual(result["class"], "unknown_tool")
+        self.assertNotIn("jsonrpc_-32602", result["signals"])
+        self.assertNotIn("timeout", result["signals"])
+
+
+class TestRecoveryBudget(unittest.TestCase):
+    def test_default_one_attempt(self):
+        budget = RecoveryBudget()
+        self.assertEqual(budget.max_attempts, 1)
+        self.assertTrue(budget.allow_retry())
+        self.assertEqual(budget.remaining, 1)
+
+    def test_single_failure_exhausts(self):
+        budget = RecoveryBudget()
+        still_allowed = budget.record_failure(
+            classify_mcp_failure("connection reset by peer"))
+        self.assertFalse(still_allowed)
+        self.assertFalse(budget.allow_retry())
+        self.assertEqual(budget.remaining, 0)
+
+    def test_exhausted_stays_exhausted(self):
+        budget = RecoveryBudget()
+        budget.record_failure(classify_mcp_failure("timed out"))
+        self.assertFalse(
+            budget.record_failure(classify_mcp_failure("timed out")))
+        self.assertFalse(budget.allow_retry())
+        self.assertEqual(budget.remaining, 0)
+
+    def test_multiple_attempts_consume_one_by_one(self):
+        budget = RecoveryBudget(max_attempts=3)
+        self.assertTrue(budget.record_failure())
+        self.assertTrue(budget.record_failure())
+        self.assertEqual(budget.remaining, 1)
+        self.assertFalse(budget.record_failure())
+        self.assertFalse(budget.allow_retry())
+
+    def test_progress_resets_budget(self):
+        budget = RecoveryBudget()
+        budget.record_failure(classify_mcp_failure("timed out"))
+        self.assertFalse(budget.allow_retry())
+        budget.record_progress()
+        self.assertTrue(budget.allow_retry())
+        self.assertEqual(budget.remaining, 1)
+        self.assertFalse(budget.record_failure())
+
+    def test_new_request_resets_budget(self):
+        budget = RecoveryBudget(max_attempts=2)
+        budget.record_failure()
+        budget.record_failure()
+        self.assertFalse(budget.allow_retry())
+        budget.new_request()
+        self.assertTrue(budget.allow_retry())
+        self.assertEqual(budget.remaining, 2)
+
+    def test_progress_after_partial_use_restores_full(self):
+        budget = RecoveryBudget(max_attempts=3)
+        budget.record_failure()
+        self.assertEqual(budget.remaining, 2)
+        budget.record_progress()
+        self.assertEqual(budget.remaining, 3)
+
+    def test_invalid_max_attempts_zero(self):
+        with self.assertRaises(ValueError):
+            RecoveryBudget(max_attempts=0)
+
+    def test_invalid_max_attempts_negative(self):
+        with self.assertRaises(ValueError):
+            RecoveryBudget(max_attempts=-2)
+
+    def test_invalid_max_attempts_non_integer(self):
+        with self.assertRaises(ValueError):
+            RecoveryBudget(max_attempts=1.5)
+        with self.assertRaises(ValueError):
+            RecoveryBudget(max_attempts="2")
+
+
+class TestExistingClassifiersUnchanged(unittest.TestCase):
+    """انحدار: الدوال الموجودة لم يتغير سلوكها."""
+
+    def test_classify_failure_environment(self):
+        result = classify_failure(
+            "ModuleNotFoundError: No module named 'piper'")
+        self.assertEqual(result["class"], "environment")
+        self.assertIn("module_not_found_piper", result["signals"])
+        self.assertEqual(result["confidence"], "high")
+
+    def test_classify_failure_unknown(self):
+        result = classify_failure("All tests passed, video rendered ok.")
+        self.assertEqual(result["class"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+
+    def test_classify_generation_failure_credits(self):
+        result = classify_generation_failure("credits exhausted")
+        self.assertEqual(result["class"], "credits_exhausted")
+        self.assertFalse(result["retryable"])
+
+    def test_classify_generation_failure_transient(self):
+        result = classify_generation_failure("service unavailable")
+        self.assertEqual(result["class"], "transient")
+        self.assertTrue(result["retryable"])
+
+    def test_classify_generation_failure_fail_closed(self):
+        result = classify_generation_failure("")
+        self.assertEqual(result["class"], "permanent")
+        self.assertFalse(result["retryable"])
 
 
 if __name__ == "__main__":

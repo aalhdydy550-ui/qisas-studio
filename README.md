@@ -85,7 +85,7 @@ Vertical 720×1280 video ready to publish
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **5827/5827 automated tests green** (v0.1.70), `doctor` 40/40 checks,
+- **6062/6062 automated tests green** (v0.1.70), `doctor` 40/40 checks,
   CI on GitHub.
 - A provenance manifest (`<video>.manifest.json`) with every video: title,
   hook, story, moral, source, scenes, word-timed phrases, sha256 fingerprint.
@@ -220,7 +220,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 5827 automated tests (standard library only)
+├── tests/               # 6062 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -507,5 +507,5 @@ See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.70 (2026-12-06)**.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **5827/5827**, `doctor` 40/40. The tool has **152
+Full test suite **6062/6062**, `doctor` 40/40. The tool has **152
 top-level commands** (verified with `python3 studio.py --help`).

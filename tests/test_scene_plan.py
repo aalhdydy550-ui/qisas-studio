@@ -230,7 +230,9 @@ class TestShotMotion(unittest.TestCase):
         self.assertEqual(
             set(original[0]),
             {"shot", "frame_prompt", "motion_prompt",
-             "narrator_text", "duration_seconds", "first_frame"})
+             "narrator_text", "duration_seconds", "first_frame",
+             "pulse_phase", "change_points",
+             "continuity_in", "continuity_out"})
 
     def test_unknown_motion_field_rejected(self):
         with self.assertRaises(ValueError) as cm:
@@ -315,6 +317,271 @@ class TestShotMotion(unittest.TestCase):
         self.assertEqual(plan[1]["easing"], "ease_in_out")
         self.assertEqual(plan[1]["motion_target"], "caption")
         self.assertEqual(plan[0]["motion_in"], "none")
+
+
+class TestPulsePhases(unittest.TestCase):
+    """محرك نبض 5 مراحل — عقد س2 (مسح stickman §3 بند 2)."""
+
+    def _board(self, phases):
+        return [{"shot": i + 1, "duration_seconds": 4.0,
+                 "pulse_phase": phase}
+                for i, phase in enumerate(phases)]
+
+    def test_five_shots_exact_distribution(self):
+        board = scene_plan.assign_pulse_phases(
+            [{"shot": i + 1} for i in range(5)])
+        self.assertEqual(
+            [s["pulse_phase"] for s in board],
+            ["hook", "break", "secret", "truth", "question"])
+        self.assertTrue(scene_plan.validate_pulse_phases(board))
+
+    def test_two_shots_hook_and_question(self):
+        board = scene_plan.assign_pulse_phases(
+            [{"shot": 1}, {"shot": 2}])
+        self.assertEqual([s["pulse_phase"] for s in board],
+                         ["hook", "question"])
+        self.assertTrue(scene_plan.validate_pulse_phases(board))
+
+    def test_generated_seven_shots_first_hook_last_question(self):
+        board = scene_plan.build_storyboard(TEXT_8,
+                                            target_seconds=50)
+        self.assertEqual(len(board), 7)
+        self.assertEqual(board[0]["pulse_phase"], "hook")
+        self.assertEqual(board[-1]["pulse_phase"], "question")
+        self.assertEqual(set(s["pulse_phase"] for s in board),
+                         set(scene_plan.PULSE_PHASES))
+        self.assertEqual(
+            [s["pulse_phase"] for s in board],
+            ["hook", "break", "break", "secret", "secret",
+             "truth", "question"])
+        self.assertTrue(scene_plan.validate_pulse_phases(board))
+        # معاني المراحل الخمس موثقة، والمرحلة 5 هي سؤال
+        # المعضلة الثنائي «اكتب 1 أو 2» حرفيًا.
+        self.assertEqual(len(scene_plan.PULSE_PHASE_MEANINGS), 5)
+        self.assertIn("اكتب 1 أو 2",
+                      scene_plan.PULSE_PHASE_MEANINGS["question"])
+
+    def test_assign_does_not_mutate(self):
+        original = [{"shot": 1}, {"shot": 2}, {"shot": 3}]
+        snapshot = [dict(s) for s in original]
+        assigned = scene_plan.assign_pulse_phases(original)
+        self.assertEqual(original, snapshot)
+        self.assertEqual(assigned[0]["pulse_phase"], "hook")
+        self.assertEqual(assigned[-1]["pulse_phase"], "question")
+
+    def test_unknown_phase_rejected(self):
+        with self.assertRaises(ValueError) as cm:
+            scene_plan.validate_pulse_phases(
+                self._board(["hook", "climax", "question"]))
+        self.assertIn("climax", str(cm.exception))
+
+    def test_wrong_order_rejected(self):
+        for bad in (["hook", "secret", "break", "truth", "question"],
+                    ["hook", "break", "question", "truth"],
+                    ["break", "hook", "question"]):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                scene_plan.validate_pulse_phases(self._board(bad))
+
+    def test_missing_hook_or_question_rejected(self):
+        with self.assertRaises(ValueError):
+            scene_plan.validate_pulse_phases(
+                self._board(["break", "secret", "truth", "question"]))
+        with self.assertRaises(ValueError):
+            scene_plan.validate_pulse_phases(
+                self._board(["hook", "break", "secret", "truth"]))
+        with self.assertRaises(ValueError):
+            scene_plan.validate_pulse_phases(
+                self._board(["hook", "break", "secret", "question",
+                             "truth"]))
+
+    def test_empty_or_bad_board_rejected(self):
+        with self.assertRaises(ValueError):
+            scene_plan.validate_pulse_phases([])
+        with self.assertRaises(ValueError):
+            scene_plan.assign_pulse_phases([])
+        with self.assertRaises(ValueError):
+            scene_plan.validate_pulse_phases([{"shot": 1}])
+
+
+class TestDensity(unittest.TestCase):
+    """وصفة الكثافة البصرية — تغيير كل 2–3 ثوانٍ (عقد س2)."""
+
+    def _board(self, specs):
+        return [{"shot": i + 1, "duration_seconds": duration,
+                 "change_points": list(points)}
+                for i, (duration, points) in enumerate(specs)]
+
+    def test_generated_board_passes(self):
+        board = scene_plan.build_storyboard(TEXT_8,
+                                            target_seconds=50)
+        self.assertTrue(scene_plan.validate_density(board))
+        gaps = scene_plan.density_gaps(board)
+        self.assertTrue(gaps)
+        self.assertLessEqual(max(gaps), 3.0)
+        # كل لقطة تحمل تغييرًا في بدايتها، والطويلة
+        # (> 6ث) تحمل وسطها أيضًا.
+        for shot in board:
+            self.assertEqual(shot["change_points"][0], 0.0)
+            if shot["duration_seconds"] > 6.0:
+                self.assertEqual(len(shot["change_points"]), 3)
+
+    def test_gap_over_three_rejected(self):
+        board = self._board([(8.0, [0.0]), (8.0, [0.0])])
+        self.assertIn(8.0, scene_plan.density_gaps(board))
+        with self.assertRaises(ValueError) as cm:
+            scene_plan.validate_density(board)
+        self.assertIn("8.0", str(cm.exception))
+        # لقطة واحدة 4 ثوانٍ بلا تغيير وسطي مرفوضة أيضًا.
+        with self.assertRaises(ValueError):
+            scene_plan.validate_density(self._board([(4.0, [0.0])]))
+
+    def test_density_gaps_values(self):
+        board = self._board([(6.0, [0.0, 3.0])])
+        self.assertEqual(scene_plan.density_gaps(board), [3.0, 3.0])
+        # بدايات/نهايات اللقطات تغييرات: لقطتان 3 ثوانٍ
+        # بلا نقاط وسطية فجواتهما 3.0 وتجتازان الحد.
+        board = self._board([(3.0, [0.0]), (3.0, [0.0])])
+        self.assertEqual(scene_plan.density_gaps(board), [3.0, 3.0])
+        self.assertTrue(scene_plan.validate_density(board))
+
+    def test_tighter_max_gap_rejected_and_invalid_rejected(self):
+        board = scene_plan.build_storyboard(TEXT_8,
+                                            target_seconds=50)
+        # فجوات المولّد 2.3–2.4ث فترفض سقف 2.0ث.
+        with self.assertRaises(ValueError):
+            scene_plan.validate_density(board, max_gap=2.0)
+        for bad_gap in (0, -1.0, "3"):
+            with self.assertRaises(ValueError, msg=repr(bad_gap)):
+                scene_plan.validate_density(board, max_gap=bad_gap)
+
+    def test_change_point_outside_shot_rejected(self):
+        with self.assertRaises(ValueError):
+            scene_plan.validate_density(
+                self._board([(4.0, [0.0, 5.0])]))
+        with self.assertRaises(ValueError):
+            scene_plan.validate_density(
+                self._board([(4.0, [0.0, -1.0])]))
+        with self.assertRaises(ValueError):
+            scene_plan.validate_density(
+                [{"shot": 1, "duration_seconds": 4.0,
+                  "change_points": "now"}])
+
+
+class TestShotTableAndContinuity(unittest.TestCase):
+    """جدول لقطات بأزمنة نهائية + واجهات استمرارية (عقد س2)."""
+
+    def test_shot_table_contiguous_and_total(self):
+        board = scene_plan.build_storyboard(TEXT_8,
+                                            target_seconds=50)
+        table = scene_plan.shot_table(board)
+        self.assertEqual(len(table), 7)
+        self.assertEqual(table[0]["start_seconds"], 0.0)
+        self.assertEqual(table[-1]["end_seconds"], 50.0)
+        total = round(sum(r["duration_seconds"] for r in table), 1)
+        self.assertEqual(total, 50.0)
+        for i, row in enumerate(table):
+            self.assertEqual(row["shot"], i + 1)
+            self.assertEqual(row["pulse_phase"],
+                             board[i]["pulse_phase"])
+            self.assertEqual(row["narrator_text"],
+                             board[i]["narrator_text"])
+            if i:
+                self.assertEqual(row["start_seconds"],
+                                 table[i - 1]["end_seconds"])
+            self.assertEqual(
+                round(row["end_seconds"] - row["start_seconds"], 1),
+                row["duration_seconds"])
+
+    def test_generated_continuity_passes(self):
+        board = scene_plan.build_storyboard(TEXT_8,
+                                            target_seconds=50)
+        self.assertTrue(scene_plan.validate_continuity(board))
+        for i in range(len(board) - 1):
+            self.assertEqual(board[i]["continuity_out"],
+                             board[i + 1]["continuity_in"])
+            for field in scene_plan.CONTINUITY_FIELDS:
+                self.assertIn(field, board[i]["continuity_out"])
+                self.assertIsInstance(
+                    board[i]["continuity_out"][field], str)
+
+    def test_continuity_mismatch_rejected(self):
+        board = scene_plan.build_storyboard(TEXT_8,
+                                            target_seconds=50)
+        broken = [dict(s) for s in board]
+        broken[0] = dict(broken[0])
+        broken[0]["continuity_out"] = dict(
+            broken[0]["continuity_out"])
+        broken[0]["continuity_out"]["pose"] = \
+            "seated, leaning forward"
+        with self.assertRaises(ValueError) as cm:
+            scene_plan.validate_continuity(broken)
+        self.assertIn("1", str(cm.exception))
+        self.assertIn("2", str(cm.exception))
+
+    def test_continuity_missing_rejected(self):
+        board = scene_plan.build_storyboard(TEXT_8,
+                                            target_seconds=50)
+        broken = [dict(s) for s in board]
+        broken[1] = dict(broken[1])
+        del broken[1]["continuity_in"]
+        with self.assertRaises(ValueError):
+            scene_plan.validate_continuity(broken)
+        broken = [dict(s) for s in board]
+        broken[0] = dict(broken[0])
+        broken[0]["continuity_out"] = dict(
+            broken[0]["continuity_out"])
+        broken[0]["continuity_out"]["camera_motion"] = ""
+        with self.assertRaises(ValueError):
+            scene_plan.validate_continuity(broken)
+
+    def test_shot_table_requires_pulse_phase(self):
+        board = [{"shot": 1, "duration_seconds": 4.0,
+                  "narrator_text": "نص"}]
+        with self.assertRaises(ValueError):
+            scene_plan.shot_table(board)
+        with self.assertRaises(ValueError):
+            scene_plan.shot_table([])
+
+
+class TestStoryboardS2Regression(unittest.TestCase):
+    """انحدار: build_storyboard القديم لم يتغيّر — عدد
+    اللقطات والمدد والمجموع كما كان، والمفاتيح الستة
+    القديمة حاضرة بقيمها (المفاتيح الأربعة الجديدة إضافة
+    فقط — انظر عقد س2 في lib/scene_plan.py)."""
+
+    OLD_KEYS = {"shot", "frame_prompt", "motion_prompt",
+                "narrator_text", "duration_seconds", "first_frame"}
+    NEW_KEYS = {"pulse_phase", "change_points",
+                "continuity_in", "continuity_out"}
+
+    def test_counts_durations_total_unchanged(self):
+        for target, shots in ((50, 7), (56, 7), (60, 8), (40, 5)):
+            board = scene_plan.build_storyboard(TEXT_8,
+                                                target_seconds=target)
+            self.assertEqual(len(board), shots)
+            for shot in board:
+                self.assertLessEqual(shot["duration_seconds"], 8)
+                self.assertGreater(shot["duration_seconds"], 0)
+            total = round(sum(s["duration_seconds"]
+                              for s in board), 1)
+            self.assertEqual(total, float(target))
+
+    def test_old_keys_present_and_new_keys_added(self):
+        board = scene_plan.build_storyboard(TEXT_8,
+                                            target_seconds=50)
+        self.assertEqual(board[0]["narrator_text"],
+                         "كان فيه راجل ظالم سرق مال أخوه")
+        self.assertIn("9:16", board[0]["frame_prompt"])
+        for shot in board:
+            self.assertTrue(self.OLD_KEYS <= set(shot))
+            self.assertTrue(self.NEW_KEYS <= set(shot))
+
+    def test_deterministic(self):
+        first = scene_plan.build_storyboard(TEXT_8,
+                                            target_seconds=50)
+        second = scene_plan.build_storyboard(TEXT_8,
+                                             target_seconds=50)
+        self.assertEqual(first, second)
 
 
 if __name__ == "__main__":

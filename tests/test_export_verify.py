@@ -155,5 +155,242 @@ class TestRunStudioCheck(unittest.TestCase):
         self.assertFalse(result["ok"])
 
 
+# ------------------------------------------------------------------
+# جولة أنماط stickman-video-director (س4 + س5)
+# ------------------------------------------------------------------
+NOTO_BOLD = "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Bold.ttf"
+DEJAVU = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+ARABIC_TEXT = "قَالَ الرَّجُلُ قِصَّةً عَنِ الصَّبْرِ"
+# نص عربي بهمزة الوصل العلوية (U+0671 «ٱ» — شائع في الرسم
+# القرآني): Noto Naskh يغطيها، وDejaVuSans في هذا الجهاز لا
+# يغطيها (تغطيته العربية جزئية — انظر تقرير الجولة).
+QURANIC_TEXT = "ٱقْرَأْ بِٱسْمِ رَبِّكَ"
+
+
+def _make_moving_clip(path, width=320, height=240, duration=4):
+    """كليب متحرك (testsrc) — إطارات أول 3ث مختلفة فعلًا."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i",
+         "testsrc=size=%dx%d:rate=30:duration=%d"
+         % (width, height, duration),
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=%d"
+         % duration,
+         "-c:v", "libx264", "-preset", "veryfast",
+         "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path],
+        check=True, timeout=120)
+
+
+def _make_static_clip(path, width=320, height=240, duration=4):
+    """كليب ثابت (لون واحد) — إطارات أول 3ث متطابقة تمامًا."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i",
+         "color=c=black:size=%dx%d:rate=30:duration=%d"
+         % (width, height, duration),
+         "-c:v", "libx264", "-preset", "veryfast",
+         "-pix_fmt", "yuv420p", path],
+        check=True, timeout=120)
+
+
+class TestVerifyOpening(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.moving = os.path.join(cls.tmp.name, "moving.mp4")
+        _make_moving_clip(cls.moving)
+        cls.static = os.path.join(cls.tmp.name, "static.mp4")
+        _make_static_clip(cls.static)
+        cls.short = os.path.join(cls.tmp.name, "short.mp4")
+        _make_small_clip(cls.short)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_moving_clip_passes(self):
+        result = export_verify.verify_opening(self.moving)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["failures"], [])
+        self.assertGreater(result["diffs"]["frame_0_3"], 2.0)
+        self.assertEqual(result["reveal_seconds"], 0.3)
+        self.assertEqual(result["hold_seconds"], 0.5)
+
+    def test_identical_frames_fail(self):
+        result = export_verify.verify_opening(self.static)
+        self.assertFalse(result["ok"])
+        self.assertIn("opening_change", result["failures"])
+        self.assertEqual(result["diffs"]["frame_0_3"], 0.0)
+
+    def test_missing_file_fails_closed(self):
+        result = export_verify.verify_opening(
+            os.path.join(self.tmp.name, "no-such-file.mp4"))
+        self.assertFalse(result["ok"])
+        self.assertIn("exists", result["failures"])
+
+    def test_short_video_fails_closed(self):
+        # كليب ثانية واحدة: بلا نافذة 3ث للبوابة.
+        result = export_verify.verify_opening(self.short)
+        self.assertFalse(result["ok"])
+        self.assertIn("opening_window", result["failures"])
+
+    def test_bad_params_fail_closed(self):
+        result = export_verify.verify_opening(
+            self.moving, reveal_seconds=2.0, hold_seconds=2.0)
+        self.assertFalse(result["ok"])
+        self.assertIn("opening_params", result["failures"])
+
+
+class TestReviewExport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.studio_clip = os.path.join(cls.tmp.name, "studio.mp4")
+        _make_moving_clip(cls.studio_clip, width=720, height=1280,
+                          duration=4)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_both_reviews_pass(self):
+        result = export_verify.review_export(
+            self.studio_clip, caption_text="قصة قصيرة عن الصبر",
+            hook_text="هل تعلم؟")
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["image_review"]["ok"])
+        self.assertTrue(result["text_review"]["ok"])
+        self.assertIn("verify_opening",
+                      result["image_review"]["source"])
+        self.assertIn("نص", result["text_review"]["source"])
+        self.assertEqual(result["image_review"]["width"], 720)
+        self.assertEqual(result["image_review"]["height"], 1280)
+
+    def test_empty_caption_fails_text_review_only(self):
+        result = export_verify.review_export(
+            self.studio_clip, caption_text="   ",
+            hook_text="هل تعلم؟")
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["image_review"]["ok"])
+        self.assertFalse(result["text_review"]["ok"])
+        self.assertIn("caption_present",
+                      result["text_review"]["failures"])
+
+    def test_missing_video_fails_image_review(self):
+        result = export_verify.review_export(
+            os.path.join(self.tmp.name, "no-such-file.mp4"),
+            caption_text="قصة قصيرة عن الصبر")
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["image_review"]["ok"])
+
+    def test_hook_optional(self):
+        result = export_verify.review_export(
+            self.studio_clip, caption_text="قصة قصيرة عن الصبر")
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["text_review"]["ok"])
+
+    def test_top_marker_fails_text_review(self):
+        result = export_verify.review_export(
+            self.studio_clip,
+            caption_text="قصة قصيرة عن الصبر أعلى الشاشة")
+        self.assertFalse(result["ok"])
+        self.assertIn("no_top_text",
+                      result["text_review"]["failures"])
+
+
+@unittest.skipUnless(os.path.isfile(NOTO_BOLD),
+                     "خط Noto Naskh Arabic-Bold غائب")
+@unittest.skipUnless(os.path.isfile(DEJAVU),
+                     "خط DejaVuSans غائب")
+class TestCheckFontCoverage(unittest.TestCase):
+    def test_arabic_text_passes_on_noto(self):
+        result = export_verify.check_font_coverage(
+            NOTO_BOLD, ARABIC_TEXT)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["missing"], [])
+
+    def test_quranic_alef_passes_on_noto(self):
+        result = export_verify.check_font_coverage(
+            NOTO_BOLD, QURANIC_TEXT)
+        self.assertTrue(result["ok"], result)
+
+    def test_same_text_fails_on_dejavu_and_lists_missing(self):
+        result = export_verify.check_font_coverage(
+            DEJAVU, QURANIC_TEXT)
+        self.assertFalse(result["ok"])
+        self.assertIn("font_coverage", result["failures"])
+        self.assertIn("ٱ", result["missing"])
+
+    def test_missing_font_file_fails_closed(self):
+        result = export_verify.check_font_coverage(
+            "/no/such/font.ttf", ARABIC_TEXT)
+        self.assertFalse(result["ok"])
+        self.assertIn("font_file", result["failures"])
+        self.assertEqual(result["missing"], [])
+
+    def test_empty_text_passes(self):
+        result = export_verify.check_font_coverage(NOTO_BOLD, "")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["missing"], [])
+
+    def test_not_a_font_fails_closed(self):
+        junk = os.path.join(tempfile.gettempdir(),
+                            "not-a-font-%d.ttf" % os.getpid())
+        with open(junk, "w", encoding="utf-8") as f:
+            f.write("ليس خطًا\n")
+        try:
+            result = export_verify.check_font_coverage(
+                junk, ARABIC_TEXT)
+            self.assertFalse(result["ok"])
+            self.assertIn("font_coverage", result["failures"])
+        finally:
+            os.unlink(junk)
+
+
+@unittest.skipUnless(os.path.isfile(NOTO_BOLD),
+                     "خط Noto Naskh Arabic-Bold غائب")
+class TestVerifyExportFontParams(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.small = os.path.join(cls.tmp.name, "small.mp4")
+        _make_small_clip(cls.small)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _names(self, result):
+        return [c["name"] for c in result["checks"]]
+
+    def test_both_params_pass(self):
+        result = export_verify.verify_export(
+            self.small, expect_width=320, expect_height=240,
+            font_path=NOTO_BOLD, caption_text="قصة عن الصبر")
+        self.assertTrue(result["ok"], result)
+        self.assertIn("font_coverage", self._names(result))
+
+    def test_font_path_alone_fails_closed(self):
+        result = export_verify.verify_export(
+            self.small, expect_width=320, expect_height=240,
+            font_path=NOTO_BOLD)
+        self.assertFalse(result["ok"])
+        self.assertIn("font_coverage", result["failures"])
+
+    def test_caption_text_alone_fails_closed(self):
+        result = export_verify.verify_export(
+            self.small, expect_width=320, expect_height=240,
+            caption_text="قصة عن الصبر")
+        self.assertFalse(result["ok"])
+        self.assertIn("font_coverage", result["failures"])
+
+    def test_missing_char_fails_via_verify_export(self):
+        result = export_verify.verify_export(
+            self.small, expect_width=320, expect_height=240,
+            font_path=DEJAVU, caption_text=QURANIC_TEXT)
+        self.assertFalse(result["ok"])
+        self.assertIn("font_coverage", result["failures"])
+
+
 if __name__ == "__main__":
     unittest.main()

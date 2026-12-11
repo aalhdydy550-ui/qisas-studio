@@ -595,14 +595,17 @@ if [ "${#NEED[@]}" -gt 0 ] || [ "$NEED_MESA" -eq 1 ]; then
         {
             echo "=== $(date '+%F %T') ensure-env background repair ==="
             # Mesa Vulkan أولًا (قبل سكربتات NEED): تثبيت apt مباشر
-            # بمهل (update ‏300ث + install ‏600ث) بعد انتظار قفل
+            # بمهل (update ‏900ث + install ‏600ث) بعد انتظار قفل
             # apt أعلاه؛ والبروكسي مضبوط نظاميًا في
             # /etc/apt/apt.conf.d/80hatch-egress-proxy فلا إعداد هنا.
+            # مهلة التحديث 900ث لأن apt-get update استغرق ~8.5 دقائق
+            # في 7 ديسمبر 2026 فتجاوز مهلة 300ث القديمة وفشل الإصلاح
+            # الخلفي قبل بدء التثبيت أصلًا (أُصلح يدويًا في المقدمة).
             # يعاد فحصه بعد التثبيت (الحزمة + ICD) ويُسجَّل الفشل
             # صراحةً بدل افتراض النجاح من خروج apt وحده.
             if [ "$NEED_MESA" -eq 1 ]; then
                 echo "--- mesa-vulkan-drivers (apt) ---"
-                if $SUDO timeout 300 apt-get update -qq \
+                if $SUDO timeout 900 apt-get update -qq \
                     && $SUDO timeout 600 apt-get install -y mesa-vulkan-drivers; then
                     if mesa_vulkan_ok; then
                         echo "--- mesa-vulkan-drivers: installed + ICD present ---"
