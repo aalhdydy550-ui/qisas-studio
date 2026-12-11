@@ -53,7 +53,7 @@ import wave
 from lib.check import detect_silences
 
 __all__ = ["measured_word_timings", "normalize_word", "split_chunks",
-           "TranscriptionError", "write_srt"]
+           "TranscriptionError", "write_srt", "group_words_into_phrases"]
 
 # بيئة faster-whisper: سكربتات البناء تعمل ببايثون النظام و
 # faster-whisper في .venv-whisper — فيُنفَّذ النسخ عبر subprocess
@@ -502,6 +502,196 @@ def write_srt(captions_json_path, srt_path):
     with open(srt_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     return srt_path
+
+
+# ------------------------------------------------------------------
+# تجميع الكلمات المقاسة في عبارات دلالية قصيرة (س5)
+# ------------------------------------------------------------------
+# قاعدة نهاية العبارة — نسخة مطابقة لقاعدة فحص الكابشن
+# الموجودة في الاستوديو (`lib.caption_check._CHUNK_FUNCTION_WORDS`
+# و`_ends_with_mudaf` و`_CHUNK_BREAK_PUNCT`): لا تنتهي عبارة
+# بكلمة وظيفية (حرف جر أو «أنْ/ما» أو نحوها) ولا بمضاف بلا
+# مضاف إليه (نص مشكّل فقط). النقل نسخة لا استيراد: `caption_check`
+# يستورد `caption_timing` فالاستيراد العكسي دائري.
+# القائمة مطبّعة (أ/إ/آ→ا، ة→ه) لتطابق مخرجات `normalize_word`.
+_PHRASE_FUNCTION_WORDS = frozenset([
+    "في", "من", "علي", "الي", "عن", "مع", "او", "ثم", "ان",
+    "لا", "ما", "كل", "هل", "بل", "قد", "لم", "لن", "بين",
+    "حتي", "منذ", "لدي", "غير", "سوي", "الا", "اذا", "لو",
+    "كي",
+])
+_PHRASE_BREAK_PUNCT = "،؛؟.!…"
+
+
+def _phrase_word_span(entry):
+    """(بداية، نهاية) كلمة بالثواني من قاموس توقيت.
+
+    يقبل ``{"start", "end"}`` بالثواني (كما في وصف التقرير)
+    أو ``{"startMs", "endMs"}`` بالمللي ثانية (كما يرجع
+    ``measured_word_timings`` فعلًا). يرفع ValueError عند
+    غياب الحقلين أو قيمة غير رقمية.
+    """
+    if "start" in entry and "end" in entry:
+        s, e = entry["start"], entry["end"]
+        scale = 1.0
+    elif "startMs" in entry and "endMs" in entry:
+        s, e = entry["startMs"], entry["endMs"]
+        scale = 0.001
+    else:
+        raise ValueError(
+            "كلمة بلا توقيت (تحتاج start/end أو startMs/endMs): "
+            "%r" % (entry,))
+    if isinstance(s, bool) or isinstance(e, bool) \
+            or not isinstance(s, (int, float)) \
+            or not isinstance(e, (int, float)):
+        raise ValueError(
+            "توقيت غير رقمي للكلمة «%s»: %r–%r"
+            % (entry.get("word"), s, e))
+    return float(s) * scale, float(e) * scale
+
+
+def _ends_with_function_word(word):
+    """هل تنتهي الكلمة (بعد تجريد الترقيم) بكلمة وظيفية؟"""
+    last = (word or "").strip(_PHRASE_BREAK_PUNCT).strip()
+    return normalize_word(last) in _PHRASE_FUNCTION_WORDS
+
+
+def _ends_with_mudaf_phrase(words, next_word):
+    """هل تنتهي العبارة بمضاف بلا مضاف إليه؟ (نص مشكّل فقط):
+    آخر كلمة بضمة/تنوين ضم (ُ/ٌ) والتالية بكسر/تنوين كسر
+    (ِ/ٍ) — نفس قاعدة `caption_check._ends_with_mudaf`."""
+    if not words or not next_word:
+        return False
+    last = words[-1]
+    return (last.endswith("ُ") or last.endswith("ٌ")) and (
+        next_word.endswith("ِ") or next_word.endswith("ٍ"))
+
+
+def group_words_into_phrases(timed_words, min_seconds=1.2,
+                             max_seconds=2.2):
+    """جمّع توقيتات كلمات مقاسة في عبارات دلالية قصيرة.
+
+    ``timed_words``: قائمة قواميس ``{"word", "start", "end"}``
+    بالثواني (أو ``{"word", "startMs", "endMs"}`` بالمللي
+    ثانية كما يرجع ``measured_word_timings``). ``min_seconds``
+    / ``max_seconds`` (افتراضيًا 1.2–2.2ث للعبارة — تقرير
+    المسح §3 بند 5).
+
+    التقسيم برمجة ديناميكية توازن العبارات: تكلفة كل عبارة
+    صفر داخل [min, max]، وعقوبة شديدة على الخروج عن المدى
+    (قصيرة أو طويلة)، وعقوبة على انتهاء العبارة بكلمة وظيفية
+    (حرف جر أو «أنْ/ما») أو بمضاف بلا مضاف إليه — فتُتجنَّب
+    النهايات السيئة «حيث أمكن» لا دائمًا (قد تفرضها التوقيتات
+    نفسها)، ومكافأة صغيرة على الكسر عند ترقيم نهاية عبارة.
+    كلمة واحدة أطول من ``max_seconds`` تبقى عبارة واحدة مع
+    ``oversize=True`` (موثّقة، لا فشل) — لا عبارة تتجاوز الحد
+    بكلمات متعددة أبدًا.
+
+    يرجع قائمة قواميس ``{"words" (التوقيتات الأصلية)، "text"،
+    "start"، "end"، "duration"، "oversize"}``. مدخل فارغ أو
+    توقيتات غير مرتبة/سالبة أو نهاية قبل البداية أو قيمة غير
+    رقمية أو ``min``/``max`` غير صالحين ← ValueError.
+    """
+    try:
+        min_s = float(min_seconds)
+        max_s = float(max_seconds)
+    except (TypeError, ValueError):
+        raise ValueError("حدّا مدة العبارة غير صالحين: %r / %r"
+                         % (min_seconds, max_seconds))
+    if min_s <= 0 or max_s < min_s:
+        raise ValueError(
+            "حدّا مدة العبارة غير صالحين: min=%.3f وmax=%.3f — "
+            "يجب أن يكون 0 < min ≤ max" % (min_s, max_s))
+    if not isinstance(timed_words, (list, tuple)) \
+            or not timed_words:
+        raise ValueError(
+            "قائمة توقيتات الكلمات فارغة — لا عبارات بلا كلمات")
+    words = []
+    for idx, entry in enumerate(timed_words):
+        if not isinstance(entry, dict):
+            raise ValueError(
+                "عنصر التوقيت %d ليس قاموسًا: %r" % (idx, entry))
+        if "word" not in entry:
+            raise ValueError(
+                "كلمة بلا حقل word عند المؤشر %d: %r" % (idx, entry))
+        start, end = _phrase_word_span(entry)
+        words.append({"word": entry["word"], "start": start,
+                      "end": end, "raw": entry})
+    prev_start = None
+    for w in words:
+        if w["start"] < 0 or w["end"] < 0:
+            raise ValueError(
+                "توقيت سالب عند الكلمة «%s»: %.3f–%.3f"
+                % (w["word"], w["start"], w["end"]))
+        if w["end"] < w["start"]:
+            raise ValueError(
+                "نهاية قبل البداية عند الكلمة «%s»: %.3f–%.3f"
+                % (w["word"], w["start"], w["end"]))
+        if prev_start is not None and w["start"] < prev_start:
+            raise ValueError(
+                "توقيتات غير مرتبة عند الكلمة «%s» (بداية %.3f "
+                "قبل %.3f)" % (w["word"], w["start"], prev_start))
+        prev_start = w["start"]
+    n = len(words)
+
+    def phrase_cost(j, i):
+        """تكلفة عبارة الكلمات [j:i] (ومدتها)."""
+        # تقريب للمللي ثانية: التوقيتات مليّة أصلًا، وبدونه
+        # 2.8−1.6 = 1.1999999999999997 < 1.2 فيعاقَب خطأً.
+        dur = round(words[i - 1]["end"] - words[j]["start"], 3)
+        cost = 0.1  # أساس كل عبارة — تفضيل عبارات أقل.
+        if dur < min_s:
+            cost += 5.0 + 10.0 * (min_s - dur)
+        elif dur > max_s:
+            if i - j == 1:
+                # كلمة واحدة أطول من الحد: مسموحة، تُعلَّم
+                # oversize (عقوبة مخففة لا مانعة).
+                cost += 2.0 + 10.0 * (dur - max_s)
+            else:
+                cost += 5.0 + 10.0 * (dur - max_s)
+        last = words[i - 1]["word"]
+        if _ends_with_function_word(last):
+            cost += 3.0
+        elif i < n and _ends_with_mudaf_phrase(
+                [last], words[i]["word"]):
+            cost += 3.0
+        if last and last[-1] in _PHRASE_BREAK_PUNCT:
+            cost -= 0.5
+        return cost, dur
+
+    inf = float("inf")
+    best = [inf] * (n + 1)
+    best[0] = 0.0
+    prev = [None] * (n + 1)
+    for i in range(1, n + 1):
+        for j in range(i):
+            if best[j] == inf:
+                continue
+            total = best[j] + phrase_cost(j, i)[0]
+            if total < best[i] - 1e-9:
+                best[i] = total
+                prev[i] = j
+    bounds = []
+    i = n
+    while i > 0:
+        j = prev[i]
+        bounds.append((j, i))
+        i = j
+    bounds.reverse()
+    phrases = []
+    for (j, i) in bounds:
+        ws = words[j:i]
+        start = ws[0]["start"]
+        end = ws[-1]["end"]
+        dur = end - start
+        phrases.append({
+            "words": [w["raw"] for w in ws],
+            "text": " ".join(str(w["word"]) for w in ws),
+            "start": start, "end": end,
+            "duration": round(dur, 3),
+            "oversize": bool(len(ws) == 1 and dur > max_s),
+        })
+    return phrases
 
 
 # ------------------------------------------------------------------

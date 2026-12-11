@@ -278,3 +278,174 @@ def classify_generation_failure(text):
 def generation_failure_retryable(text):
     """هل فشل التوليد قابل لإعادة المحاولة؟ (اختصار)."""
     return classify_generation_failure(text)["retryable"]
+
+
+# ============================================================
+# تصنيف أعطال استدعاء MCP + ميزانية استرداد — جولة أنماط
+# ديسمبر 2026 (MCP-SuperAssistant-G §3 بند 4)
+#
+# تصنيف عند حدود استدعاء MCP في lib/concat_mcp.py (قراءة
+# فقط — لا يُعدَّل): أداة مجهولة، معاملات غير صالحة
+# (JSON-RPC ‏-32602 أو HTTP 400)، خطأ نقل (مهلة/انقطاع/
+# عملية ميتة). الأولوية: أداة مجهولة أولًا، ثم معاملات،
+# ثم نقل. فشل بلا إشارة يُصنَّف unknown (fail-closed): لا
+# إعادة محاولة عمياء.
+#
+# ميزانية استرداد واحدة لكل سلسلة فشل: حد واحد لمحاولات
+# الاسترداد (افتراضيًا 1)؛ كل محاولة استرداد فاشلة
+# تستهلك منه، ونفادها يوقف إعادة المحاولة حتى تقدّم
+# حقيقي (استدعاء ناجح) أو طلب مستخدم جديد. تصنيف/
+# ميزانية فقط — بلا تنفيذ أوامر وبلا eval/exec، ولا
+# تُنفَّذ أي حمولة خام غير موثوقة.
+# ============================================================
+
+MCP_FAILURE_CLASSES = ("unknown_tool", "invalid_params",
+                       "transport", "unknown")
+
+_SUGGESTIONS_MCP = {
+    "unknown_tool": "تحقق من اسم الأداة في قائمة الأدوات "
+                    "المعلنة قبل إعادة الاستدعاء",
+    "invalid_params": "صحح معاملات الاستدعاء حسب عقد "
+                      "الأداة ثم أعد المحاولة",
+    "transport": "أعد تشغيل خادم Concat وتحقق من الاتصال "
+                 "ثم أعد المحاولة",
+    "unknown": "لا إشارة كافية — لا تُعد المحاولة عمياء؛ "
+               "أرفق السجل الكامل",
+}
+
+# إشارات الأداة المجهولة — عبارات JSON-RPC/الخادم الحرفية
+# أولًا، ثم صيغ Concat العربية («أداة داخلية غير معروفة»
+# من lib/concat_mcp.py::call_tool، و«أدوات ناقصة» من
+# فحص الأدوات الـ12 عند الدخول).
+_UNKNOWN_TOOL_SIGNALS = (
+    ("unknown tool", "unknown_tool"),
+    ("no such tool", "no_such_tool"),
+    ("method not found", "method_not_found"),
+    ("أداة داخلية غير معروفة", "unknown_tool"),
+    ("أدوات ناقصة", "missing_tools"),
+)
+
+# إشارات النقل — مهلة/انقطاع/عملية ميتة، بما فيها صيغة
+# مهلة Concat العربية («لا رد من Concat خلال N ثانية»).
+_TRANSPORT_SIGNALS = (
+    ("timed out", "timeout"),
+    ("timeout", "timeout"),
+    ("connection reset", "connection_reset"),
+    ("connection refused", "connection_refused"),
+    ("connection aborted", "connection_aborted"),
+    ("connection lost", "connection_lost"),
+    ("broken pipe", "broken_pipe"),
+    ("process died", "process_dead"),
+    ("server died", "process_dead"),
+    ("لا رد من", "no_response"),
+    ("انقطاع", "connection_lost"),
+)
+
+
+def _mcp_unknown_tool_signals(lower):
+    """إشارات الأداة المجهولة (بالترتيب الثابت داخل الفئة)."""
+    signals = []
+    for phrase, name in _UNKNOWN_TOOL_SIGNALS:
+        if phrase in lower and name not in signals:
+            signals.append(name)
+    return signals
+
+
+def _mcp_invalid_params_signals(text, lower):
+    """إشارات المعاملات غير الصالحة: JSON-RPC ‏-32602 أو
+    HTTP 400 (حالة خطأ المعاملات عند حدود MCP)."""
+    signals = []
+    if re.search(r"-32602\b", text):
+        signals.append("jsonrpc_-32602")
+    if re.search(r"\b400\b", text):
+        signals.append("http_400")
+    return signals
+
+
+def _mcp_transport_signals(lower):
+    """إشارات النقل (بالترتيب الثابت داخل الفئة)."""
+    signals = []
+    for phrase, name in _TRANSPORT_SIGNALS:
+        if phrase in lower and name not in signals:
+            signals.append(name)
+    return signals
+
+
+def classify_mcp_failure(text):
+    """صنّف فشل استدعاء MCP إلى أداة مجهولة/معاملات/نقل/
+    غير معروف.
+
+    يرجع {"class": "unknown_tool"|"invalid_params"|
+    "transport"|"unknown", "signals": [أسماء الإشارات
+    المطابقة من الفئة الفائزة], "suggestion": "نص عربي
+    قصير بالخطوة التالية"}. مدخل فارغ أو بلا إشارات ←
+    unknown بلا إشارات (fail-closed). الأولوية: أداة
+    مجهولة، ثم معاملات، ثم نقل.
+    """
+    if not text or not isinstance(text, str) or not text.strip():
+        return {"class": "unknown", "signals": [],
+                "suggestion": _SUGGESTIONS_MCP["unknown"]}
+    lower = text.lower()
+    unknown_tool = _mcp_unknown_tool_signals(lower)
+    invalid_params = _mcp_invalid_params_signals(text, lower)
+    transport = _mcp_transport_signals(lower)
+    if unknown_tool:
+        cls, signals = "unknown_tool", unknown_tool
+    elif invalid_params:
+        cls, signals = "invalid_params", invalid_params
+    elif transport:
+        cls, signals = "transport", transport
+    else:
+        return {"class": "unknown", "signals": [],
+                "suggestion": _SUGGESTIONS_MCP["unknown"]}
+    return {"class": cls, "signals": signals,
+            "suggestion": _SUGGESTIONS_MCP[cls]}
+
+
+class RecoveryBudget:
+    """ميزانية استرداد واحدة لكل سلسلة فشل.
+
+    حد واحد (max_attempts، افتراضيًا 1) لمحاولات الاسترداد
+    في السلسلة الحالية: كل محاولة استرداد فاشلة تستهلك
+    منه؛ ونفاده يوقف إعادة المحاولة حتى تقدّم حقيقي
+    (record_progress — استدعاء ناجح) أو طلب مستخدم جديد
+    (new_request) يُصفّران الميزانية ويعيدانها كاملة.
+    max_attempts أقل من 1 مرفوض بـValueError.
+    """
+
+    def __init__(self, max_attempts=1):
+        if (isinstance(max_attempts, bool)
+                or not isinstance(max_attempts, int)
+                or max_attempts < 1):
+            raise ValueError(
+                "max_attempts يجب أن يكون عددًا صحيحًا >= 1 "
+                "(أُعطي: %r)" % (max_attempts,))
+        self.max_attempts = max_attempts
+        self._remaining = max_attempts
+
+    @property
+    def remaining(self):
+        """الرصيد المتبقي من محاولات الاسترداد في السلسلة."""
+        return self._remaining
+
+    def allow_retry(self):
+        """هل ما زال مسموحًا بمحاولة استرداد؟"""
+        return self._remaining > 0
+
+    def record_failure(self, classification=None):
+        """سجّل محاولة استرداد فاشلة: تستهلك من الميزانية
+        وترجع هل ما زال مسموحًا بمحاولة أخرى. التصنيف
+        (نتيجة classify_mcp_failure) للتوثيق فقط — كل فشل
+        يستهلك مهما كانت فئته. لا ينزل الرصيد دون صفر."""
+        if self._remaining > 0:
+            self._remaining -= 1
+        return self.allow_retry()
+
+    def record_progress(self):
+        """تقدّم حقيقي (استدعاء ناجح): تُصفَّر الميزانية
+        وتعود كاملة لسلسلة جديدة."""
+        self._remaining = self.max_attempts
+
+    def new_request(self):
+        """طلب مستخدم جديد: تُصفَّر الميزانية وتعود كاملة."""
+        self._remaining = self.max_attempts

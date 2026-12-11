@@ -402,6 +402,18 @@ def build_storyboard(brief, target_seconds=50):
     - first_frame: مواصفة إطار البداية (برومبت الإطار +
       مسار None قبل التوليد + مقاس 1024×1792) — تُعاد
       استخدامها عبر lib.first_scene بدل إعادة التوليد.
+    - pulse_phase: مرحلة النبض (عقد س2 — انظر آخر الملف):
+      hook/break/secret/truth/question؛ الأولى hook
+      والأخيرة question.
+    - change_points: أزمنة تغيير محسوس داخل اللقطة
+      (بالثواني من بداية اللقطة) — وصفة الكثافة: فجوة
+      ≤ 3 ثوانٍ بين تغييرين متتاليين.
+    - continuity_in/continuity_out: واجهتا الاستمرارية
+      (وضعية/غرض متحرك/اتجاه سفر/حركة كاميرا)؛ خروج كل
+      لقطة = دخول اللقطة التالية حرفيًا.
+    ملاحظة عربية: تقدير «120–150 كلمة/دقيقة» الإنجليزي
+    لا ينطبق على العربية — التوقيت يُقاس من الصوت الفعلي
+    (lib/caption_timing)؛ فلا تقديرات كلمات/دقيقة هنا.
     عدد اللقطات = ceil(الهدف/8): هدف 50–56 ثانية ← 7
     لقطات؛ وهدف 57–60 ثانية ← 8 لقطات (7×8=56 لا تكفي).
     يرفع ValueError برسالة عربية عند موجز فارغ أو هدف
@@ -424,6 +436,7 @@ def build_storyboard(brief, target_seconds=50):
     shots = max(1, min(shots, STORYBOARD_HARD_MAX_SHOTS))
     durations = _distribute_seconds(target_seconds, shots)
     beats = _storyboard_sentences(text, shots)
+    phases = _pulse_phase_list(shots)
     board = []
     for i in range(shots):
         narrator_text = beats[i]
@@ -443,6 +456,10 @@ def build_storyboard(brief, target_seconds=50):
             "duration_seconds": durations[i],
             "first_frame": first_scene_lib.build_first_frame_spec(
                 frame_prompt),
+            "pulse_phase": phases[i],
+            "change_points": _default_change_points(durations[i]),
+            "continuity_in": _default_continuity_in(i),
+            "continuity_out": _default_continuity_out(i, shots),
         })
     return board
 
@@ -783,4 +800,395 @@ def build_motion_plan(board):
             "motion_target": merged["motion_target"],
         })
     return plan
+
+
+# --- عقد الستوريبورد س2: محرك نبض 5 مراحل + وصفة كثافة
+# بصرية + جدول لقطات بأزمنة نهائية + واجهات استمرارية ---
+# (جولة أنماط stickman-video-director، 7 ديسمبر 2026 —
+# النمط س2 من تقرير المسح §3 بند 2: عقد اقتراح Phase A +
+# محرك نبض + وصفة كثافة + استمرارية. أُعيد بناؤه من الصفر
+# من وصف التقرير فقط — بلا سطر منقول من أي مستودع.)
+# ملاحظة عربية موثقة: تقدير «120–150 كلمة/دقيقة»
+# للإنجليزية لا ينطبق على العربية (الراوي العربي أبطأ
+# نسبيًا) — فلا تقديرات كلمات/دقيقة في هذا الملف إطلاقًا؛
+# التوقيت يُقاس من الصوت الفعلي كما يفعل الاستوديو أصلًا
+# (lib/caption_timing: faster-whisper)، وكل المدد هنا
+# أرقام ثوانٍ صريحة من build_storyboard أو من الصوت.
+# حقول بيانات فقط — إضافة مفاتيح على لقطات
+# build_storyboard، بلا تغيير في عدد اللقطات أو مددها
+# أو مجموعها (انظر اختبار الانحدار في test_scene_plan).
+
+# محرك النبض: 5 مراحل بالترتيب (المعاني عربية في
+# PULSE_PHASE_MEANINGS). المرحلة 5 «question» هي حرفيًا
+# سؤال المعضلة الثنائي «اكتب 1 أو 2» في خط قصص المستخدم.
+PULSE_PHASES = ("hook", "break", "secret", "truth", "question")
+PULSE_PHASE_MEANINGS = {
+    "hook": "خطاف ذهبي — أول 3–5 ثوانٍ تجذب المشاهد وتطرح السؤال",
+    "break": "كسر الافتراض — قلب توقّع المشاهد رأسًا على عقب",
+    "secret": "كشف سر داخلي — معلومة خفية ترفع الفضول",
+    "truth": "كشف الحقيقة — العبرة والحقيقة المركزية للقصة",
+    "question": "سؤال نقاش مفتوح — سؤال المعضلة الثنائي "
+                "«اكتب 1 أو 2» الذي يدفع التعليقات",
+}
+
+# وصفة الكثافة البصرية: تغيير مرئي محسوس كل 2–3 ثوانٍ
+# (علاج عيب «الوصول بلا حوار») — فجوة قصوى افتراضية 3 ثوانٍ.
+MAX_DENSITY_GAP_SECONDS = 3.0
+
+# واجهة الاستمرارية: كل لقطة تنتهي بواجهة مرئية ترثها
+# التالية — وتُسمَّى من الطرفين (خروج السابقة = دخول
+# اللاحقة حرفيًا). الحقول الأربع (قيم نصية إنجليزية قصيرة
+# — جزء من لغة برومبتات التوليد مثل _CAMERA_MOVES):
+# pose: وضعية الشخصية/البطل عند حدود اللقطة.
+# moving_subject: الغرض المتحرك العابر للحد (بطل/رسالة/باب).
+# travel_direction: اتجاه سفر الحركة عبر الحد.
+# camera_motion: حركة الكاميرا عند الحد.
+CONTINUITY_FIELDS = ("pose", "moving_subject",
+                     "travel_direction", "camera_motion")
+_OPENING_CONTINUITY = {
+    "pose": "standing facing the camera",
+    "moving_subject": "none",
+    "travel_direction": "none",
+    "camera_motion": "static frame",
+}
+_CONTINUITY_POSES = (
+    "standing facing the camera",
+    "mid-stride walking right",
+    "reaching toward the object",
+    "turned toward the door",
+)
+_CONTINUITY_SUBJECTS = ("hero", "letter", "door")
+_CONTINUITY_DIRECTIONS = ("right", "left", "toward camera", "none")
+_CONTINUITY_CAMERAS = (
+    "slow push-in",
+    "slow pan right",
+    "static frame",
+    "slow push-out",
+    "gentle tilt up",
+    "slow tracking",
+    "slow push-in on the detail",
+    "slow pan left",
+)
+
+
+def _pulse_phase_list(count):
+    """قائمة مراحل النبض لعدد لقطات count — حتمية.
+
+    اللقطة الأولى hook والأخيرة question دائمًا؛ والوسط
+    موزَّع بالترتيب على المراحل الثلاث الوسطى (break ثم
+    secret ثم truth) بنسبة عدد اللقطات الوسطى — فتظهر
+    المراحل الخمس كلها عند 5 لقطات فأكثر، وتتكرر الوسطى
+    عند الحاجة بلا كسر للترتيب. لقطة واحدة لا تحمل
+    مرساتين معًا فتأخذ hook (والفاحص يرفضها لغياب
+    question — انظر validate_pulse_phases)."""
+    if isinstance(count, bool) or not isinstance(count, int) \
+            or count < 1:
+        raise ValueError(
+            "عدد اللقطات يجب أن يكون عددًا صحيحًا ≥ 1 (وصل: %r)"
+            % (count,))
+    if count == 1:
+        return ["hook"]
+    phases = []
+    for i in range(count):
+        if i == 0:
+            phases.append("hook")
+        elif i == count - 1:
+            phases.append("question")
+        else:
+            middle = 1 + ((i - 1) * 3) // (count - 2)
+            phases.append(PULSE_PHASES[middle])
+    return phases
+
+
+def assign_pulse_phases(board):
+    """وزّع مراحل النبض الخمس على لقطات الستوريبورد.
+
+    يرجع قائمة جديدة بنسخ من اللقطات (لا يعدّل board)
+    كل منها بمفتاح pulse_phase — الأولى hook والأخيرة
+    question والوسط موزع بالترتيب (انظر _pulse_phase_list).
+    يعيد التوزيع حتميًا حتى لو حملت اللقطات مرحلة سابقة.
+    يرفع ValueError عند ستوريبورد فارغ أو لقطة ليست قاموسًا.
+    """
+    if not isinstance(board, list) or not board:
+        raise ValueError("الستوريبورد يجب أن يكون قائمة لقطات "
+                         "غير فارغة")
+    phases = _pulse_phase_list(len(board))
+    result = []
+    for i, shot in enumerate(board):
+        if not isinstance(shot, dict):
+            raise ValueError("اللقطة %d ليست قاموسًا" % (i + 1))
+        assigned = dict(shot)
+        assigned["pulse_phase"] = phases[i]
+        result.append(assigned)
+    return result
+
+
+def validate_pulse_phases(board):
+    """تحقّق صارم من مراحل نبض الستوريبورد.
+
+    يرفع ValueError يسمّي اللقطة عند: مرحلة مجهولة (خارج
+    PULSE_PHASES) أو غائبة، أو ترتيب مخالف (مرحلة تتراجع
+    عن سابقتها)، أو غياب hook أو question، أو أول لقطة
+    ليست hook أو آخر لقطة ليست question. يرجع True عند
+    النجاح. لقطة واحدة مرفوضة حتمًا (لا تحمل المرساتين).
+    """
+    if not isinstance(board, list) or not board:
+        raise ValueError("الستوريبورد يجب أن يكون قائمة لقطات "
+                         "غير فارغة")
+    phases = []
+    for i, shot in enumerate(board):
+        if not isinstance(shot, dict):
+            raise ValueError("اللقطة %d ليست قاموسًا" % (i + 1))
+        label = _shot_label(shot, i)
+        phase = shot.get("pulse_phase")
+        if not isinstance(phase, str) \
+                or phase not in PULSE_PHASES:
+            raise ValueError(
+                "اللقطة %s: مرحلة نبض مجهولة أو غائبة «%r» — "
+                "المراحل المسموح بها: %s"
+                % (label, phase, ", ".join(PULSE_PHASES)))
+        phases.append(phase)
+    if "hook" not in phases:
+        raise ValueError(
+            "مرحلة النبض «hook» (الخطاف) غائبة — اللقطة الأولى "
+            "يجب أن تكون hook")
+    if "question" not in phases:
+        raise ValueError(
+            "مرحلة النبض «question» (سؤال النقاش) غائبة — اللقطة "
+            "الأخيرة يجب أن تكون question")
+    previous = -1
+    for i, phase in enumerate(phases):
+        index = PULSE_PHASES.index(phase)
+        if index < previous:
+            raise ValueError(
+                "ترتيب مراحل النبض مخالف عند اللقطة %s: «%s» "
+                "بعد «%s» — المراحل تسير hook ← break ← secret "
+                "← truth ← question بلا تراجع"
+                % (_shot_label(board[i], i), phase, phases[i - 1]))
+        previous = index
+    if phases[0] != "hook":
+        raise ValueError(
+            "اللقطة الأولى يجب أن تكون hook (وصلت: «%s»)"
+            % phases[0])
+    if phases[-1] != "question":
+        raise ValueError(
+            "اللقطة الأخيرة يجب أن تكون question (وصلت: «%s»)"
+            % phases[-1])
+    return True
+
+
+def _default_change_points(duration):
+    """نقاط تغيير افتراضية حتمية داخل لقطة بمدة duration.
+
+    تغيير في بداية اللقطة (0.0) دائمًا؛ واللقطات الطويلة
+    (> 3ث) تأخذ وسطها، وفوق 6 ثوانٍ تأخذ ثلثيها — فلا
+    تتجاوز أي فجوة داخلية (بما فيها إلى نهاية اللقطة)
+    3 ثوانٍ أبدًا (الحد الأقصى الفعلي 2.7ث عند 8 ثوانٍ).
+    """
+    if duration <= 3.0:
+        return [0.0]
+    if duration <= 6.0:
+        return [0.0, round(duration / 2, 1)]
+    return [0.0, round(duration / 3, 1),
+            round(2 * duration / 3, 1)]
+
+
+def _density_change_times(board):
+    """أزمنة التغيير المطلقة للستوريبورد (ثوانٍ من بداية
+    الفيديو) — مرتبة بلا تكرار: بداية كل لقطة + نقاط
+    change_points داخلها (إزاحات من بداية اللقطة) +
+    نهاية كل لقطة (= بداية التالية). يرفع ValueError عند
+    لقطة بلا مدة رقمية موجبة أو change_points غير قائمة
+    أو نقطة خارج [0، مدة اللقطة]."""
+    if not isinstance(board, list) or not board:
+        raise ValueError("الستوريبورد يجب أن يكون قائمة لقطات "
+                         "غير فارغة")
+    times = []
+    cursor = 0.0
+    for i, shot in enumerate(board):
+        if not isinstance(shot, dict):
+            raise ValueError("اللقطة %d ليست قاموسًا" % (i + 1))
+        label = _shot_label(shot, i)
+        duration = _shot_duration(shot)
+        if duration is None:
+            raise ValueError(
+                "اللقطة %s: لا يمكن فحص الكثافة بلا "
+                "duration_seconds رقمية موجبة" % label)
+        points = shot.get("change_points")
+        if points is None:
+            points = [0.0]
+        if not isinstance(points, list):
+            raise ValueError(
+                "اللقطة %s: change_points يجب أن تكون قائمة "
+                "أزمنة (وصل: %r)" % (label, points))
+        for point in points:
+            if not _is_number(point) or point < 0 \
+                    or point > duration + 1e-9:
+                raise ValueError(
+                    "اللقطة %s: نقطة تغيير خارج اللقطة: %r "
+                    "(المدة %s ثانية)" % (label, point, duration))
+            times.append(round(cursor + point, 1))
+        cursor += duration
+        times.append(round(cursor, 1))
+    return sorted(set(times))
+
+
+def density_gaps(board):
+    """فجوات الكثافة البصرية الفعلية (ثوانٍ) بين كل تغييرين
+    متتاليين في الستوريبورد — بما فيها بدايات/نهايات
+    اللقطات. قائمة أعداد عشرية مرتبة زمنيًا؛ تُستخدم
+    للفحص قبل الرفض في validate_density."""
+    times = _density_change_times(board)
+    return [round(b - a, 1)
+            for a, b in zip(times, times[1:])]
+
+
+def validate_density(board, max_gap=MAX_DENSITY_GAP_SECONDS):
+    """ارفض ستوريبورد تتجاوز فيه فجوة بصرية 3 ثوانٍ.
+
+    الفجوة: الفرق بين تغييرين محسوسين متتاليين (حركة/
+    كاميرا/كابشن) بما فيها بدايات اللقطات ونهاياتها —
+    فأي صورة ثابتة بلا تغيير > max_gap ثانية مرفوضة
+    (علاج عيب «الوصول بلا حوار»). max_gap الافتراضي
+    3.0 ثوانٍ (وصفة التقرير: تغيير كل 2–3 ثوانٍ).
+    يرفع ValueError يسمّي أكبر فجوة عند التجاوز، وValueError
+    عند max_gap غير رقمي أو ≤ 0. يرجع True عند النجاح.
+    """
+    if not _is_number(max_gap) or max_gap <= 0:
+        raise ValueError(
+            "الفجوة القصوى max_gap يجب أن تكون عددًا > 0 "
+            "(وصل: %r)" % (max_gap,))
+    gaps = density_gaps(board)
+    worst = max(gaps) if gaps else 0.0
+    if worst > max_gap + 1e-9:
+        raise ValueError(
+            "فجوة بصرية %.1f ثانية تتجاوز الحد %.1f ثانية — "
+            "أضف تغييرًا محسوسًا (حركة/كاميرا/كابشن) كل "
+            "2–3 ثوانٍ" % (worst, max_gap))
+    return True
+
+
+def _continuity_interface(boundary):
+    """واجهة استمرارية الحد boundary (0-based: بين اللقطة
+    boundary+1 واللقطة boundary+2) — حتمية بالدوران على
+    قوائم الوضعيات والأغراض والاتجاهات؛ وحركة الكاميرا
+    فيها هي حركة اللقطة الداخلة (التالية)."""
+    return {
+        "pose": _CONTINUITY_POSES[
+            boundary % len(_CONTINUITY_POSES)],
+        "moving_subject": _CONTINUITY_SUBJECTS[
+            boundary % len(_CONTINUITY_SUBJECTS)],
+        "travel_direction": _CONTINUITY_DIRECTIONS[
+            boundary % len(_CONTINUITY_DIRECTIONS)],
+        "camera_motion": _CONTINUITY_CAMERAS[
+            (boundary + 1) % len(_CONTINUITY_CAMERAS)],
+    }
+
+
+def _default_continuity_in(index):
+    """واجهة دخول اللقطة index (0-based): الأولى واجهة
+    افتتاحية ثابتة، والباقيات واجهة الحد السابق."""
+    if index == 0:
+        return dict(_OPENING_CONTINUITY)
+    return _continuity_interface(index - 1)
+
+
+def _default_continuity_out(index, total):
+    """واجهة خروج اللقطة index (0-based): واجهة الحد
+    التالي؛ والأخيرة واجهة إغلاق (الحد total-1) بلا مقابل
+    — فخروج كل لقطة = دخول التالية حرفيًا."""
+    if index < total - 1:
+        return _continuity_interface(index)
+    return _continuity_interface(total - 1)
+
+
+def validate_continuity(board):
+    """تحقّق صارم من واجهات استمرارية الستوريبورد.
+
+    يرفع ValueError يسمّي اللقطة عند: واجهة غائبة أو ليست
+    قاموسًا، أو حقل من الحقول الأربعة غائب أو ليس نصًا
+    غير فارغ، أو اختلاف واجهة خروج لقطة عن واجهة دخول
+    اللقطة التالية. واجهة دخول الأولى وواجهة خروج الأخيرة
+    بلا مقابل فلا تُقارنان — لكن وجودهما وحقولهما مطلوب.
+    يرجع True عند النجاح.
+    """
+    if not isinstance(board, list) or not board:
+        raise ValueError("الستوريبورد يجب أن يكون قائمة لقطات "
+                         "غير فارغة")
+    for i, shot in enumerate(board):
+        if not isinstance(shot, dict):
+            raise ValueError("اللقطة %d ليست قاموسًا" % (i + 1))
+        label = _shot_label(shot, i)
+        for side in ("continuity_in", "continuity_out"):
+            interface = shot.get(side)
+            if not isinstance(interface, dict):
+                raise ValueError(
+                    "اللقطة %s: واجهة الاستمرارية «%s» غائبة أو "
+                    "ليست قاموسًا" % (label, side))
+            for field in CONTINUITY_FIELDS:
+                value = interface.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(
+                        "اللقطة %s: واجهة الاستمرارية «%s» تفتقد "
+                        "حقل «%s» نصًا غير فارغ (وصل: %r)"
+                        % (label, side, field, value))
+    for i in range(len(board) - 1):
+        out = board[i]["continuity_out"]
+        following = board[i + 1]["continuity_in"]
+        if out != following:
+            raise ValueError(
+                "انقطاع استمرارية بين اللقطتين %s و%s: واجهة "
+                "الخروج %r لا تطابق واجهة الدخول %r"
+                % (_shot_label(board[i], i),
+                   _shot_label(board[i + 1], i + 1),
+                   out, following))
+    return True
+
+
+def shot_table(board):
+    """جدول لقطات الستوريبورد بأزمنة نهائية.
+
+    يرجع قائمة قواميس — واحد لكل لقطة — {shot,
+    start_seconds, end_seconds, duration_seconds,
+    pulse_phase (الغرض السردي), narrator_text (نص الراوي)}:
+    الأزمنة تراكمية من مدد اللقطات (أول بداية 0، وكل بداية
+    = نهاية السابقة)، ومجموع المدد = مدة الفيديو. يرفع
+    ValueError عند لقطة بلا مدة رقمية موجبة أو بلا مرحلة
+    نبض صالحة أو نص راوٍ غير نصي.
+    """
+    if not isinstance(board, list) or not board:
+        raise ValueError("الستوريبورد يجب أن يكون قائمة لقطات "
+                         "غير فارغة")
+    rows = []
+    cursor = 0.0
+    for i, shot in enumerate(board):
+        if not isinstance(shot, dict):
+            raise ValueError("اللقطة %d ليست قاموسًا" % (i + 1))
+        label = _shot_label(shot, i)
+        duration = _shot_duration(shot)
+        if duration is None:
+            raise ValueError(
+                "اللقطة %s: لا يمكن بناء جدول اللقطات بلا "
+                "duration_seconds رقمية موجبة" % label)
+        phase = shot.get("pulse_phase")
+        if not isinstance(phase, str) or phase not in PULSE_PHASES:
+            raise ValueError(
+                "اللقطة %s: جدول اللقطات يحتاج مرحلة نبض صالحة "
+                "(وصل: %r) — وزّعها بـ assign_pulse_phases أولًا"
+                % (label, phase))
+        text = shot.get("narrator_text", "")
+        if not isinstance(text, str):
+            raise ValueError(
+                "اللقطة %s: نص الراوي يجب أن يكون نصًا (وصل: %r)"
+                % (label, text))
+        rows.append({
+            "shot": shot.get("shot", i + 1),
+            "start_seconds": round(cursor, 1),
+            "end_seconds": round(cursor + duration, 1),
+            "duration_seconds": duration,
+            "pulse_phase": phase,
+            "narrator_text": text,
+        })
+        cursor += duration
+    return rows
 
