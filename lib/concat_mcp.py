@@ -16,6 +16,8 @@ import json
 import os
 import shutil
 
+from lib import home_vulkan
+
 # الاستيراد الكسول لـ mcp/anyio (انظر _ensure_mcp أدناه): استيرادهما
 # أعلى الوحدة كان يكسر اختبارات البيئة العارية (test_ci_skips
 # وtest_publish) — فعملياتها الفرعية تعمل بـHOME مؤقت بلا
@@ -92,8 +94,12 @@ class MCP:
 
     async def __aenter__(self):
         _ensure_mcp()
+        # VK_ICD_FILENAMES منزلي (~/opt/mesa): Concat يحتاج
+        # lavapipe وبلاه يفشل STUDIO-CONCAT-001؛ المنزلي ينجو
+        # من مسح apt مع كل ريستارت (حل دائم 2026-12-12).
         params = StdioServerParameters(
-            command=self.concat_bin, args=["--mcp", "headless"])
+            command=self.concat_bin, args=["--mcp", "headless"],
+            env=home_vulkan.vulkan_env())
         self._client = Client(params, read_timeout_seconds=300)
         try:
             self.client = await self._client.__aenter__()

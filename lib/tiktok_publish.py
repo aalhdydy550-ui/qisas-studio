@@ -40,6 +40,7 @@ from zoneinfo import ZoneInfo
 from lib import caption_check
 from lib import check as check_lib
 from lib import social_publish
+from lib import tag_merge
 from lib.supertonic_voice import DISCLOSURE_LINE
 
 CAIRO_TZ = ZoneInfo("Africa/Cairo")
@@ -141,6 +142,7 @@ def _require_approval(action, scope="*"):
 
 
 def build_tiktok_caption(title, caption, moral="",
+                         extra_hashtags=None,
                          next_part=False,
                          next_part_time="بكرة 8:30 مساءً",
                          ai_voice=False):
@@ -167,7 +169,12 @@ def build_tiktok_caption(title, caption, moral="",
         lines.append(caption_check.approved_invite(next_part_time))
     if ai_voice:
         lines.append(DISCLOSURE_LINE)
-    lines.append(" ".join(TIKTOK_HASHTAGS))
+    # وسوم ثابتة أولًا والمولّدة تملأ الباقي بسقف تيك توك
+    # (جولة التكييف الشامل — نمط Y2A-Auto عبر lib.tag_merge).
+    _tags = tag_merge.merge_tags(
+        [t.lstrip("#") for t in TIKTOK_HASHTAGS],
+        list(extra_hashtags or []), "tiktok")
+    lines.append(" ".join("#" + t for t in _tags))
     text = "\n".join(lines)
     if len(text) > TIKTOK_CAPTION_LIMIT:
         raise TikTokPublishError(

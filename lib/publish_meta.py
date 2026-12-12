@@ -34,6 +34,7 @@
 import re
 
 from lib import caption_check
+from lib import tag_merge
 
 FIXED_HASHTAGS = ["#قصص_وعبر", "#قصص_واقعية",
                   "#قصص_مؤثرة", "#حكايات"]
@@ -239,14 +240,19 @@ def generate_publish_meta(story, part=1, parts=1, chat_fn=None):
     return _local_meta(title, story_text, hook, part, parts)
 
 
-def format_for_publish(meta):
+def format_for_publish(meta, platform="youtube", preset_tags=None):
     """حوّل نتيجة `generate_publish_meta` إلى وسيطات أمر النشر.
 
     يرجع {"title", "caption", "tags"} حيث caption هو الوصف
     القصير وtags نص مفصول بفواصل لـ `publish --tags`.
+    الوسوم تُدمج بحدود المنصة (جولة التكييف الشامل — نمط
+    Y2A-Auto): الثابتة (preset_tags أو FIXED_TAGS) أولًا
+    والمولّدة تملأ المقاعد الباقية بسقف lib.tag_merge.
     """
     meta = meta or {}
-    tags = meta.get("tags") or list(FIXED_TAGS)
+    preset = list(preset_tags) if preset_tags else list(FIXED_TAGS)
+    tags = tag_merge.merge_tags(preset, meta.get("tags") or [],
+                                platform)
     return {"title": (meta.get("title") or "").strip(),
             "caption": (meta.get("description") or "").strip(),
             "tags": ",".join(tags)}

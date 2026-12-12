@@ -340,6 +340,18 @@ COMMANDS = [
      "python3 studio.py ops status"),
     ("help-ar", "هذه المساعدة بالعربية — كل أمر ووظيفته ومثال عليه",
      "python3 studio.py help-ar"),
+    ("caption-qc", "بوابة بنية الكابشن: فحص خط زمني لملف ASS/SRT (تغطية/فجوات/ذيل/عبارات صفرية) قبل الحرق — فشلها يحجب، و--disable تعطيل معلن، و--quarantine يحجر المرفوض؛ وتعمل تلقائيًا داخل check وpublish عند وجود ملف شقيق",
+     "python3 studio.py caption-qc --file caps.ass --duration 55"),
+    ("notify-outbox", "صندوق صادر الإشعارات: list للمعلقة وdead للميتة وretry لتسليم المستحق بإعادة تصاعدية وenqueue لإضافة — إشعار فشل تسليمه لا يضيع",
+     "python3 studio.py notify-outbox retry"),
+    ("quote-video", "فيديو اقتباس صامت 1080×1920 (6–8 ثوانٍ، بلا صوت) فوق رسمة قصة، برقم الاقتباس من البنك",
+     "python3 studio.py quote-video --quote 5 --illustration story.jpg --out quote-05.mp4"),
+    ("trend-watch", "مراقبة ترند/منافسين: قصص رائجة جديدة من قائمة فيديوهات عامة، بفلتر كلمات مقتبسة وإزالة تكرار مقابل الطابور — لاستلهام قصص أصلية، بلا تنزيل",
+     "python3 studio.py trend-watch --videos-file trends.json --queue-file queue.md --keywords \"قصة حقيقية\""),
+    ("settings", "مركز إعدادات مجمّع للعرض (ذكاء/فيديو/نشر/مسارات) — الأسرار محجوبة دائمًا؛ و--group لمجموعة واحدة",
+     "python3 studio.py settings --group \"النشر والحسابات\""),
+    ("transcode", "ترميز فيديو بسلسلة مسارات احتياطية libx264 ثم libx265 ثم mpeg4 مع سجل محاولات وتحقق ffprobe",
+     "python3 studio.py transcode --video in.mp4 --out out.mp4"),
 ]
 
 

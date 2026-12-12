@@ -42,6 +42,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 from math import gcd
 
+from lib import home_vulkan
+
 
 class KineticCardError(Exception):
     """خطأ في مواصفة البطاقة أو توقيتها أو ريندرها (رسالته عربية)."""
@@ -755,6 +757,7 @@ def render_mlt_card(spec, timing, work_dir, out_mp4, fps=FPS,
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True,
+                                env=home_vulkan.vulkan_env(),
                                 start_new_session=True)
         stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

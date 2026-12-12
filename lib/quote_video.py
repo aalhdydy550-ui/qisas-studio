@@ -595,22 +595,39 @@ def assemble_frames(frames_dir, out_mp4, fps=FPS):
         raise QuoteVideoError("لا إطارات في %s" % frames_dir)
     out_dir = os.path.dirname(os.path.abspath(out_mp4))
     os.makedirs(out_dir, exist_ok=True)
-    cmd = [ffmpeg, "-y", "-v", "error",
-           "-framerate", str(fps), "-i", pattern,
-           "-c:v", "libx264", "-profile:v", "high", "-level", "4.0",
-           "-preset", "veryfast", "-crf", "20",
-           "-pix_fmt", "yuv420p", "-r", str(fps),
-           "-movflags", "+faststart", "-an", out_mp4]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True,
-                           timeout=600)
-    except subprocess.TimeoutExpired:
-        raise QuoteVideoError("انتهت مهلة تجميع الإطارات عبر ffmpeg")
-    except OSError as e:
-        raise QuoteVideoError("تعذر تشغيل ffmpeg: %s" % e)
-    if r.returncode != 0 or not os.path.isfile(out_mp4):
-        raise QuoteVideoError(
-            "فشل تجميع الإطارات: %s" % (r.stderr or "").strip()[:400])
+    # ترميز احتياطي (جولة التكييف الشامل — نمط Y2A-Auto):
+    # libx264 أولًا بمواصفة الاستوديو، وغيابه/رفضه يسقط إلى
+    # mpeg4 المدمج عبر سلسلة مسارات بسجل محاولات.
+    from lib import route_fallback as _routes
+
+    def _attempt(codec):
+        cmd = [ffmpeg, "-y", "-v", "error",
+               "-framerate", str(fps), "-i", pattern,
+               "-c:v", codec]
+        if codec == "libx264":
+            cmd += ["-profile:v", "high", "-level", "4.0",
+                    "-preset", "veryfast", "-crf", "20"]
+        else:
+            cmd += ["-q:v", "3"]
+        cmd += ["-pix_fmt", "yuv420p", "-r", str(fps),
+                "-movflags", "+faststart", "-an", out_mp4]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               timeout=600)
+        except subprocess.TimeoutExpired:
+            return False, "انتهت مهلة تجميع الإطارات عبر ffmpeg"
+        except OSError as e:
+            return False, "تعذر تشغيل ffmpeg: %s" % e
+        if r.returncode != 0 or not os.path.isfile(out_mp4):
+            return False, (r.stderr or "").strip()[:400]
+        return True, out_mp4
+
+    route, _value, log = _routes.run_route_chain(
+        ["libx264", "mpeg4"], _attempt)
+    if route is None:
+        details = "؛ ".join("%s: %s" % (e["route"], e["detail"])
+                            for e in log)
+        raise QuoteVideoError("فشل تجميع الإطارات: %s" % details)
     return out_mp4
 
 

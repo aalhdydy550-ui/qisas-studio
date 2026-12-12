@@ -1112,7 +1112,7 @@ def watch(slots=None, runs_dir=None, now=None, notify_fn=None,
     (سجل الوقوعات + ملف حالة الحارس). now: وقت الفحص
     (datetime/نص ISO/بلا قيمة = الآن). notify_fn: تجاوز
     قابل للحقن notify_fn(key, message, channel, runs_dir)
-    — افتراضيًا notify.notify_once (قناة السجل).
+    — افتراضيًا notify.notify_durable (صندوق صادر، قناة السجل).
 
     ترجع {"checked_at", "slots": [{slot, status, ...}],
     "notified": [مفاتيح أُشعر بها الآن]}. لا يستدعي أي
@@ -1126,10 +1126,14 @@ def watch(slots=None, runs_dir=None, now=None, notify_fn=None,
     state_changed = False
     results = []
     notified = []
+    # الافتراضي منذ جولة التكييف الشامل: إشعار دائم عبر صندوق
+    # الصادر (إعادة تصاعدية) لا notify_once وحده — تنبيه موعد
+    # فائت لا يجب أن يضيع إن فشل تسليمه الأول.
     send = notify_fn or (lambda key, message, channel, runs_dir:
-                         notify_lib.notify_once(
+                         notify_lib.notify_durable(
                              key, message, channel=channel,
-                             runs_dir=runs_dir))
+                             runs_dir=runs_dir,
+                             event="publish_guard")["accepted"])
     for slot in _normalize_slots(slots):
         due = _slot_due(slot["time"], moment)
         entry = {"slot": slot["time"],

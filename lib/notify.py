@@ -210,3 +210,89 @@ def reset_notify(key=None, runs_dir=None):
 
 # اسم بديل أوضح للمستدعين: مسح إزالة التكرار.
 clear_dedup = reset_notify
+
+
+# ---------------------------------------------------------------
+# توصيل صندوق الصادر (جولة التكييف الشامل — نمط Y2A-Auto):
+# notify_once يمنع التكرار لكن إشعارًا فشل تسليمه يضيع؛
+# notify_durable يقبله مرة واحدة (إزالة تكرار) ثم يضمن وصوله
+# عبر lib.notify_outbox بإعادة تصاعدية ورسائل ميتة للمراجعة.
+# ---------------------------------------------------------------
+OUTBOX_FILENAME = "notify-outbox.json"
+
+
+def outbox_path(runs_dir=None):
+    """مسار صندوق الصادر (runs/notify-outbox.json)."""
+    base = os.path.abspath(os.path.expanduser(
+        runs_dir or default_runs_dir()))
+    return os.path.join(base, OUTBOX_FILENAME)
+
+
+def _outbox_deliver_adapter(deliver):
+    """حوّل deliver(key, message, channel) لصيغة الصندوق.
+
+    الصندوق ينادي deliver(channel, message, rich)؛ مفتاح
+    الإشعار مضمّن في نص الرسالة المخزنة بصيغة «key\\nmessage»
+    فيُفك هنا. التراجع غني→عادي داخل الصندوق يعني محاولة
+    ثانية بنفس المسلِّم — مقبول: المسلِّمات عندنا لا تفرّق.
+    """
+    send = deliver or _default_deliver
+
+    def _deliver(channel, stored, rich):
+        key, _, message = str(stored).partition("\n")
+        return send(key, message or stored, channel) is not False
+
+    return _deliver
+
+
+def notify_durable(key, message, channel="log", runs_dir=None,
+                   deliver=None, event="alert", now=None):
+    """إشعار مرة واحدة لكل مفتاح + ضمان وصول عبر الصندوق.
+
+    يرجع قاموسًا: accepted (قُبل الآن لا تكرار)، delivered
+    (سُلّم في هذه المحاولة)، counts من deliver_due. مفتاح
+    مكرر ← accepted=False بلا أي عمل. التسليم الفاشل يبقى
+    معلقًا في الصندوق لإعادة تصاعدية عبر `notify-outbox retry`
+    أو أي استدعاء deliver_due لاحق — لا يضيع بصمت.
+    """
+    from lib import notify_outbox as _outbox_lib
+    key = (key or "").strip() if isinstance(key, str) else ""
+    if not key:
+        raise NotifyError("مفتاح الإشعار مفقود — مرّر key غير فارغ")
+    message = (message or "").strip() \
+        if isinstance(message, str) else ""
+    if not message:
+        raise NotifyError("نص الإشعار مفقود — مرّر message غير فارغ")
+    channel = (channel or "log").strip() \
+        if isinstance(channel, str) else "log"
+    with _NOTIFY_THREAD_LOCK:
+        path, lock_f = _locked(runs_dir)
+        try:
+            store = _read_locked(path)
+            if key in store["keys"]:
+                return {"accepted": False, "delivered": False,
+                        "counts": {"delivered": 0, "retried": 0,
+                                   "dead": 0}}
+            store["keys"][key] = {"ts": now_cairo_iso(),
+                                  "channel": channel,
+                                  "durable": True}
+            _write_locked(path, store)
+        finally:
+            fcntl.flock(lock_f, fcntl.LOCK_UN)
+            lock_f.close()
+    box = _outbox_lib.NotifyOutbox(outbox_path(runs_dir))
+    box.enqueue(event, "%s\n%s" % (key, message), [channel],
+                now=now)
+    counts = box.deliver_due(_outbox_deliver_adapter(deliver),
+                             now=now)
+    return {"accepted": True,
+            "delivered": counts["delivered"] > 0,
+            "counts": counts}
+
+
+def retry_outbox(runs_dir=None, deliver=None, now=None):
+    """سلّم مستحقات الصندوق الآن؛ أعد عدّادات deliver_due."""
+    from lib import notify_outbox as _outbox_lib
+    box = _outbox_lib.NotifyOutbox(outbox_path(runs_dir))
+    return box.deliver_due(_outbox_deliver_adapter(deliver),
+                           now=now)
