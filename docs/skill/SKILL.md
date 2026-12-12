@@ -3,7 +3,7 @@
 <!-- Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md. -->
 # مهارة وكيل قصص وعبر — توليد فيديو قصة كامل من جملة واحدة
 
-> نسخة الاستوديو: v0.1.68 — أوامر حقيقية فقط من `studio.py`.
+> نسخة الاستوديو: v0.1.70 — أوامر حقيقية فقط من `studio.py`.
 > كل أمر في هذا الملف موجود فعلًا في الاستوديو (تحقّق منه قبل
 > الاستخدام بـ `python3 studio.py help-ar`). لا تخترع أوامر ولا
 > وسائط غير مذكورة هنا.
@@ -21,18 +21,27 @@
   مثال: `python3 studio.py license`
 - `help-ar` — هذه المساعدة بالعربية — كل أمر ووظيفته ومثال عليه
   مثال: `python3 studio.py help-ar`
-- `doctor` — فحص بيئة studio كاملة (39 فحصًا في --json: 35 أساسية + 4 فحوص مضيف تظهر في JSON فقط) — PASS/FAIL صادق لكل فحص — ومع --accounts فحوصات الحسابات (فيسبوك/يوتيوب/Veo/TikTok/Instagram) في قسم منفصل، ومع --llm فحوصات سلسلة LLM (بوابة OmniRoute + مساعد Gemini + توفر Ollama المحلي) في قسم منفصل؛ وتوكن يوتيوب بقي له يومان أو أقل = خطأ يطلب إعادة الموافقة فورًا عبر youtube-reauth
+- `doctor` — فحص بيئة studio كاملة (40 فحصًا: 36 أساسية + 4 فحوص مضيف — وتظهر كلها في المخرج البشري وفي --json) — PASS/FAIL صادق لكل فحص — ومع --accounts فحوصات الحسابات (فيسبوك/يوتيوب/Veo/TikTok/Instagram) في قسم منفصل، ومع --llm فحوصات سلسلة LLM (بوابة OmniRoute + مساعد Gemini + توفر Ollama المحلي) في قسم منفصل؛ وتوكن يوتيوب بقي له يومان أو أقل = خطأ يطلب إعادة الموافقة فورًا عبر youtube-reauth
   مثال: `python3 studio.py doctor --accounts`
 - `llm-status` — حالة مزودي الذكاء: السلسلة المهيأة (OmniRoute (ddgw وGroq) ثم Gemini Flash-Lite ثم Gemini ثم Ollama المحلي كاحتياطي أخير) + أي مزود في تهدئة حصة + عدادات مكالمات اليوم + سطر توفر Ollama الحي (متاح/غير متاح) — قراءة فقط، بلا أي استدعاء توليد
   مثال: `python3 studio.py llm-status`
+- `voice-roster` — سجل أصوات: صوت واحد لكل شخصية في الحوارات (راوٍ Piper + أصوات شخصيات بملفات مرجعية 15–30ث) — validate للتحقق من السجل وassign لتعيين الأصوات لسطور الحوار
+  مثال: `python3 studio.py voice-roster validate --file config/voice-roster.example.yaml`
+- `voice-roster validate` — تحقق من ملف قائمة أصوات (PASS/FAIL)
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py voice-roster validate`
 - `debug-config` — الإعداد الفعّال ومصدر كل قيمة (قراءة فقط) — مع --profile render/publish/review لعرض بروفايل بعينه، ومع --set KEY=VALUE لتجاوز قيمة من سطر الأوامر
   مثال: `python3 studio.py debug-config --profile render`
 - `protect` — فحص حماية المشروع — تقرير عربي واحد: سلامة الملفات + صلاحياتها + مسح الأسرار + آخر نسخة احتياطية (قراءة فقط، لا يحذف ولا يحجر)؛ ومعه فحص «حماية المشروع» داخل doctor
   مثال: `python3 studio.py protect`
 - `check` — فحص جودة فيديو قبل النشر (المدة والصمت والصوت والمقاس والشعار والنص والمنطقة الآمنة) — PASS/FAIL؛ وإن فشل الصمت فالإصلاح بأمر fix-audio؛ ومع --captions <مجلد ASS> يدقّق أيضًا تشكيل الكابشن العربي (حروف متصلة، RTL صحيح، بلا U+FFFD، والتفاف الكلمات الطويلة)؛ ومع بيان مصدر (<فيديو>.manifest.json) يضيف تأكيدات تغطية المشاهد وحدودها الآمنة (حد داخل كلمة منطوقة = فشل) وصوت كل عبارة، ويطبع حالة البيان؛ وكل فحص يستخرج عيّنة سلوكية (3 لقطات + معاينة 3ث في runs/samples/<الفيديو>/) بلا أثر على النجاح/الفشل؛ ومع --avatar-image <صورة> يقارن نسبة أبعاد الفيديو بنسبة صورة الأفاتار (تحذير فقط، بلا أثر في كود الخروج — و--aspect-policy native/crop/pad/rotate)
   مثال: `python3 studio.py check --video ~/workspace/videos/out.mp4`
+- `narration-gate` — بوابة جودة السرد: فحص WAV السرد قبل الريندر (مدة/ذروة/قص/ضجيج/نسبة إشارة/صمت) — ok/warn/bad؛ bad يوقف الفحص داخل check
+  مثال: `python3 studio.py narration-gate --wav narration.wav`
 - `manifest` — توليد بيان مصدر لفيديو (العنوان والهوك والقصة والعبرة والمصدر + المشاهد والعبارات الموقَّتة + بصمة sha256) — يُكتب تلقائيًا مع كل فيديو يُنتَج؛ وفيديو جديد بلا بيان يُرفض في publish إلا مع --allow-missing-manifest؛ والفيديوهات القديمة (قبل v0.1.37) تحذير «legacy» فقط لا فشل
   مثال: `python3 studio.py manifest --video ~/workspace/videos/out.mp4`
+- `redub` — إعادة دبلجة: سرد جديد على فيديو موجود — الفيديو يُنسخ بلا إعادة ترميز، والموسيقى تبقى بمستواها الأصلي (يحتاج بيان الفيديو stems)
+  مثال: `python3 studio.py redub --video out.mp4 --narration new.wav`
 - `avatar-job` — تحقق من وظيفة أفاتار ناطق (LongCat) — أمر تحقق نحيف بلا موفر بعد (لا تشغيل على الـVM ولا دمج قبل نجاح اختبار Kaggle): مع --validate <وظيفة JSON> يتحقق (برومبت + صورة + صوت ≤300ث + para بمدتين متطابقتين + audio.kind=narration + الإعدادات) ويطبع أعلام ملف العتاد؛ ومع --template يطبع وظيفة مثال (برومبت أداء مولَّد — و--scene-type narration/dialogue/singing)؛ ومع --list-profiles يعرض الملفات الثلاثة (t4x2-int8 افتراضيًا، a100-bf16، rtx4090-int8) + أعلامها؛ وملاحظة: s_audio=4 قد يسبب احمرار الشفاه في النسخة غير المقطرة
   مثال: `python3 studio.py avatar-job --template`
 - `fix-audio` — إصلاح فجوات الصمت في فيديو تلقائيًا (وصفة عائشة ج2: مزج صوت المشاهد الأصلي مكبَّرًا ليستقر ~-28 ديسيبل + ضجيج وردي خافت 0.05 تحت السرد) — المدة والنص والإيقاع بلا تغيير؛ ويُستدعى تلقائيًا في assemble عند فشل فحص الصمت؛ ومع --denoise إزالة ضجيج (afftdn) بعده، ومع --loudnorm تطبيع جهارة إلى -16 LUFS بعدهما
@@ -145,20 +154,6 @@
   مثال: `python3 studio.py long-narration --text-file story.txt --out narration.wav`
 - `audiobook` — كتاب صوتي: رواية إلى WAV مسوّى لكل فصل (Piper رجل) + manifest.json — قابل للاستئناف
   مثال: `python3 studio.py audiobook --book ~/workspace/studio-work/novel-02/chapters --out ~/workspace/audiobooks/kahf`
-- `narration-gate` — بوابة جودة السرد: فحص WAV السرد قبل الريندر (مدة/ذروة/قص/ضجيج/نسبة إشارة/صمت) — ok/warn/bad؛ bad يوقف الفحص داخل check
-  مثال: `python3 studio.py narration-gate --wav narration.wav`
-- `voice-roster` — سجل أصوات: صوت واحد لكل شخصية في الحوارات (راوٍ Piper + أصوات شخصيات بملفات مرجعية 15–30ث) — validate للتحقق من السجل وassign لتعيين الأصوات لسطور الحوار
-  مثال: `python3 studio.py voice-roster validate --file config/voice-roster.example.yaml`
-- `voice-roster validate` — تحقق من سجل أصوات (ملف YAML + ملفات مرجعية) — قراءة فقط
-  مثال: `python3 studio.py voice-roster validate --file config/voice-roster.example.yaml`
-- `redub` — إعادة دبلجة: سرد جديد على فيديو موجود — الفيديو يُنسخ بلا إعادة ترميز، والموسيقى تبقى بمستواها الأصلي (يحتاج بيان الفيديو stems)
-  مثال: `python3 studio.py redub --video out.mp4 --narration new.wav`
-- `phoneme-coverage` — تغطية الفونيمات لنص التسجيل: يقيس تغطية أصوات العربية (34 فونيمًا) قبل التسجيل — too_short/zero_shot/trainable/excellent
-  مثال: `python3 studio.py phoneme-coverage --text "..."`
-- `tts-serve` — خادم TTS محلي (Piper) متوافق مع OpenAI على loopback فقط — POST /v1/audio/speech (بلا مصادقة بالتصميم: 127.0.0.1 فقط)
-  مثال: `python3 studio.py tts-serve --port 8123`
-- `tts-mcp` — خادم MCP محلي (stdio) لأداة speak بصوت Piper — يعيد مسار ملف WAV ومدته
-  مثال: `python3 studio.py tts-mcp`
 - `quote-cards` — توليد بطاقات الاقتباس الثلاث (عبرة/حكمة/موعظة) كصور مستقلة
   مثال: `python3 studio.py quote-cards --ibra "..." --hikma "..." --mawiza "..." --out-dir ~/workspace/videos/quote-cards/`
 - `run-queue` — مسار إرثي للتوافق فقط: دفعة جماعية قديمة من ملف الطابور — القصص الجاهزة فقط تُشغَّل بالتتابع؛ والمسار الحالي للدفعات هو `batch` (يفحص الرصيد والسقف قبل التخطيط) — لا يُدمج المساران، واستخدم `batch` لأي دفعة جديدة
@@ -171,7 +166,7 @@
   مثال: `python3 studio.py queue validate`
 - `queue add` — إضافة قصة جديدة إلى ملف الطابور بسطر واحد
   مثال: `python3 studio.py queue add --title "قصة جديدة" --text-file story.txt --parts 1`
-- `queue import` — استيراد قصة طويلة من ملف نصي — تقسيم لأجزاء 50–60 ثانية سردًا مع مواعيد مقترحة (9:00/19:00 بالتناوب)
+- `queue import` — استيراد قصة طويلة من ملف نصي — تقسيم لأجزاء 50–60 ثانية سردًا مع مواعيد مقترحة (9:00/20:30 بالتناوب)
   مثال: `python3 studio.py queue import --file story.txt --title "قصة طويلة" --start 2026-11-23`
 - `queue validate` — تحقق بنية الطابور (قراءة فقط): سطور انتظار سليمة، بلا أرقام أو عناوين مكررة، بلا مواعيد Unix مكررة، وبلا ملفات mp4 مفقودة مشار إليها — طابور معطوب يوقف daily وbatch قبل أي تخطيط؛ ويُفحص تلقائيًا ضمن doctor
   مثال: `python3 studio.py queue validate`
@@ -505,6 +500,12 @@
   مثال: `python3 studio.py dep-audit`
 - `arabic-text` — محرك النص العربي: تطبيع وعزل BiDi واقتطاع آمن وفحص RTL — --normalize للطبع بعد التطبيع، و--isolate لعزل المقاطع اللاتينية، و--truncate للاقتطاع على حدود الغرافيم (افتراضي 100 حرف)، و--check لفحص قواعد RTL
   مثال: `python3 studio.py arabic-text --check "قصة النجار الأمين"`
+- `phoneme-coverage` — تغطية الفونيمات لنص التسجيل: يقيس تغطية أصوات العربية (34 فونيمًا) قبل التسجيل — too_short/zero_shot/trainable/excellent
+  مثال: `python3 studio.py phoneme-coverage --text "كان يا ما كان"`
+- `tts-serve` — خادم TTS محلي (Piper) متوافق مع OpenAI على loopback فقط — POST /v1/audio/speech (بلا مصادقة بالتصميم: 127.0.0.1 فقط)
+  مثال: `python3 studio.py tts-serve --port 8123`
+- `tts-mcp` — خادم MCP محلي (stdio) لأداة speak بصوت Piper — يعيد مسار ملف WAV ومدته
+  مثال: `python3 studio.py tts-mcp`
 - `model-router` — موجّه النماذج (الحالي): model-router generate يولّد نصًا عبر generate()، وbudget مخطط الميزانية قبل التنفيذ، وusage ملخص استخدام اليوم لكل مزود، وreview يراجع فصلًا بمزود ثانٍ في جولة واحدة، وbakeoff يقارن مهمة بطبقة تحقق وبدونها بحكم أعمى
   مثال: `python3 studio.py model-router usage`
 - `model-router generate` — ولّد نصًا عبر generate()
@@ -528,6 +529,30 @@
   مثال: `python3 studio.py comment-triage --post-id 123`
 - `trend-radar` — رادار ترندات يوتيوب + أفكار قصص (بحث واحد لكل تشغيل) — ومع --ideas قائمة القصص فقط، ومع --top-n عدد المرشحين
   مثال: `python3 studio.py trend-radar --ideas`
+- `caption-qc` — بوابة بنية الكابشن: فحص خط زمني لملف ASS/SRT (تغطية/فجوات/ذيل/عبارات صفرية) قبل الحرق — فشلها يحجب، و--disable تعطيل معلن، و--quarantine يحجر المرفوض؛ وتعمل تلقائيًا داخل check وpublish عند وجود ملف شقيق
+  مثال: `python3 studio.py caption-qc --file caps.ass --duration 55`
+- `notify-outbox` — صندوق صادر الإشعارات: list للمعلقة وdead للميتة وretry لتسليم المستحق بإعادة تصاعدية وenqueue لإضافة — إشعار فشل تسليمه لا يضيع
+  مثال: `python3 studio.py notify-outbox retry`
+- `notify-outbox list` — الإشعارات المعلقة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py notify-outbox list`
+- `notify-outbox dead` — الرسائل الميتة للمراجعة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py notify-outbox dead`
+- `notify-outbox retry` — سلّم المستحق الآن
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py notify-outbox retry`
+- `notify-outbox enqueue` — أضف إشعارًا للصندوق
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py notify-outbox enqueue`
+- `quote-video` — فيديو اقتباس صامت 1080×1920 (6–8 ثوانٍ، بلا صوت) فوق رسمة قصة، برقم الاقتباس من البنك
+  مثال: `python3 studio.py quote-video --quote 5 --illustration story.jpg --out quote-05.mp4`
+- `trend-watch` — مراقبة ترند/منافسين: قصص رائجة جديدة من قائمة فيديوهات عامة، بفلتر كلمات مقتبسة وإزالة تكرار مقابل الطابور — لاستلهام قصص أصلية، بلا تنزيل
+  مثال: `python3 studio.py trend-watch --videos-file trends.json --queue-file queue.md --keywords "قصة حقيقية"`
+- `settings` — مركز إعدادات مجمّع للعرض (ذكاء/فيديو/نشر/مسارات) — الأسرار محجوبة دائمًا؛ و--group لمجموعة واحدة
+  مثال: `python3 studio.py settings --group "النشر والحسابات"`
+- `transcode` — ترميز فيديو بسلسلة مسارات احتياطية libx264 ثم libx265 ثم mpeg4 مع سجل محاولات وتحقق ffprobe
+  مثال: `python3 studio.py transcode --video in.mp4 --out out.mp4`
 - `code-graph` — رسم الكود المعرفي: عقد وحواف من ast لجذر الشجرة (الناتج الافتراضي runs/code-graph.json)
   مثال: `python3 studio.py code-graph`
 - `ops` — أدوات التشغيل: ops status يلخّص الجدول والمخزون والمعلّق، وops pending للقرارات المعلقة (سرد/إضافة/حلّ)، وops remind يذكّر قبل موعد بقائمة فحص المشاهد
