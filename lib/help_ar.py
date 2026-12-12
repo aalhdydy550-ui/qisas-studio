@@ -352,6 +352,14 @@ COMMANDS = [
      "python3 studio.py settings --group \"النشر والحسابات\""),
     ("transcode", "ترميز فيديو بسلسلة مسارات احتياطية libx264 ثم libx265 ثم mpeg4 مع سجل محاولات وتحقق ffprobe",
      "python3 studio.py transcode --video in.mp4 --out out.mp4"),
+    ("compress-output", "ضغط مخرجات أمر مطوّل (ملف أو stdin) إلى ملخص حتمي يبقي الفشل والعدّادات ويحذف ضجيج النجاح — و--command يفحص قائمة سماح القراءة/البناء/الاختبار، و--detail يعلن raw_needed إن حُذف التفصيل",
+     "python3 studio.py compress-output --file suite.log --command \"python3 -m unittest\""),
+    ("tools-compact", "اكتشاف أدوات مضغوط لاقتصاد السياق: list أسماء كل الأوامر، وdescribe تفصيل أمر واحد، وinstructions تعليمات الأوامر الأساسية فقط",
+     "python3 studio.py tools-compact describe doctor"),
+    ("puppet", "دمية ستيكمان ثنائية الأبعاد: poses الأوضاع الخمسة، وrender إطارات PNG عبرها مع beauty/identity/qa.json — QA الآلي للمراجعة البصرية فقط ولا يعني قبولًا",
+     "python3 studio.py puppet render --out-dir runs/puppet"),
+    ("stage-gate", "بوابة إنتاج مرحلية بحالة محفوظة (runs/stage-gate.json): doctor ثم validate ثم preview ثم approve ثم render — تغيير العينة أو الإعدادات بعد الاعتماد يُبطل الموافقة ويرجع الحالة إلى preview",
+     "python3 studio.py stage-gate status"),
 ]
 
 

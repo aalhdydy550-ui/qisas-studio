@@ -322,6 +322,55 @@ class StageGate:
         self._rendered = True
         return self._state
 
+    # -- الحفظ والاستعادة (لأمر stage-gate في CLI) ---------------
+    def to_dict(self):
+        """حالة البوابة كاملة كقاموس قابل للحفظ JSON.
+
+        البصمات فقط — لا عينات ولا إعدادات خام — فملف الحالة
+        آمن للمشاركة والمراجعة.
+        """
+        return {
+            "state": self._state,
+            "steps": {name: dict(entry)
+                      for name, entry in self._steps.items()},
+            "preview_hash": self._preview_hash,
+            "settings_hash": self._settings_hash,
+            "approved_preview_hash": self._approved_preview_hash,
+            "approved_settings_hash": self._approved_settings_hash,
+            "approval_note": self._approval_note,
+            "approved": self._approved,
+            "later_scenes_hash": self._later_scenes_hash,
+            "rendered": self._rendered,
+        }
+
+    @classmethod
+    def from_dict(cls, data):
+        """استعد بوابة من ``to_dict`` — فشل مغلق عند أي فساد."""
+        if not isinstance(data, dict):
+            raise StageGateError("حالة بوابة تالفة: ليست قاموسًا")
+        state = data.get("state")
+        if state not in STAGES:
+            raise StageGateError(
+                "حالة بوابة تالفة: حالة غير معروفة %r" % (state,))
+        gate = cls()
+        gate._state = state
+        steps = data.get("steps") or {}
+        if not isinstance(steps, dict):
+            raise StageGateError("حالة بوابة تالفة: steps ليست قاموسًا")
+        gate._steps = {name: dict(entry) for name, entry
+                       in steps.items() if isinstance(entry, dict)}
+        gate._preview_hash = data.get("preview_hash")
+        gate._settings_hash = data.get("settings_hash")
+        gate._approved_preview_hash = data.get(
+            "approved_preview_hash")
+        gate._approved_settings_hash = data.get(
+            "approved_settings_hash")
+        gate._approval_note = data.get("approval_note")
+        gate._approved = bool(data.get("approved"))
+        gate._later_scenes_hash = data.get("later_scenes_hash")
+        gate._rendered = bool(data.get("rendered"))
+        return gate
+
     # -- التقرير --------------------------------------------------
     def report(self):
         """قاموس منظم بكل خطوة وحالتها وبصماتها وملاحظة الاعتماد."""

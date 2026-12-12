@@ -11,7 +11,11 @@
 |---|---|
 | [`demo-run.md`](demo-run.md) | `run --demo` — أول فيديو تجريبي، والفحص بعده |
 | [`publish-dry-run.md`](publish-dry-run.md) | `publish --dry-run` — حمولة النشر قبل أي نشر حقيقي |
+| [`library-commands.md`](library-commands.md) | أوامر الأدوات: `compress-output` و`tools-compact` و`puppet` و`stage-gate` |
+| [`trends-sample.json`](trends-sample.json) | عيّنة إدخال لأمر `trend-watch` |
+| [`team.yaml`](team.yaml) | عيّنة ملف فريق |
 
-> ملحوظة: هذه مخرجات توضيحية من تشغيلات موثّقة (الإصدار 0.1.40)؛
-> الأرقام الدقيقة (الأزمنة، الأحجام، المعرّفات) تختلف من تشغيل لآخر.
+> ملحوظة: هذه مخرجات حقيقية من تشغيلات 2026-12-12 على الإصدار
+> 0.1.70 (162 أمرًا)؛ الأرقام الدقيقة (الأزمنة، الأحجام،
+> المعرّفات، قيم الإعداد) تختلف من تشغيل لآخر ومن جهاز لآخر.
 > لا تُستخدم هذه الملفات كبديل عن `docs/getting-started.md`.

@@ -101,9 +101,10 @@ publish:
   page_id: ""
   # يوتيوب (Data API v3): ملفا إعداد OAuth لمرة واحدة (انظر README).
   # لا تضع أي أسرار هنا — client_secrets.json وyoutube-token.json
-  # ملفان منفصلان مستثنيان من النشر (.gitignore).
-  youtube_client_secrets: "client_secrets.json"  # نسبي لمجلد الاستوديو
-  youtube_token: "youtube-token.json"  # نسبي لمجلد الاستوديو
+  # يعيشان خارج شجرة المستودع في ~/.config/qisas-studio/
+  # (مجلد 700 وملفات 600)؛ لا تضعهما داخل مجلد الاستوديو أبدًا.
+  youtube_client_secrets: "~/.config/qisas-studio/client_secrets.json"
+  youtube_token: "~/.config/qisas-studio/youtube-token.json"
   youtube_privacy: "public"  # public/unlisted/private
   # معرّف قناة يوتيوب لأمر analyze (عام — ليس سرًا).
   youtube_channel_id: ""

@@ -350,6 +350,11 @@ def _check_line(line, rel_path, lineno, findings):
         # استدعاء دالة (load_token(...)/expanduser(...)) لا سر.
         if ("(" in value) or (")" in value):
             value = ""
+        # مرجع ثابت عارٍ (DEFAULT_YOUTUBE_TOKEN_PATH) إحالة لا
+        # قيمة حرفية — السر الحقيقي لا يُكتب اسم ثابتًا مكشوفًا
+        # في كود منشور (استثناء بنيوي 2026-12-12).
+        if re.fullmatch(r"[A-Z][A-Z0-9_]*", value):
+            value = ""
         if (len(value) >= 16 and _entropy(value) >= 3.5
                 and not _is_path_like(value)):
             add("assignment", value)

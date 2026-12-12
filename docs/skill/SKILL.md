@@ -553,6 +553,50 @@
   مثال: `python3 studio.py settings --group "النشر والحسابات"`
 - `transcode` — ترميز فيديو بسلسلة مسارات احتياطية libx264 ثم libx265 ثم mpeg4 مع سجل محاولات وتحقق ffprobe
   مثال: `python3 studio.py transcode --video in.mp4 --out out.mp4`
+- `compress-output` — ضغط مخرجات أمر مطوّل (ملف أو stdin) إلى ملخص حتمي يبقي الفشل والعدّادات ويحذف ضجيج النجاح — و--command يفحص قائمة سماح القراءة/البناء/الاختبار، و--detail يعلن raw_needed إن حُذف التفصيل
+  مثال: `python3 studio.py compress-output --file suite.log --command "python3 -m unittest"`
+- `tools-compact` — اكتشاف أدوات مضغوط لاقتصاد السياق: list أسماء كل الأوامر، وdescribe تفصيل أمر واحد، وinstructions تعليمات الأوامر الأساسية فقط
+  مثال: `python3 studio.py tools-compact describe doctor`
+- `tools-compact list` — أسماء كل الأدوات بلا تفاصيل
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py tools-compact list`
+- `tools-compact describe` — التفصيل الكامل لأداة واحدة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py tools-compact describe`
+- `tools-compact instructions` — تعليمات مضغوطة: الأوامر الأساسية فقط
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py tools-compact instructions`
+- `puppet` — دمية ستيكمان ثنائية الأبعاد: poses الأوضاع الخمسة، وrender إطارات PNG عبرها مع beauty/identity/qa.json — QA الآلي للمراجعة البصرية فقط ولا يعني قبولًا
+  مثال: `python3 studio.py puppet render --out-dir runs/puppet`
+- `puppet poses` — الأوضاع الخمسة المؤلَّفة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py puppet poses`
+- `puppet render` — ريندر إطارات عبر الأوضاع الخمسة (QA للمراجعة البصرية فقط)
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py puppet render`
+- `stage-gate` — بوابة إنتاج مرحلية بحالة محفوظة (runs/stage-gate.json): doctor ثم validate ثم preview ثم approve ثم render — تغيير العينة أو الإعدادات بعد الاعتماد يُبطل الموافقة ويرجع الحالة إلى preview
+  مثال: `python3 studio.py stage-gate status`
+- `stage-gate status` — الحالة الحالية والموافقة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py stage-gate status`
+- `stage-gate reset` — حذف الحالة والبدء من doctor
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py stage-gate reset`
+- `stage-gate doctor` — مرحلة الاعتماديات: قاموس JSON اسم←قيمة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py stage-gate doctor`
+- `stage-gate validate` — مرحلة التحقق: قاموس JSON مدخلات (مسارات ملفات تُفحص وجودها)
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py stage-gate validate`
+- `stage-gate preview` — تسجيل عينة أول ثوانٍ للمراجعة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py stage-gate preview`
+- `stage-gate approve` — اعتماد العينة المراجَعة بإعداداتها
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py stage-gate approve`
+- `stage-gate render` — تحقق بوابة الإنتاج: لا مرور بلا موافقة صالحة (الريندر نفسه في assemble/run)
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py stage-gate render`
 - `code-graph` — رسم الكود المعرفي: عقد وحواف من ast لجذر الشجرة (الناتج الافتراضي runs/code-graph.json)
   مثال: `python3 studio.py code-graph`
 - `ops` — أدوات التشغيل: ops status يلخّص الجدول والمخزون والمعلّق، وops pending للقرارات المعلقة (سرد/إضافة/حلّ)، وops remind يذكّر قبل موعد بقائمة فحص المشاهد

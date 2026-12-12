@@ -51,11 +51,14 @@ TOKEN_WARN_DAYS = 3
 TOKEN_ERROR_DAYS = 2
 VEO_ONE_VIDEO_UNITS = 120
 YT_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
-# المسار الافتراضي لتوكن يوتيوب خارج شجرة المستودع (ع4 — 2026-12-01):
-# التوكن سرّ، فلا يعيش داخل مجلد منشور. المسار القديم داخل
-# المستودع يُقبل كبديل قديم فقط حتى لا ينكسر توكن موجود.
+# مسارات أسرار يوتيوب OAuth خارج شجرة المستودع (ع4 — 2026-12-01
+# للتوكن؛ ونُقل client_secrets إليها أيضًا 2026-12-12 بقرار
+# «اعمل الاحسن»): السرّ لا يعيش داخل مجلد منشور. بلا بديل قديم
+# داخل المستودع — النقل نظيف، والغياب يُبلَّغ بمكانه الصحيح.
+SECRETS_DIR = "~/.config/qisas-studio"
 DEFAULT_TOKEN_PATH = "~/.config/qisas-studio/youtube-token.json"
-LEGACY_TOKEN_PATH = "~/workspace/studio/youtube-token.json"
+DEFAULT_CLIENT_SECRETS_PATH = \
+    "~/.config/qisas-studio/client_secrets.json"
 
 
 def _check(name, ok, level, detail, fix=""):
@@ -102,20 +105,11 @@ def check_youtube_token(cfg, today=None):
     today = today or datetime.date.today()
     configured = (cfg.get("publish") or {}).get("youtube_token")
     token_path = os.path.expanduser(configured or DEFAULT_TOKEN_PATH)
-    if not configured and not os.path.isfile(token_path):
-        # البديل القديم يُفحص فقط عند غياب مسار صريح في الإعداد:
-        # مسار صريح مفقود يُبلَّغ مفقودًا ولا يُستبدل بصمت بملف
-        # آخر (وإلا أخفى الفحص غياب التوكن المُعدّ).
-        legacy_path = os.path.expanduser(LEGACY_TOKEN_PATH)
-        if os.path.isfile(legacy_path):
-            print("تنبيه: توكن يوتيوب في موقعه القديم داخل المستودع "
-                  "(%s) — انقله إلى %s"
-                  % (legacy_path, token_path), file=sys.stderr)
-            token_path = legacy_path
     if not os.path.isfile(token_path):
         return _check(name, False, "warn",
                       "لا يوجد توكن يوتيوب — النشر على يوتيوب يدوي",
-                      "أكمل `studio.py youtube-reauth` مرة واحدة")
+                      "أكمل `studio.py youtube-reauth` مرة واحدة "
+                      "(يُحفظ التوكن في %s)" % DEFAULT_TOKEN_PATH)
     try:
         with open(token_path, encoding="utf-8") as f:
             data = json.load(f)

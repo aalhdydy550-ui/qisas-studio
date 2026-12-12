@@ -386,9 +386,7 @@ def check_link_steps(cfg, fb_runner=None):
     if not yt["ok"] and "لا يوجد توكن" in yt["detail"]:
         secrets = os.path.expanduser(
             (cfg.get("publish") or {}).get("youtube_client_secrets")
-            or os.path.join(os.path.dirname(os.path.dirname(
-                os.path.abspath(__file__))),
-                "client_secrets.json"))
+            or accounts_lib.DEFAULT_CLIENT_SECRETS_PATH)
         if os.path.isfile(secrets):
             yt["fix"] = ("خطوة واحدة: شغّل "
                          "`python3 studio.py youtube-auth` — سيُفتح "

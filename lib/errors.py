@@ -312,7 +312,7 @@ _RULES = [
         ["شغّل: python3 studio.py youtube-auth — سيفتح المتصفح "
          "لتسجيل الدخول بحساب القناة.",
          "تأكد أن الملف youtube-token.json حُفظ بعدها في "
-         "~/workspace/studio/",
+         "~/.config/qisas-studio/ (خارج مجلد الاستوديو)",
          "أعد أمر النشر نفسه بعد ذلك."]),
     _entry(
         "youtube_quota",
