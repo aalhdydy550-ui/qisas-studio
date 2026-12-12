@@ -510,7 +510,7 @@ class TestCaptionTemplatesCli(_MainMixin):
 
 
 class TestHermesSchemaAndHelp(_MainMixin):
-    def test_schema_lists_three_commands_and_count_152(self):
+    def test_schema_lists_three_commands_and_count_158(self):
         # جولة Ibrahim (v0.1.67، T9): 127 + 7 أوامر جديدة = 134؛
         # وجولة AlphaCLI: + 4 أوامر جديدة = 138؛
         # وجولة يوتيوب للربح: + أمر واحد (subscribe-cta) = 139؛
@@ -519,13 +519,13 @@ class TestHermesSchemaAndHelp(_MainMixin):
         # rank-ideas/review-draft) = 145؛
         # وجولة أنماط Mimvox: + 7 أوامر جديدة
         # (narration-gate/voice-roster/audiobook/redub/
-        # phoneme-coverage/tts-serve/tts-mcp) = 152.
+        # phoneme-coverage/tts-serve/tts-mcp) = 152؛ +6 جولة التكييف الشامل (caption-qc/notify-outbox/quote-video/trend-watch/settings/transcode) = 158.
         with tempfile.TemporaryDirectory() as td:
             rc, out = self._main(td, ["studio.py", "schema"])
             self.assertEqual(rc, 0)
             doc = json.loads(out)
             names = [c["name"] for c in doc["commands"]]
-            self.assertEqual(len(names), 152)
+            self.assertEqual(len(names), 158)
             self.assertEqual(len(names), len(set(names)))
             for want in ("clip-rank", "round-state",
                          "caption-templates"):

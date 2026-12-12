@@ -920,13 +920,12 @@ class TestPermanentEnvFix20261201(unittest.TestCase):
 
 
 class TestMesaVulkanGuard20261207(unittest.TestCase):
-    """الحل الدائم لـMesa Vulkan (2026-12-07): الحارس يفحص مشغّل
-    lavapipe ويعيد تثبيته عبر apt في الخلفية بعد كل ريستارت.
-    بلا إزالة للحزمة المثبتة إطلاقًا — الغياب يُحاكى ببديل dpkg
-    وبمجلد ICD فارغ. كل اختبار هنا جديد في هذه الجولة؛ لا يضعف
-    تأكيدًا قائمًا (واختبار test_setup_env_no_mesa_vulkan_install
-    ما زال يمنع التثبيت في setup-env.sh — الإصلاح هنا في الحارس
-    وحده)."""
+    """Mesa Vulkan منزلي (حل دائم 2026-12-12 بأمر المستخدم):
+    الفحص منزلي أولًا (~/opt/mesa: ICD + libvulkan_lvp.so)
+    وحزمة النظام بديل مقبول؛ والإصلاح الخلفي يستخرج الـ.deb
+    إلى الـhome (apt-get download) وتثبيت apt بديل أخير فقط.
+    بلا إزالة لأي حزمة مثبتة — الغياب يُحاكى ببديل dpkg ومجلدات
+    مؤقتة. setup-env.sh ما زال بلا تثبيت mesa (اختبار T2)."""
 
     def _mesa_func_src(self):
         src = _read(GUARD)
@@ -934,14 +933,18 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
         self.assertIsNotNone(m, "لم تُوجد mesa_vulkan_ok في الحارس")
         return m.group(0)
 
-    def _run_mesa_func(self, dpkg_exit=None, icd_files=None):
+    def _run_mesa_func(self, dpkg_exit=None, icd_files=None,
+                       home_files=None):
         """شغّل mesa_vulkan_ok المستخرجة: dpkg_exit بديل لأمر dpkg
-        (None = الحقيقي)، وicd_files ملفات ICD مزيفة في مجلد مؤقت
-        (() = مجلد فارغ؛ None = مجلد ICD النظامي الحقيقي)."""
+        (None = الحقيقي)، وicd_files ملفات ICD نظامية مزيفة في
+        مجلد مؤقت (() = فارغ؛ None = النظامي الحقيقي)، وhome_files
+        ملفات منزلية مزيفة نسبية إلى STUDIO_MESA_HOME مؤقت
+        (() = مجلد فارغ؛ None = المنزلي الحقيقي ~/opt/mesa)."""
         with tempfile.TemporaryDirectory() as d:
             funcs = os.path.join(d, "funcs.sh")
             with open(funcs, "w", encoding="utf-8") as f:
-                f.write(self._mesa_func_src()
+                f.write('HOME_DIR="%s"\n' % os.path.expanduser("~")
+                        + self._mesa_func_src()
                         + "\nmesa_vulkan_ok; echo $?\n")
             env = dict(os.environ)
             if dpkg_exit is not None:
@@ -961,6 +964,15 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
                               "w", encoding="utf-8") as f:
                         f.write("{}\n")
                 env["VULKAN_ICD_DIR"] = icd_dir
+            if home_files is not None:
+                mesa_home = os.path.join(d, "mesa")
+                os.makedirs(mesa_home)
+                for rel in home_files:
+                    path = os.path.join(mesa_home, rel)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write("{}\n")
+                env["STUDIO_MESA_HOME"] = mesa_home
             r = subprocess.run(["/bin/bash", funcs],
                                capture_output=True, text=True,
                                env=env, timeout=30)
@@ -968,8 +980,17 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
             return int(r.stdout.strip().splitlines()[-1])
 
     @staticmethod
+    def _mesa_home_live():
+        """الملفات المنزلية موجودة فعلًا على هذه الآلة."""
+        home = os.path.expanduser("~/opt/mesa")
+        return (os.path.isfile(os.path.join(home, "lvp_icd.json"))
+                and os.path.isfile(os.path.join(
+                    home, "usr", "lib", "x86_64-linux-gnu",
+                    "libvulkan_lvp.so")))
+
+    @staticmethod
     def _mesa_installed_live():
-        """الحزمة مثبّتة فعلًا + ملف ICD موجود على هذه الآلة."""
+        """حزمة النظام مثبّتة فعلًا + ملف ICD نظامي موجود."""
         import glob
         r = subprocess.run(["dpkg", "-s", "mesa-vulkan-drivers"],
                            capture_output=True, timeout=30)
@@ -977,19 +998,31 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
             return False
         return bool(glob.glob("/usr/share/vulkan/icd.d/lvp_icd*.json"))
 
+    _HOME_BOTH = ("lvp_icd.json",
+                  "usr/lib/x86_64-linux-gnu/libvulkan_lvp.so")
+
     def test_guard_has_mesa_check_and_repair(self):
-        """الفحص (حزمة + ICD) والإصلاح (apt بمهل + إعادة فحص)
-        موجودان في الحارس، والتثبيت ليس في setup-env.sh."""
+        """الفحص المنزلي أولًا والإصلاح بالاستخراج للـhome موجودان،
+        وتثبيت apt بديل أخير، والتثبيت ليس في setup-env.sh."""
         src = _read(GUARD)
         self.assertIn("mesa_vulkan_ok() {", src)
+        self.assertIn("mesa_home_restore() {", src)
+        self.assertIn("STUDIO_MESA_HOME", src)
+        self.assertIn("libvulkan_lvp.so", src)
         self.assertIn("dpkg -s mesa-vulkan-drivers", src)
-        self.assertIn("lvp_icd", src)
         self.assertIn("mesa_vulkan_ok || mesa_missing=1", src)
         self.assertIn("mesa-vulkan:", src)
         self.assertIn(
-            "WOULD: install mesa-vulkan-drivers (background, apt)", src)
+            "WOULD: restore mesa-vulkan to ~/opt/mesa "
+            "(background, apt download)", src)
         self.assertIn("NEED_MESA", src)
+        self.assertIn("apt-get download mesa-vulkan-drivers", src)
+        self.assertIn("dpkg-deb -x", src)
+        # تثبيت apt بديل أخير فقط بعد فشل الاستخراج المنزلي.
         self.assertIn("apt-get install -y mesa-vulkan-drivers", src)
+        self.assertLess(src.index("mesa_home_restore; then"),
+                        src.index("apt-get install -y "
+                                  "mesa-vulkan-drivers"))
         self.assertIn("timeout 600 apt-get install", src)
         # مهلة التحديث 900ث لا 300ث: apt-get update استغرق ~8.5 دقائق
         # في 7 ديسمبر 2026 فتجاوز 300ث وفشل الإصلاح الخلفي قبل التثبيت.
@@ -997,7 +1030,7 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
         self.assertIn("install exited 0 but check still fails", src)
         # الإصلاح داخل الإصلاح الخلفي وبعد انتظار قفل apt لا قبله.
         self.assertLess(src.index("while apt_lock_held"),
-                        src.index("mesa-vulkan-drivers (apt)"))
+                        src.index("mesa-vulkan-drivers (apt download"))
         # غياب Mesa وحده يطلق الإصلاح الخلفي حتى مع NEED فارغة.
         self.assertIn('[ "${#NEED[@]}" -gt 0 ] || [ "$NEED_MESA" -eq 1 ]',
                       src)
@@ -1005,29 +1038,50 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
         self.assertNotIn("apt-get install -y mesa-vulkan-drivers",
                          _read(SETUP))
 
+    def test_mesa_home_files_pass_without_package(self):
+        """ملفات منزلية كاملة = 0 حتى مع غياب حزمة النظام وICD
+        النظامي — قلب الحل الدائم: لا اعتماد على apt."""
+        self.assertEqual(self._run_mesa_func(
+            dpkg_exit=1, icd_files=(),
+            home_files=self._HOME_BOTH), 0)
+
+    def test_mesa_home_missing_one_leg_falls_back(self):
+        """رجل منزلية واحدة (ICD بلا مكتبة) لا تكفي وحدها؛ بلا
+        حزمة نظام أيضًا = 1."""
+        self.assertEqual(self._run_mesa_func(
+            dpkg_exit=1, icd_files=(),
+            home_files=("lvp_icd.json",)), 1)
+        self.assertEqual(self._run_mesa_func(
+            dpkg_exit=1, icd_files=(),
+            home_files=("usr/lib/x86_64-linux-gnu/"
+                        "libvulkan_lvp.so",)), 1)
+
     def test_mesa_vulkan_ok_live_present(self):
-        """حيًا: الحزمة مثبّتة وICD موجود فالدالة ترجع 0."""
-        if not self._mesa_installed_live():
+        """حيًا: منزلي أو نظامي موجود فالدالة ترجع 0."""
+        if not (self._mesa_home_live()
+                or self._mesa_installed_live()):
             raise unittest.SkipTest(
-                "mesa-vulkan-drivers غائبة حيًا — بيئة CI")
+                "mesa-vulkan غائبة حيًا (منزليًا ونظاميًا) — بيئة CI")
         self.assertEqual(self._run_mesa_func(), 0)
 
     def test_mesa_vulkan_ok_detects_missing_package(self):
-        """حزمة غائبة (بديل dpkg يفشل) = 1 رغم وجود ICD حيًا."""
-        self.assertEqual(self._run_mesa_func(dpkg_exit=1,
-                                             icd_files=None), 1)
+        """حزمة غائبة ومنزلي فارغ = 1 رغم وجود ICD نظامي حيًا."""
+        self.assertEqual(self._run_mesa_func(
+            dpkg_exit=1, icd_files=None, home_files=()), 1)
 
     def test_mesa_vulkan_ok_detects_missing_icd(self):
-        """حزمة مثبّتة (بديل dpkg ينجح) بلا ملف ICD = 1."""
-        self.assertEqual(self._run_mesa_func(dpkg_exit=0,
-                                             icd_files=()), 1)
+        """حزمة مثبّتة بلا ICD نظامي ومنزلي فارغ = 1."""
+        self.assertEqual(self._run_mesa_func(
+            dpkg_exit=0, icd_files=(), home_files=()), 1)
 
     def test_mesa_vulkan_ok_accepts_fake_icd(self):
-        """حزمة مثبّتة + ملف ICD مزيف = 0 (الرجلان معًا تكفيان)."""
+        """حزمة مثبّتة + ICD نظامي مزيف = 0 (البديل النظامي)."""
         self.assertEqual(self._run_mesa_func(
-            dpkg_exit=0, icd_files=("lvp_icd.x86_64.json",)), 0)
+            dpkg_exit=0, icd_files=("lvp_icd.x86_64.json",),
+            home_files=()), 0)
         self.assertEqual(self._run_mesa_func(
-            dpkg_exit=0, icd_files=("lvp_icd.json",)), 0)
+            dpkg_exit=0, icd_files=("lvp_icd.json",),
+            home_files=()), 0)
 
     @unittest.skipUnless(
         os.path.isfile(os.path.expanduser(
@@ -1035,21 +1089,22 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
         "آلة غير مهيأة (بلا ملف خدمة) — بيئة CI")
     def test_dry_run_reports_mesa_ok_live(self):
         """حيًا على الآلة المهيأة: الفحص الجاف يبلغ mesa-vulkan: OK
-        بلا سطر WOULD للتثبيت."""
-        if not self._mesa_installed_live():
+        بلا سطر WOULD للاستعادة."""
+        if not (self._mesa_home_live()
+                or self._mesa_installed_live()):
             raise unittest.SkipTest(
-                "mesa-vulkan-drivers غائبة حيًا — بيئة CI")
+                "mesa-vulkan غائبة حيًا (منزليًا ونظاميًا) — بيئة CI")
         env = dict(os.environ, PATH=FULL_PATH)
         r = subprocess.run(["/bin/bash", GUARD, "--dry-run"],
                            capture_output=True, text=True, env=env,
                            timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("mesa-vulkan: OK", r.stdout)
-        self.assertNotIn("WOULD: install mesa-vulkan-drivers", r.stdout)
+        self.assertNotIn("WOULD: restore mesa-vulkan", r.stdout)
 
     def test_dry_run_reports_mesa_missing_when_simulated(self):
-        """غياب مُحاكى (بديل dpkg + مجلد ICD فارغ): الفحص الجاف
-        يبلغ MISSING + سطر WOULD — بلا أي تثبيت فعلي (--dry-run)."""
+        """غياب مُحاكى (بديل dpkg + ICD نظامي فارغ + منزلي فارغ):
+        الفحص الجاف يبلغ MISSING + سطر WOULD — بلا تنفيذ فعلي."""
         with tempfile.TemporaryDirectory() as d:
             stub_dir = os.path.join(d, "bin")
             os.makedirs(stub_dir)
@@ -1059,17 +1114,20 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
             os.chmod(stub, 0o755)
             icd_dir = os.path.join(d, "icd.d")
             os.makedirs(icd_dir)
+            mesa_home = os.path.join(d, "mesa")
+            os.makedirs(mesa_home)
             env = dict(os.environ,
                        PATH=stub_dir + ":" + FULL_PATH,
-                       VULKAN_ICD_DIR=icd_dir)
+                       VULKAN_ICD_DIR=icd_dir,
+                       STUDIO_MESA_HOME=mesa_home)
             r = subprocess.run(["/bin/bash", GUARD, "--dry-run"],
                                capture_output=True, text=True, env=env,
                                timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("mesa-vulkan: MISSING", r.stdout)
         self.assertIn(
-            "WOULD: install mesa-vulkan-drivers (background, apt)",
-            r.stdout)
+            "WOULD: restore mesa-vulkan to ~/opt/mesa "
+            "(background, apt download)", r.stdout)
 
 
 if __name__ == "__main__":

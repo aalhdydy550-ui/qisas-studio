@@ -641,17 +641,17 @@ class TestOpsCli(_MainMixin):
 
 
 class TestIbrahimSchemaAndHelp(_MainMixin):
-    def test_schema_lists_seven_commands_and_count_152(self):
+    def test_schema_lists_seven_commands_and_count_158(self):
         # جولة أنماط المشاريع v0.1.68: 139 + 6 أوامر داخلية
         # صغيرة = 145؛ وجولة أنماط Mimvox: + 7 أوامر جديدة
         # (narration-gate/voice-roster/audiobook/redub/
-        # phoneme-coverage/tts-serve/tts-mcp) = 152.
+        # phoneme-coverage/tts-serve/tts-mcp) = 152؛ +6 جولة التكييف الشامل (caption-qc/notify-outbox/quote-video/trend-watch/settings/transcode) = 158.
         with tempfile.TemporaryDirectory() as td:
             rc, out = self._main(td, ["studio.py", "schema"])
             self.assertEqual(rc, 0)
             doc = json.loads(out)
             names = [c["name"] for c in doc["commands"]]
-            self.assertEqual(len(names), 152)
+            self.assertEqual(len(names), 158)
             self.assertEqual(len(names), len(set(names)))
             for want in ("publish-guard", "model-router",
                          "stock-dashboard", "comment-triage",

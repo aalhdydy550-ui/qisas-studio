@@ -19,12 +19,10 @@
 #  - أي إصلاح بطيء (استعادة lynis، تحديث قاعدة ClamAV، أو ما تبقى من setup-env.sh): يُطلق
 #    في الخلفية منفصلًا بلا حظر للمتصل، مع قفل flock واحد يمنع إصلاحين
 #    متزامنين، وانتظار قفل apt إن كان مشغولًا.
-#  - مشغّل Mesa Vulkan (lavapipe) الغائب: تُعاد حزمة
-#    mesa-vulkan-drivers عبر apt في الخلفية (بعد انتظار قفل apt
-#    حتى 20 دقيقة) — استثناء وحيد من «بلا إعادة تثبيت apt»، لأن
-#    المشغّل نظامي (ملف ICD في /usr/share/vulkan/icd.d) ولا يعيش
-#    في الـhome؛ وبدونه يفشل تجميع Concat/MLT برسالة
-#    STUDIO-CONCAT-001.
+#  - مشغّل Mesa Vulkan (lavapipe) الغائب: يُستخرج الـ.deb إلى
+#    ~/opt/mesa في الخلفية (بعد انتظار قفل apt حتى 20 دقيقة) —
+#    بلا تثبيت نظامي، فينجو من مسح الريستارت التالي؛ وبدونه
+#    يفشل تجميع Concat/MLT برسالة STUDIO-CONCAT-001.
 # آمن عند الاستدعاء المتكرر (idempotent)، ولا يفشل المتصل أبدًا.
 #
 # الربط: ~/.bashrc و~/.profile (عند الدخول) + studio.py (عند كل تشغيل،
@@ -57,7 +55,14 @@
 # يُحذف قفل إصلاح ما زال يعمل. ما زال المسح نفسه حتميًا بالتصميم
 # (حزم apt لا تعيش في الـhome)، لكن الاستعادة صارت في استدعاء واحد.
 #
-# (2026-12-07 — الحل الدائم لـMesa Vulkan): مشغّل lavapipe البرمجي
+# (2026-12-12 — الحل الدائم فعلًا لـMesa Vulkan): بأمر المستخدم
+# «حل دائم لمشكلة المسح» صار lavapipe منزليًا: الـ.deb يُستخرج
+# إلى ~/opt/mesa وICD منزلي بمسار مطلق، ونقاط الاستدعاء
+# (Concat/melt عبر lib/home_vulkan.py) تضبط VK_ICD_FILENAMES
+# عليه دائمًا — فلا انتظار apt بعد أي ريستارت. الفحص منزلي
+# أولًا وحزمة النظام بديل مقبول، والإصلاح الخلفي يستخرج للـhome
+# وتثبيت apt بديل أخير فقط إن فشل الاستخراج. الفقرة التالية
+# تاريخية (حل 2026-12-07 الذي استبدله هذا).
 # (حزمة mesa-vulkan-drivers) يُمسح مع كل ريستارت لأنه حزمة apt في
 # /usr، وبدونه يفشل أي تجميع Concat/MLT برسالة STUDIO-CONCAT-001
 # («no GPU or software renderer is available») — أُثبت حيًا في
@@ -243,18 +248,62 @@ melt_home_ok() { # نسخة home موجودة وتحمّل وحداتها بلا
     return 0
 }
 
-mesa_vulkan_ok() { # mesa-vulkan-drivers مثبّت + ملف ICD الخاص بـlavapipe موجود
-    # الفحص برجلين: حزمة apt مثبّتة فعلًا (dpkg -s) وملف ICD
-    # الذي يقرأه محرك Vulkan موجود (lvp_icd.json في الإصدارات
-    # الحالية، وlvp_icd.x86_64.json في أقدمها) — فحزمة مثبّتة
-    # بلا ICD أو ICD يتيم بلا حزمة لا تكفيان. مجلد ICD قابل
-    # للتجاوز عبر VULKAN_ICD_DIR للاختبار فقط (الافتراضي النظامي).
+mesa_vulkan_ok() { # lavapipe منزلي (~/opt/mesa) أولًا؛ حزمة النظام بديل
+    # الحل الدائم (2026-12-12): المشغّل مستخرج من الـ.deb إلى
+    # ~/opt/mesa فينجو من مسح apt مع كل ريستارت، ونقاط الاستدعاء
+    # (Concat/melt عبر lib/home_vulkan.py) تضبط VK_ICD_FILENAMES
+    # على الـICD المنزلي. الفحص المنزلي برجلين: ملف ICD المنزلي
+    # + مكتبة libvulkan_lvp.so نفسها. إن غابا قُبلت حزمة النظام
+    # (dpkg + ICD نظامي) كما قبل — فآلة لم تُستخرج بعد لا تُكسر.
+    # المجلد المنزلي قابل للتجاوز عبر STUDIO_MESA_HOME للاختبار،
+    # ومجلد ICD النظامي عبر VULKAN_ICD_DIR للاختبار فقط.
+    local _mesa_home="${STUDIO_MESA_HOME:-$HOME_DIR/opt/mesa}"
+    if [ -f "$_mesa_home/lvp_icd.json" ] \
+        && [ -f "$_mesa_home/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so" ]; then
+        return 0
+    fi
     dpkg -s mesa-vulkan-drivers >/dev/null 2>&1 || return 1
     local _icd
     for _icd in "${VULKAN_ICD_DIR:-/usr/share/vulkan/icd.d}"/lvp_icd*.json; do
         [ -e "$_icd" ] && return 0
     done
     return 1
+}
+
+mesa_home_restore() { # استخرج mesa-vulkan-drivers إلى ~/opt/mesa + ICD منزلي
+    # يُستدعى من الإصلاح الخلفي فقط (بعد انتظار قفل apt): تنزيل
+    # الـ.deb بلا تثبيت نظامي، استخراج بـdpkg-deb -x، وكتابة ICD
+    # بمسار مكتبة مطلق منزلي (api_version من ICD الحزمة نفسه).
+    # يرجع 0 إن صار الفحص المنزلي أخضر بعده.
+    local _mesa_home="${STUDIO_MESA_HOME:-$HOME_DIR/opt/mesa}"
+    local _tmpd _deb _src_icd
+    _tmpd="$(mktemp -d)" || return 1
+    if ! (cd "$_tmpd" && timeout 600 apt-get download mesa-vulkan-drivers >/dev/null 2>&1); then
+        rm -rf "$_tmpd"
+        return 1
+    fi
+    _deb="$(ls "$_tmpd"/mesa-vulkan-drivers_*.deb 2>/dev/null | head -n 1)"
+    if [ -z "$_deb" ] || ! mkdir -p "$_mesa_home" \
+        || ! dpkg-deb -x "$_deb" "$_mesa_home" >/dev/null 2>&1; then
+        rm -rf "$_tmpd"
+        return 1
+    fi
+    rm -rf "$_tmpd"
+    _src_icd="$(ls "$_mesa_home"/usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n 1)"
+    [ -n "$_src_icd" ] || return 1
+    python3 - "$_src_icd" "$_mesa_home" <<'PYEOF' || return 1
+import json, os, sys
+src, home = sys.argv[1], sys.argv[2]
+with open(src, encoding="utf-8") as f:
+    data = json.load(f)
+data.setdefault("ICD", {})["library_path"] = os.path.join(
+    home, "usr", "lib", "x86_64-linux-gnu", "libvulkan_lvp.so")
+with open(os.path.join(home, "lvp_icd.json"), "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=4)
+    f.write("\n")
+PYEOF
+    [ -f "$_mesa_home/lvp_icd.json" ] \
+        && [ -f "$_mesa_home/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so" ]
 }
 
 link_target() { # link_target <tool> — الهدف المتوقع لرابط الأداة
@@ -325,9 +374,8 @@ if [ "$APT_ONLY" -eq 0 ]; then
     # 2ج) مكتبتا بايثون النظاميتان PyYAML وPillow (حزمتا apt)
     python3 -c "import yaml, PIL" 2>/dev/null || py_missing=1
     # 2د) Mesa Vulkan — مشغّل lavapipe البرمجي الذي يحتاجه تجميع
-    # Concat/MLT (يفشل بدونه برسالة STUDIO-CONCAT-001)؛ حزمة apt
-    # تُمسح مع كل ريستارت (اكتُشف 2026-11-26). الفحص: الحزمة
-    # مثبّتة + ملف ICD الخاص بـlavapipe موجود (mesa_vulkan_ok).
+    # Concat/MLT (يفشل بدونه برسالة STUDIO-CONCAT-001). منذ
+    # 2026-12-12 الفحص منزلي أولًا (~/opt/mesa) وحزمة apt بديل.
     mesa_vulkan_ok || mesa_missing=1
     # 5) خادم OmniRoute — الفحص دائمًا عبر نقطة الصحة لا عبر وجود
     # الثنائي: غيابه لا يعني أن الخادم شغال، والرابط يُمسح مع الريستارت
@@ -392,7 +440,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     { [ "${#missing_home[@]}" -gt 0 ] \
         || [ "$fclist_missing" -eq 1 ] || [ "$py_missing" -eq 1 ]; } \
         && say "WOULD: run setup-env.sh (background)"
-    [ "$mesa_missing" -eq 1 ] && say "WOULD: install mesa-vulkan-drivers (background, apt)"
+    [ "$mesa_missing" -eq 1 ] && say "WOULD: restore mesa-vulkan to ~/opt/mesa (background, apt download)"
     [ "$lynis_missing" -eq 1 ] && say "WOULD: run restore-lynis.sh (background)"
     [ "$db_missing" -eq 1 ] && [ "${#missing_protect[@]}" -eq 0 ] \
         && say "WOULD: run update-clamav-db.sh (background)"
@@ -553,8 +601,9 @@ if [ "$db_missing" -eq 1 ] && [ "${#missing_protect[@]}" -eq 0 ] \
 fi
 [ "$gitleaks_missing" -eq 1 ] && [ -f "$RESTORE_GITLEAKS" ] && NEED+=("$RESTORE_GITLEAKS")
 # Mesa Vulkan لا يُصلحه سكربت (setup-env.sh لا يثبّته عمدًا —
-# اختبار T2) بل تثبيت apt مباشر في الإصلاح الخلفي أدناه؛ فغيابه
-# وحده يكفي لإطلاق الإصلاح الخلفي حتى مع NEED فارغة.
+# اختبار T2) بل استخراج apt download إلى الـhome في الإصلاح
+# الخلفي أدناه؛ فغيابه وحده يكفي لإطلاق الإصلاح الخلفي حتى مع
+# NEED فارغة.
 NEED_MESA=0
 [ "$mesa_missing" -eq 1 ] && NEED_MESA=1
 
@@ -594,21 +643,27 @@ if [ "${#NEED[@]}" -gt 0 ] || [ "$NEED_MESA" -eq 1 ]; then
         fi
         {
             echo "=== $(date '+%F %T') ensure-env background repair ==="
-            # Mesa Vulkan أولًا (قبل سكربتات NEED): تثبيت apt مباشر
-            # بمهل (update ‏900ث + install ‏600ث) بعد انتظار قفل
-            # apt أعلاه؛ والبروكسي مضبوط نظاميًا في
-            # /etc/apt/apt.conf.d/80hatch-egress-proxy فلا إعداد هنا.
-            # مهلة التحديث 900ث لأن apt-get update استغرق ~8.5 دقائق
-            # في 7 ديسمبر 2026 فتجاوز مهلة 300ث القديمة وفشل الإصلاح
-            # الخلفي قبل بدء التثبيت أصلًا (أُصلح يدويًا في المقدمة).
-            # يعاد فحصه بعد التثبيت (الحزمة + ICD) ويُسجَّل الفشل
-            # صراحةً بدل افتراض النجاح من خروج apt وحده.
+            # Mesa Vulkan أولًا (قبل سكربتات NEED): الحل الدائم
+            # (2026-12-12) استخراج الـ.deb إلى ~/opt/mesa بلا
+            # تثبيت نظامي — فينجو من مسح الريستارت التالي ولا
+            # يتكرر الانتظار. apt-get update بمهلة 900ث لأن
+            # التحديث استغرق ~8.5 دقائق في 7 ديسمبر 2026 فتجاوز
+            # مهلة 300ث القديمة وفشل الإصلاح الخلفي قبل البدء.
+            # إن فشل الاستخراج المنزلي يبقى تثبيت apt بديلًا
+            # أخيرًا (600ث) كما قبل. يعاد الفحص بعد كل خطوة
+            # ويُسجَّل الفشل صراحةً بدل افتراض النجاح.
             if [ "$NEED_MESA" -eq 1 ]; then
-                echo "--- mesa-vulkan-drivers (apt) ---"
+                echo "--- mesa-vulkan-drivers (apt download -> ~/opt/mesa) ---"
                 if $SUDO timeout 900 apt-get update -qq \
-                    && $SUDO timeout 600 apt-get install -y mesa-vulkan-drivers; then
+                    && mesa_home_restore; then
                     if mesa_vulkan_ok; then
-                        echo "--- mesa-vulkan-drivers: installed + ICD present ---"
+                        echo "--- mesa-vulkan: home ICD + libvulkan_lvp.so present ---"
+                    else
+                        echo "--- mesa-vulkan: extract exited 0 but check still fails ---"
+                    fi
+                elif $SUDO timeout 600 apt-get install -y mesa-vulkan-drivers; then
+                    if mesa_vulkan_ok; then
+                        echo "--- mesa-vulkan-drivers: installed + ICD present (fallback) ---"
                     else
                         echo "--- mesa-vulkan-drivers: install exited 0 but check still fails ---"
                     fi
