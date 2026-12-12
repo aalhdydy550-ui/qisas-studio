@@ -639,7 +639,7 @@ class TestGenerationConfig(unittest.TestCase):
             cfg = self._load(name)
             gen = cfg.get("generation") or {}
             self.assertEqual(gen.get("default_model"),
-                             "veo-3.1-fast", name)
+                             "veo-3.1-lite", name)
             self.assertEqual(gen.get("output_dir"),
                              "~/workspace/videos", name)
             self.assertEqual(gen.get("database_path"),

@@ -45,7 +45,8 @@ class TestEnsureConfigFile(unittest.TestCase):
             with open(target, encoding="utf-8") as f:
                 text = f.read()
             self.assertNotIn("~/workspace/studio", text)
-            self.assertIn("%s/runs" % td, text)
+            # runs_dir نسبي لمجلد الاستوديو منذ تدقيق 2026-12-12
+            self.assertIn('runs_dir: "runs"', text)
 
     def test_minimal_seed_without_example(self):
         with tempfile.TemporaryDirectory() as td:
