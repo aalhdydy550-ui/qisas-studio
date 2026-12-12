@@ -712,7 +712,27 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
                  # أوامر قراءة فقط من الأدوات الداخلية الصغيرة
                  # (جولة أنماط v0.1.68): بلا استرداد بيئة وبلا خادم.
                  "check-job", "show-latest", "rank-ideas")
-_READONLY_COMMANDS = ("version", "schema") + _NEW_COMMANDS
+_READONLY_COMMANDS = ("version", "schema", "settings",
+                     "trend-watch") + _NEW_COMMANDS
+
+
+def _is_readonly_invocation(args):
+    """هل هذا الاستدعاء قراءة فقط فلا يطلق استرداد بيئة؟
+
+    أوامر مختلطة (caption-qc/notify-outbox) قراءتها افتراضية
+    وكتابتها بعلم/أمر فرعي صريح — فالفحص على الاستدعاء نفسه
+    لا اسم الأمر وحده (تدقيق مستخدم جديد 12 ديسمبر: فحص
+    كابشن بسيط كان يطلق استعادة 300 ثانية لغياب melt).
+    """
+    if args.cmd in _READONLY_COMMANDS:
+        return True
+    if args.cmd == "caption-qc":
+        return not (getattr(args, "quarantine", False)
+                    or getattr(args, "fix_out", None)
+                    or getattr(args, "translate_out", None))
+    if args.cmd == "notify-outbox":
+        return getattr(args, "outbox_cmd", None) in ("list", "dead")
+    return False
 # "schema" قراءة فقط: يبني المحلل ويطبع JSON — بلا استرداد بيئة
 # ولا فحص أدوات حماية ولا تشغيل خادم؛ وإلا كسر تحذير البيئة
 # في حاوية نظيفة JSONَ المخطط (عيب CI #363 على v0.1.69).
@@ -3408,7 +3428,7 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
 
     if "youtube" in platforms:
         token = expand(cfg.get("publish", {}).get("youtube_token") or
-                       "~/workspace/studio/youtube-token.json")
+                       os.path.join(STUDIO_DIR, "youtube-token.json"))
 
         def _yt_attempt(route):
             if route == "api":
@@ -3587,7 +3607,7 @@ def cmd_publish_preflight(cfg, video, title, caption, tags=None,
                      == "supertonic-M1"):
             ai_voice = True
     token = expand(cfg.get("publish", {}).get("youtube_token") or
-                   "~/workspace/studio/youtube-token.json")
+                   os.path.join(STUDIO_DIR, "youtube-token.json"))
     try:
         yt_title = publish.build_youtube_title(title)
         yt_desc = publish.build_youtube_description(title, caption,
@@ -3623,7 +3643,7 @@ def cmd_youtube_auth(cfg, client_secrets=None, token=None):
         return 1
     secrets = expand(client_secrets or
                      cfg.get("publish", {}).get("youtube_client_secrets")
-                     or "~/workspace/studio/client_secrets.json")
+                     or os.path.join(STUDIO_DIR, "client_secrets.json"))
     from lib import accounts as accounts_lib
     token = expand(token or cfg.get("publish", {}).get("youtube_token")
                    or accounts_lib.DEFAULT_TOKEN_PATH)
@@ -9505,7 +9525,12 @@ def cmd_caption_qc(cfg, args, out):
     video = expand(args.video) if args.video else None
     if caption_file is None and video:
         caption_file = _qc.find_caption_file(video)
-    if not caption_file or not os.path.isfile(caption_file):
+    if caption_file and not os.path.isfile(caption_file):
+        return _emit_err(
+            out, "ملف الكابشن غير موجود: %s" % caption_file,
+            hint="تحقق من المسار، أو مرّر --video بملف "
+                 ".ass/.srt شقيق", code=2)
+    if not caption_file:
         return _emit_err(
             out, "لا ملف كابشن للفحص (مرّر --file أو --video "
                  "بملف .ass/.srt شقيق)",
@@ -9656,7 +9681,9 @@ def cmd_trend_watch(args, out):
     except (OSError, ValueError) as e:
         return _emit_err(out, "تعذّرت قراءة ملف الفيديوهات: %s" % e,
                          hint="JSON بقائمة [{title, channel, "
-                              "views, url}]", code=2)
+                              "views, url}] — عيّنة جاهزة: "
+                              "examples/trends-sample.json",
+                         code=2)
     videos = payload.get("videos") if isinstance(payload, dict) \
         else payload
     queue_text = ""
@@ -12015,7 +12042,7 @@ def main():
     # (إصلاح بطء بدء التشغيل 2026-11-26: version كان يستغرق 323ث).
     if args.cmd != "doctor":
         _ensure_environment(
-            read_only=(args.cmd in _READONLY_COMMANDS))
+            read_only=_is_readonly_invocation(args))
 
     # بوابة الترخيص (جولة v0.1.43): الاستخدام التجاري بعد 30 يومًا
     # من أول تشغيل يحتاج ترخيصًا مدفوعًا (1000 جنيه أفراد / 5000
