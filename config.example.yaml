@@ -88,7 +88,7 @@ video:
 paths:
   workspace: "~/workspace"
   videos_dir: "~/workspace/videos"
-  runs_dir: "~/workspace/studio/runs"
+  runs_dir: "runs"  # نسبي لمجلد الاستوديو
   # ملف طابور القصص لأمر run-queue (قصص «في الانتظار» بالترتيب).
   # اتركه فارغًا في تثبيت جديد — `queue add` ينشئ الطابور عند
   # أول قصة؛ وإن كان لديك ملف طابور ضع مساره هنا (مثال محلي:
@@ -102,8 +102,8 @@ publish:
   # يوتيوب (Data API v3): ملفا إعداد OAuth لمرة واحدة (انظر README).
   # لا تضع أي أسرار هنا — client_secrets.json وyoutube-token.json
   # ملفان منفصلان مستثنيان من النشر (.gitignore).
-  youtube_client_secrets: "~/workspace/studio/client_secrets.json"
-  youtube_token: "~/workspace/studio/youtube-token.json"
+  youtube_client_secrets: "client_secrets.json"  # نسبي لمجلد الاستوديو
+  youtube_token: "youtube-token.json"  # نسبي لمجلد الاستوديو
   youtube_privacy: "public"  # public/unlisted/private
   # معرّف قناة يوتيوب لأمر analyze (عام — ليس سرًا).
   youtube_channel_id: ""
@@ -139,11 +139,11 @@ veo:
 # (ينشئه عامل آخر في الجولة نفسها — سقف يومي + سقف لكل
 # مهمة + عتبة تنبيه 80%)، وهذا القسم يشير إليه فقط.
 generation:
-  # النموذج الافتراضي لتوليد الفيديو (Veo 3.1 Fast: كليب
-  # 8 ثوانٍ = 20 وحدة). ملاحظة: Fast يتقاعد 5 ديسمبر 2026
-  # (صفحة مساعدة Flow) — فجدول الأسعار في lib/cost_ledger.py
-  # وconfig/veo-budget.yaml هو المرجع عند التقاعد لا هذا السطر.
-  default_model: "veo-3.1-fast"
+  # النموذج الافتراضي لتوليد الفيديو (Veo 3.1 Lite: كليب
+  # 8 ثوانٍ = 10 وحدات — الأرخص الباقي بعد تقاعد Fast في
+  # 5 ديسمبر 2026؛ جدول الأسعار في lib/cost_ledger.py
+  # وconfig/veo-budget.yaml هو المرجع).
+  default_model: "veo-3.1-lite"
   # مجلد الإخراج الافتراضي للمقاطع المولدة (يطابق
   # paths.videos_dir — لا مسارين مختلفين).
   output_dir: "~/workspace/videos"

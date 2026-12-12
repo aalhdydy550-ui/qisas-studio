@@ -48,7 +48,22 @@ class NotifyOutbox:
         except (OSError, ValueError):
             return []
 
+    # سقف الاحتفاظ بالمسلَّمة: أثر تدقيق قصير بلا نمو لا نهائي
+    # لملف الصندوق (تدقيق مستخدم جديد 12 ديسمبر).
+    KEEP_DELIVERED = 100
+
+    def _prune_delivered(self):
+        delivered = [i for i in self._items
+                     if i.get("state") == "delivered"]
+        excess = len(delivered) - self.KEEP_DELIVERED
+        if excess <= 0:
+            return
+        drop = {id(i) for i in delivered[:excess]}
+        self._items = [i for i in self._items
+                       if id(i) not in drop]
+
     def _save(self):
+        self._prune_delivered()
         directory = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(directory, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")

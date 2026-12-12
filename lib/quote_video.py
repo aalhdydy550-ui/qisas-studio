@@ -97,10 +97,19 @@ DURATION_MID = 7
 DURATION_LONG = 8
 ALLOWED_DURATIONS = (6, 7, 8)
 
-DEFAULT_BANK_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "..", "studio-work", "quotes-daily", "QUOTES-AR.md")
-DEFAULT_BANK_PATH = os.path.normpath(DEFAULT_BANK_PATH)
+_STUDIO_DIR = os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))
+_OWNER_BANK_PATH = os.path.normpath(os.path.join(
+    _STUDIO_DIR, "..", "studio-work", "quotes-daily",
+    "QUOTES-AR.md"))
+_SHIPPED_BANK_PATH = os.path.join(_STUDIO_DIR, "assets",
+                                  "QUOTES-AR.md")
+# بنك المالك خارج المستودع يُفضَّل إن وُجد؛ وإلا البنك
+# النموذجي المشحون — فلا ينهار الأمر عند مستخدم جديد
+# (تدقيق 12 ديسمبر: الافتراضي كان خارج المستودع فقط).
+DEFAULT_BANK_PATH = (_OWNER_BANK_PATH
+                     if os.path.isfile(_OWNER_BANK_PATH)
+                     else _SHIPPED_BANK_PATH)
 
 # علامات نهاية العبارة (للكسر عند حدود عبارات طبيعية) — قاعدة
 # lib.hook_title نفسها.
