@@ -246,11 +246,11 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py scene-plan --story 4` | Scene plan before spending any credits |
 | `python3 studio.py balance --cap 600` | Veo spend cap |
 
-### Discovering commands — a map of the 158 commands
+### Discovering commands — a map of the 162 commands
 Current version: **0.1.70**.
-Automated tests green: **6124**.
+Automated tests green: **6139**.
 
-The tool has 158 commands; these three reveal the map:
+The tool has 162 commands; these three reveal the map:
 
 | Command | What it does |
 |---|---|
@@ -269,7 +269,7 @@ The tool has 158 commands; these three reveal the map:
 4. **Do not touch the real queue or published videos in your
    experiments** — test data only.
 5. Before any upload to GitHub, verify:
-   `git check-ignore client_secrets.json youtube-token.json config.yaml .env`
+   `git check-ignore client_secrets.json youtube-token.json config.yaml .env` (YouTube secrets live outside the tree in `~/.config/qisas-studio/` — never put them inside it)
    — all of them must show as ignored.
 
 ## 11) Troubleshooting

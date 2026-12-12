@@ -270,6 +270,15 @@ EN_VOICE_LICENSE_NOTE = ("الصوت الإنجليزي للاستخدام ال�
                          "فقط (CC BY-NC-SA 4.0) — لا يُستخدم لفيديوهات "
                          "عملاء مدفوعة")
 STUDIO_DIR = os.path.dirname(os.path.abspath(__file__))
+# أسرار يوتيوب OAuth تعيش خارج شجرة المستودع (قرار 2026-12-12
+# «اعمل الاحسن» بعد تدقيق مستخدم جديد الثاني): مجلد إعداد
+# المستخدم القياسي، لا مجلد منشور قد يُرفع بالخطأ. نفس المكان
+# في lib/accounts.py (DEFAULT_TOKEN_PATH/DEFAULT_CLIENT_SECRETS_PATH).
+SECRETS_DIR = os.path.expanduser("~/.config/qisas-studio")
+DEFAULT_CLIENT_SECRETS_PATH = os.path.join(SECRETS_DIR,
+                                           "client_secrets.json")
+DEFAULT_YOUTUBE_TOKEN_PATH = os.path.join(SECRETS_DIR,
+                                          "youtube-token.json")
 # سجل مزامنة GitHub المحلي (يكتبه سكربت الرفع في ~/workspace) —
 # مصدر سطر «حالة البعيد» في أمر `version` (قراءة محلية فقط،
 # بلا شبكة إجبارية).
@@ -348,9 +357,8 @@ DEFAULTS = {
               "queue_file": ""},
     "publish": {"page_id": "",
                 "youtube_client_secrets":
-                    os.path.join(STUDIO_DIR, "client_secrets.json"),
-                "youtube_token": os.path.join(STUDIO_DIR,
-                                               "youtube-token.json"),
+                    DEFAULT_CLIENT_SECRETS_PATH,
+                "youtube_token": DEFAULT_YOUTUBE_TOKEN_PATH,
                 "youtube_privacy": "public",
                 # بلا قناة افتراضية (ج5): كانت معرّف قناة المالك،
                 # فيحلّل `analyze` قناته بصمت؛ والفراغ يرجع
@@ -713,7 +721,8 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
                  # (جولة أنماط v0.1.68): بلا استرداد بيئة وبلا خادم.
                  "check-job", "show-latest", "rank-ideas")
 _READONLY_COMMANDS = ("version", "schema", "settings",
-                     "trend-watch") + _NEW_COMMANDS
+                     "trend-watch", "compress-output",
+                     "tools-compact") + _NEW_COMMANDS
 
 
 def _is_readonly_invocation(args):
@@ -732,6 +741,10 @@ def _is_readonly_invocation(args):
                     or getattr(args, "translate_out", None))
     if args.cmd == "notify-outbox":
         return getattr(args, "outbox_cmd", None) in ("list", "dead")
+    if args.cmd == "puppet":
+        return getattr(args, "puppet_cmd", None) == "poses"
+    if args.cmd == "stage-gate":
+        return getattr(args, "gate_cmd", None) == "status"
     return False
 # "schema" قراءة فقط: يبني المحلل ويطبع JSON — بلا استرداد بيئة
 # ولا فحص أدوات حماية ولا تشغيل خادم؛ وإلا كسر تحذير البيئة
@@ -3428,7 +3441,7 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
 
     if "youtube" in platforms:
         token = expand(cfg.get("publish", {}).get("youtube_token") or
-                       os.path.join(STUDIO_DIR, "youtube-token.json"))
+                       DEFAULT_YOUTUBE_TOKEN_PATH)
 
         def _yt_attempt(route):
             if route == "api":
@@ -3607,7 +3620,7 @@ def cmd_publish_preflight(cfg, video, title, caption, tags=None,
                      == "supertonic-M1"):
             ai_voice = True
     token = expand(cfg.get("publish", {}).get("youtube_token") or
-                   os.path.join(STUDIO_DIR, "youtube-token.json"))
+                   DEFAULT_YOUTUBE_TOKEN_PATH)
     try:
         yt_title = publish.build_youtube_title(title)
         yt_desc = publish.build_youtube_description(title, caption,
@@ -3643,7 +3656,7 @@ def cmd_youtube_auth(cfg, client_secrets=None, token=None):
         return 1
     secrets = expand(client_secrets or
                      cfg.get("publish", {}).get("youtube_client_secrets")
-                     or os.path.join(STUDIO_DIR, "client_secrets.json"))
+                     or DEFAULT_CLIENT_SECRETS_PATH)
     from lib import accounts as accounts_lib
     token = expand(token or cfg.get("publish", {}).get("youtube_token")
                    or accounts_lib.DEFAULT_TOKEN_PATH)
@@ -9738,6 +9751,161 @@ def cmd_transcode(args, out):
     return _emit_ok(out, result, human="\n".join(lines))
 
 
+def cmd_compress_output(args, out):
+    """ضغط مخرجات أمر مطوّل إلى ملخص حتمي (lib/output_compress)."""
+    from lib import output_compress as _oc
+    if args.file == "-":
+        text = sys.stdin.read()
+    else:
+        try:
+            with open(expand(args.file), encoding="utf-8",
+                      errors="replace") as fh:
+                text = fh.read()
+        except OSError as e:
+            return _emit_err(out, "تعذّرت قراءة ملف المخرجات: %s" % e,
+                             hint="مرّر --file - للقراءة من stdin",
+                             code=2)
+    try:
+        if args.command:
+            result = _oc.compress_command_output(
+                args.command, text, kind=args.kind)
+        else:
+            result = _oc.compress_output(text, kind=args.kind)
+    except ValueError as e:
+        return _emit_err(out, str(e), code=2)
+    if args.detail:
+        result = _oc.request_raw(result, args.detail) \
+            if _oc.needs_raw(result, args.detail) else result
+    lines = [result["summary"]]
+    lines.extend("  فشل: %s" % f for f in result["failures"])
+    lines.append("أسطر محذوفة: %d" % result["dropped_lines"])
+    return _emit_ok(out, result, human="\n".join(lines))
+
+
+def cmd_tools_compact(args, out, parser=None):
+    """اكتشاف أدوات مضغوط: أسماء/تفصيل واحد/تعليمات أساسية."""
+    from lib import compact_tools as _ct
+    try:
+        if args.tools_cmd == "describe":
+            text = _ct.describe_tool(args.name, parser=parser)
+            return _emit_ok(out, {"name": args.name, "detail": text},
+                            human=text)
+        if args.tools_cmd == "instructions":
+            text = _ct.compact_instructions(parser=parser)
+            return _emit_ok(out, {"instructions": text}, human=text)
+        names = _ct.list_tool_names(parser=parser)
+    except _ct.CompactToolsError as e:
+        return _emit_err(out, str(e),
+                         hint="جرّب: tools-compact list", code=2)
+    return _emit_ok(out, {"tools": names, "count": len(names)},
+                    human="\n".join(names))
+
+
+def cmd_puppet(args, out):
+    """دمية ستيكمان: سرد الأوضاع أو ريندر إطارات PNG + QA."""
+    from lib import code_animation as _ca
+    if args.puppet_cmd == "poses":
+        names = list(_ca.POSE_NAMES)
+        return _emit_ok(out, {"poses": names},
+                        human="\n".join(names))
+    try:
+        puppet = _ca.build_puppet(args.name)
+        result = _ca.render_frames(puppet, fps=args.fps)
+    except ValueError as e:
+        return _emit_err(out, str(e), code=2)
+    out_dir = expand(args.out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    for i, frame in enumerate(result["frames"]):
+        frame.save(os.path.join(out_dir, "frame-%04d.png" % i))
+    result["beauty"].save(os.path.join(out_dir, "beauty.png"))
+    result["identity"].save(os.path.join(out_dir, "identity.png"))
+    qa = result["qa"]
+    with open(os.path.join(out_dir, "qa.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump(qa, fh, ensure_ascii=False, indent=1, default=str)
+    doc = {"out_dir": out_dir, "frame_count": result["frame_count"],
+           "fps": result["fps"], "size": list(result["size"]),
+           "qa": qa}
+    human = ("رُندرت %d إطارًا في %s (+ beauty/identity/qa.json) — "
+             "QA الآلي يسمح بالمراجعة البصرية فقط ولا يعني قبولًا"
+             % (result["frame_count"], out_dir))
+    return _emit_ok(out, doc, human=human)
+
+
+def _stage_gate_load(path):
+    from lib import stage_gate as _sg
+    if not os.path.isfile(path):
+        return _sg.StageGate()
+    with open(path, encoding="utf-8") as fh:
+        return _sg.StageGate.from_dict(json.load(fh))
+
+
+def cmd_stage_gate(args, out):
+    """بوابة إنتاج مرحلية بحالة محفوظة: doctor→…→render-check."""
+    from lib import stage_gate as _sg
+    state_path = expand(args.state) if args.state else os.path.join(
+        STUDIO_DIR, "runs", "stage-gate.json")
+    if args.gate_cmd == "reset":
+        if os.path.isfile(state_path):
+            os.remove(state_path)
+        return _emit_ok(out, {"state": "doctor", "reset": True},
+                        human="أُعيدت البوابة إلى doctor وحُذف %s"
+                              % state_path)
+    try:
+        gate = _stage_gate_load(state_path)
+    except (OSError, ValueError, _sg.StageGateError) as e:
+        return _emit_err(out, "حالة البوابة تالفة (%s): %s"
+                         % (state_path, e),
+                         hint="stage-gate reset لبدء نظيف", code=2)
+    if args.gate_cmd == "status":
+        report = gate.report()
+        return _emit_ok(
+            out, report,
+            human="الحالة: %s — موافقة صالحة: %s"
+                  % (report["state"],
+                     "نعم" if report["approved"] else "لا"))
+    try:
+        if args.gate_cmd in ("doctor", "validate"):
+            with open(expand(args.input), encoding="utf-8") as fh:
+                payload = json.load(fh)
+            if not isinstance(payload, dict):
+                raise ValueError("ملف الإدخال يجب أن يكون قاموس JSON")
+            if args.gate_cmd == "doctor":
+                gate.run_doctor(payload)
+            else:
+                gate.run_validate(payload)
+        elif args.gate_cmd == "preview":
+            sample = expand(args.sample)
+            if not os.path.isfile(sample):
+                raise ValueError("ملف العينة غير موجود: %s" % sample)
+            gate.make_preview(sample, seconds=args.seconds)
+        elif args.gate_cmd == "approve":
+            settings = {}
+            if args.settings:
+                with open(expand(args.settings),
+                          encoding="utf-8") as fh:
+                    settings = json.load(fh)
+            gate.approve(args.note, settings=settings)
+        elif args.gate_cmd == "render":
+            gate.render()
+    except (OSError, ValueError, _sg.StageGateError) as e:
+        # فشل مغلق: الحالة بعد الإبطال تُحفظ كما هي (preview)
+        # فلا تضيع حقيقة الإبطال بين الاستدعاءات.
+        os.makedirs(os.path.dirname(state_path) or ".",
+                    exist_ok=True)
+        with open(state_path, "w", encoding="utf-8") as fh:
+            json.dump(gate.to_dict(), fh, ensure_ascii=False)
+        return _emit_err(out, str(e),
+                         hint="stage-gate status لعرض الحالة",
+                         code=1)
+    os.makedirs(os.path.dirname(state_path) or ".", exist_ok=True)
+    with open(state_path, "w", encoding="utf-8") as fh:
+        json.dump(gate.to_dict(), fh, ensure_ascii=False)
+    report = gate.report()
+    return _emit_ok(out, report,
+                    human="الحالة الآن: %s" % report["state"])
+
+
 def cmd_trend_radar(args, out):
     """رادار الترندات والأفكار (بحث يوتيوب واحد لكل تشغيل)."""
     from lib import trend_radar as _tr
@@ -11928,6 +12096,84 @@ def main():
     p.add_argument("--out", required=True, help="فيديو الخرج")
     p.add_argument("--route", default="auto",
                    help="auto (السلسلة) أو libx264/libx265/mpeg4")
+    # توصيل الوحدات المكتبية (2026-12-12 «اعمل الاحسن»).
+    p = sub.add_parser("compress-output",
+                       help="ضغط مخرجات أمر مطوّل إلى ملخص حتمي "
+                            "يبقي الفشل والعدّادات")
+    p.add_argument("--file", required=True,
+                   help="ملف مخرجات خام (أو - للقراءة من stdin)")
+    p.add_argument("--kind",
+                   choices=["unittest", "build", "file_list",
+                            "error", "generic"],
+                   help="نمط المخرجات (الافتراضي: اكتشاف تلقائي)")
+    p.add_argument("--command",
+                   help="الأمر المنتج للمخرجات — يُفحص ضد قائمة "
+                        "سماح القراءة/البناء/الاختبار قبل الضغط")
+    p.add_argument("--detail",
+                   help="تفصيل مطلوب: إن حذفه الملخص أُعلن "
+                        "raw_needed بدل اختراع رقم")
+    p = sub.add_parser("tools-compact",
+                       help="اكتشاف أدوات مضغوط: أسماء كل الأوامر، "
+                            "أو تفصيل أمر واحد، أو تعليمات "
+                            "الأوامر الأساسية فقط")
+    _sp = p.add_subparsers(dest="tools_cmd", required=True)
+    _sp.add_parser("list", help="أسماء كل الأدوات بلا تفاصيل")
+    _p = _sp.add_parser("describe", help="التفصيل الكامل لأداة واحدة")
+    _p.add_argument("name", help="اسم الأمر (مثل doctor أو "
+                                 "«usage caps»)")
+    _sp.add_parser("instructions",
+                   help="تعليمات مضغوطة: الأوامر الأساسية فقط")
+    p = sub.add_parser("puppet",
+                       help="دمية ستيكمان ثنائية الأبعاد: الأوضاع "
+                            "أو ريندر إطارات PNG مع QA")
+    _sp = p.add_subparsers(dest="puppet_cmd", required=True)
+    _sp.add_parser("poses", help="الأوضاع الخمسة المؤلَّفة")
+    _p = _sp.add_parser("render",
+                        help="ريندر إطارات عبر الأوضاع الخمسة "
+                             "(QA للمراجعة البصرية فقط)")
+    _p.add_argument("--out-dir", required=True,
+                    help="مجلد خرج الإطارات وbeauty/identity/qa")
+    _p.add_argument("--name", default="puppet",
+                    help="اسم حزمة الشخصية (الافتراضي puppet)")
+    _p.add_argument("--fps", type=int, default=12,
+                    help="إطارات بالثانية 1..120 (الافتراضي 12)")
+    p = sub.add_parser("stage-gate",
+                       help="بوابة إنتاج مرحلية بحالة محفوظة: "
+                            "doctor ثم validate ثم preview ثم "
+                            "approve ثم render — تغيير العينة أو "
+                            "الإعدادات يُبطل الموافقة")
+    _sp = p.add_subparsers(dest="gate_cmd", required=True)
+    for _name, _help in (("status", "الحالة الحالية والموافقة"),
+                         ("reset", "حذف الحالة والبدء من doctor")):
+        _p = _sp.add_parser(_name, help=_help)
+        _p.add_argument("--state",
+                        help="ملف الحالة (الافتراضي "
+                             "runs/stage-gate.json)")
+    for _name, _help in (
+            ("doctor", "مرحلة الاعتماديات: قاموس JSON اسم←قيمة"),
+            ("validate", "مرحلة التحقق: قاموس JSON مدخلات "
+                         "(مسارات ملفات تُفحص وجودها)")):
+        _p = _sp.add_parser(_name, help=_help)
+        _p.add_argument("--input", required=True,
+                        help="ملف JSON قاموس المدخلات")
+        _p.add_argument("--state", help="ملف الحالة")
+    _p = _sp.add_parser("preview",
+                        help="تسجيل عينة أول ثوانٍ للمراجعة")
+    _p.add_argument("--sample", required=True, help="ملف العينة")
+    _p.add_argument("--seconds", type=int, default=20,
+                    help="مدة العينة بالثواني (الافتراضي 20)")
+    _p.add_argument("--state", help="ملف الحالة")
+    _p = _sp.add_parser("approve",
+                        help="اعتماد العينة المراجَعة بإعداداتها")
+    _p.add_argument("--note", required=True, help="ملاحظة الاعتماد")
+    _p.add_argument("--settings",
+                    help="ملف JSON إعدادات الإنتاج المرتبطة")
+    _p.add_argument("--state", help="ملف الحالة")
+    _p = _sp.add_parser("render",
+                        help="تحقق بوابة الإنتاج: لا مرور بلا "
+                             "موافقة صالحة (الريندر نفسه في "
+                             "assemble/run)")
+    _p.add_argument("--state", help="ملف الحالة")
     p = sub.add_parser("code-graph",
                        help="رسم الكود المعرفي: عقد وحواف من ast")
     p.add_argument("--root", default=None,
@@ -12195,6 +12441,14 @@ def main():
         return cmd_settings(cfg, args, _out)
     if args.cmd == "transcode":
         return cmd_transcode(args, _out)
+    if args.cmd == "compress-output":
+        return cmd_compress_output(args, _out)
+    if args.cmd == "tools-compact":
+        return cmd_tools_compact(args, _out, parser=ap)
+    if args.cmd == "puppet":
+        return cmd_puppet(args, _out)
+    if args.cmd == "stage-gate":
+        return cmd_stage_gate(args, _out)
     if args.cmd == "code-graph":
         return cmd_code_graph(args, _out)
     if args.cmd == "ops":
