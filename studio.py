@@ -2377,7 +2377,7 @@ def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
 # ---------------------------------------------------------------- doctor
 def cmd_check(cfg, video, long_mode=False, cut_mode=False,
               as_json=False, captions_dir=None, avatar_image=None,
-              aspect_policy="native", out=None):
+              aspect_policy="native", caption_qc=True, out=None):
     """فحص جودة فيديو قبل النشر (تقرير عربي PASS/FAIL).
 
     يرجع 0 إن نجحت كل الفحوصات، و1 عند أي فشل (أو تعذر القراءة).
@@ -2455,6 +2455,23 @@ def cmd_check(cfg, video, long_mode=False, cut_mode=False,
     except Exception as e:
         if not _json:
             print("تحذير: تعذرت بوابة السرد (%s)" % e)
+    # بوابة بنية الكابشن (جولة التكييف الشامل — نمط Y2A-Auto):
+    # ملف كابشن شقيق (.ass/.srt) يُفحص خطه الزمني قبل النشر؛
+    # بلا ملف تُتخطى بصمت، والتعطيل صريح بـ --no-caption-qc.
+    try:
+        from lib import caption_timeline_qc as _cap_qc
+        _gate = _cap_qc.gate_check(expand(video),
+                                   captions_dir=captions_dir,
+                                   enabled=caption_qc)
+        if _gate is not None:
+            result["checks"].append(
+                {"name": _gate["name"], "ok": _gate["ok"],
+                 "detail": _gate["detail"]})
+            result["passed"] = all(c["ok"]
+                                   for c in result["checks"])
+    except Exception as e:
+        if not _json:
+            print("تحذير: تعذرت بوابة بنية الكابشن (%s)" % e)
     # عيّنة سلوكية (جولة v0.1.37 — مقترح tinker رقم 6): 3 لقطات
     # + معاينة 3 ثوانٍ في runs/samples/<اسم الفيديو>/ — للمراجعة
     # البصرية السريعة بلا فتح الفيديو كاملًا. لا تؤثر في النتيجة.
@@ -3106,7 +3123,8 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 schedule=None, privacy=None, tags=None, dry_run=False,
                 skip_check=False, skip_caption_check=False,
                 allow_missing_manifest=False, generate_meta=False,
-                part=1, parts=1, lang="ar", ai_voice=False, out=None):
+                part=1, parts=1, lang="ar", ai_voice=False,
+                caption_qc=True, out=None):
     """انشر فيديوًا واحدًا على فيسبوك و/أو يوتيوب.
 
     يرجع 0 فقط إن نُشر على كل المنصات المطلوبة فعلًا؛ وإن نُشر بعضها
@@ -3186,6 +3204,15 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
         print(i18n_lib.t("publish_meta_generated", lang,
                          _meta.get("source"), title))
     tags = tags if tags is not None else list(YT_DEFAULT_TAGS)
+    # دمج وسوم بحدود المنصة (جولة التكييف الشامل — نمط
+    # Y2A-Auto): الثابتة أولًا والمولّدة تملأ الباقي بسقف
+    # يوتيوب؛ وسوم المستخدم الصريحة تُسقَّف وتُزال مكرراتها فقط.
+    from lib import tag_merge as _tag_merge
+    if generate_meta or tags == list(YT_DEFAULT_TAGS):
+        tags = _tag_merge.merge_tags(list(YT_DEFAULT_TAGS), tags,
+                                     "youtube")
+    else:
+        tags = _tag_merge.merge_tags(tags, [], "youtube")
     fb_caption = yt_desc = yt_title = None
     try:
         if "facebook" in platforms:
@@ -3258,6 +3285,20 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 hint="شغّل `python3 studio.py check --video %s` لرؤية "
                      "الفحوصات الفاشلة" % video,
                 code=1)
+    # بوابة بنية الكابشن (جولة التكييف الشامل): ملف كابشن شقيق
+    # فاشل البنية يحجب النشر قبل أي رفع؛ بلا ملف لا أثر،
+    # والتعطيل صريح بـ --no-caption-qc.
+    if caption_qc and not skip_check:
+        from lib import caption_timeline_qc as _cap_qc
+        _gate = _cap_qc.gate_check(video, enabled=True)
+        if _gate is not None:
+            print(_gate["detail"])
+            if not _gate["ok"]:
+                return _emit_err(
+                    out, _gate["detail"],
+                    hint="أصلح ملف الكابشن الشقيق أو عطّل البوابة "
+                         "صراحة بـ --no-caption-qc",
+                    code=1, human=False)
     if dry_run:
         print(i18n_lib.t("publish_dry_header", lang))
         if "facebook" in platforms:
@@ -3353,55 +3394,77 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
             print(i18n_lib.t("publish_fb_failed", lang, e))
             results["facebook"] = {"state": "failed", "error": str(e)}
             ok = False
+    # مسارات رفع احتياطية (جولة التكييف الشامل — نمط Y2A-Auto):
+    # مسار API أولًا، وفشله (لا توكن/رفض) يسقط لحزمة يدوية
+    # جاهزة بدل فشل عارٍ، مع سجل محاولات في النتيجة والتقرير.
+    from lib import route_fallback as _routes
+
+    def _route_log_ar(platform_ar, log):
+        for entry in log:
+            if not entry["ok"]:
+                print("مسار %s «%s» فشل: %s — جرّب الاحتياطي"
+                      % (platform_ar, entry["route"],
+                         entry["detail"]))
+
     if "youtube" in platforms:
         token = expand(cfg.get("publish", {}).get("youtube_token") or
                        "~/workspace/studio/youtube-token.json")
-        if os.path.isfile(token):
-            try:
-                res = publish.upload_youtube(
-                    video, yt_title, yt_desc, tags, privacy, schedule,
-                    thumbnail=thumb, token=token)
-                print(i18n_lib.t("publish_yt_done", lang, res["url"]))
-                results["youtube"] = {"state": "published",
-                                      "url": res["url"]}
-                if schedule:
-                    print(i18n_lib.t("publish_scheduled_at", lang,
-                                     publish.format_schedule(schedule)))
-            except publish.PublishError as e:
-                print(i18n_lib.t("publish_yt_failed", lang, e))
-                results["youtube"] = {"state": "failed",
-                                      "error": str(e)}
-                ok = False
-        else:
+
+        def _yt_attempt(route):
+            if route == "api":
+                if not os.path.isfile(token):
+                    return False, "لا ملف توكن يوتيوب"
+                try:
+                    return True, publish.upload_youtube(
+                        video, yt_title, yt_desc, tags, privacy,
+                        schedule, thumbnail=thumb, token=token)
+                except publish.PublishError as e:
+                    return False, str(e)
             bundle_dir = os.path.join(
                 expand(cfg["paths"]["videos_dir"]),
                 "publish-%s-youtube"
                 % time.strftime("%Y%m%d-%H%M%S"))
-            bundle = publish.write_youtube_bundle(
+            return True, {"bundle": publish.write_youtube_bundle(
                 bundle_dir, video, yt_title, yt_desc, tags, privacy,
-                schedule, thumbnail=thumb)
+                schedule, thumbnail=thumb)}
+
+        _route, _value, _log = _routes.run_route_chain(
+            ["api", "bundle"], _yt_attempt)
+        _route_log_ar("يوتيوب", _log)
+        if _route == "api":
+            print(i18n_lib.t("publish_yt_done", lang, _value["url"]))
+            results["youtube"] = {"state": "published",
+                                  "url": _value["url"],
+                                  "route": _route, "route_log": _log}
+            if schedule:
+                print(i18n_lib.t("publish_scheduled_at", lang,
+                                 publish.format_schedule(schedule)))
+        elif _route == "bundle":
             print(i18n_lib.t("publish_yt_no_creds", lang))
-            print(i18n_lib.t("publish_bundle_ready", lang, bundle))
+            print(i18n_lib.t("publish_bundle_ready", lang,
+                             _value["bundle"]))
             print(i18n_lib.t("publish_yt_auth_hint", lang))
-            results["youtube"] = {"state": "bundle", "bundle": bundle}
+            results["youtube"] = {"state": "bundle",
+                                  "bundle": _value["bundle"],
+                                  "route": _route, "route_log": _log}
+            ok = False
+        else:
+            results["youtube"] = {"state": "failed",
+                                  "error": _log[-1]["detail"],
+                                  "route_log": _log}
             ok = False
     if "tiktok" in platforms:
         token = social_lib.load_token("tiktok")
-        if token:
-            try:
-                res = social_lib.upload_tiktok(video, title, caption,
-                                               token)
-                _norm = social_lib.normalize_result("tiktok", res)
-                print(social_lib.format_result(_norm))
-                results["tiktok"] = {"state": "published",
-                                     "url": _norm.get("url")}
-                print(i18n_lib.t("publish_check_verify_fb", lang))
-            except social_lib.SocialPublishError as e:
-                print(i18n_lib.t("publish_tiktok_failed", lang, e))
-                results["tiktok"] = {"state": "failed",
-                                     "error": str(e)}
-                ok = False
-        else:
+
+        def _tt_attempt(route):
+            if route == "api":
+                if not token:
+                    return False, "لا توكن تيك توك"
+                try:
+                    return True, social_lib.upload_tiktok(
+                        video, title, caption, token)
+                except social_lib.SocialPublishError as e:
+                    return False, str(e)
             bundle_dir = os.path.join(
                 expand(cfg["paths"]["videos_dir"]),
                 "publish-%s-tiktok" % time.strftime("%Y%m%d-%H%M%S"))
@@ -3409,54 +3472,89 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 payload = social_lib.tiktok_init_payload(
                     video, title, caption)
             except social_lib.SocialPublishError as e:
-                return _emit_err(
-                    out, i18n_lib.t("publish_tiktok_build_fail", lang, e),
-                    hint="راجع بيانات النشر (العنوان والكابشن)",
-                    code=1)
-            bundle = social_lib.write_social_bundle(
-                bundle_dir, "tiktok", video, title, caption, payload)
+                return False, str(e)
+            return True, {"bundle": social_lib.write_social_bundle(
+                bundle_dir, "tiktok", video, title, caption, payload)}
+
+        _route, _value, _log = _routes.run_route_chain(
+            ["api", "bundle"], _tt_attempt)
+        _route_log_ar("تيك توك", _log)
+        if _route == "api":
+            _norm = social_lib.normalize_result("tiktok", _value)
+            print(social_lib.format_result(_norm))
+            results["tiktok"] = {"state": "published",
+                                 "url": _norm.get("url"),
+                                 "route": _route, "route_log": _log}
+            print(i18n_lib.t("publish_check_verify_fb", lang))
+        elif _route == "bundle":
             print(i18n_lib.t("publish_tiktok_no_token", lang))
-            print(i18n_lib.t("publish_bundle_ready", lang, bundle))
+            print(i18n_lib.t("publish_bundle_ready", lang,
+                             _value["bundle"]))
             print(social_lib.setup_steps("tiktok"))
-            results["tiktok"] = {"state": "bundle", "bundle": bundle}
+            results["tiktok"] = {"state": "bundle",
+                                 "bundle": _value["bundle"],
+                                 "route": _route, "route_log": _log}
+            ok = False
+        else:
+            print(i18n_lib.t("publish_tiktok_failed", lang,
+                             _log[-1]["detail"]))
+            results["tiktok"] = {"state": "failed",
+                                 "error": _log[-1]["detail"],
+                                 "route_log": _log}
             ok = False
     if "instagram" in platforms:
         ig_user_id = (cfg.get("publish") or {}).get("instagram_user_id")
         token = social_lib.load_token("instagram")
-        if token and ig_user_id:
-            try:
-                res = social_lib.upload_instagram(
-                    video, title, caption, ig_user_id, token)
-                _norm = social_lib.normalize_result("instagram", res)
-                print(social_lib.format_result(_norm))
-                results["instagram"] = {"state": "published",
-                                        "url": _norm.get("url")}
-                print(i18n_lib.t("publish_check_verify_ig", lang))
-            except social_lib.SocialPublishError as e:
-                print(i18n_lib.t("publish_ig_failed", lang, e))
-                results["instagram"] = {"state": "failed",
-                                        "error": str(e)}
-                ok = False
-        else:
+
+        def _ig_attempt(route):
+            if route == "api":
+                if not (token and ig_user_id):
+                    return False, "لا توكن/معرّف إنستغرام"
+                try:
+                    return True, social_lib.upload_instagram(
+                        video, title, caption, ig_user_id, token)
+                except social_lib.SocialPublishError as e:
+                    return False, str(e)
             bundle_dir = os.path.join(
                 expand(cfg["paths"]["videos_dir"]),
-                "publish-%s-instagram" % time.strftime("%Y%m%d-%H%M%S"))
+                "publish-%s-instagram"
+                % time.strftime("%Y%m%d-%H%M%S"))
             try:
                 payload = social_lib.instagram_reel_payload(
                     video, title, caption, ig_user_id)
             except social_lib.SocialPublishError as e:
-                return _emit_err(
-                    out, i18n_lib.t("publish_ig_build_fail", lang, e),
-                    hint="راجع بيانات النشر ومعرّف حساب إنستغرام",
-                    code=1)
-            bundle = social_lib.write_social_bundle(
-                bundle_dir, "instagram", video, title, caption, payload,
-                ig_user_id=ig_user_id)
+                return False, str(e)
+            return True, {"bundle": social_lib.write_social_bundle(
+                bundle_dir, "instagram", video, title, caption,
+                payload, ig_user_id=ig_user_id)}
+
+        _route, _value, _log = _routes.run_route_chain(
+            ["api", "bundle"], _ig_attempt)
+        _route_log_ar("إنستغرام", _log)
+        if _route == "api":
+            _norm = social_lib.normalize_result("instagram", _value)
+            print(social_lib.format_result(_norm))
+            results["instagram"] = {"state": "published",
+                                    "url": _norm.get("url"),
+                                    "route": _route,
+                                    "route_log": _log}
+            print(i18n_lib.t("publish_check_verify_ig", lang))
+        elif _route == "bundle":
             print(i18n_lib.t("publish_ig_no_token", lang))
-            print(i18n_lib.t("publish_bundle_ready", lang, bundle))
+            print(i18n_lib.t("publish_bundle_ready", lang,
+                             _value["bundle"]))
             print(social_lib.setup_steps("instagram"))
             results["instagram"] = {"state": "bundle",
-                                    "bundle": bundle}
+                                    "bundle": _value["bundle"],
+                                    "route": _route,
+                                    "route_log": _log}
+            ok = False
+        else:
+            print(i18n_lib.t("publish_ig_failed", lang,
+                             _log[-1]["detail"]))
+            results["instagram"] = {"state": "failed",
+                                    "error": _log[-1]["detail"],
+                                    "route_log": _log}
             ok = False
     if ok:
         return _emit_ok(out, {"video": video, "platforms": results,
@@ -9398,6 +9496,221 @@ def cmd_comment_triage(args, out):
     return _emit_ok(out, doc, human=human)
 
 
+
+# ---------------------------------- جولة التكييف الشامل (Y2A-Auto)
+def cmd_caption_qc(cfg, args, out):
+    """بوابة بنية الكابشن: فحص خط زمني لملف ASS/SRT قبل الحرق."""
+    from lib import caption_timeline_qc as _qc
+    caption_file = expand(args.file) if args.file else None
+    video = expand(args.video) if args.video else None
+    if caption_file is None and video:
+        caption_file = _qc.find_caption_file(video)
+    if not caption_file or not os.path.isfile(caption_file):
+        return _emit_err(
+            out, "لا ملف كابشن للفحص (مرّر --file أو --video "
+                 "بملف .ass/.srt شقيق)",
+            hint="مثال: caption-qc --file caps.ass --duration 55",
+            code=2)
+    duration = args.duration
+    if duration is None and video:
+        duration = _qc.probe_duration_s(video)
+    if not duration:
+        return _emit_err(
+            out, "مدة الفيديو لازمة لحساب التغطية والذيل",
+            hint="مرّر --duration بالثواني أو --video قابلًا "
+                 "لقراءة ffprobe", code=2)
+    cues = _qc.load_cues_file(caption_file)
+    report = _qc.check_timeline(cues, duration)
+    allowed, reason = _qc.burn_gate(not args.disable, report)
+    doc = {"caption_file": caption_file, "duration_s": duration,
+           "report": report, "gate": {"allowed": allowed,
+                                      "reason": reason}}
+    lines = ["فحص بنية الكابشن %s (%.0fث): %s"
+             % (os.path.basename(caption_file), duration,
+                report["outcome"]),
+             "  تغطية %.0f%%، أكبر فجوة %.1fث، ذيل %.1fث، "
+             "%d عبارة، مشوّهة %d، صفرية المدة %d"
+             % (report["coverage_ratio"] * 100,
+                report["max_gap_s"], report.get("tail_blank_s", 0),
+                report["cue_count"], report["malformed"],
+                report["zero_duration"])]
+    if report["problems"]:
+        lines.append("  المشاكل: %s"
+                     % "، ".join(report["problems"]))
+    if not allowed and args.quarantine:
+        quarantined = _qc.quarantine_rejected(caption_file)
+        doc["quarantined"] = quarantined
+        lines.append("  حُجر المرفوض: %s" % quarantined)
+    # معالجة لاحقة/ترجمة (تكييف Y2A-Auto): بنيوية عرضية فقط
+    # بلا حذف كلمات منطوقة ولا إعادة توقيت؛ والترجمة بعدد
+    # عبارات ثابت وإلا رُفضت.
+    if args.fix_out or args.translate_out:
+        from lib import caption_adapt as _adapt
+        processed, changes = _adapt.postprocess_cues(cues)
+        doc["postprocess"] = changes
+        lines.append("  معالجة لاحقة: ترقيم %d، كسر سطر %d، "
+                     "دمج صفري %d"
+                     % (changes["punctuation"], changes["split"],
+                        changes["merged_zero"]))
+        if args.fix_out:
+            with open(expand(args.fix_out), "w",
+                      encoding="utf-8") as fh:
+                fh.write(_adapt.format_srt(processed))
+            doc["fix_out"] = expand(args.fix_out)
+            lines.append("  كُتب المعالج: %s" % expand(args.fix_out))
+        if args.translate_out:
+            def _chat(prompt):
+                text, _via, _model = _llm_chat(
+                    cfg, prompt, max_tokens=1200, temperature=0.3)
+                return text
+            try:
+                translated = _adapt.translate_cues(
+                    processed, _chat,
+                    target_lang=args.translate_lang)
+            except Exception as e:
+                return _emit_err(
+                    out, "فشلت ترجمة الكابشن: %s" % e,
+                    hint="التوقيت والعدد ثابتان — أعد المحاولة "
+                         "أو راجع سلسلة LLM", code=1)
+            with open(expand(args.translate_out), "w",
+                      encoding="utf-8") as fh:
+                fh.write(_adapt.format_srt(translated))
+            doc["translate_out"] = expand(args.translate_out)
+            lines.append("  كُتبت الترجمة (%s): %s"
+                         % (args.translate_lang,
+                            expand(args.translate_out)))
+    lines.append("  بوابة الحرق: %s (%s)"
+                 % ("مسموح" if allowed else "محجوب", reason))
+    if allowed:
+        return _emit_ok(out, doc, human="\n".join(lines))
+    if out is not None and out.json_mode:
+        out.result(doc)
+        return 1
+    print("\n".join(lines))
+    return 1
+
+
+def cmd_notify_outbox(cfg, args, out):
+    """إدارة صندوق صادر الإشعارات: قائمة/ميتة/إعادة/إضافة."""
+    from lib import notify as _notify
+    from lib import notify_outbox as _outbox
+    runs_dir = expand(args.runs_dir) if args.runs_dir else expand(
+        cfg["paths"]["runs_dir"])
+    box = _outbox.NotifyOutbox(_notify.outbox_path(runs_dir))
+    if args.outbox_cmd == "enqueue":
+        added = box.enqueue(args.event, args.message,
+                            [args.channel])
+        return _emit_ok(
+            out, {"added": added, "event": args.event},
+            human="أُضيف %d إشعارًا لصندوق الصادر (حدث %s) — "
+                  "سلّمه بـ notify-outbox retry"
+                  % (added, args.event))
+    if args.outbox_cmd == "retry":
+        counts = _notify.retry_outbox(runs_dir=runs_dir)
+        return _emit_ok(
+            out, counts,
+            human="صندوق الصادر: سُلّم %(delivered)d، أُعيدت "
+                  "جدولة %(retried)d، ميت %(dead)d" % counts)
+    items = (box.dead_letters() if args.outbox_cmd == "dead"
+             else box.pending())
+    lines = ["%s في صندوق الصادر: %d"
+             % ("الرسائل الميتة" if args.outbox_cmd == "dead"
+                else "المعلقة", len(items))]
+    for item in items:
+        lines.append("  [%s/%s] محاولات %d — %s"
+                     % (item["channel"], item["event"],
+                        item["attempts"],
+                        str(item["message"]).splitlines()[-1][:80]))
+    return _emit_ok(out, {"items": items, "count": len(items)},
+                    human="\n".join(lines))
+
+
+def cmd_quote_video(args, out):
+    """فيديو اقتباس صامت فوق رسمة قصة (lib.quote_video)."""
+    from lib import quote_video as _qv
+    try:
+        result = _qv.render_quote_video(
+            args.quote,
+            expand(args.illustration) if args.illustration else None,
+            expand(args.out),
+            bank_path=expand(args.bank) if args.bank else None,
+            duration=args.duration)
+    except _qv.QuoteVideoError as e:
+        return _emit_err(out, "فشل فيديو الاقتباس: %s" % e,
+                         hint="تحقق من رقم الاقتباس في البنك "
+                              "ومسار الرسمة", code=1)
+    return _emit_ok(
+        out, result,
+        human="فيديو الاقتباس #%d جاهز: %s (%.0fث، %dx%d، "
+              "بلا صوت)" % (result["number"], result["output"],
+                             result["duration_seconds"],
+                             result["width"], result["height"]))
+
+
+def cmd_trend_watch(args, out):
+    """مراقبة ترند/منافسين: مرشحون جدد بلا تكرار طابورنا."""
+    from lib import trend_watch as _tw
+    try:
+        with open(expand(args.videos_file), encoding="utf-8") as fh:
+            payload = json.load(fh)
+    except (OSError, ValueError) as e:
+        return _emit_err(out, "تعذّرت قراءة ملف الفيديوهات: %s" % e,
+                         hint="JSON بقائمة [{title, channel, "
+                              "views, url}]", code=2)
+    videos = payload.get("videos") if isinstance(payload, dict) \
+        else payload
+    queue_text = ""
+    if args.queue_file:
+        try:
+            with open(expand(args.queue_file),
+                      encoding="utf-8") as fh:
+                queue_text = fh.read()
+        except OSError as e:
+            return _emit_err(out, "تعذّرت قراءة ملف الطابور: %s" % e,
+                             code=2)
+    channels = [c.strip() for c in (args.channels or "").split(",")
+                if c.strip()]
+    result = _tw.watch_trends(
+        videos, queue_text=queue_text, keywords=args.keywords or "",
+        mode=args.mode, watch_channels=channels,
+        top_n=args.top_n)
+    return _emit_ok(out, result, human=_tw.format_report(result))
+
+
+def cmd_settings(cfg, args, out):
+    """مركز إعدادات مجمّع للعرض — الأسرار محجوبة دائمًا."""
+    from lib import settings_center as _settings
+    if args.group and args.group not in [
+            g["group"] for g in _settings.grouped_settings(cfg)]:
+        return _emit_err(
+            out, _settings.format_settings(cfg, group=args.group),
+            code=2)
+    return _emit_ok(
+        out, {"groups": _settings.grouped_settings(cfg)},
+        human=_settings.format_settings(cfg, group=args.group))
+
+
+def cmd_transcode(args, out):
+    """ترميز فيديو بسلسلة مسارات احتياطية (x264→x265→mpeg4)."""
+    from lib import transcode_fallback as _tc
+    try:
+        result = _tc.transcode(expand(args.video),
+                               expand(args.out),
+                               requested=args.route)
+    except (ValueError, _tc.TranscodeError) as e:
+        return _emit_err(out, str(e),
+                         hint="المسارات: auto, libx264, libx265, "
+                              "mpeg4", code=1)
+    lines = ["رُمّز عبر %s: %s (%.1f ميجا)"
+             % (result["route"], result["output"],
+                result["size_bytes"] / 1048576.0)]
+    for entry in result["route_log"]:
+        if not entry["ok"]:
+            lines.append("  مسار %s فشل: %s"
+                         % (entry["route"], entry["detail"]))
+    return _emit_ok(out, result, human="\n".join(lines))
+
+
 def cmd_trend_radar(args, out):
     """رادار الترندات والأفكار (بحث يوتيوب واحد لكل تشغيل)."""
     from lib import trend_radar as _tr
@@ -9607,6 +9920,10 @@ def main():
     p.add_argument("--avatar-image", metavar="FILE",
                    help="صورة مرجع الأفاتار — قارن نسبة أبعادها "
                         "بنسبة الفيديو (تحذير فقط)")
+    p.add_argument("--no-caption-qc", action="store_true",
+                   help="تعطيل بوابة بنية الكابشن (فحص الخط "
+                        "الزمني لملف .ass/.srt شقيق) — تعطيل "
+                        "صريح باختيارك يمرّ معلنًا في التقرير")
     p.add_argument("--aspect-policy",
                    choices=["native", "crop", "pad", "rotate"],
                    default="native",
@@ -9733,6 +10050,9 @@ def main():
     p.add_argument("--skip-caption-check", action="store_true",
                    help="تجاوز فحص امتثال الكابشن (غير مستحسن — "
                         "بوابة المتابعة/التعليق ممنوعة)")
+    p.add_argument("--no-caption-qc", action="store_true",
+                   help="تعطيل بوابة بنية الكابشن قبل النشر "
+                        "(فحص خط زمني لملف .ass/.srt شقيق)")
     p.add_argument("--allow-missing-manifest", action="store_true",
                    help="تجاوز بوابة بيان المصدر لفيديو جديد بلا بيان "
                         "(غير مستحسن — ولّد البيان بأمر manifest أولًا)")
@@ -11496,6 +11816,91 @@ def main():
                    help="عدد المرشحين (الافتراضي: 10)")
     p.add_argument("--seen-file", default=None,
                    help="ملف قائمة المشاهدات (الافتراضي: ملف الرادار)")
+    # جولة التكييف الشامل (Y2A-Auto): أوامر الأنماط الموصولة.
+    p = sub.add_parser("caption-qc",
+                       help="بوابة بنية الكابشن: فحص خط زمني "
+                            "لملف ASS/SRT قبل الحرق/النشر")
+    p.add_argument("--file", help="ملف كابشن .ass/.srt")
+    p.add_argument("--video",
+                   help="فيديو بملف كابشن شقيق (ومدته من ffprobe)")
+    p.add_argument("--duration", type=float,
+                   help="مدة الفيديو بالثواني (بدل ffprobe)")
+    p.add_argument("--disable", action="store_true",
+                   help="تعطيل الفحص باختيارك — البوابة تمرّ معلنة")
+    p.add_argument("--fix-out", metavar="SRT",
+                   help="اكتب كابشنًا معالجًا بنيويًا (ترقيم/كسر "
+                        "سطر/دمج صفري) SRT — بلا حذف كلمات "
+                        "منطوقة ولا إعادة توقيت")
+    p.add_argument("--translate-out", metavar="SRT",
+                   help="ترجم الكابشن عبر سلسلة LLM واكتبه SRT "
+                        "بالتوقيت والعدد نفسيهما")
+    p.add_argument("--translate-lang", default="English",
+                   help="لغة الترجمة (الافتراضي English)")
+    p.add_argument("--quarantine", action="store_true",
+                   help="عند الحجب: احجر ملف الكابشن المرفوض "
+                        "بإعادة تسميته .rejected")
+    p = sub.add_parser("notify-outbox",
+                       help="صندوق صادر الإشعارات: معلقة/ميتة/"
+                            "إعادة تسليم/إضافة")
+    _sp = p.add_subparsers(dest="outbox_cmd", required=True)
+    for _name, _help in (("list", "الإشعارات المعلقة"),
+                         ("dead", "الرسائل الميتة للمراجعة"),
+                         ("retry", "سلّم المستحق الآن")):
+        _p = _sp.add_parser(_name, help=_help)
+        _p.add_argument("--runs-dir", default=None,
+                        help="مجلد runs (الافتراضي: runs/ "
+                             "في الاستوديو)")
+    _p = _sp.add_parser("enqueue", help="أضف إشعارًا للصندوق")
+    _p.add_argument("--event", required=True, help="اسم الحدث")
+    _p.add_argument("--message", required=True, help="نص الإشعار")
+    _p.add_argument("--channel", default="log",
+                    help="قناة التسليم (الافتراضي log)")
+    _p.add_argument("--runs-dir", default=None,
+                    help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
+    p = sub.add_parser("quote-video",
+                       help="فيديو اقتباس صامت 1080×1920 فوق "
+                            "رسمة قصة من بنك الاقتباسات")
+    p.add_argument("--quote", type=int, required=True,
+                   help="رقم الاقتباس في بنك QUOTES-AR.md")
+    p.add_argument("--illustration",
+                   help="رسمة القصة (غيابها = تدرج ذهبي داكن)")
+    p.add_argument("--out", required=True, help="مسار MP4 الخرج")
+    p.add_argument("--duration", type=int, choices=[6, 7, 8],
+                   help="مدة 6/7/8 ثوانٍ (الافتراضي من طول "
+                        "الاقتباس)")
+    p.add_argument("--bank", help="مسار بنك الاقتباسات")
+    p = sub.add_parser("trend-watch",
+                       help="مراقبة ترند/منافسين: قصص رائجة جديدة "
+                            "ليست في طابورنا (بلا تنزيل)")
+    p.add_argument("--videos-file", required=True,
+                   help="JSON فيديوهات عامة [{title, channel, "
+                        "views, age_hours, url}]")
+    p.add_argument("--queue-file",
+                   help="ملف الطابور لإزالة تكرار عناوينه")
+    p.add_argument("--keywords", default="",
+                   help="فلتر كلمات: عبارات «مقتبسة» حرفية + "
+                        "كلمات مفردة")
+    p.add_argument("--mode", choices=["any", "all"], default="any",
+                   help="any=أي كلمة، all=كلها (الافتراضي any)")
+    p.add_argument("--channels", default="",
+                   help="قنوات منافسة مراقبة مفصولة بفواصل "
+                        "(تُرفع أولويتها)")
+    p.add_argument("--top-n", type=int, default=10,
+                   help="عدد المرشحين (الافتراضي 10)")
+    p = sub.add_parser("settings",
+                       help="مركز إعدادات مجمّع للعرض — الأسرار "
+                            "محجوبة دائمًا")
+    p.add_argument("--group",
+                   help="مجموعة واحدة: الذكاء والنماذج / الفيديو "
+                        "والتجميع / النشر والحسابات / المسارات "
+                        "والدفعات / أخرى")
+    p = sub.add_parser("transcode",
+                       help="ترميز فيديو بسلسلة مسارات احتياطية "
+                            "x264 ثم x265 ثم mpeg4")
+    p.add_argument("--video", required=True, help="فيديو الدخل")
+    p.add_argument("--out", required=True, help="فيديو الخرج")
+    p.add_argument("--route", default="auto",
+                   help="auto (السلسلة) أو libx264/libx265/mpeg4")
     p = sub.add_parser("code-graph",
                        help="رسم الكود المعرفي: عقد وحواف من ast")
     p.add_argument("--root", default=None,
@@ -11751,6 +12156,18 @@ def main():
         return cmd_comment_triage(args, _out)
     if args.cmd == "trend-radar":
         return cmd_trend_radar(args, _out)
+    if args.cmd == "caption-qc":
+        return cmd_caption_qc(cfg, args, _out)
+    if args.cmd == "notify-outbox":
+        return cmd_notify_outbox(cfg, args, _out)
+    if args.cmd == "quote-video":
+        return cmd_quote_video(args, _out)
+    if args.cmd == "trend-watch":
+        return cmd_trend_watch(args, _out)
+    if args.cmd == "settings":
+        return cmd_settings(cfg, args, _out)
+    if args.cmd == "transcode":
+        return cmd_transcode(args, _out)
     if args.cmd == "code-graph":
         return cmd_code_graph(args, _out)
     if args.cmd == "ops":
@@ -11994,6 +12411,7 @@ def main():
                              captions_dir=args.captions,
                              avatar_image=args.avatar_image,
                              aspect_policy=args.aspect_policy,
+                             caption_qc=not args.no_caption_qc,
                              out=_out)
     if args.cmd == "narration-gate":
         return cmd_narration_gate(args.wav, fail_on=args.fail_on)
@@ -12586,7 +13004,9 @@ def main():
                                    args.allow_missing_manifest),
                                generate_meta=args.generate_meta,
                                part=args.part, parts=args.parts, lang=lang,
-                               ai_voice=args.ai_voice, out=_out)
+                               ai_voice=args.ai_voice,
+                               caption_qc=not args.no_caption_qc,
+                               out=_out)
     if args.cmd == "youtube-auth":
         return cmd_youtube_auth(cfg, args.client_secrets, args.token)
     if args.cmd == "youtube-reauth":
