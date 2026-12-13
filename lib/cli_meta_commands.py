@@ -114,7 +114,7 @@ def cmd_publish_meta(story, part=1, parts=1, out=None, chat_fn=None):
 
 def cmd_templates(action, name=None, lang="ar", out=None,
                   title=None, hero=None, situation=None,
-                  moral=None, clips=6):
+                  moral=None, clips=5):
     """قوالب القصص: list / show / outline.
 
     - `list`: كل القوالب باللغة المطلوبة.
@@ -200,7 +200,7 @@ def cmd_templates(action, name=None, lang="ar", out=None,
 
 def cmd_scene_plan(action, story=None, template=None, title=None,
                    hero=None, situation=None, out=None,
-                   auto_approve=False, cfg=None, clips=6,
+                   auto_approve=False, cfg=None, clips=5,
                    moral=None, plan=None):
     """خطط مشاهد Veo: build / from-template / format.
 

@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+# Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
+# Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
+# Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
+"""لوحة أرقام موحدة + تحليل يوتيوب قبل الرفع (تحسينات 2026-12-13 «كلها»).
+
+جزءان:
+
+1. **تحليل ما قبل الرفع** (`pre_upload_summary`): يقرأ قناة
+   يوتيوب الرسمية (@zoozka-o3f افتراضيًا) عبر
+   `lib.yt_official` — أحدث فيديو، معدل مشاهدات/يوم،
+   والشواذ بمضاعف وسيط القناة — ويسجّل ملخصًا يقارنه
+   خط النشر قبل الرفع. لا يرفع أبدًا: أي فشل (لا مفتاح،
+   حصة، شبكة) يرجع ``available: False`` بسبب عربي، فلا
+   يوقف النشر. دفتر حصة JSONL خارج المستودع يسجّل كل
+   استهلاك، وسقف يومي محافظ للاستوديو (الافتراضي 1000
+   وحدة من 10,000 رسمية؛ بحث=100، قناة=3) — تجاوزه
+   يتخطى القراءة ويسجّل التخطي بدل حرق الحصة.
+
+2. **لوحة موحدة** (`build_board`): يوتيوب حيًا كما فوق +
+   فيسبوك قراءة فقط عبر `facebook-cli pages
+   account-insights` إن توفرت الأداة + تيك توك من أحدث
+   سجل تحليل يومي في ``~/workspace/studio-work/tiktok-daily``
+   (أرقام موثقة بتاريخها، لا قراءة حية). ما لا يمكن
+   قراءته يُذكر «غير متاح» بسببه — لا أرقام مخترعة أبدًا.
+
+كل المصادر قابلة للحقن للاختبار (client/runner/مسارات).
+"""
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+from datetime import datetime, timezone
+
+DEFAULT_CHANNEL = "@zoozka-o3f"
+DEFAULT_FB_PAGE_ID = "1048148471706586"  # «قصص وعبر»
+# سقف الاستوديو اليومي المحافظ من حصة يوتيوب الرسمية
+# (10,000 وحدة/يوم): قراءة قناة=3، بحث=100 — 1000 تكفي
+# كل مواعيد اليوم وبحثًا واسعًا بلا اقتراب من الحد الرسمي.
+DEFAULT_DAILY_QUOTA_CAP = 1000
+CHANNEL_COST = 3  # channels + playlistItems + videos
+LEDGER_FILE = os.path.join(os.path.expanduser("~"), ".config",
+                           "qisas-studio", "yt-quota-ledger.jsonl")
+TIKTOK_DAILY_DIR = os.path.join(
+    os.path.expanduser("~"), "workspace", "studio-work",
+    "tiktok-daily")
+
+
+class MetricsBoardError(ValueError):
+    """خطأ عربي واضح في مدخلات اللوحة."""
+
+
+# --- دفتر الحصة -------------------------------------------------
+
+def _today_utc(now=None):
+    return (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+
+
+def ledger_today(path=None, now=None):
+    """وحدات اليوم المسجلة في الدفتر (0 إن لا دفتر)."""
+    path = path or LEDGER_FILE
+    today = _today_utc(now)
+    total = 0
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("date") == today:
+                    total += int(row.get("units") or 0)
+    except OSError:
+        return 0
+    return total
+
+
+def ledger_record(units, action, path=None, now=None, note=""):
+    """سجّل استهلاكًا (أو تخطيًا بوحدات 0) في الدفتر."""
+    path = path or LEDGER_FILE
+    row = {"date": _today_utc(now),
+           "ts": (now or datetime.now(timezone.utc)).isoformat(),
+           "action": action, "units": int(units)}
+    if note:
+        row["note"] = note
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass  # الدفتر توثيق لا حاجب نشر
+    return row
+
+
+def quota_status(cap=DEFAULT_DAILY_QUOTA_CAP, path=None, now=None):
+    used = ledger_today(path, now)
+    return {"date": _today_utc(now), "used_today": used,
+            "studio_cap": int(cap),
+            "remaining_under_cap": max(0, int(cap) - used),
+            "official_daily_limit": 10000}
+
+
+# --- تحليل يوتيوب قبل الرفع --------------------------------------
+
+def summarize_channel(channel):
+    """ملخص قناة من نتيجة yt_official.channel: أحدث فيديو
+    ومعدله، وسيط المشاهدات، والشواذ (≥2× الوسيط)."""
+    videos = channel.get("latest_videos") or []
+    views = [v.get("views") or 0 for v in videos]
+    median = statistics.median(views) if views else None
+    outliers = []
+    if median:
+        for v in videos:
+            mult = (v.get("views") or 0) / median
+            if mult >= 2:
+                outliers.append({
+                    "title": v.get("title") or "",
+                    "views": v.get("views") or 0,
+                    "views_per_day": v.get("views_per_day"),
+                    "multiplier": round(mult, 2),
+                    "url": v.get("url") or ""})
+        outliers.sort(key=lambda o: -o["multiplier"])
+    latest = videos[0] if videos else None
+    return {
+        "title": channel.get("title") or "",
+        "handle": channel.get("handle") or "",
+        "subscribers": channel.get("subscribers"),
+        "video_count": channel.get("video_count"),
+        "total_views": channel.get("total_views"),
+        "latest_video": ({
+            "title": latest.get("title") or "",
+            "views": latest.get("views") or 0,
+            "views_per_day": latest.get("views_per_day"),
+            "published_at": latest.get("published_at") or "",
+            "url": latest.get("url") or ""} if latest else None),
+        "median_views_latest": median,
+        "outliers": outliers[:3],
+        "quota_units": channel.get("quota_units"),
+    }
+
+
+def pre_upload_summary(channel=DEFAULT_CHANNEL, client=None,
+                       ledger_path=None,
+                       cap=DEFAULT_DAILY_QUOTA_CAP, latest=10,
+                       now=None):
+    """تحليل قناة قبل الرفع — لا يرفع أبدًا.
+
+    يفحص دفتر الحصة أولًا: إن كانت قراءة القناة (3 وحدات)
+    ستتجاوز سقف الاستوديو اليومي تُتخطى وتُسجَّل. النجاح
+    يسجّل المستهلك الفعلي من نتيجة العميل.
+    """
+    status = quota_status(cap, ledger_path, now)
+    if status["used_today"] + CHANNEL_COST > int(cap):
+        ledger_record(0, "pre-upload-skip", ledger_path, now,
+                      note="سقف الاستوديو اليومي %d" % int(cap))
+        return {"available": False, "source": "youtube",
+                "reason": ("تخطّي قراءة يوتيوب: مستهلك اليوم %d "
+                           "+ %d يتجاوز سقف الاستوديو %d وحدة"
+                           % (status["used_today"], CHANNEL_COST,
+                              int(cap))),
+                "quota": status}
+    try:
+        if client is None:
+            from lib import yt_official
+            client = yt_official.YtOfficial()
+        result = client.channel(channel, latest=latest)
+    except Exception as e:  # لا يوقف النشر أبدًا
+        ledger_record(0, "pre-upload-failed", ledger_path, now,
+                      note=type(e).__name__)
+        return {"available": False, "source": "youtube",
+                "reason": "غير متاح: %s" % e, "quota": status}
+    units = int(result.get("quota_units") or CHANNEL_COST)
+    ledger_record(units, "pre-upload-channel", ledger_path, now)
+    summary = summarize_channel(result)
+    summary.update({"available": True, "source": "youtube",
+                    "quota": quota_status(cap, ledger_path, now)})
+    return summary
+
+
+def format_pre_upload(summary):
+    if not summary.get("available"):
+        return "يوتيوب قبل الرفع: %s" % summary.get("reason", "غير متاح")
+    lines = ["يوتيوب قبل الرفع: قناة %s — %s مشترك، %s فيديو"
+             % (summary.get("title") or summary.get("handle"),
+                summary.get("subscribers"), summary.get("video_count"))]
+    latest = summary.get("latest_video")
+    if latest:
+        lines.append("- أحدث فيديو: %s | %s مشاهدة | %s/يوم"
+                     % (latest["title"], latest["views"],
+                        latest["views_per_day"]))
+    if summary.get("median_views_latest") is not None:
+        lines.append("- وسيط مشاهدات الأحدث: %s"
+                     % summary["median_views_latest"])
+    for o in summary.get("outliers") or []:
+        lines.append("- شاذ ×%s: %s (%s مشاهدة، %s/يوم)"
+                     % (o["multiplier"], o["title"], o["views"],
+                        o["views_per_day"]))
+    q = summary.get("quota") or {}
+    lines.append("- حصة اليوم: %s/%s وحدة (سقف الاستوديو)"
+                 % (q.get("used_today"), q.get("studio_cap")))
+    return "\n".join(lines)
+
+
+# --- فيسبوك (قراءة فقط عبر facebook-cli) -------------------------
+
+def _default_fb_runner(argv):
+    proc = subprocess.run(argv, capture_output=True, text=True,
+                          timeout=60)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def facebook_section(page_id=DEFAULT_FB_PAGE_ID, runner=None,
+                     binary=None, time_range="LAST_7D"):
+    """رؤى صفحة فيسبوك قراءة فقط — غير متاح بسببه عند أي فشل."""
+    binary = binary or shutil.which("facebook-cli") \
+        or "/opt/hatch/bin/facebook-cli"
+    if runner is None and not os.path.exists(binary):
+        return {"available": False, "source": "facebook",
+                "reason": "غير متاح: أداة facebook-cli غير موجودة"}
+    argv = [binary, "pages", "account-insights",
+            "--page-id", str(page_id),
+            "--metrics",
+            "follower_count,views,unique_viewers,"
+            "engagement_including_clicks,new_followers",
+            "--time-range", time_range]
+    try:
+        code, stdout, stderr = (runner or _default_fb_runner)(argv)
+    except Exception as e:
+        return {"available": False, "source": "facebook",
+                "reason": "غير متاح: تعذّر تشغيل facebook-cli (%s)"
+                          % type(e).__name__}
+    if code != 0:
+        return {"available": False, "source": "facebook",
+                "reason": "غير متاح: facebook-cli خرج بـ%d — %s"
+                          % (code, (stderr or stdout or "").strip()[:200])}
+    try:
+        payload = json.loads(stdout)
+    except ValueError:
+        return {"available": False, "source": "facebook",
+                "reason": "غير متاح: مخرجات facebook-cli ليست JSON"}
+    return {"available": True, "source": "facebook",
+            "page_id": str(page_id), "time_range": time_range,
+            "insights": payload}
+
+
+def _fb_lines(section):
+    if not section.get("available"):
+        return ["فيسبوك: %s" % section.get("reason", "غير متاح")]
+    lines = ["فيسبوك «قصص وعبر» (%s):" % section.get("time_range")]
+    insights = section.get("insights")
+    rows = insights if isinstance(insights, list) else [insights]
+    shown = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for key, value in row.items():
+            if isinstance(value, (int, float)) and shown < 12:
+                lines.append("- %s: %s" % (key, value))
+                shown += 1
+    if not shown:
+        lines.append("- %s" % json.dumps(insights, ensure_ascii=False)[:300])
+    return lines
+
+
+# --- تيك توك (من سجلات التحليل اليومية) ---------------------------
+
+_FOLLOWERS = re.compile(r"المتابعون:\s*\*\*([\d,]+)\*\*")
+_LIKES = re.compile(r"تسجيلات الإعجاب:\s*\*\*([\d,]+)\*\*")
+
+
+def tiktok_section(directory=None):
+    """أحدث سجل تحليل تيك توك اليومي — أرقام موثقة بتاريخها."""
+    directory = directory or TIKTOK_DAILY_DIR
+    try:
+        names = sorted(n for n in os.listdir(directory)
+                       if re.match(r"\d{4}-\d{2}-\d{2}\.md$", n))
+    except OSError:
+        names = []
+    if not names:
+        return {"available": False, "source": "tiktok",
+                "reason": "غير متاح: لا سجل تحليل يومي في %s" % directory}
+    name = names[-1]
+    try:
+        with open(os.path.join(directory, name),
+                  encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as e:
+        return {"available": False, "source": "tiktok",
+                "reason": "غير متاح: تعذّرت قراءة %s (%s)"
+                          % (name, type(e).__name__)}
+    followers = _FOLLOWERS.search(text)
+    likes = _LIKES.search(text)
+    return {"available": True, "source": "tiktok",
+            "record_date": name[:-3],
+            "followers": (int(followers.group(1).replace(",", ""))
+                          if followers else None),
+            "likes": (int(likes.group(1).replace(",", ""))
+                      if likes else None),
+            "note": "من سجل التحليل اليومي، لا قراءة حية"}
+
+
+def _tiktok_lines(section):
+    if not section.get("available"):
+        return ["تيك توك: %s" % section.get("reason", "غير متاح")]
+    return ["تيك توك @qisaswaebareg (سجل %s): %s متابع، %s إعجاب"
+            % (section.get("record_date"),
+               section.get("followers")
+               if section.get("followers") is not None else "غير متاح",
+               section.get("likes")
+               if section.get("likes") is not None else "غير متاح")]
+
+
+# --- اللوحة الموحدة ------------------------------------------------
+
+def build_board(channel=DEFAULT_CHANNEL, fb_page_id=DEFAULT_FB_PAGE_ID,
+                yt_client=None, fb_runner=None, tiktok_dir=None,
+                ledger_path=None, cap=DEFAULT_DAILY_QUOTA_CAP,
+                now=None):
+    """لوحة الأرقام الثلاثة — كل قسم مستقل الفشل."""
+    return {
+        "generated_at": (now or datetime.now(timezone.utc)).isoformat(),
+        "youtube": pre_upload_summary(
+            channel, client=yt_client, ledger_path=ledger_path,
+            cap=cap, now=now),
+        "facebook": facebook_section(fb_page_id, runner=fb_runner),
+        "tiktok": tiktok_section(tiktok_dir),
+    }
+
+
+def format_board(board):
+    lines = ["لوحة الأرقام الموحدة — %s"
+             % str(board.get("generated_at", ""))[:10], ""]
+    lines.append(format_pre_upload(board.get("youtube") or {}))
+    lines.append("")
+    lines.extend(_fb_lines(board.get("facebook") or {}))
+    lines.append("")
+    lines.extend(_tiktok_lines(board.get("tiktok") or {}))
+    return "\n".join(lines)

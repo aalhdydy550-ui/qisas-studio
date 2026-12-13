@@ -68,15 +68,15 @@ class TestParseJsonBatch(unittest.TestCase):
         task = parsed["tasks"][0]
         self.assertEqual(task["parts"], 1)
         self.assertEqual(task["engine"], "fast")
-        self.assertEqual(task["clips"], 6)
-        self.assertEqual(task["total_clips"], 6)
+        self.assertEqual(task["clips"], 5)
+        self.assertEqual(task["total_clips"], 5)
         self.assertEqual(task["note"], "")
 
     def test_bare_list_accepted(self):
         parsed = batch.parse_json_batch(
             [{"title": "قصة تجريبية", "engine": "lite"}])
         self.assertEqual(parsed["tasks"][0]["engine"], "lite")
-        self.assertEqual(parsed["tasks"][0]["total_clips"], 6)
+        self.assertEqual(parsed["tasks"][0]["total_clips"], 5)
 
     def test_story_alias_and_notes_alias(self):
         parsed = batch.parse_json_batch(
@@ -181,7 +181,7 @@ class TestLoadJsonBatch(unittest.TestCase):
 
 class TestPlanBatchFromJson(unittest.TestCase):
     def test_plan_fast_vs_lite_units(self):
-        """6 مقاطع = 120 وحدة Fast / 60 وحدة Lite (تسعيرة ab)."""
+        """5 مقاطع = 100 وحدة Fast / 50 وحدة Lite (تسعيرة ab)."""
         with tempfile.TemporaryDirectory() as td:
             cfg = _cfg(td)
             plan = batch.plan_batch_from_json(
@@ -190,10 +190,10 @@ class TestPlanBatchFromJson(unittest.TestCase):
                     {"title": "قصة خفيفة", "engine": "lite"},
                 ]}, ready_fn=_ready)
             self.assertEqual(
-                plan["stories"][0]["estimated_units"], 120)
+                plan["stories"][0]["estimated_units"], 100)
             self.assertEqual(
-                plan["stories"][1]["estimated_units"], 60)
-            self.assertEqual(plan["total_expected_units"], 180)
+                plan["stories"][1]["estimated_units"], 50)
+            self.assertEqual(plan["total_expected_units"], 150)
             self.assertTrue(plan["from_json"])
             self.assertTrue(all(s["from_json"]
                                 for s in plan["stories"]))
@@ -206,9 +206,9 @@ class TestPlanBatchFromJson(unittest.TestCase):
                     {"title": "قصة جزأين", "parts": 2,
                      "engine": "lite"},
                 ]}, ready_fn=_ready)
-            self.assertEqual(plan["stories"][0]["total_clips"], 12)
+            self.assertEqual(plan["stories"][0]["total_clips"], 10)
             self.assertEqual(
-                plan["stories"][0]["estimated_units"], 120)
+                plan["stories"][0]["estimated_units"], 100)
 
     def test_plan_from_file_and_source_override(self):
         with tempfile.TemporaryDirectory() as td:
@@ -226,19 +226,19 @@ class TestPlanBatchFromJson(unittest.TestCase):
 
     def test_plan_veo_total_exceeds_balance_rejected(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = _cfg(td, balance=150)
+            cfg = _cfg(td, balance=120)
             with self.assertRaises(batch.BatchError) as cm:
                 batch.plan_batch_from_json(
                     cfg, data={"source": "veo", "tasks": [
                         {"title": "أولى", "engine": "fast"},
                         {"title": "ثانية", "engine": "fast"},
                     ]}, ready_fn=_ready)
-            self.assertIn("240", str(cm.exception))
-            self.assertIn("150", str(cm.exception))
+            self.assertIn("200", str(cm.exception))
+            self.assertIn("120", str(cm.exception))
 
     def test_plan_veo_cap_rejected(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = _cfg(td, cap=100)
+            cfg = _cfg(td, cap=90)
             with self.assertRaises(batch.BatchError) as cm:
                 batch.plan_batch_from_json(
                     cfg, data={"source": "veo", "tasks": [
@@ -259,7 +259,7 @@ class TestPlanBatchFromJson(unittest.TestCase):
                 ]}, ready_fn=_ready)
             text = batch.format_plan(plan)
             self.assertIn("Lite", text)
-            self.assertIn("60 وحدة", text)
+            self.assertIn("50 وحدة", text)
 
 
 class TestValidateBatchNoSpend(unittest.TestCase):
@@ -283,7 +283,7 @@ class TestValidateBatchNoSpend(unittest.TestCase):
             # فيديو Veo غير جاهز: مانع needs-flow، والتقرير
             # يسمّيه أول خطأ مانع.
             self.assertFalse(report["ok"])
-            self.assertEqual(report["total_expected_units"], 120)
+            self.assertEqual(report["total_expected_units"], 100)
             self.assertEqual(report["balance_units"], 680)
             self.assertTrue(report["balance_sufficient"])
             self.assertIn("Flow", report["first_blocking_error"])

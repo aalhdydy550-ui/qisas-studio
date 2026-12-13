@@ -13,7 +13,7 @@
 - ``honesty_charity``: أمانة/صدقة.
 
 `build_scene_outline(template, title, hero, situation, moral=None,
-clips=6)` يرجع مخطط مشاهد: كل مشهد جملة سرد واحدة (8 ثوانٍ،
+clips=5)` يرجع مخطط مشاهد: كل مشهد جملة سرد واحدة (8 ثوانٍ،
 كأي مشهد في `lib/scene_plan.py`) مع طوره (هوك/تصعيد/انقلاب/
 عبرة)؛ والمشهد الأول هوك دائمًا والأخير عبرة دائمًا.
 `render_story_text(outline)` يجمع المخطط نص سرد واحدًا يصلح
@@ -276,13 +276,13 @@ def _beats_for_clips(clips):
 
 
 def build_scene_outline(template, title, hero, situation,
-                        moral=None, clips=6, lang=None):
+                        moral=None, clips=5, lang=None):
     """ابنِ مخطط مشاهد من قالب + مدخلات.
 
     template: اسم القالب؛ title: عنوان القصة؛ hero: البطل
     (مثال «عائشة الأرملة»)؛ situation: الموقف (مثال «ظلمتها
     حماتها وطردتها من بيتها»)؛ moral: العبرة (افتراضيًا عبرة
-    القالب)؛ clips: عدد المشاهد (1–12، الافتراضي 6 = 48 ثانية)؛
+    القالب)؛ clips: عدد المشاهد (1–12، الافتراضي 5 = 40 ثانية، سقف Lite 50)؛
     lang: لغة القالب "ar" (افتراضيًا) أو "en" — والقالب
     الإنجليزي موازٍ للعربي بنفس الأطوار والأرقام المحددة.
 

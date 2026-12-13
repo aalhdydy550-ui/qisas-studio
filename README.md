@@ -85,7 +85,7 @@ Vertical 720×1280 video ready to publish
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **6298/6298 automated tests green** (v0.1.70), `doctor` 40/40 checks,
+- **6304/6304 automated tests green** (v0.1.70), `doctor` 40/40 checks,
   CI on GitHub.
 - A provenance manifest (`<video>.manifest.json`) with every video: title,
   hook, story, moral, source, scenes, word-timed phrases, sha256 fingerprint.
@@ -173,7 +173,7 @@ python3 studio.py run --story anza --project anza-part1 \
 
 ### Discovering commands
 
-The tool has **176 top-level commands**; these three reveal the map:
+The tool has **177 top-level commands**; these three reveal the map:
 
 | Command | What it does |
 |---|---|
@@ -220,7 +220,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 6298 automated tests (standard library only)
+├── tests/               # 6304 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -507,5 +507,5 @@ See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.70 (2026-12-06)**.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **6298/6298**, `doctor` 40/40. The tool has **176
+Full test suite **6304/6304**, `doctor` 40/40. The tool has **177
 top-level commands** (verified with `python3 studio.py --help`).

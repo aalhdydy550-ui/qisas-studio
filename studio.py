@@ -84,7 +84,7 @@
   studio.py batch --count N [--source veo|openmontage] [--execute]
       # دفعة جماعية (الجولة 7): القصص التالية من الطابور في تشغيل
       # واحد — إنتاج + فحص + مصغرة + سجل؛ افتراضيًا وضع تجريبي.
-  studio.py scene-plan --story N [--clips 6]
+  studio.py scene-plan --story N [--clips 5]
       # خطة مشاهد Veo مكتوبة قبل أي إنفاق (موجهات + وحدات) مع
       # فحص السقف — الجولة 7.
   studio.py tiktok-auth [--token TOKEN] / instagram-auth [--token TOKEN]
@@ -722,6 +722,7 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
                  "check-job", "show-latest", "rank-ideas")
 _READONLY_COMMANDS = ("version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
+                     "metrics-board",
                      "tools-compact", "agent-ui", "mcp-kit",
                      "voice-clone", "local-ai", "fleet",
                      "case-router") + _NEW_COMMANDS
@@ -2183,7 +2184,7 @@ def _quick_template_story(title, lang="ar"):
                  else "واجه موقفًا يختبر أمانته")
     outline = story_templates_lib.build_scene_outline(
         "honesty_charity", title, hero=title, situation=situation,
-        clips=6, lang=lang)
+        clips=5, lang=lang)
     scenes = outline["scenes"]
     story = {"hook": scenes[0]["prompt"],
              "body": " ".join(s["prompt"] for s in scenes[1:-1]),
@@ -5817,7 +5818,7 @@ def cmd_batch(cfg, count=1, source="openmontage", execute=False,
 
 
 # ------------------------------------------------------------- scene-plan
-def cmd_scene_plan(cfg, story=None, clips=6, queue_file=None,
+def cmd_scene_plan(cfg, story=None, clips=5, queue_file=None,
                    template=None, template_hero=None,
                    template_situation=None, template_moral=None,
                    lang="ar", template_lang=None):
@@ -10213,6 +10214,32 @@ def cmd_yt_research(args, out):
     return _emit_ok(out, result, human=human)
 
 
+def cmd_metrics_board(args, out):
+    """لوحة أرقام موحدة + تحليل يوتيوب قبل الرفع (2026-12-13)."""
+    from lib import metrics_board as _mb
+    ledger = expand(args.ledger) if args.ledger else None
+    if args.action == "quota":
+        result = _mb.quota_status(cap=args.cap, path=ledger)
+        human = ("حصة يوتيوب اليوم %s: مستهلك %d، سقف الاستوديو "
+                 "%d، المتبقي تحت السقف %d (الرسمي %d/يوم)"
+                 % (result["date"], result["used_today"],
+                    result["studio_cap"],
+                    result["remaining_under_cap"],
+                    result["official_daily_limit"]))
+        return _emit_ok(out, result, human=human)
+    if args.action == "pre-upload":
+        result = _mb.pre_upload_summary(
+            channel=args.channel, ledger_path=ledger, cap=args.cap)
+        return _emit_ok(out, result,
+                        human=_mb.format_pre_upload(result))
+    result = _mb.build_board(
+        channel=args.channel, fb_page_id=args.fb_page,
+        tiktok_dir=(expand(args.tiktok_dir)
+                    if args.tiktok_dir else None),
+        ledger_path=ledger, cap=args.cap)
+    return _emit_ok(out, result, human=_mb.format_board(result))
+
+
 def cmd_board(args, out):
     """لوحة مهام بالأدلة (OpenWorker جولة 2) — إيصالات صغيرة."""
     from lib import task_board as _tb
@@ -12217,7 +12244,7 @@ def main():
                             "قبل أي إنفاق (مع فحص السقف)")
     p.add_argument("--story", required=True,
                    help="رقم القصة في الطابور أو جزء من عنوانها")
-    p.add_argument("--clips", type=int, default=6,
+    p.add_argument("--clips", type=int, default=5,
                    help="عدد المقاطع (افتراضي 5 — كل مقطع Lite 10 وحدات، سقف 50/يوم)")
     p.add_argument("--queue-file", default=None,
                    help="ملف طابور بديل (للاختبار)")
@@ -12765,8 +12792,8 @@ def main():
     p.add_argument("--hero", required=True, help="البطل")
     p.add_argument("--situation", required=True, help="الموقف")
     p.add_argument("--moral", help="العبرة")
-    p.add_argument("--clips", type=int, default=6,
-                   help="عدد المقاطع (الافتراضي: 6)")
+    p.add_argument("--clips", type=int, default=5,
+                   help="عدد المقاطع (الافتراضي: 5 — سقف Lite 50/يوم)")
     p.add_argument("--lang", default=argparse.SUPPRESS,
                    choices=["ar", "en"], help="لغة القوالب")
     p = sub.add_parser("skillgen", help="ولّد مرجع أوامر SKILL.md من "
@@ -13157,6 +13184,26 @@ def main():
     p.add_argument("--top-n", type=int, default=10)
     p.add_argument("--per-hour", type=int, default=50)
     p.add_argument("--per-day", type=int, default=200)
+    # لوحة الأرقام الموحدة (تحسينات 2026-12-13 «كلها»).
+    p = sub.add_parser("metrics-board",
+                       help="لوحة أرقام موحدة: show يوتيوب+فيسبوك+"
+                            "تيك توك في تقرير عربي واحد، "
+                            "pre-upload تحليل قناة يوتيوب قبل "
+                            "الرفع (أحدث فيديو ومعدل/يوم وشواذ، "
+                            "بدفتر حصة وسقف يومي)، quota حالة "
+                            "حصة اليوم — غير المتاح يُسمّى بسببه")
+    p.add_argument("action", nargs="?", default="show",
+                   choices=["show", "pre-upload", "quota"])
+    p.add_argument("--channel", default="@zoozka-o3f",
+                   help="قناة يوتيوب (الافتراضي @zoozka-o3f)")
+    p.add_argument("--fb-page", default="1048148471706586",
+                   help="معرّف صفحة فيسبوك (الافتراضي «قصص وعبر»)")
+    p.add_argument("--tiktok-dir",
+                   help="مجلد سجلات تحليل تيك توك اليومية")
+    p.add_argument("--ledger", help="ملف دفتر حصة يوتيوب JSONL")
+    p.add_argument("--cap", type=int, default=1000,
+                   help="سقف الاستوديو اليومي لوحدات يوتيوب "
+                        "(الافتراضي 1000 من 10000 رسمية)")
     # جولة OpenWorker الثانية (2026-12-13): لوحة أدلة + سياسات تشغيل.
     p = sub.add_parser("board",
                        help="لوحة مهام بالأدلة: add/list/show/comment/"
@@ -13724,6 +13771,8 @@ def main():
         return cmd_trend_watch(args, _out)
     if args.cmd == "yt-research":
         return cmd_yt_research(args, _out)
+    if args.cmd == "metrics-board":
+        return cmd_metrics_board(args, _out)
     if args.cmd == "board":
         return cmd_board(args, _out)
     if args.cmd == "run-policy":

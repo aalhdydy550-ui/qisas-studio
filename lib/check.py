@@ -1172,15 +1172,29 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None):
                   "cuts_per_10s": None, "max_gap": None,
                   "static_periods": []}
 
+    # جودة الصوت (2026-12-13): جهارة المزيج النهائي وقمته
+    # والقصّ والصمت الطويل عبر lib.audio_qc. التحذير و«غير
+    # مقاس» (غياب ffmpeg) لا يكسران الخط؛ الرفض وحده (قصّ
+    # فعلي/شبه صمت/فراغ ≥6ث) يدخل passed.
+    try:
+        from lib import audio_qc as _audio_qc
+        audio_qc = _audio_qc.measure_audio_qc(
+            path, duration=duration)
+    except Exception as e:  # قياس زينة لا يعطّل النشر
+        audio_qc = {"ok": None, "level": "unmeasured",
+                    "checks": [], "detail": str(e)}
+
     return {"path": os.path.abspath(path),
             "long": long_mode,
             "duration": round(duration, 1),
             "width": width,
             "height": height,
             "checks": checks,
-            "passed": all(c["ok"] for c in checks),
+            "passed": all(c["ok"] for c in checks)
+                      and audio_qc.get("ok") is not False,
             "caption_readability": readability,
-            "pacing": pacing}
+            "pacing": pacing,
+            "audio_qc": audio_qc}
 
 
 def format_report(result):

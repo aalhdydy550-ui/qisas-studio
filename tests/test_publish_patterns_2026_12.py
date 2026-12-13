@@ -295,7 +295,7 @@ class TestIdempotency(unittest.TestCase):
             os.makedirs(runs_dir)
             cfg = {"paths": {"queue_file": os.path.join(
                 td, "queue.md"), "videos_dir": td},
-                   "veo": {"balance_units": 50}}
+                   "veo": {"balance_units": 40}}  # دون سقف Lite — مسار الإنتاج المجاني
             with open(cfg["paths"]["queue_file"], "w",
                       encoding="utf-8") as f:
                 f.write("# طابور قصص\n\n## في الانتظار\n\n1. **قصة الاختبار** — منشور واحد\n")
@@ -340,7 +340,7 @@ class TestIdempotency(unittest.TestCase):
             os.makedirs(runs_dir)
             cfg = {"paths": {"queue_file": os.path.join(
                 td, "queue.md"), "videos_dir": td},
-                   "veo": {"balance_units": 50}}
+                   "veo": {"balance_units": 40}}  # دون سقف Lite — مسار الإنتاج المجاني
             with open(cfg["paths"]["queue_file"], "w",
                       encoding="utf-8") as f:
                 f.write("# طابور قصص\n\n## في الانتظار\n\n1. **قصة الاختبار** — منشور واحد\n")
@@ -449,7 +449,7 @@ class TestRenderSlots(unittest.TestCase):
             os.makedirs(videos_dir)
             cfg = {"paths": {"queue_file": os.path.join(
                 td, "queue.md"), "videos_dir": videos_dir},
-                   "veo": {"balance_units": 50}}
+                   "veo": {"balance_units": 40}}  # دون سقف Lite — مسار الإنتاج المجاني
             with open(cfg["paths"]["queue_file"], "w",
                       encoding="utf-8") as f:
                 f.write("# طابور قصص\n\n## في الانتظار\n\n1. **قصة الاختبار** — منشور واحد\n")

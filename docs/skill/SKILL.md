@@ -273,7 +273,7 @@
   مثال: `python3 studio.py schedule --watch --post-id <POST_ID> --story anza --moral "الظلم مهما طال ليله، الحق بيظهر." --question "لو كنت مكانه، كنت عملت إيه؟"`
 - `batch` — دفعة جماعية — المسار الحالي للدفعات: إنتاج القصص التالية من الطابور في تشغيل واحد (كل فيديو: إنتاج + فحص + مصغرة + تسجيل)؛ مسار Veo يفحص الرصيد ≥120 أولًا ويحترم سقف Veo — الوضع التجريبي افتراضي يطبع الخطة، والتنفيذ الحقيقي فقط مع --execute؛ وعند التنفيذ الفعلي يُخصم إنفاق Veo تلقائيًا من الرصيد المسجَّل (لا خصم في التجريبي)؛ أما `run-queue` فمسار إرثي للتوافق فقط؛ وفي التجريبي تُطبع بعد الخطة عيّنة المشهد الأول للقصة الجاهزة الأولى (الكابشن الأول + أول جملة سرد + مدة المقطع + سرعة atempo) — بلا أي إنفاق؛ ومع --from-json <ملف> تُبنى الخطة من ملف JSON بدل الطابور؛ ومع --no-spend محاكاة كاملة بلا أي إنفاق (تقدير رصيد + فحص كفاية + ما سيُعاد استخدامه)؛ والمنتجات غير المتغيرة تُعاد من الكاش بلا إعادة ريندر وبلا خصم رصيد (تعطيله بـ --no-cache)؛ وكل مهمة تُسجَّل في سجل المهام الدائم (أمر jobs)
   مثال: `python3 studio.py batch --count 3 --source openmontage --execute`
-- `scene-plan` — خطة مشاهد Veo لقصة من الطابور قبل إنفاق أي رصيد: 6 موجهات × 8 ثوانٍ × 20 وحدة = 120 وحدة، مع فحص السقف والرصيد ورفض التجاوز برسالة عربية؛ ومع --template <قالب> --hero <بطل> --situation <موقف> --moral <عبرة> تُبنى الموجهات من قالب قصة جاهز (ظلم أقارب/بر والدين/أمانة) عند غياب نص الطابور
+- `scene-plan` — خطة مشاهد Veo Lite لقصة من الطابور قبل إنفاق أي رصيد: 5 موجهات × 8 ثوانٍ × 10 وحدات = 50 كريدت (سقف اليوم المعتمد)، مع فحص السقف والرصيد ورفض التجاوز برسالة عربية؛ ومع --template <قالب> --hero <بطل> --situation <موقف> --moral <عبرة> تُبنى الموجهات من قالب قصة جاهز (ظلم أقارب/بر والدين/أمانة) عند غياب نص الطابور
   مثال: `python3 studio.py scene-plan --story 4`
 - `tiktok-auth` — إعداد نشر TikTok: يطبع الخطوات اليدوية الدقيقة (تطبيق مطوّر + موافقة Content Posting API) ويحفظ أي توكن يُعطى في ملف 600
   مثال: `python3 studio.py tiktok-auth`
@@ -643,6 +643,8 @@
   مثال: `python3 studio.py trend-watch --videos-file trends.json --queue-file queue.md --keywords "قصة حقيقية"`
 - `yt-research` — بحث يوتيوب نظيف: questions تعدين أسئلة الجمهور من تعليقات تملكها، transcript هضم نص SRT/VTT بالتوقيت، quota دفتر حصص، وsearch/channel/video/comments عبر YouTube Data API الرسمية بمفتاحك YOUTUBE_API_KEY (بحث ضاربة بسرعة المشاهدات، بيانات قناة وأحدث فيديوهاتها مع --outliers، أهم تعليقات مع --questions) — بلا وسيط جمع ولا حساب عند طرف ثالث
   مثال: `python3 studio.py yt-research search --query "قصص وعبر" --max 10`
+- `metrics-board` — لوحة أرقام موحدة: show يوتيوب حيًا بالمفتاح الرسمي + فيسبوك قراءة فقط عبر facebook-cli + تيك توك من أحدث سجل تحليل يومي في تقرير عربي واحد، pre-upload تحليل قناة @zoozka-o3f قبل الرفع (أحدث فيديو ومعدل مشاهدات/يوم وشواذ بمضاعف الوسيط) بدفتر حصة وسقف استوديو يومي 1000 وحدة (قناة=3، بحث=100) لا يوقف النشر عند أي فشل، quota حالة حصة اليوم — غير المتاح يُسمّى بسببه بلا أرقام مخترعة
+  مثال: `python3 studio.py metrics-board pre-upload`
 - `board` — لوحة مهام بالأدلة: add/list/show/comment/transition/claim/status/attach/artifacts/read-artifact/watchdog — قراءات مضغوطة بمؤشرات صريحة، انتقال للمراجعة بأدلة منشورة معنونة بالمحتوى بإصدارات لا تُستبدل، وتنسيق هادئ لا يوقظ القائد إلا لحاجب أو مراجعة
   مثال: `python3 studio.py board list --state doing`
 - `run-policy` — سياسات تشغيل غير مراقب: attendance فصل الموافقة عن الإجابة بقاعدة ثابتة مسجلة، exit-code عقد مستقر، retry تصنيف عابر/دائم بانتظار متصاعد، trust-check جذور موثوقة، url-check قائمة سماح مضيفين دقيقة، spill حد نتيجة أداة مع سكب الكامل، autonomy سلّم استقلالية مكتسبة، turn-summary
@@ -845,7 +847,7 @@ python3 studio.py script --story anza --allow-fallback
 
 ```bash
 python3 studio.py balance
-python3 studio.py scene-plan --story 4 --clips 6
+python3 studio.py scene-plan --story 4 --clips 5
 ```
 
 - `balance`: الرصيد المسجَّل (ليس حيًا) + تاريخ التجديد.
@@ -978,7 +980,7 @@ python3 studio.py ideas --count 5 --theme "ظلم الحماة"
 python3 studio.py queue add --title "عائشة الأرملة" --text-file story.txt --parts 2
 python3 studio.py script --story anza --allow-fallback
 python3 studio.py balance
-python3 studio.py scene-plan --story 4 --clips 6
+python3 studio.py scene-plan --story 4 --clips 5
 python3 studio.py run --story anza --project anza-part1 --out ~/workspace/videos/aisha-part1.mp4
 python3 studio.py check --video ~/workspace/videos/aisha-part1.mp4
 python3 studio.py thumbnail --video ~/workspace/videos/aisha-part1.mp4 --hook "الهوك الصادم"

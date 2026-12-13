@@ -249,9 +249,9 @@ class TestDailySpendHook(unittest.TestCase):
                     record_spend_fn=lambda u: spent.append(u) or 560)
             # بلا فيديو جاهز: يتوقف بعد الموافقة — لكن الخصم تم.
             self.assertEqual(rc, 1)
-            self.assertEqual(spent, [120])
+            self.assertEqual(spent, [50])  # سقف Lite اليومي
             self.assertEqual(
-                result["steps"]["scene_plan"]["spent_units"], 120)
+                result["steps"]["scene_plan"]["spent_units"], 50)
 
     def test_ready_veo_video_deducts_on_publish(self):
         with tempfile.TemporaryDirectory() as td:
@@ -276,13 +276,13 @@ class TestDailySpendHook(unittest.TestCase):
                     os.path.join(td, "runs"), auto_approve=True,
                     record_spend_fn=lambda u: spent.append(u) or 560)
             self.assertEqual(rc, 0)
-            self.assertEqual(spent, [120])
+            self.assertEqual(spent, [50])  # سقف Lite اليومي
             self.assertEqual(
-                result["steps"]["veo_spend"]["spent_units"], 120)
+                result["steps"]["veo_spend"]["spent_units"], 50)
 
     def test_openmontage_path_never_deducts(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = _cfg(td, balance_units=50)  # مسار OpenMontage
+            cfg = _cfg(td, balance_units=40)  # دون سقف Lite 50 — مسار OpenMontage
             plan = daily.plan_daily(cfg, "morning",
                                     ready_fn=_ready)
             self.assertEqual(plan["path"], "openmontage")
@@ -326,10 +326,10 @@ class TestBatchSpendHook(unittest.TestCase):
                     os.path.join(td, "runs"),
                     record_spend_fn=lambda u: spent.append(u) or 560)
             self.assertEqual(rc, 0)
-            self.assertEqual(spent, [120])
-            self.assertEqual(result["total_spent_units"], 120)
+            self.assertEqual(spent, [50])  # سقف Lite اليومي
+            self.assertEqual(result["total_spent_units"], 50)
             self.assertEqual(
-                result["stories"][0]["units_spent"], 120)
+                result["stories"][0]["units_spent"], 50)
 
     def test_skipped_story_deducts_nothing(self):
         with tempfile.TemporaryDirectory() as td:

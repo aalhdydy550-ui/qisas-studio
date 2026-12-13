@@ -89,14 +89,14 @@ class TestPlanBatch(unittest.TestCase):
     def test_plan_veo_low_balance(self):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(batch.BatchError) as cm:
-                batch.plan_batch(_cfg(td, balance=100), 1,
+                batch.plan_batch(_cfg(td, balance=40), 1,
                                  source="veo", ready_fn=_ready)
-            self.assertIn("أقل من 120", str(cm.exception))
+            self.assertIn("أقل من 50", str(cm.exception))
 
     def test_plan_veo_cap_refused(self):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(batch.BatchError) as cm:
-                batch.plan_batch(_cfg(td, cap=100), 1,
+                batch.plan_batch(_cfg(td, cap=40), 1,
                                  source="veo", ready_fn=_ready)
             self.assertIn("يتجاوز سقف", str(cm.exception))
 
@@ -104,13 +104,13 @@ class TestPlanBatch(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             plan = batch.plan_batch(_cfg(td, cap=200), 1,
                                     source="veo", ready_fn=_ready)
-            self.assertEqual(plan["expected_units_per_video"], 120)
-            self.assertEqual(plan["total_expected_units"], 120)
+            self.assertEqual(plan["expected_units_per_video"], 50)
+            self.assertEqual(plan["total_expected_units"], 50)
             self.assertIsNotNone(plan["stories"][0]["scene_plan"])
 
     def test_plan_veo_balance_total_not_single(self):
-        """انحدار: رصيد 150 كان يقبل دفعة قصتين (إجمالي 240)
-        لأن الفحص كان على فيديو واحد (120) فقط — فتُخطط دفعة
+        """انحدار: رصيد 75 كان يقبل دفعة قصتين (إجمالي 100)
+        لأن الفحص كان على فيديو واحد (50) فقط — فتُخطط دفعة
         لا يمكن توليدها."""
         def _ready_both(entry):
             return (True, "slug-%d" % entry["number"],
@@ -118,10 +118,10 @@ class TestPlanBatch(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(batch.BatchError) as cm:
-                batch.plan_batch(_cfg(td, balance=150), 2,
+                batch.plan_batch(_cfg(td, balance=75), 2,
                                  source="veo", ready_fn=_ready_both)
-            self.assertIn("240", str(cm.exception))
-            self.assertIn("150", str(cm.exception))
+            self.assertIn("100", str(cm.exception))
+            self.assertIn("75", str(cm.exception))
 
     def test_plan_veo_balance_total_ok(self):
         def _ready_both(entry):
@@ -129,9 +129,9 @@ class TestPlanBatch(unittest.TestCase):
                     "proj-%d" % entry["number"], "")
 
         with tempfile.TemporaryDirectory() as td:
-            plan = batch.plan_batch(_cfg(td, balance=240), 2,
+            plan = batch.plan_batch(_cfg(td, balance=100), 2,
                                     source="veo", ready_fn=_ready_both)
-            self.assertEqual(plan["total_expected_units"], 240)
+            self.assertEqual(plan["total_expected_units"], 100)
 
     def test_format_plan_shows_actual_count(self):
         """انحدار: طلب 5 قصص مع قصتين في الانتظار كان يعرض
@@ -163,10 +163,10 @@ class TestPlanBatch(unittest.TestCase):
                                     source="veo", ready_fn=_ready)
             text = batch.format_plan(plan)
             self.assertIn(
-                "الرصيد المطلوب: 120 وحدة "
+                "الرصيد المطلوب: 50 وحدة "
                 "(الرصيد المسجَّل: 680 وحدة — ضمن الرصيد)", text)
             self.assertIn(
-                "حالة السقف: ضمن السقف (المتوقع للفيديو 120 وحدة "
+                "حالة السقف: ضمن السقف (المتوقع للفيديو 50 وحدة "
                 "≤ سقف 200 وحدة)", text)
 
     def test_format_plan_veo_without_cap_shows_no_cap_status(self):
@@ -174,10 +174,10 @@ class TestPlanBatch(unittest.TestCase):
             plan = batch.plan_batch(_cfg(td), 1,
                                     source="veo", ready_fn=_ready)
             text = batch.format_plan(plan)
-            self.assertIn("الرصيد المطلوب: 120 وحدة", text)
+            self.assertIn("الرصيد المطلوب: 50 وحدة", text)
             self.assertIn(
                 "حالة السقف: بلا سقف مضبوط (المتوقع للفيديو "
-                "120 وحدة — يُفحص الرصيد فقط)", text)
+                "50 وحدة — يُفحص الرصيد فقط)", text)
 
     def test_format_plan_openmontage_shows_zero_units_and_cap_status(self):
         """انحدار (الجولة 9): خطة OpenMontage كانت بلا أي سطر

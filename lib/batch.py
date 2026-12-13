@@ -9,9 +9,9 @@
 
 - الوضع التجريبي افتراضي: يطبع الخطة بلا أي تنفيذ وبلا كتابة
   أي ملف. التنفيذ الحقيقي فقط مع `--execute` (نمط `daily`).
-- `--source veo|openmontage`: مسار Veo يفحص الرصيد ≥120 أولًا
-  ويخضع لسقف الإنفاق (`balance.check_cap` — 120 وحدة متوقعة
-  للفيديو: 6 مقاطع × 20)؛ وإن نقص الرصيد يُرفض مسار Veo
+- `--source veo|openmontage`: مسار Veo Lite يفحص الرصيد ≥50 أولًا
+  ويخضع لسقف الإنفاق (`balance.check_cap` — 50 وحدة متوقعة
+  للفيديو: 5 مقاطع × 10، سقف اليوم المعتمد)؛ وإن نقص الرصيد يُرفض مسار Veo
   برسالة عربية (البديل الصريح `--source openmontage`).
 - إنتاج Veo نفسه في Google Flow يدويًا خارج studio — فقصة Veo
   بلا فيديو جاهز (`<slug>-batch.mp4` في videos_dir) تُسجَّل
@@ -42,11 +42,11 @@ from lib import render_cache as render_cache_lib
 from lib import job_registry as job_registry_lib
 from lib import scene_plan as scene_plan_lib
 
-VEO_MIN_BALANCE = 120
-VEO_UNITS_PER_VIDEO = 120
+VEO_MIN_BALANCE = 50  # سقف Veo Lite اليومي المعتمد
+VEO_UNITS_PER_VIDEO = 50  # 5 مقاطع × 10 وحدات Lite
 # دفعات JSON: عدد مقاطع Veo الافتراضي لكل جزء من القصة
-# (6 مقاطع × 8 ثوانٍ = فيديو ~48 ثانية).
-DEFAULT_CLIPS_PER_PART = 6
+# (5 مقاطع × 8 ثوانٍ = فيديو ~40 ثانية، سقف Lite 50).
+DEFAULT_CLIPS_PER_PART = 5  # 5×10 = سقف Lite اليومي 50
 MIN_CLIPS_PER_PART = 1
 MAX_CLIPS_PER_PART = 12
 MIN_PARTS = 1
@@ -337,7 +337,7 @@ def plan_batch(cfg, count, source="openmontage", ready_fn=None,
     """خطط لدفعة بلا أي تنفيذ. يرجع قاموس الخطة.
 
     يرفع BatchError عند: عدد غير صالح، مصدر غير معروف، ملف
-    طابور غائب، لا قصص انتظار، أو رصيد Veo أقل من 120 (مع
+    طابور غائب، لا قصص انتظار، أو رصيد Veo أقل من 50 (مع
     --source veo)، أو تجاوز الإنفاق المتوقع السقف.
     """
     if isinstance(count, bool) or not isinstance(count, int) \
@@ -407,7 +407,7 @@ def plan_batch(cfg, count, source="openmontage", ready_fn=None,
                       if source == "veo" else 0)
     if source == "veo":
         # فحص الرصيد مقابل إجمالي الدفعة لا فيديو واحد: كان
-        # الفحص المسبق يقبل أي دفعة برصيد ≥120 ولو كان الإجمالي
+        # الفحص المسبق يقبل أي دفعة برصيد ≥50 ولو كان الإجمالي
         # (مثلًا 3 قصص = 360 وحدة) فوق الرصيد — فتُخطط دفعة
         # لا يمكن توليدها. السقف يبقى لكل فيديو (الفحص المسبق
         # أعلاه)؛ أما الرصيد فيُقاس على الإجمالي.
@@ -1388,7 +1388,7 @@ def execute_batch(cfg, plan, produce_fn, check_fn, thumbnail_fn,
         entry["thumbnail"] = thumb
         entry["output"] = video
         entry["status"] = "done"
-        # الجولة 8: فيديو Veo مكتمل فعلًا — يُخصم إنفاقه (120
+        # الجولة 8: فيديو Veo مكتمل فعلًا — يُخصم إنفاقه (50
         # وحدة) من الرصيد المسجَّل ويُختم الوقت.
         # جولة الأنماط: علامة إنجاز تمنع الخصم الثاني عند
         # إعادة التشغيل بعد اكتمال الفيديو.

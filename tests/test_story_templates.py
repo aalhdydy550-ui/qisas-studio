@@ -53,15 +53,15 @@ class TestListAndGet(unittest.TestCase):
 
 
 class TestBuildOutline(unittest.TestCase):
-    def test_default_six_scenes_beats(self):
+    def test_default_five_scenes_beats(self):
         out = story_templates.build_scene_outline(
             "relatives_injustice", "عائشة الأرملة", "عائشة الأرملة",
             "ظلمتها حماتها وطردتها من بيتها")
-        self.assertEqual(out["clips"], 6)
-        self.assertEqual(out["total_duration_seconds"], 48)
+        self.assertEqual(out["clips"], 5)
+        self.assertEqual(out["total_duration_seconds"], 40)
         self.assertEqual([s["beat"] for s in out["scenes"]],
                          ["hook", "escalation", "escalation",
-                          "twist", "twist", "moral"])
+                          "twist", "moral"])
         self.assertEqual(out["scenes"][0]["duration_seconds"], 8)
         self.assertIn("عائشة الأرملة", out["hook"])
         self.assertIn("ظلمتها حماتها", out["hook"])
@@ -142,8 +142,8 @@ class TestScenePlanWiring(unittest.TestCase):
         self.assertEqual(plan["template"], "relatives_injustice")
         self.assertEqual(plan["template_beats"],
                          ["hook", "escalation", "escalation",
-                          "twist", "twist", "moral"])
-        self.assertEqual(plan["total_units"], 120)
+                          "twist", "moral"])
+        self.assertEqual(plan["total_units"], 50)
         self.assertIn("ظلمتها حماتها", plan["scenes"][0]["prompt"])
         self.assertIn("قالب", scene_plan.format_plan(plan))
 
@@ -152,14 +152,14 @@ class TestScenePlanWiring(unittest.TestCase):
             _cfg(), "honesty_charity", "النجار الأمين",
             "نجار فقير", "وجد ذهبًا في باب قديم", clips=4)
         self.assertEqual(len(plan["scenes"]), 4)
-        self.assertEqual(plan["total_units"], 80)
+        self.assertEqual(plan["total_units"], 40)
         self.assertEqual(plan["template"], "honesty_charity")
         self.assertFalse(plan["draft_prompts"])
 
     def test_template_cap_still_enforced(self):
         with self.assertRaises(scene_plan.CapError):
             scene_plan.build_scene_plan_from_template(
-                _cfg(cap=60), "parents", "الابن البعيد", "أحمد",
+                _cfg(cap=40), "parents", "الابن البعيد", "أحمد",
                 "ترك أهله وسافر عشر سنين")
 
     def test_unknown_template_raises(self):

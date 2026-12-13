@@ -187,10 +187,10 @@ class TestTemplates(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(doc["ok"])
         self.assertEqual(doc["template"], "parents")
-        self.assertEqual(len(doc["scenes"]), 6)
+        self.assertEqual(len(doc["scenes"]), 5)
         self.assertEqual(doc["scenes"][0]["beat"], "hook")
         self.assertEqual(doc["scenes"][-1]["beat"], "moral")
-        self.assertEqual(doc["total_duration_seconds"], 48)
+        self.assertEqual(doc["total_duration_seconds"], 40)
         self.assertIn("أحمد", doc["story_text"])
         self.assertIn(doc["closing_question"], doc["story_text"])
 
@@ -225,9 +225,9 @@ class TestScenePlan(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(doc["ok"])
         self.assertEqual(doc["story_title"], "قصة عائشة")
-        self.assertEqual(doc["clips"], 6)
-        self.assertEqual(doc["total_units"], 120)
-        self.assertEqual(len(doc["scenes"]), 6)
+        self.assertEqual(doc["clips"], 5)
+        self.assertEqual(doc["total_units"], 50)
+        self.assertEqual(len(doc["scenes"]), 5)
         self.assertTrue(doc["draft_prompts"])
         self.assertIs(doc["approved"], False)
 
@@ -289,7 +289,7 @@ class TestScenePlan(unittest.TestCase):
         self.assertTrue(doc["ok"])
         self.assertEqual(doc["template"], "parents")
         self.assertEqual(doc["story_title"], "قصة أحمد")
-        self.assertEqual(len(doc["scenes"]), 6)
+        self.assertEqual(len(doc["scenes"]), 5)
         self.assertIs(doc["approved"], False)
 
     def test_from_template_unknown_exit_7(self):
@@ -315,7 +315,7 @@ class TestScenePlan(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(doc["ok"])
         self.assertIn("قصة عائشة", doc["plan_text"])
-        self.assertIn("120 وحدة", doc["plan_text"])
+        self.assertIn("60 وحدة", doc["plan_text"])  # clips=6 صراحة × 10 Lite
         self.assertEqual(doc["story_title"], "قصة عائشة")
 
     def test_format_plan_via_story_dict(self):
