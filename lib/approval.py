@@ -557,8 +557,15 @@ class ApprovalGate:
 
     def decide(self, action, level=None, run_level=None,
                chief_level=None, scope="*", source_label=None,
-               actor=None, thread_id=None, log=True):
-        """قرر فعلًا مع السبب؛ ترجع (decision, reason)."""
+               actor=None, thread_id=None, log=True,
+               unattended=False, context=""):
+        """قرر فعلًا مع السبب؛ ترجع (decision, reason).
+
+        نمطا OpenWorker (مسح 2026-12-13، lib/review_guard.py):
+        قاطع الرفض المتكرر المقطوع يُنزل auto/full/custom-allow
+        إلى ask حتى يصفّره إنسان؛ و``unattended=True`` يركن أي
+        ask في صندوق الأسئلة بدل موافقة ذاتية.
+        """
         if not isinstance(action, str) or not action.strip():
             raise ApprovalError("اسم الفعل فارغ")
         action = action.strip()
@@ -638,6 +645,30 @@ class ApprovalGate:
                 result = ("ask", "edits: الفعل ليس تعديلًا نصيًا")
         else:  # ask
             result = ("ask", "ask: يسأل عن كل فعل")
+        # قاطع الرفض المتكرر: مقطوع = لا موافقة تلقائية حتى
+        # يصفّره إنسان صراحة (المنح البشرية القائمة لا تتأثر —
+        # عولجت أعلاه؛ والقراءة وأرضية الأمان قبلها).
+        if result[0] == "allow":
+            try:
+                from lib import review_guard as _rg
+                if _rg.auto_approval_paused(self.config_dir):
+                    result = ("ask",
+                              "قاطع الرفض المتكرر مقطوع — الموافقة "
+                              "التلقائية موقوفة حتى تصفير بشري "
+                              "(approval breaker reset)")
+            except Exception:
+                pass  # حارس غائب/معطوب لا يسقط البوابة
+        if unattended and result[0] == "ask":
+            try:
+                from lib import review_guard as _rg
+                parked = _rg.park_ask(action, scope=scope,
+                                      reason=result[1],
+                                      context=context,
+                                      directory=self.config_dir)
+                result = ("ask", "%s — رُكن غير مراقب %s"
+                          % (result[1], parked["id"]))
+            except Exception:
+                pass
         if log:
             self._log_decision(action, result[0], result[1], effective,
                                source_label)
