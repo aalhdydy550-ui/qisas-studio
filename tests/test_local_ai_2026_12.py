@@ -156,3 +156,38 @@ class GgufCardTest(unittest.TestCase):
         self.assertEqual(la.gguf_card(ram_gb=2)["verdict"], "no-fit")
         self.assertTrue(
             la.gguf_card(need_language="en")["language_ok"])
+        with self.assertRaises(la.LocalAIError):
+            la.gguf_card(ram_gb=-1)
+
+
+class EnginesCatalogTest(unittest.TestCase):
+    def test_reuse_and_port_collision(self):
+        r = la.engine_plan(present=["ollama", "llama.cpp", "localai"])
+        self.assertEqual(r["verdict"], "reuse")
+        self.assertTrue(any("تصادم منفذ" in w for w in r["warnings"]))
+        self.assertTrue(any("بلا نسخ" in s for s in r["steps"]))
+
+    def test_none_and_lan_gate(self):
+        self.assertEqual(la.engine_plan()["verdict"], "install-one")
+        self.assertEqual(
+            la.engine_plan(present=["ollama"],
+                           expose_lan=True)["verdict"], "blocked")
+        self.assertEqual(
+            la.engine_plan(present=["ollama"], expose_lan=True,
+                           token=True)["verdict"], "reuse")
+        with self.assertRaises(la.LocalAIError):
+            la.engine_plan(present=["magic-engine"])
+
+    def test_catalog_marks_fit_before_download(self):
+        r = la.catalog_fit(ram_gb=7, vram_gb=0)
+        self.assertEqual(r["fits"], [])
+        r = la.catalog_fit(ram_gb=32, vram_gb=12, modality="video")
+        self.assertIn("video-heavy", r["fits"])
+        self.assertTrue(all(x["modality"] == "video"
+                            for x in r["lanes"]))
+        self.assertEqual(
+            la.catalog_fit()["lanes"][0]["verdict"], "unknown")
+        with self.assertRaises(la.LocalAIError):
+            la.catalog_fit(ram_gb=-1)
+        with self.assertRaises(la.LocalAIError):
+            la.catalog_fit(modality="smell")

@@ -124,9 +124,12 @@ def _check_length(platform, text):
     return text
 
 
-def _render_facebook(title, caption, part_tag=None, ai_voice=False):
-    """قالب فيسبوك — مطابق بايتًا بايتًا لـ build_caption."""
+def _render_facebook(title, caption, part_tag=None, ai_voice=False,
+                     dilemma=None):
+    """قالب فيسبوك — سطر المعضلة أولًا إن مُرّر، ثم العنوان."""
     lines = []
+    if dilemma:
+        lines.append(dilemma.strip())
     if title:
         lines.append(title)
     if caption:
@@ -179,7 +182,8 @@ def _render_tiktok(title, caption, moral="", part_tag=None,
 
 
 def render_platform_caption(platform, title, caption, moral="",
-                            part_tag=None, ai_voice=False):
+                            part_tag=None, ai_voice=False,
+                            dilemma=None):
     """ابنِ كابشن منصة واحدة من المقطع نفسه.
 
     platform في {facebook, youtube, tiktok}؛ غيرها يرفع
@@ -199,7 +203,7 @@ def render_platform_caption(platform, title, caption, moral="",
     part_tag = _clean(part_tag) or None
     if platform == "facebook":
         return _render_facebook(title, caption, part_tag=part_tag,
-                                ai_voice=ai_voice)
+                                ai_voice=ai_voice, dilemma=dilemma)
     if platform == "youtube":
         return _render_youtube(title, caption, moral=moral,
                                ai_voice=ai_voice)

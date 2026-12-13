@@ -33,8 +33,11 @@ DEFAULT_RENEWS = None
 # بلا قراءة رصيد مسجَّلة — بدل أي حساب على رقم وهمي.
 UNSET_BALANCE_MSG = ("لم تُسجَّل قراءة رصيد بعد — حدّث "
                      "`veo.balance_units` بعد أول توليد في Flow")
-DEFAULT_COST_MIN = 100
-DEFAULT_COST_MAX = 140
+# افتراضي التكلفة اليومية على تسعيرة Veo Lite المعتمدة
+# (10 وحدات/كليب، حتى 5 كليبات = سقف 50/يوم) — لا تسعيرة
+# Fast القديمة 100–140 التي كانت تظهر للمستخدم اليومي.
+DEFAULT_COST_MIN = 10
+DEFAULT_COST_MAX = 50
 # رصيد أقدم من هذا يُعتبر قديمًا (الجولة 6): آخر توليد في Flow
 # قد يكون غيّره، فلا يُعتمد عليه بلا تحديث.
 VEO_STALE_HOURS = 24
@@ -496,6 +499,9 @@ def forecast(balance_units, renews, cost_min, cost_max,
         "recommendation": recommendation,
         "recorded_not_live": True,
         "updated_at": updated_at,
+        "evaluated_at": (now if now is not None else
+                         datetime.datetime.now().astimezone()
+                         ).isoformat(),
         "age_label": age_text,
         "age_hours": age_hours,
         "stale": stale,
@@ -531,14 +537,22 @@ def format_forecast(result):
             "سقف الإنفاق: %d وحدة كحد أقصى لكل توليد Veo (فيديو "
             "واحد) — أي توليد متوقع فوقه يُرفض تلقائيًا."
             % result["cap_units"])
-    if result.get("stale"):
+    # الجولة 8: تحذير صريح لعمر مجهول أو أقدم من 7 أيام.
+    age_warnings = balance_age_warnings(
+        result.get("updated_at"),
+        now=parse_updated_at(result.get("evaluated_at")))
+    untrusted = bool(age_warnings)
+    if result.get("stale") and not untrusted:
         lines.append(
             "تحذير: الرصيد قديم (أكثر من 24 ساعة بلا تحديث) — "
             "قد يكون تغيّر بعد آخر توليد في Flow؛ حدّث "
             "veo.balance_units في config.yaml قبل الاعتماد عليه.")
-    # الجولة 8: تحذير صريح لعمر مجهول أو أقدم من 7 أيام.
-    for warning in balance_age_warnings(result.get("updated_at")):
+    for warning in age_warnings:
         lines.append("تحذير: %s" % warning)
+    if untrusted:
+        lines.append(
+            "التوقع التالي حسابي فقط على رقم غير موثوق — لا تبنِ "
+            "عليه قرار إنفاق قبل تحديث الرصيد من Flow.")
     lines += [
         "تكلفة فيديو Veo اليومي: %d–%d وحدة (متوسط %.0f)"
         % (result["cost_min"], result["cost_max"],
@@ -549,7 +563,9 @@ def format_forecast(result):
         "تاريخ النفاد المتوقع: %s (أسوأ حالة %s، أفضل حالة %s)"
         % (result["depletion_avg"], result["depletion_worst"],
            result["depletion_best"]),
-        "التوصية: %s" % result["recommendation"],
+        ("التوصية (مشروطة بتحديث الرقم): %s"
+         % result["recommendation"]) if untrusted
+        else "التوصية: %s" % result["recommendation"],
         "",
         "تنبيه: هذا الرصيد مسجَّل في الإعداد وليس حيًا من API — "
         "حدّث veo.balance_units في config.yaml بعد كل توليد "

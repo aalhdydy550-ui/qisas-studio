@@ -80,6 +80,11 @@ def model_card():
 
 def hardware_fit(ram_gb=None, vram_gb=None, disk_free_gb=None):
     """حكم ملاءمة لكل إعداد مقابل عتاد معلن — لا قياس ولا تنزيل."""
+    for label, value in (("RAM", ram_gb), ("VRAM", vram_gb),
+                         ("القرص الحر", disk_free_gb)):
+        if value is not None and value < 0:
+            raise MusicGenError(
+                "قيمة %s لا تكون سالبة: %s" % (label, value))
     rows = []
     for name, cfg in CONFIGS.items():
         weights = round(cfg["lm_gb"] + _SHARED_GB, 1)

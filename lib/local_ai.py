@@ -410,6 +410,10 @@ def gguf_card(ram_gb=None, vram_gb=None, context=8192,
     """
     if context <= 0:
         raise LocalAIError("حجم السياق يجب أن يكون موجبًا")
+    for label, value in (("RAM", ram_gb), ("VRAM", vram_gb)):
+        if value is not None and value < 0:
+            raise LocalAIError(
+                "قيمة %s لا تكون سالبة: %s" % (label, value))
     rows = []
     for quant, size in sorted(GGUF_CARD["quants_gb"].items(),
                               key=lambda kv: kv[1]):
@@ -446,4 +450,169 @@ def gguf_card(ram_gb=None, vram_gb=None, context=8192,
             "runnable_quants": runnable, "language_ok": lang_ok,
             "rights_gate": gate, "commercial": bool(commercial),
             "warnings": warnings, "verdict": verdict,
+            "download": "لا تنزيل من الاستوديو — قرار مستقل للمستخدم"}
+
+
+# --- أنماط Locally Uncensored (مسح 2026-12-13) ---
+# تطبيق سطح مكتب AGPL-3.0 (Tauri/Rust/React): محادثة وصور وفيديو
+# ووكيل برمجة محليًا، مدير نماذج يعلّم ما يناسب العتاد قبل التنزيل،
+# وكشف محرك قائم بدل تثبيت ثانٍ وربط مخازن نماذجه بلا نسخ.
+# لا نسخ كود (AGPL) ولا تثبيت ولا تنزيل — نمطان ناقصان عندنا
+# أُعيد بناؤهما من الصفر: خطة محركات، وكتالوج مسارات بالملاءمة.
+# «uncensored» عنده نماذج مزالة الرقابة — لا يُعتمد هنا غرضًا؛
+# الاستوديو يبقى على نماذجه وضوابط المنصات كما هي.
+ENGINES = {
+    "ollama": {"port": 11434, "api": "native+openai",
+               "store": "مخزن Ollama المحلي"},
+    "lm-studio": {"port": 1234, "api": "openai",
+                  "store": "مجلد نماذج LM Studio"},
+    "jan": {"port": 1337, "api": "openai",
+            "store": "مجلد نماذج Jan"},
+    "gpt4all": {"port": 4891, "api": "openai",
+                "store": "مجلد نماذج GPT4All"},
+    "koboldcpp": {"port": 5001, "api": "openai",
+                  "store": "ملفات GGUF يختارها المستخدم"},
+    "llama.cpp": {"port": 8080, "api": "openai",
+                  "store": "ملفات GGUF يختارها المستخدم"},
+    "vllm": {"port": 8000, "api": "openai",
+             "store": "كاش Hugging Face"},
+    "localai": {"port": 8080, "api": "openai",
+                "store": "مجلد نماذج LocalAI"},
+    "text-generation-webui": {"port": 5000, "api": "openai",
+                              "store": "مجلد نماذج الواجهة"},
+    "tabbyapi": {"port": 5000, "api": "openai",
+                 "store": "مجلد نماذج TabbyAPI"},
+    "aphrodite": {"port": 2242, "api": "openai",
+                  "store": "كاش Hugging Face"},
+    "sglang": {"port": 30000, "api": "openai",
+               "store": "كاش Hugging Face"},
+}
+
+
+def engine_plan(present=(), expose_lan=False, token=False):
+    """خطة محرك محلي: أعد استخدام القائم، ولا تثبّت ثانيًا.
+
+    present: أسماء محركات موجودة/تعمل عند المستخدم (إعلان منه —
+    لا مسح شبكة هنا). التعريض الشبكي مغلق افتراضيًا وبوابته
+    توكن/رمز مرور؛ بلا توكن الحكم blocked.
+    """
+    present = [str(p).strip().lower() for p in present if str(p).strip()]
+    unknown = [p for p in present if p not in ENGINES]
+    if unknown:
+        raise LocalAIError(
+            "محرك غير معروف: %s (المعروف: %s)"
+            % (", ".join(unknown), ", ".join(sorted(ENGINES))))
+    rows = [{"engine": name, "default_port": ENGINES[name]["port"],
+             "api": ENGINES[name]["api"],
+             "model_store": ENGINES[name]["store"]}
+            for name in present]
+    warnings = ["المنافذ افتراضية شائعة — تحقق من إعداد محركك"]
+    ports = {}
+    for row in rows:
+        ports.setdefault(row["default_port"], []).append(row["engine"])
+    for port, names in sorted(ports.items()):
+        if len(names) > 1:
+            warnings.append(
+                "تصادم منفذ افتراضي %d بين %s — غيّر منفذ واحد "
+                "منهما قبل التشغيل معًا" % (port, " و".join(names)))
+    if present:
+        verdict = "reuse"
+        steps = [
+            "لا تثبّت محركًا ثانيًا: %s يعمل أصلًا" % present[0],
+            "اربط مخزن نماذجه كما هو بلا نسخ ملفات (ربط/إشارة "
+            "للمجلد نفسه يوفر مساحة مكررة)",
+            "تحميل نموذج يجب أن يكون قابلًا للإلغاء، ونموذج يعمل "
+            "جزئيًا على المعالج يُعلن ذلك صراحة لا يخفيه",
+            "حرّر ذاكرة البطاقة قبل تشغيل ثقيل (نموذج صورة/فيديو) "
+            "حتى لا يتنافس نموذجان على VRAM",
+        ]
+    else:
+        verdict = "install-one"
+        steps = [
+            "لا محرك معلن: ثبّت واحدًا فقط بقرارك (معالج أول "
+            "تشغيل يكشف القائم قبل أي تثبيت)",
+            "بعد التثبيت أعد الإعلان هنا ليصير الحكم reuse",
+        ]
+    if expose_lan and not token:
+        verdict = "blocked"
+        warnings.append(
+            "مرفوض: تعريض واجهة محلية على الشبكة بلا توكن/رمز "
+            "مرور — الافتراضي مغلق، والفتح بتوكن وقائمة أجهزة "
+            "متصلة ظاهرة")
+    elif expose_lan:
+        warnings.append(
+            "التعريض الشبكي مفتوح بتوكن: ربط كل الواجهات يعني "
+            "أي جهاز بالشبكة يصل للباب — أغلقه عند الانتهاء، "
+            "ونفق خارجي ليس تشفيرًا طرفًا لطرف بالضرورة")
+    return {"present": rows, "verdict": verdict, "steps": steps,
+            "expose_lan": bool(expose_lan), "token": bool(token),
+            "warnings": warnings,
+            "install": "لا تثبيت من الاستوديو — قرار مستقل للمستخدم"}
+
+
+# كتالوج مسارات وسائط بنطاقات عتاد معلنة في مسح 2026-12-13:
+# محادثة 3B على RAM ‏8GB بلا GPU، و8B على بطاقة 6GB، وصور/فيديو
+# خفيف 6–8GB VRAM، وفيديو أثقل 12GB+. النطاقات إرشادية لا قياس.
+LANE_CATALOG = (
+    {"lane": "chat-3b", "modality": "text", "min_ram_gb": 8,
+     "min_vram_gb": 0, "note": "محادثة بلا GPU"},
+    {"lane": "chat-8b", "modality": "text", "min_ram_gb": 16,
+     "min_vram_gb": 6, "note": "محادثة مريحة على بطاقة 6GB"},
+    {"lane": "vision-chat", "modality": "image", "min_ram_gb": 16,
+     "min_vram_gb": 8,
+     "note": "نموذج رؤية يحتاج ملفًا مرافقًا (mmproj) يُنزَّل معه"},
+    {"lane": "image-sdxl", "modality": "image", "min_ram_gb": 16,
+     "min_vram_gb": 6, "note": "صور SDXL من 6–8GB VRAM"},
+    {"lane": "image-flux", "modality": "image", "min_ram_gb": 32,
+     "min_vram_gb": 8, "note": "صور FLUX من 8–10GB VRAM"},
+    {"lane": "video-light", "modality": "video", "min_ram_gb": 16,
+     "min_vram_gb": 6,
+     "note": "فيديو خفيف (AnimateDiff/FramePack) من 6–8GB"},
+    {"lane": "video-mid", "modality": "video", "min_ram_gb": 32,
+     "min_vram_gb": 8, "note": "فيديو متوسط (Wan 1.3B) من 8–10GB"},
+    {"lane": "video-heavy", "modality": "video", "min_ram_gb": 32,
+     "min_vram_gb": 12, "note": "فيديو ثقيل (Wan 14B) من 12GB+"},
+    {"lane": "music", "modality": "audio", "min_ram_gb": 16,
+     "min_vram_gb": 6, "note": "موسيقى محلية من 6–8GB VRAM"},
+    {"lane": "talking-character", "modality": "video",
+     "min_ram_gb": 32, "min_vram_gb": 10,
+     "note": "شخصية ناطقة من 10–12GB VRAM"},
+)
+
+
+def catalog_fit(ram_gb=None, vram_gb=None, modality=None):
+    """كتالوج مسارات يعلّم الملاءمة قبل أي تنزيل (نمط مدير نماذج).
+
+    الحكم لكل مسار: fits / cpu-possible / no / unknown — بلا
+    عتاد معلن لا يُخترع حكم.
+    """
+    for label, value in (("RAM", ram_gb), ("VRAM", vram_gb)):
+        if value is not None and value < 0:
+            raise LocalAIError(
+                "قيمة %s لا تكون سالبة: %s" % (label, value))
+    if modality and modality not in MODALITIES:
+        raise LocalAIError(
+            "وسيط غير معروف: %s (المعروف: %s)"
+            % (modality, ", ".join(MODALITIES)))
+    rows = []
+    for lane in LANE_CATALOG:
+        if modality and lane["modality"] != modality:
+            continue
+        if ram_gb is None and vram_gb is None:
+            verdict = "unknown"
+        elif lane["min_vram_gb"] == 0:
+            verdict = ("fits" if (ram_gb or 0) >= lane["min_ram_gb"]
+                       else "no")
+        elif (vram_gb or 0) >= lane["min_vram_gb"]:
+            verdict = "fits"
+        elif (ram_gb or 0) >= lane["min_ram_gb"] * 2:
+            verdict = "cpu-possible"
+        else:
+            verdict = "no"
+        rows.append(dict(lane, verdict=verdict))
+    return {"lanes": rows,
+            "fits": [r["lane"] for r in rows
+                     if r["verdict"] == "fits"],
+            "note": "نطاقات عتاد إرشادية من مسح معلن، لا قياس — "
+                    "علّم الملاءمة قبل التنزيل لا بعده",
             "download": "لا تنزيل من الاستوديو — قرار مستقل للمستخدم"}

@@ -591,13 +591,26 @@ def _load_state():
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError):
         raise ValueError(
-            f"ملف حالة بنك البرومبتات تالف ({path}): {e}")
+            f"ملف حالة بنك البرومبتات تالف ({path}) — "
+            "احذفه أو أصلحه يدويًا، لم يُمسّ")
     if not isinstance(data, dict):
         raise ValueError(f"ملف حالة بنك البرومبتات تالف ({path})")
     data.setdefault("favorites", [])
     data.setdefault("recent", {})
+    favs, recent_map = data["favorites"], data["recent"]
+    if not isinstance(favs, list) or not all(
+            isinstance(f, str) for f in favs) \
+            or not isinstance(recent_map, dict) or not all(
+                isinstance(k, str) and isinstance(v, dict)
+                and isinstance(v.get("uses", 0), int)
+                and not isinstance(v.get("uses", 0), bool)
+                and isinstance(v.get("last_used", ""), str)
+                for k, v in recent_map.items()):
+        raise ValueError(
+            f"ملف حالة بنك البرومبتات تالف الأنواع ({path}) — "
+            "احذفه أو أصلحه يدويًا، لم يُمسّ")
     return data
 
 

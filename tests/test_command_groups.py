@@ -50,12 +50,15 @@ def build_mock_schema(names=None):
 
 
 class TestGroupsDefinition(unittest.TestCase):
-    def test_four_groups_exactly(self):
-        self.assertEqual(sorted(GROUPS), ["growth", "reliability",
-                                          "team", "video"])
+    def test_eight_groups_covering_all_182(self):
+        self.assertEqual(sorted(GROUPS),
+                         ["ai", "audio", "growth", "meta", "publish",
+                          "reliability", "team", "video"])
+        flat = [c for members in GROUPS.values() for c in members]
+        self.assertEqual(len(flat), 182)
 
-    def test_video_group_is_the_ten_named_commands(self):
-        self.assertEqual(GROUPS["video"],
+    def test_video_group_starts_with_core_commands(self):
+        self.assertEqual(GROUPS["video"][:10],
                          ["run", "produce", "assemble", "publish",
                           "script", "check", "queue", "run-queue",
                           "batch", "daily"])
@@ -130,10 +133,10 @@ class TestGroupOf(unittest.TestCase):
         self.assertEqual(group_of("usage", self.schema), "reliability")
         self.assertEqual(group_of("approval", self.schema), "team")
 
-    def test_command_outside_any_group_is_none(self):
-        self.assertIsNone(group_of("help-ar", self.schema))
+    def test_meta_commands_map_to_meta(self):
+        self.assertEqual(group_of("help-ar", self.schema), "meta")
+        self.assertEqual(group_of("schema", self.schema), "meta")
         self.assertIsNone(group_of("ask", self.schema))
-        self.assertIsNone(group_of("schema", self.schema))
 
     def test_unknown_command_is_none(self):
         self.assertIsNone(group_of("nope", self.schema))

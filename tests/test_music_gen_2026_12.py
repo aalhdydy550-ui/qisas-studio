@@ -59,6 +59,10 @@ class TestMusicGen(unittest.TestCase):
             with self.assertRaises(mg.MusicGenError):
                 mg.check_pack(d)
 
+    def test_negative_hardware_rejected(self):
+        with self.assertRaises(mg.MusicGenError):
+            mg.hardware_fit(ram_gb=-5)
+
     def test_paid_gate_blocks_without_approval(self):
         with self.assertRaises(mg.MusicGenError):
             mg.paid_plan_gate("acemusic-hosted", 7.9)

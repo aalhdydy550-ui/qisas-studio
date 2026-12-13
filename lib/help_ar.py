@@ -8,7 +8,7 @@
 تبقى بالإنجليزية كما هي في كل الأدوات.
 """
 COMMANDS = [
-    ("status", "فحص حالة الطبقات الثلاث (OmniRoute وOpenMontage وConcat)",
+    ("status", "فحص حالة الطبقات الثلاث (OmniRoute وOpenMontage وConcat) — سطر حكم أول «جاهز/ينقصك كذا»، و--json العالمي وثيقة JSON واحدة",
      "python3 studio.py status"),
     ("doctor", "فحص بيئة studio كاملة (40 فحصًا: 36 أساسية + 4 فحوص مضيف — وتظهر كلها في المخرج البشري وفي --json) — PASS/FAIL صادق لكل فحص — ومع --accounts فحوصات الحسابات (فيسبوك/يوتيوب/Veo/TikTok/Instagram) في قسم منفصل، ومع --llm فحوصات سلسلة LLM (بوابة OmniRoute + مساعد Gemini + توفر Ollama المحلي) في قسم منفصل؛ وتوكن يوتيوب بقي له يومان أو أقل = خطأ يطلب إعادة الموافقة فورًا عبر youtube-reauth",
      "python3 studio.py doctor --accounts"),
@@ -46,7 +46,7 @@ COMMANDS = [
      "python3 studio.py voice-roster validate --file config/voice-roster.example.yaml"),
     ("voice-clone", "استنساخ صوت (تجهيز محلي قراءة فقط): pack-check لفحص حزمة مقطع مرجعي 3–10ث + نصه الحرفي + إقرار موافقة (own/consented — بلا موافقة لا حزمة)، وtext-plan لتقطيع النص عند حدود الجمل، وsniff لكشف صيغة الناتج الفعلية من البايتات — بلا توليف وبلا شبكة",
      "python3 studio.py voice-clone pack-check --dir voices/my-voice"),
-    ("local-ai", "أنماط خادم نماذج محلي (قراءة فقط بلا خادم/شبكة): estimate لتقدير ذاكرة نموذج وحكم ملاءمة RAM/VRAM، وrank لترتيب بنايات يقدر عليها الجهاز، وfit لفحص قدرة/وسائط قبل الإرسال، وrequest-check/error-parse لطلبات وأخطاء متوافقة OpenAI، وdiscovery-check/config-check/storage لفحص اكتشاف وإعداد وتخزين، وgguf-card لبطاقة نموذج GGUF ممسوح بكوانتيزاته وملاءمة عتاد وبوابة ترخيص/حقوق ولغة — تثبيت خادم أو تنزيل نموذج قرار مستقل",
+    ("local-ai", "أنماط خادم نماذج محلي (قراءة فقط بلا خادم/شبكة): estimate لتقدير ذاكرة نموذج وحكم ملاءمة RAM/VRAM، وrank لترتيب بنايات يقدر عليها الجهاز، وfit لفحص قدرة/وسائط قبل الإرسال، وrequest-check/error-parse لطلبات وأخطاء متوافقة OpenAI، وdiscovery-check/config-check/storage لفحص اكتشاف وإعداد وتخزين، وgguf-card لبطاقة نموذج GGUF ممسوح بكوانتيزاته وملاءمة عتاد وبوابة ترخيص/حقوق ولغة، وengines لخطة محرك محلي (إعادة استخدام القائم من 12 محركًا معروفًا وربط مخزنه بلا نسخ وتصادم منافذ وبوابة تعريض شبكي بتوكن)، وcatalog لكتالوج مسارات وسائط يعلّم ملاءمة العتاد قبل التنزيل — تثبيت خادم أو تنزيل نموذج قرار مستقل",
      "python3 studio.py local-ai estimate --params-b 7 --quant q4_k_m --ram-gb 16"),
     ("music-gen", "أنماط توليد موسيقى محلي (قراءة فقط بلا تنزيل/توليد): card لبطاقة نموذج ACE-Music الممسوح وإعدادات أوزانه، وfit لحكم ملاءمة عتاد RAM/VRAM/قرص، وlicense لبوابة الترخيص المجتمعي (سقف إيراد/خدمة للغير/تقليد مغنٍّ)، وplan لخطة خلفية آلية تحت الراوي بمزاجات قصص، وpack-check لفحص حزمة طلب بإعلان حقوق، وpaid-gate لبوابة مبلغ أي مسار مدفوع",
      "python3 studio.py music-gen fit --ram-gb 7"),
@@ -55,7 +55,7 @@ COMMANDS = [
     ("case-router", "توجيه حالات تحليل ساكن (قراءة فقط بلا شبكة/تنفيذ): route لوصف مهمة إلى سيناريو APK/ELF/JS/PCAP مع رفض صريح لأنماط الهجوم/تجاوز الحماية، وscope-check لبوابة تفويض/ملكية/شبكة ساكنة قبل أي فعل، وevidence-check لسلسلة دليل←نتيجة←مسار وبصماتها، وtool-index لوجود أدوات محلية، وregression لانحدار التوجيه، وjournal لدروس دفتر ميداني نظيفة من الأسرار",
      "python3 studio.py case-router route --hint \"APK أندرويد\""),
     ("prompt-bank", "بنك برومبتات أصلي مصنّف 74 قالبًا في 15 فئة بلا شبكة: list لكل القوالب أو فئة (و--fav للمفضلة فقط ★)، وsearch بكلمات، وrender لملء قالب بمتغيراته {اسم} مع قيمة مثال لكل متغير وعدّاد اكتمال عند النقص و--example لملء الناقص بالأمثلة، وfav لتبديل مفضلة قالب وrecent لآخر قوالب استُخدمت (حالة محلية خارج المستودع)، وcheck لفحص بنك JSON خارجي (تكرار/متغيرات يتيمة/أنماط خطر) بلا استيراد محتواه، وstats لعدد كل فئة، وexport لمكتبة نسخ جاهزة بماركداون واحد مصنفة بالفئة مع متغيرات كل قالب وأمثلتها؛ يشمل هيكل دور+سياق+قيود+مخرجات وصورة متعددة الطبقات عربي/إنجليزي وصورة منتج بمرجع ومواصفة متجر وبريف فيديو لمن سترسله وذاكرة وكيل خارجية وفئة بيانات/إكسل",
-     "python3 studio.py prompt-bank search --query هوك"),
+     "python3 studio.py prompt-bank search هوك"),
     ("recycle", "إعادة تدوير المحتوى وفحص تشابه قبل النشر: drafts يأخذ أفضل فيديوهاتنا بأرقام حقيقية (--file أرقام JSON أو --youtube قناتنا الرسمية) ويجهّز مسودات مراجعة اقتباس+مدونة+لغز بلا نسخ حرفي وبلا نشر تلقائي، وsimilarity يقارن نص قصة/كابشن مرشح بمدونة منشوراتنا السابقة فقط (بصمات مقاطع محلية) ويحذّر عند تطابق عالٍ — لا فحص لمحتوى الغير",
      "python3 studio.py recycle drafts --youtube --top 5 --out ~/workspace/studio-work/recycle-drafts"),
     ("growth-kit", "ميزات نمو: proposals مقترحات قصص مرقمة للمراجعة من أسئلة/طلبات تعليقات جمهور حقيقية في ملف JSON تملكه (تجميع بالتكرار والإعجاب وتنبيه تكرار مع الطابور، لا نشر ولا تعليق مخترع)، وthumb-ab توليد 2-3 مصغرات للفيديو نفسه بهوكات خطّاف مختلفة مع بيان، وthumb-record تسجيل أي متغير اختير/أدى وربطه بذاكرة الأداء بأرقام حقيقية بمصدرها، وseries-add/series-show تتبع أجزاء قصة واحدة عبر فيسبوك/يوتيوب/تيك توك في سجل واحد يبين ما نُشر أين وما ينقص",
@@ -72,7 +72,7 @@ COMMANDS = [
      "python3 studio.py tts-mcp"),
     ("run-queue", "مسار إرثي للتوافق فقط: دفعة جماعية قديمة من ملف الطابور — القصص الجاهزة فقط تُشغَّل بالتتابع؛ والمسار الحالي للدفعات هو `batch` (يفحص الرصيد والسقف قبل التخطيط) — لا يُدمج المساران، واستخدم `batch` لأي دفعة جديدة",
      "python3 studio.py run-queue --dry-run"),
-    ("queue", "إدارة ملف الطابور: add لإضافة قصة جديدة بسطر واحد، وimport لاستيراد قصة طويلة مقسَّمة لأجزاء، وvalidate للتحقق من بنية الطابور (قراءة فقط)، وpublish-status وpublish-summary وpending لحالات النشر على المنصات",
+    ("queue", "إدارة ملف الطابور: add لإضافة قصة جديدة بسطر واحد، وimport لاستيراد قصة طويلة مقسَّمة لأجزاء، وvalidate للتحقق من بنية الطابور (قراءة فقط)، وpublish-status وpublish-summary وpending لحالات النشر على المنصات (pending بلا --platform = كل المنصات)",
      "python3 studio.py queue validate"),
     ("queue list", "عرض قصص الطابور في الانتظار (قراءة فقط) — بلا ملف بعد يرشدك لإنشائه بأول قصة عبر queue add، والمسار الافتراضي runs/queue.md إن فرغ الإعداد",
      "python3 studio.py queue list"),
@@ -114,7 +114,7 @@ COMMANDS = [
      "python3 studio.py check-job --job-id <id>"),
     ("show-latest", "اعرض أحدث مخرج توليد (اختياريًا بنوع محدد عبر --kind) — قراءة فقط",
      "python3 studio.py show-latest --kind video"),
-    ("daily", "أمر اليوم الواحد: إنتاج + فحص + مصغرة + نشر المنصتين + نص أول تعليق — افتراضيًا وضع تجريبي، والتنفيذ فقط مع --execute؛ ومسار Veo يطبع خطة المشاهد ويحفظها ويتوقف للموافقة (أو --auto-approve)، والكرون يمضي داخل السقف بلا توقف؛ وعند التنفيذ الفعلي يُخصم إنفاق Veo تلقائيًا من الرصيد المسجَّل بعد الموافقة على الخطة أو عند نشر فيديو Veo جاهز (لا خصم في التجريبي)؛ ومع --backend openreel التجميع عبر الوضع التلقائي لـOpenReel، ومع --grade PRESET تدرج لوني؛ وفي التجريبي تُطبع بعد الخطة عيّنة المشهد الأول (الكابشن الأول + أول جملة سرد + مدة المقطع + سرعة atempo) — بلا أي إنفاق",
+    ("daily", "أمر اليوم الواحد: إنتاج + فحص + مصغرة + نشر المنصتين + نص أول تعليق — افتراضيًا وضع تجريبي، والتنفيذ فقط مع --execute؛ ومسار Veo يطبع خطة المشاهد ويحفظها ويتوقف للموافقة (أو --auto-approve)، والكرون يمضي داخل السقف بلا توقف؛ وعند التنفيذ الفعلي يُخصم إنفاق Veo تلقائيًا من الرصيد المسجَّل بعد الموافقة على الخطة أو عند نشر فيديو Veo جاهز (لا خصم في التجريبي)؛ ومع --backend openreel التجميع عبر الوضع التلقائي لـOpenReel، ومع --grade PRESET تدرج لوني؛ الكابشن وأول تعليق يبدآن بسؤال المعضلة «اكتب 1 أو 2» بلا بوابة متابعة، والموعد بلا --slot حسب وقت اليوم، وتنبيه سقف Veo Lite 50/يوم وقدم الرصيد في الخطة الصباحية؛ وفي التجريبي تُطبع بعد الخطة عيّنة المشهد الأول (الكابشن الأول + أول جملة سرد + مدة المقطع + سرعة atempo) — بلا أي إنفاق",
      "python3 studio.py daily --slot evening --dry-run"),
     ("schedule", "مراقبة منشور مجدول ونشر أول تعليق عليه (العبرة + سؤال محيّر + موعد الجزء التالي) فور نشره — الوضع الوحيد حاليًا هو --watch؛ افتراضيًا وضع تجريبي يطبع الخطة والنص بلا قراءة وبلا تعليق، والتنفيذ فقط مع --execute",
      "python3 studio.py schedule --watch --post-id <POST_ID> --story anza --moral \"الظلم مهما طال ليله، الحق بيظهر.\" --question \"لو كنت مكانه، كنت عملت إيه؟\""),
@@ -140,7 +140,7 @@ COMMANDS = [
      "python3 studio.py publish --video ~/workspace/videos/out.mp4 --title \"العنوان\" --schedule \"2026-11-23 19:00\" --dry-run"),
     ("publish --preflight", "فحص ما قبل النشر على يوتيوب: صلاحية التوكن أولًا ثم إنشاء جلسة رفع قابلة للاستئناف بلا إرسال أي بايت من الفيديو وبلا نشر — فإن نجح يطبع «المسار يعمل من الـVM»، وإن فشل بخطأ SSL (بروكسي الـVM) يطبع رسالة الرفع اليدوي من YouTube Studio",
      "python3 studio.py publish --video ~/workspace/videos/out.mp4 --title \"العنوان\" --preflight"),
-    ("version", "إصدار studio الحالي + حالة البعيد من سجل المزامنة المحلي (بلا شبكة إجبارية — «غير معروفة» إن غاب السجل)",
+    ("version", "إصدار studio الحالي + حالة البعيد من سجل المزامنة المحلي (بلا شبكة إجبارية — «غير معروفة» إن غاب السجل)؛ و--json العالمي وثيقة JSON واحدة",
      "python3 studio.py version"),
     ("tiktok-auth", "إعداد نشر TikTok: يطبع الخطوات اليدوية الدقيقة (تطبيق مطوّر + موافقة Content Posting API) ويحفظ أي توكن يُعطى في ملف 600",
      "python3 studio.py tiktok-auth"),
@@ -294,7 +294,7 @@ COMMANDS = [
      "python3 studio.py wait --job-id <JOB_ID>"),
     ("events", "اقرأ أحداث مهمة (أقصى 200 حدث)",
      "python3 studio.py events --job-id <JOB_ID>"),
-    ("brief", "الموجز اليومي: brief show يعرض حالة الموجز، وbrief dismiss يرفض صفًا منه (للمالك فقط)",
+    ("brief", "الموجز اليومي: brief وحده = brief show يعرض حالة الموجز، وbrief dismiss يرفض صفًا منه (للمالك فقط)",
      "python3 studio.py brief show"),
     ("workers", "إيقاف العمال: workers pause/resume/stop لعامل واحد (--worker) أو لكل العمال (--all)",
      "python3 studio.py workers pause --all"),
@@ -322,7 +322,7 @@ COMMANDS = [
      "python3 studio.py templates list"),
     ("skillgen", "ولّد مرجع أوامر SKILL.md من المخطط الحي (skillgen --write) أو افحص انحرافه بلا كتابة (skillgen --check — خروج 1 عند انحراف)",
      "python3 studio.py skillgen --check"),
-    ("groups", "مجموعات الأوامر: فيديو/نمو/موثوقية/فريق — groups list يسرد المجموعات الأربع وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)",
+    ("groups", "مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ182 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)",
      "python3 studio.py groups list"),
     ("contract", "عقد اختبار مكشوف: مخطط + مجموعة تقييم + انحراف توثيق + doctor — بلا المجموعة الكاملة (مهلة فحص doctor الافتراضية 120 ثانية)",
      "python3 studio.py contract"),
@@ -358,8 +358,8 @@ COMMANDS = [
      "python3 studio.py code-graph"),
     ("ops", "أدوات التشغيل: ops status يلخّص الجدول والمخزون والمعلّق، وops pending للقرارات المعلقة (سرد/إضافة/حلّ)، وops remind يذكّر قبل موعد بقائمة فحص المشاهد",
      "python3 studio.py ops status"),
-    ("help-ar", "هذه المساعدة بالعربية — كل أمر ووظيفته ومثال عليه",
-     "python3 studio.py help-ar"),
+    ("help-ar", "هذه المساعدة بالعربية — كل أمر ووظيفته ومثال عليه؛ ومع اسم أمر (help-ar daily) مساعدة ذلك الأمر وحده",
+     "python3 studio.py help-ar daily"),
     ("caption-qc", "بوابة بنية الكابشن: فحص خط زمني لملف ASS/SRT (تغطية/فجوات/ذيل/عبارات صفرية) قبل الحرق — فشلها يحجب، و--disable تعطيل معلن، و--quarantine يحجر المرفوض؛ وتعمل تلقائيًا داخل check وpublish عند وجود ملف شقيق",
      "python3 studio.py caption-qc --file caps.ass --duration 55"),
     ("notify-outbox", "صندوق صادر الإشعارات: list للمعلقة وdead للميتة وretry لتسليم المستحق بإعادة تصاعدية وenqueue لإضافة — إشعار فشل تسليمه لا يضيع",
@@ -453,6 +453,31 @@ def help_text():
     return "\n".join(lines) + "\n"
 
 
-def print_help():
-    """اطبع المساعدة العربية."""
-    print(help_text(), end="")
+def command_help(command):
+    """نص مساعدة أمر واحد (وكل صيغه الفرعية الموثقة)، أو None
+    إن لم يوجد — فلا يضطر المستخدم لقراءة 182 أمرًا لسؤال واحد."""
+    command = (command or "").strip()
+    hits = [(cmd, desc, example) for cmd, desc, example in COMMANDS
+            if cmd == command or cmd.startswith(command + " ")]
+    if not hits:
+        return None
+    lines = ["مساعدة «%s»:" % command, ""]
+    for cmd, desc, example in hits:
+        lines.append("  %s" % cmd)
+        lines.append("    %s" % desc)
+        lines.append("    مثال: %s" % example)
+        lines.append("")
+    return "\n".join(lines)
+
+
+def print_help(command=None):
+    """اطبع المساعدة العربية كاملة، أو مساعدة أمر واحد.
+    يرجع True إن وُجد الأمر (أو بلا أمر)، وFalse إن لم يوجد."""
+    if not command:
+        print(help_text(), end="")
+        return True
+    text = command_help(command)
+    if text is None:
+        return False
+    print(text, end="")
+    return True

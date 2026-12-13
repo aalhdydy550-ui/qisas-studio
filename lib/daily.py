@@ -64,9 +64,10 @@ def require_post_spendable(slug, post_store):
 
 VEO_MIN_BALANCE = 50  # سقف Veo Lite اليومي المعتمد (كريدت/يوم)
 
-DEFAULT_QUESTION = "لو كنت مكانه، كنت عملت إيه؟"
-NEXT_PART_LINE = ("الجزء الثاني بكرة 8:30 مساءً — اعمل متابعة "
-                  "عشان يوصلك أول ما ينزل")
+DEFAULT_QUESTION = ("اكتب 1 أو 2: 1 = كنت هتعمل زيه، "
+                    "2 = كنت هتختار طريق تاني؟ 👇")
+NEXT_PART_LINE = ("الجزء الثاني بكرة 8:30 مساءً — لو حابب "
+                  "يوصلك أول ما ينزل، تابع الصفحة")
 FINAL_PART_LINE = ("عندك قصة حصلتلك؟ ابعتها في رسائل الصفحة "
                    "وهنحكيها باسمك أو بدون اسم.")
 
@@ -126,13 +127,33 @@ def decide_path(slot, balance_units):
                            % (balance_units, VEO_MIN_BALANCE))
 
 
+def dilemma_line(question=""):
+    """سطر المعضلة الثنائي المعتمد — أول سطر الكابشن وأول
+    تعليق حرفيًا: «اكتب 1 أو 2» دائمًا، والسؤال المخصص يُلحق
+    بها إن لم يكن بصيغتها أصلًا."""
+    q = (question or "").strip()
+    if not q:
+        return DEFAULT_QUESTION
+    if q.startswith("اكتب 1 أو 2"):
+        return q if "👇" in q else q + " 👇"
+    return "اكتب 1 أو 2: %s 👇" % q
+
+
+def default_slot(now=None):
+    """الموعد الافتراضي حسب وقت اليوم: قبل الظهر صباح،
+    وبعده مساء — فلا يخطط تشغيل مسائي لموعد الصباح صامتًا."""
+    import datetime
+    hour = (now or datetime.datetime.now()).hour
+    return "morning" if hour < 12 else "evening"
+
+
 def build_first_comment(title, moral, question, parts):
-    """نص أول تعليق المثبّت: العبرة في جملة + سؤال المعضلة +
-    موعد الجزء التالي (أو سطر «ابعت قصتك» للقصة الكاملة)."""
-    lines = []
+    """نص أول تعليق المثبّت: سؤال المعضلة أول سطر + العبرة +
+    موعد الجزء التالي (أو سطر «ابعت قصتك» للقصة الكاملة).
+    بلا بوابة متابعة — دعوة لطيفة فقط."""
+    lines = [dilemma_line(question)]
     if moral:
         lines.append("«%s»" % moral.strip())
-    lines.append((question or DEFAULT_QUESTION).strip())
     lines.append(NEXT_PART_LINE if parts > 1 else FINAL_PART_LINE)
     return "\n".join(lines)
 
@@ -175,9 +196,20 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
             raise DailyError(str(e))
     title = story["title"]
     caption_text = (moral or "").strip()
-    fb_caption = publish.build_caption(title, caption_text)
-    yt_desc = publish.build_youtube_description(title, caption_text,
-                                                moral=caption_text)
+    dilemma = dilemma_line(question)
+    fb_caption = publish.build_caption(title, caption_text,
+                                       dilemma=dilemma)
+    yt_desc = publish.build_youtube_description(
+        title, caption_text, moral=caption_text, dilemma=dilemma)
+    warnings = []
+    if slot == "morning":
+        warnings.append(
+            "سقف Veo Lite المعتمد: 50 كريدت/يوم (10/كليب، "
+            "5 كليبات) — وما تجاوزه يحتاج موافقة مبلغ صريحة")
+        veo_cfg = cfg.get("veo") if isinstance(cfg.get("veo"), dict) else {}
+        from lib import balance as balance_lib
+        warnings.extend(balance_lib.balance_age_warnings(
+            veo_cfg.get("updated_at")))
     first_comment = build_first_comment(
         title, caption_text, question, parts)
     videos_dir = os.path.expanduser(
@@ -202,6 +234,8 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         "title": title,
         "question": question or "",
         "caption": fb_caption,
+        "dilemma": dilemma,
+        "warnings": warnings,
         "youtube_description": yt_desc,
         "first_comment": first_comment,
         "fb_argv": None,
@@ -240,8 +274,10 @@ def format_plan(plan):
                  else "غير جاهزة: %s" % plan["reason"]),
              "الفيديو: %s%s" % (
                  plan["video"] or "—",
-                 " (جاهز)" if plan["video_ready"] else " (سيُنتَج)"),
-             "",
+                 " (جاهز)" if plan["video_ready"] else " (سيُنتَج)")]
+    for warning in plan.get("warnings") or []:
+        lines.append("تنبيه: %s" % warning)
+    lines += ["",
              "-- الكابشن (فيسبوك) --",
              plan["caption"],
              "",

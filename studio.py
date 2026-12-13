@@ -318,10 +318,16 @@ def remote_status_line(sync_log=None):
                 "غير متاح)")
 
 
-def cmd_version():
-    """اطبع إصدار studio + حالة البعيد (بلا شبكة). يرجع 0."""
+def cmd_version(as_json=False):
+    """اطبع إصدار studio + حالة البعيد (بلا شبكة). يرجع 0.
+    --json العالمي يُنفَّذ هنا فعلًا — لا تجاهل صامت."""
+    remote = remote_status_line()
+    if as_json:
+        print(json.dumps({"version": VERSION, "remote": remote},
+                         ensure_ascii=False))
+        return 0
     print("studio %s" % VERSION)
-    print(remote_status_line())
+    print(remote)
     return 0
 # الموسيقى الخلفية المدمجة (شوبان — ملكية عامة، assets/music/).
 DEFAULT_MUSIC = os.path.join(
@@ -373,10 +379,11 @@ DEFAULTS = {
     "narration": {"voice": "piper"},
     # رصيد Veo مسجَّل يدويًا (ليس حيًا من API — لا واجهة رسمية
     # لرصيد Flow): يُحدَّث بعد كل توليد في Flow؛ والافتراضي
-    # «غير مضبوط» (None) لا رقمًا — فيديو Veo اليومي 100–140
-    # وحدة. (ن4 — 2026-12-01: بلا أرقام مالك كافتراضي.)
+    # «غير مضبوط» (None) لا رقمًا. التكلفة اليومية بسقف Veo
+    # Lite المعتمد 2026-12-13: 10/كليب حتى 50/يوم (لا 100–140
+    # القديمة). (ن4 — 2026-12-01: بلا أرقام مالك كافتراضي.)
     "veo": {"balance_units": None, "renews": None,
-            "daily_cost_min": 100, "daily_cost_max": 140},
+            "daily_cost_min": 10, "daily_cost_max": 50},
 }
 
 
@@ -552,7 +559,7 @@ def _omniroute_bind_address(port=20128, lang="ar"):
     return i18n_lib.t("status_bind_unknown", lang)
 
 
-def cmd_status(cfg, lang="ar"):
+def _cmd_status_body(cfg, lang="ar"):
     ok = True
     print(i18n_lib.t("status_llm_section", lang))
     base = cfg["omniroute"]["base_url"]
@@ -610,6 +617,38 @@ def cmd_status(cfg, lang="ar"):
     except Exception:
         pass
     return 0 if ok else 1
+
+
+def cmd_status(cfg, lang="ar", as_json=False):
+    """حالة الطبقات بسطر حكم أول: «جاهز» أو «ينقصك كذا» بأسماء
+    النواقص — و--json العالمي وثيقة واحدة فعلًا لا تجاهل صامت."""
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = _cmd_status_body(cfg, lang=lang)
+    lines = [ln for ln in buf.getvalue().splitlines() if ln.strip()]
+    markers = ("غير موجود", "غير متاح", "لا يرد", "missing",
+               "not available", "not responding")
+    missing = [ln.strip() for ln in lines
+               if any(m in ln for m in markers)]
+    if rc == 0 and not missing:
+        verdict = "الحكم: جاهز ✅ — كل الطبقات موجودة وترد"
+        ok = True
+    else:
+        verdict = "الحكم: ينقصك كذا — %s" % (
+            "؛ ".join(missing[:4]) if missing
+            else "راجع الأسطر التالية")
+        ok = False
+    if as_json:
+        print(json.dumps({"ok": ok, "verdict": verdict,
+                          "missing": missing, "lines": lines},
+                         ensure_ascii=False))
+    else:
+        print(verdict)
+        for ln in lines:
+            print(ln)
+    return rc
 
 
 # أدوات يتوقع خط الإنتاج وجودها في PATH (روابط /usr/local/bin
@@ -3086,6 +3125,35 @@ def cmd_local_ai(args, out):
             lines.append(report["download"])
             out.result(report, human_lines=lines)
             return 0 if report["verdict"] != "blocked" else 1
+        if action == "engines":
+            report = _la.engine_plan(
+                present=[x for x in (args.present or "").split(",")
+                         if x.strip()],
+                expose_lan=args.expose_lan, token=args.token)
+            lines = ["الحكم: %s" % report["verdict"]]
+            lines.extend("%s: منفذ افتراضي %d، %s، مخزن: %s"
+                         % (r["engine"], r["default_port"], r["api"],
+                            r["model_store"])
+                         for r in report["present"])
+            lines.extend("خطوة: %s" % s for s in report["steps"])
+            lines.extend("تحذير: %s" % w for w in report["warnings"])
+            lines.append(report["install"])
+            out.result(report, human_lines=lines)
+            return 0 if report["verdict"] != "blocked" else 1
+        if action == "catalog":
+            report = _la.catalog_fit(args.ram_gb, args.vram_gb,
+                                     args.modality)
+            lines = ["مسارات تناسب العتاد: %s"
+                     % (", ".join(report["fits"]) or "لا شيء معلن")]
+            lines.extend("%s (%s): RAM≥%d VRAM≥%d — %s. %s"
+                         % (r["lane"], r["modality"],
+                            r["min_ram_gb"], r["min_vram_gb"],
+                            r["verdict"], r["note"])
+                         for r in report["lanes"])
+            lines.append(report["note"])
+            lines.append(report["download"])
+            out.result(report, human_lines=lines)
+            return 0
         if action == "storage":
             report = _la.storage_report(_la.load_json_file(args.file))
             lines = ["التخزين الإجمالي: %.2fGB، مفقود: %d"
@@ -3342,7 +3410,15 @@ def cmd_prompt_bank(args, out):
                        ["لا استخدام مسجل بعد — جرّب render"])
             return 0
         if action == "search":
-            hits = _pb.search(args.query, args.category or "")
+            query = (getattr(args, "query", None)
+                     or getattr(args, "query_pos", None) or "")
+            if not query.strip():
+                out.result({"count": 0, "templates": []},
+                           human_lines=[
+                               "اكتب كلمة البحث: prompt-bank "
+                               "search هوك (أو --query هوك)"])
+                return 2
+            hits = _pb.search(query, args.category or "")
             lines = ["%s [%s] %s" % (t["id"], t["category"],
                                       t["title"]) for t in hits]
             out.result({"count": len(hits), "templates": hits},
@@ -6036,7 +6112,7 @@ def _queue_gate_ok(cfg):
     return queue_check.validate_queue_file(path)
 
 
-def cmd_daily(cfg, slot="morning", execute=False, video=None,
+def cmd_daily(cfg, slot=None, execute=False, video=None,
               moral="", question="", queue_file=None,
               auto_approve=False, backend="concat", grade=None, out=None):
     """أمر اليوم الواحد: خطة (dry-run افتراضيًا) أو تنفيذ
@@ -6044,6 +6120,8 @@ def cmd_daily(cfg, slot="morning", execute=False, video=None,
     أول تعليق). الجولة 7: مسار Veo يحفظ خطة المشاهد ويطلب
     الموافقة على الإنفاق تفاعليًا — إلا مع --auto-approve
     أو في تشغيل غير تفاعلي (كرون)."""
+    if slot is None:
+        slot = daily.default_slot()
     if queue_file:
         cfg = copy.deepcopy(cfg)
         cfg["paths"]["queue_file"] = queue_file
@@ -7132,8 +7210,14 @@ def cmd_queue_publish_summary(cfg, queue_file=None):
     return 0
 
 
-def cmd_queue_pending(cfg, platform, queue_file=None):
-    """اعرض القصص المعلقة النشر على منصة واحدة."""
+def cmd_queue_pending(cfg, platform=None, queue_file=None):
+    """اعرض القصص المعلقة النشر — بلا منصة: كل المنصات."""
+    if platform is None:
+        rc = 0
+        for plat in queue_lib.PUBLISH_PLATFORMS:
+            rc = max(rc, cmd_queue_pending(cfg, plat,
+                                           queue_file=queue_file))
+        return rc
     if platform not in queue_lib.PUBLISH_PLATFORMS:
         print("منصة غير معروفة: %s (المسموح: %s)"
               % (platform, ", ".join(queue_lib.PUBLISH_PLATFORMS)))
@@ -9486,7 +9570,7 @@ def cmd_brief(cfg, args, out):
     """
     from lib import daily_brief as _daily_brief
     runs_dir = _runs_dir_of(cfg)
-    if args.brief_cmd == "show":
+    if getattr(args, "brief_cmd", None) in (None, "show"):
         state = _daily_brief.load_state(runs_dir)
         brief = _daily_brief.build_brief()
         text = _daily_brief.render_brief(brief)
@@ -11488,7 +11572,11 @@ def main():
                    help="اطبع إصدار studio وحالة البعيد (بلا شبكة)")
     sub.add_parser("license",
                    help="حالة الترخيص وفترة التجربة (قراءة فقط)")
-    sub.add_parser("help-ar", help="مساعدة عربية — كل أمر ووظيفته ومثال عليه")
+    p = sub.add_parser("help-ar",
+                       help="مساعدة عربية — كل أمر ووظيفته ومثال "
+                            "عليه؛ ومع اسم أمر مساعدته وحده")
+    p.add_argument("command", nargs="?", default=None,
+                   help="اسم أمر واحد (مثال: daily) — بلاه الكل")
     p = sub.add_parser("doctor", help="فحص بيئة studio (PASS/FAIL صادق)")
     p.add_argument("--fix", action="store_true",
                    help="أنشئ config.yaml من المثال إن غاب")
@@ -11590,6 +11678,22 @@ def main():
     p_gg.add_argument("--commercial", action="store_true")
     p_gg.add_argument("--bypass-platform-rules", action="store_true",
                       help="إعلان نية تجاوز ضوابط — يغلق البوابة")
+    p_eng = la.add_parser(
+        "engines",
+        help="خطة محرك محلي: إعادة استخدام القائم وبوابة تعريض شبكي")
+    p_eng.add_argument("--present", default=None,
+                       help="محركات موجودة بفواصل: ollama,lm-studio,...")
+    p_eng.add_argument("--expose-lan", action="store_true",
+                       help="نية تعريض الواجهة على الشبكة")
+    p_eng.add_argument("--token", action="store_true",
+                       help="توكن/رمز مرور مضبوط للتعريض")
+    p_cat = la.add_parser(
+        "catalog",
+        help="كتالوج مسارات وسائط يعلّم ملاءمة العتاد قبل التنزيل")
+    p_cat.add_argument("--ram-gb", type=float, default=None)
+    p_cat.add_argument("--vram-gb", type=float, default=None)
+    p_cat.add_argument("--modality", default=None,
+                       help="text/image/audio/video")
     p_sto = la.add_parser("storage", help="تقرير تخزين نماذج من جرد JSON")
     p_sto.add_argument("--file", required=True)
 
@@ -11685,7 +11789,10 @@ def main():
     p_pb.add_argument("--limit", type=int, default=10,
                       help="أقصى عدد (افتراضي 10)")
     p_pb = pb.add_parser("search", help="بحث بكلمات في القوالب")
-    p_pb.add_argument("--query", required=True, help="كلمات البحث")
+    p_pb.add_argument("query_pos", nargs="?", default=None,
+                      help="كلمات البحث (موضعيًا: search هوك)")
+    p_pb.add_argument("--query", default=None,
+                      help="كلمات البحث (بديل --query هوك)")
     p_pb.add_argument("--category", default="", help="اسم الفئة")
     p_pb = pb.add_parser("render", help="املأ قالبًا بمتغيراته")
     p_pb.add_argument("--template-id", required=True,
@@ -12779,10 +12886,10 @@ def main():
                       help="ملف طابور بديل (الافتراضي من config.yaml)")
     qpend = qp.add_parser("pending",
                           help="اعرض القصص المعلقة النشر على منصة")
-    qpend.add_argument("--platform", required=True,
+    qpend.add_argument("--platform", required=False, default=None,
                        choices=["facebook", "youtube", "tiktok",
                                 "instagram"],
-                       help="المنصة")
+                       help="المنصة — بلاها كل المنصات")
     qpend.add_argument("--queue-file",
                        help="ملف طابور بديل (الافتراضي من config.yaml)")
     p = sub.add_parser("client-run",
@@ -12819,8 +12926,9 @@ def main():
                        help="أمر اليوم الواحد: إنتاج + فحص + مصغرة "
                             "+ نشر + أول تعليق")
     p.add_argument("--slot", choices=["morning", "evening"],
-                   default="morning",
-                   help="موعد اليوم (افتراضي الصباح)")
+                   default=None,
+                   help="موعد اليوم — بلاه حسب وقت اليوم "
+                        "(قبل الظهر صباح، وبعده مساء)")
     p.add_argument("--execute", action="store_true",
                    help="تنفيذ حقيقي (بدونه: وضع تجريبي فقط)")
     p.add_argument("--dry-run", action="store_true",
@@ -13321,8 +13429,9 @@ def main():
     p.add_argument("--job-id", required=True, help="معرّف المهمة")
     p.add_argument("--limit", type=int, default=200,
                    help="أقصى أحداث (الافتراضي: 200)")
-    p = sub.add_parser("brief", help="الموجز اليومي: عرض أو رفض صف")
-    _sp = p.add_subparsers(dest="brief_cmd", required=True)
+    p = sub.add_parser("brief", help="الموجز اليومي: عرض أو رفض صف "
+                                     "(بلا فعل فرعي = show)")
+    _sp = p.add_subparsers(dest="brief_cmd", required=False)
     _sp.add_parser("show", help="اعرض حالة الموجز")
     p = _sp.add_parser("dismiss", help="ارفض صفًا من الموجز (للمالك فقط)")
     p.add_argument("--row-id", required=True, help="معرّف الصف")
@@ -13454,14 +13563,16 @@ def main():
                    help="اكتب الترويسة وقسم الأوامر المولّد في SKILL.md")
     # أوامر جولة CLI-Anything (المرحلة 6): مجموعات الأوامر
     # وعقد الاختبار وملف القدرات — اكتشاف عبر المخطط الحي.
-    p = sub.add_parser("groups", help="مجموعات الأوامر: فيديو/نمو/"
-                                      "موثوقية/فريق (اكتشاف عبر المخطط)")
+    p = sub.add_parser("groups", help="مجموعات الأوامر الثماني "
+                                      "تغطي الـ182 كلها (اكتشاف "
+                                      "عبر المخطط)")
     _sp = p.add_subparsers(dest="groups_cmd", required=True)
-    _sp.add_parser("list", help="اسرد المجموعات الأربع وأوامرها "
+    _sp.add_parser("list", help="اسرد المجموعات الثماني وأوامرها "
                                 "الحاضرة في المخطط")
     p = _sp.add_parser("show", help="اعرض أوامر مجموعة واحدة")
-    p.add_argument("group", choices=["video", "growth", "reliability",
-                                     "team"],
+    p.add_argument("group", choices=["video", "audio", "publish",
+                                     "growth", "ai", "reliability",
+                                     "team", "meta"],
                    help="المجموعة")
     p = sub.add_parser("contract", help="عقد اختبار مكشوف: مخطط + "
                                         "مجموعة تقييم + انحراف توثيق "
@@ -14786,7 +14897,8 @@ def main():
     if args.cmd == "init":
         return cmd_init(cfg, args)
     if args.cmd == "status":
-        return cmd_status(cfg, lang=lang)
+        return cmd_status(cfg, lang=lang,
+                          as_json=bool(getattr(args, "json", False)))
     if args.cmd == "script":
         with _json_capture(_out):
             run_dir = None
@@ -15249,7 +15361,7 @@ def main():
                                      topics_json=args.topics_json,
                                      as_json=args.json)
     if args.cmd == "version":
-        return cmd_version()
+        return cmd_version(as_json=bool(getattr(args, "json", False)))
     if args.cmd == "license":
         print("\n".join(license_lib.status_lines()))
         return 0
@@ -15370,8 +15482,19 @@ def main():
             print("فشل سرد الفيديو الطويل: %s" % e)
             return 1
     if args.cmd == "help-ar":
-        help_ar.print_help()
-        return 0
+        if help_ar.print_help(getattr(args, "command", None)):
+            return 0
+        import difflib
+        known = sorted({c.split()[0] for c, _d, _e
+                        in help_ar.COMMANDS})
+        near = difflib.get_close_matches(args.command or "", known,
+                                         n=3)
+        print("أمر غير معروف: %s%s — جرّب help-ar بلا اسم "
+              "للقائمة الكاملة" % (
+                  args.command,
+                  (" — هل تقصد: %s؟" % "، ".join(near)) if near
+                  else ""))
+        return 2
     if args.cmd == "queue":
         if args.queue_cmd == "list":
             return cmd_queue_list(cfg, queue_file=args.queue_file)

@@ -5,8 +5,9 @@
 """مجموعات أوامر اسمية — `lib/command_groups.py` (المرحلة 6، جولة CLI-Anything).
 
 دوال نقية فوق قاموس مخطط من ``lib.command_schema.export_schema`` —
-بلا استيراد ``studio.py``: المجموعات الأربع (``video`` و``growth``
-و``reliability`` و``team``) أسماء أوامر عليا موجودة فعلًا في
+بلا استيراد ``studio.py``: المجموعات الثماني تغطي الأوامر
+الـ182 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
+عليا موجودة فعلًا في
 المخطط، وتُكتشف عبره — أي أن ``list_groups`` و``commands_in_group``
 ترجعان فقط الأوامر الحاضرة في المخطط المعطى، فمخطط أقدم (أو
 وهمي) بلا أمر ما لا يظهره في مجموعته. الأسماء القديمة تبقى
@@ -23,35 +24,22 @@
 # للعرض)، وكل اسم فيها أمر حقيقي في `studio.py` — لا أمر مخترع.
 # المجموعات منفصلة: لا أمر في مجموعتين.
 GROUPS = {
-    # خط إنتاج الفيديو: الأوامر الأساسية التسعة بعقد JSON
-    # (run/produce/assemble/publish/script/check/queue/batch/daily)
-    # + run-queue (تشغيل الطابور).
-    "video": ["run", "produce", "assemble", "publish", "script",
-              "check", "queue", "run-queue", "batch", "daily"],
-    # النمو/SEO: فحوصات العناوين والهوك والانتشار والكلمات
-    # المفتاحية وتحليل المنافسين والأفكار.
-    "growth": ["seo-check", "title-lint", "hook-score", "viral-rank",
-               "retention-read", "channel-audit", "trend-scout",
-               "keyword-analyze", "keyword-generate",
-               "content-optimize", "micro-niche", "page-analyze",
-               "fresh-keywords", "topical-authority", "topic-brief",
-               "hook-title", "analyze", "analyze-ref", "tiktok-check",
-               "ab", "ab-results", "ideas"],
-    # الموثوقية/SRE: فحص البيئة وتقارير الأعطال والتدريبات
-    # والحدود والنسخ الاحتياطي.
-    "reliability": ["doctor", "status", "reliability-report",
-                    "failure-classify", "incident-probe",
-                    "runbook-check", "failure-drill", "sentinel",
-                    "balance", "usage", "models", "logs", "jobs",
-                    "routines", "check-back", "update", "restore",
-                    "backup", "export"],
-    # الفريق/التنسيق: ملف الفريق والموافقات والطلبات
-    # والتسليمات والوصفات والفرز.
-    "team": ["team", "approval", "orders", "client-run",
-             "process-queue", "handoffs", "brief", "workers",
-             "send-work", "wait-job", "interrupt-job", "wait",
-             "events", "inspect", "control", "recipe", "triage",
-             "round-pack"],
+    # خط إنتاج الفيديو (41 أمرًا)
+    'video': ['run', 'produce', 'assemble', 'publish', 'script', 'check', 'queue', 'run-queue', 'batch', 'daily', 'quick', 'generate-clip', 'build-storyboard', 'scene-shorts', 'shorts-cut', 'reframe', 'preview', 'transcode', 'compress-output', 'fx', 'trim', 'grade', 'thumbnail', 'quote-cards', 'quote-video', 'long-video', 'scene-plan', 'schedule', 'puppet', 'avatar-job', 'manifest', 'check-job', 'show-latest', 'expand-motion-prompts', 'clip-rank', 'caption-templates', 'caption-qc', 'karaoke-ass', 'srt-ass', 'whisper-ass', 'subscribe-cta'],
+    # الصوت والسرد (12 أمرًا)
+    'audio': ['voice-roster', 'voice-clone', 'narration-gate', 'redub', 'fix-audio', 'clean-audio', 'long-narration', 'audiobook', 'tts-serve', 'tts-mcp', 'phoneme-coverage', 'arabic-text'],
+    # النشر والمنصات (12 أمرًا)
+    'publish': ['youtube-auth', 'youtube-reauth', 'tiktok-auth', 'instagram-auth', 'tiktok-bundle', 'tiktok-long', 'tiktok-status', 'request', 'publish-guard', 'publish-meta', 'comment-triage', 'notify-outbox'],
+    # النمو/SEO والأداء (33 أمرًا)
+    'growth': ['seo-check', 'title-lint', 'hook-score', 'viral-rank', 'retention-read', 'channel-audit', 'trend-scout', 'keyword-analyze', 'keyword-generate', 'content-optimize', 'micro-niche', 'page-analyze', 'fresh-keywords', 'topical-authority', 'topic-brief', 'hook-title', 'analyze', 'analyze-ref', 'tiktok-check', 'ab', 'ab-results', 'ideas', 'rank-ideas', 'review-draft', 'script-check', 'trend-radar', 'trend-watch', 'yt-research', 'perf-memory', 'metrics-board', 'growth-kit', 'recycle', 'prompt-bank'],
+    # الذكاء والنماذج المحلية (11 أمرًا)
+    'ai': ['llm-status', 'local-ai', 'music-gen', 'model-router', 'switch-model', 'keys', 'router', 'agent-ui', 'mcp-kit', 'flow-graph', 'teach'],
+    # الموثوقية/SRE والحوكمة (36 أمرًا)
+    'reliability': ['doctor', 'status', 'reliability-report', 'failure-classify', 'incident-probe', 'runbook-check', 'failure-drill', 'sentinel', 'balance', 'usage', 'models', 'logs', 'jobs', 'routines', 'check-back', 'update', 'restore', 'backup', 'export', 'protect', 'debug-config', 'id-mask', 'dep-audit', 'workflow-check', 'stage-gate', 'governance', 'boundary', 'routine-guard', 'run-policy', 'code-graph', 'ops', 'tools-compact', 'read-log', 'search-log', 'stock-dashboard', 'release-guard'],
+    # الفريق/التنسيق (23 أمرًا)
+    'team': ['team', 'approval', 'orders', 'client-run', 'process-queue', 'handoffs', 'brief', 'workers', 'send-work', 'wait-job', 'interrupt-job', 'wait', 'events', 'inspect', 'control', 'recipe', 'triage', 'round-pack', 'fleet', 'case-router', 'webhook', 'round-state', 'board'],
+    # الميتا والاكتشاف والإعداد (14 أمرًا)
+    'meta': ['version', 'license', 'help-ar', 'init', 'setup', 'schema', 'registry', 'templates', 'skillgen', 'groups', 'contract', 'capabilities', 'features', 'settings'],
 }
 
 

@@ -104,7 +104,8 @@ def find_facebook_bin():
     return None
 
 
-def build_caption(title, caption, part_tag=None, ai_voice=False):
+def build_caption(title, caption, part_tag=None, ai_voice=False,
+                  dilemma=None):
     """ابنِ كابشن فيسبوك: عنوان + نص + حزمة الهاشتاجات الثابتة.
 
     يفوّض القالب الفيسبوكي في lib.caption_templates داخليًا —
@@ -117,12 +118,13 @@ def build_caption(title, caption, part_tag=None, ai_voice=False):
     try:
         return caption_templates_lib.render_platform_caption(
             "facebook", title, caption, part_tag=part_tag,
-            ai_voice=ai_voice)
+            ai_voice=ai_voice, dilemma=dilemma)
     except caption_templates_lib.CaptionTemplateError as e:
         raise PublishError(str(e))
 
 
-def build_youtube_description(title, caption, moral="", ai_voice=False):
+def build_youtube_description(title, caption, moral="", ai_voice=False,
+                              dilemma=None):
     """ابنِ وصف يوتيوب: هوك + ملخص + عبرة + اشتراك + روابط + هاشتاجات.
 
     ai_voice=True يلحق سطر الإفصاح «صوت مولّد بالذكاء الاصطناعي»
@@ -130,6 +132,8 @@ def build_youtube_description(title, caption, moral="", ai_voice=False):
     لفيديوهات Supertonic فقط، لا لصوت Piper أبدًا.
     """
     lines = []
+    if dilemma:
+        lines.append(dilemma.strip())
     if title:
         lines.append(title.strip())
     if caption:

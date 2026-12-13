@@ -5,6 +5,7 @@
 """اختبارات growth-kit: مقترحات جمهور، مصغرات A/B، سلاسل."""
 import json
 import os
+import pathlib
 import tempfile
 import unittest
 
@@ -38,11 +39,11 @@ class TestThumbAb(unittest.TestCase):
     def test_variants_and_choice(self):
         with tempfile.TemporaryDirectory() as d:
             video = os.path.join(d, "v.mp4")
-            open(video, "wb").write(b"x")
+            pathlib.Path(video).write_bytes(b"x")
             made = []
 
             def fake_make(v, hook, out):
-                open(out, "wb").write(b"jpg")
+                pathlib.Path(out).write_bytes(b"jpg")
                 made.append(hook)
             log = os.path.join(d, "log.jsonl")
             rec = gk.make_thumb_variants(
@@ -73,6 +74,14 @@ class TestSeries(unittest.TestCase):
                              ["youtube", "tiktok"])
             with self.assertRaises(gk.GrowthKitError):
                 gk.series_add("كهف", 1, "instagram", path=path)
+
+
+class TestMalformedComments(unittest.TestCase):
+    def test_bad_types_do_not_crash(self):
+        r = gk.build_proposals(
+            [{"text": 5}, {"text": "عايز قصة عن الصبر؟",
+                            "likes": "x"}, "str", None])
+        self.assertEqual(r["comments_seen"], 2)
 
 
 if __name__ == "__main__":

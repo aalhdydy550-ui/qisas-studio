@@ -157,6 +157,17 @@ class TestPromptBank(unittest.TestCase):
                     fh.write("{تالف")
                 with self.assertRaises(ValueError):
                     pb.favorites()
+                # أنواع خاطئة: خطأ مسمّى لا traceback ولا فقد صامت
+                for bad in ('{"favorites": "oops", "recent": {}}',
+                            '{"favorites": [], "recent": 5}',
+                            '{"favorites": [], "recent": '
+                            '{"story-hook": "oops"}}',
+                            '{"favorites": [], "recent": '
+                            '{"story-hook": {"uses": "abc"}}}'):
+                    with open(state, "w", encoding="utf-8") as fh:
+                        fh.write(bad)
+                    with self.assertRaises(ValueError):
+                        pb.recent()
 
 
 if __name__ == "__main__":

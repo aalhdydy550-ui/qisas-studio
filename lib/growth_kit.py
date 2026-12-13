@@ -66,8 +66,25 @@ def _is_request(text):
                for w in _REQUEST_WORDS)
 
 
+def _safe_likes(value):
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def build_proposals(comments, top=10, existing_titles=None):
     """مقترحات قصص من أسئلة/طلبات جمهور حقيقية فقط."""
+    clean = []
+    for c in comments or []:
+        if isinstance(c, dict):
+            text = c.get("text")
+            if isinstance(text, str) and text.strip():
+                clean.append({"text": text,
+                              "likes": _safe_likes(c.get("likes"))})
+        elif isinstance(c, str) and c.strip():
+            clean.append({"text": c, "likes": 0})
+    comments = clean
     mined = yt_research.mine_questions(comments, top_n=200)
     groups = {}
     for g in mined["top"]:
@@ -86,7 +103,7 @@ def build_proposals(comments, top=10, existing_titles=None):
         key = yt_research.normalize_ar(text)
         if key in groups:
             continue
-        likes = int(c.get("likes") or 0) if isinstance(c, dict) else 0
+        likes = _safe_likes(c.get("likes")) if isinstance(c, dict) else 0
         g = groups.setdefault(key, {"text": text, "count": 0,
                                     "likes": 0, "kind": "طلب"})
         g["count"] += 1
