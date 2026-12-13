@@ -246,11 +246,11 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py scene-plan --story 4` | Scene plan before spending any credits |
 | `python3 studio.py balance --cap 600` | Veo spend cap |
 
-### Discovering commands — a map of the 174 commands
+### Discovering commands — a map of the 175 commands
 Current version: **0.1.70**.
-Automated tests green: **6258**.
+Automated tests green: **6266**.
 
-The tool has 174 commands; these three reveal the map:
+The tool has 175 commands; these three reveal the map:
 
 | Command | What it does |
 |---|---|

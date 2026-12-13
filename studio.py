@@ -723,7 +723,7 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
 _READONLY_COMMANDS = ("version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
                      "tools-compact", "agent-ui", "mcp-kit",
-                     "voice-clone", "local-ai") + _NEW_COMMANDS
+                     "voice-clone", "local-ai", "fleet") + _NEW_COMMANDS
 
 
 def _is_readonly_invocation(args):
@@ -3058,6 +3058,71 @@ def cmd_local_ai(args, out):
                    human_lines=["FAIL: %s" % e])
         return 1
     except OSError as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["FAIL: %s" % _friendly_error(e)])
+        return 1
+    return 2
+
+
+def cmd_fleet(args, out):
+    """fleet — أنماط أسطول وكلاء متوازيين: فحص/تخطيط محلي قراءة فقط."""
+    from lib import fleet_orca as _fo
+    try:
+        action = args.fleet_cmd
+        if action == "plan":
+            data = _fo.load_json_file(args.file)
+            tasks = data.get("tasks") if isinstance(data, dict) else data
+            report = _fo.plan_workspaces(tasks)
+            lines = [report["note"],
+                     "طبقات: %s" % " ← ".join(
+                         ", ".join(layer) for layer in report["layers"])]
+            lines.extend("تعارض %s بين %s"
+                         % (c["file"], " و".join(c["owners"]))
+                         for c in report["conflicts"])
+            out.result(report, human_lines=lines)
+            return 0 if report["parallel_safe"] else 1
+        if action == "review":
+            if not args.diff or not os.path.isfile(args.diff):
+                raise ValueError("ملف diff غير موجود: %s" % args.diff)
+            with open(args.diff, encoding="utf-8") as fh:
+                diff_text = fh.read()
+            data = _fo.load_json_file(args.file)
+            notes = data.get("notes") if isinstance(data, dict) else data
+            report = _fo.check_review_notes(diff_text, notes)
+            out.result(report, human_lines=[report["note"]]
+                       + ([report["feedback"]] if report["feedback"]
+                          else []))
+            return 0 if not report["orphaned"] else 1
+        if action == "usage":
+            data = _fo.load_json_file(args.file)
+            accounts = data.get("accounts") \
+                if isinstance(data, dict) else data
+            report = _fo.usage_report(accounts)
+            lines = [report["note"]]
+            lines.extend("%s: %.1f%% مستخدم" % (r["name"], r["used_pct"])
+                         for r in report["accounts"])
+            out.result(report, human_lines=lines)
+            return 0
+        if action == "trigger":
+            report = _fo.check_trigger(_fo.load_json_file(args.file))
+            out.result(report, human_lines=[report["note"]])
+            return 0
+        if action == "jump":
+            data = _fo.load_json_file(args.file)
+            items = data.get("items") if isinstance(data, dict) else data
+            report = _fo.jump_search(items, args.query)
+            out.result(report, human_lines=[
+                "%s (%d)" % (m["name"], m["score"])
+                for m in report["matches"]] or ["لا تطابق"])
+            return 0
+        if action == "move":
+            data = _fo.load_json_file(args.file)
+            messages = data.get("messages") \
+                if isinstance(data, dict) else data
+            report = _fo.move_context(messages, args.to)
+            out.result(report, human_lines=[report["text"]])
+            return 0
+    except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
                    human_lines=["FAIL: %s" % _friendly_error(e)])
         return 1
@@ -10945,6 +11010,33 @@ def main():
     p_cfg.add_argument("--file", required=True)
     p_sto = la.add_parser("storage", help="تقرير تخزين نماذج من جرد JSON")
     p_sto.add_argument("--file", required=True)
+
+    p = sub.add_parser("fleet",
+                       help="أسطول وكلاء متوازيين: خطة مساحات معزولة "
+                            "وملاحظات مراجعة وحدود استخدام ومحفزات "
+                            "وبحث قفز ونقل سياق — محلي قراءة فقط")
+    fl = p.add_subparsers(dest="fleet_cmd", required=True)
+    p_fl = fl.add_parser("plan", help="خطة مساحات وطبقات توازٍ وتعارض")
+    p_fl.add_argument("--file", required=True,
+                      help="JSON: قائمة مهام أو {tasks:[...]}")
+    p_fl = fl.add_parser("review", help="ملاحظات مراجعة على سطور diff")
+    p_fl.add_argument("--diff", required=True, help="ملف diff")
+    p_fl.add_argument("--file", required=True,
+                      help="JSON: قائمة ملاحظات أو {notes:[...]}")
+    p_fl = fl.add_parser("usage", help="حدود استخدام حسابات وكلاء")
+    p_fl.add_argument("--file", required=True,
+                      help="JSON: قائمة حسابات أو {accounts:[...]}")
+    p_fl = fl.add_parser("trigger", help="فحص جدول/محفز وإطلاقه التالي")
+    p_fl.add_argument("--file", required=True, help="JSON المواصفة")
+    p_fl = fl.add_parser("jump", help="بحث قفز ضبابي في مساحات/تبويبات")
+    p_fl.add_argument("--file", required=True,
+                      help="JSON: قائمة عناصر أو {items:[...]}")
+    p_fl.add_argument("--query", required=True, help="نص البحث")
+    p_fl = fl.add_parser("move", help="نقل سياق محادثة/طرفية بلا فقد")
+    p_fl.add_argument("--file", required=True,
+                      help="JSON: قائمة رسائل أو {messages:[...]}")
+    p_fl.add_argument("--to", required=True, choices=["chat", "terminal"],
+                      help="الوجهة")
     p = sub.add_parser("debug-config",
                        help="الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)")
     p.add_argument("--profile", default=None,
@@ -13455,6 +13547,8 @@ def main():
         return cmd_voice_clone(args, _out)
     if args.cmd == "local-ai":
         return cmd_local_ai(args, _out)
+    if args.cmd == "fleet":
+        return cmd_fleet(args, _out)
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
     # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":

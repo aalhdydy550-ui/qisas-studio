@@ -48,6 +48,8 @@ COMMANDS = [
      "python3 studio.py voice-clone pack-check --dir voices/my-voice"),
     ("local-ai", "أنماط خادم نماذج محلي (قراءة فقط بلا خادم/شبكة): estimate لتقدير ذاكرة نموذج وحكم ملاءمة RAM/VRAM، وrank لترتيب بنايات يقدر عليها الجهاز، وfit لفحص قدرة/وسائط قبل الإرسال، وrequest-check/error-parse لطلبات وأخطاء متوافقة OpenAI، وdiscovery-check/config-check/storage لفحص اكتشاف وإعداد وتخزين — تثبيت خادم أو تنزيل نموذج قرار مستقل",
      "python3 studio.py local-ai estimate --params-b 7 --quant q4_k_m --ram-gb 16"),
+    ("fleet", "أسطول وكلاء متوازيين (قراءة فقط بلا تنفيذ): plan لخطة مساحات معزولة بملكية ملفات وطبقات توازٍ وكشف تعارض، وreview لملاحظات مربوطة بسطور diff وكشف اليتيمة، وusage لحدود استخدام حسابات وأقرب إعادة تعيين، وtrigger لفحص جدول/محفز وإطلاقه التالي، وjump لبحث قفز ضبابي، وmove لنقل سياق محادثة/طرفية بلا فقد",
+     "python3 studio.py fleet plan --file tasks.json"),
     ("redub", "إعادة دبلجة: سرد جديد على فيديو موجود — الفيديو يُنسخ بلا إعادة ترميز، والموسيقى تبقى بمستواها الأصلي (يحتاج بيان الفيديو stems)",
      "python3 studio.py redub --video out.mp4 --narration new.wav"),
     ("phoneme-coverage", "تغطية الفونيمات لنص التسجيل: يقيس تغطية أصوات العربية (34 فونيمًا) قبل التسجيل — too_short/zero_shot/trainable/excellent",
