@@ -525,7 +525,7 @@ class TestHermesSchemaAndHelp(_MainMixin):
             self.assertEqual(rc, 0)
             doc = json.loads(out)
             names = [c["name"] for c in doc["commands"]]
-            self.assertEqual(len(names), 165)
+            self.assertEqual(len(names), 172)
             self.assertEqual(len(names), len(set(names)))
             for want in ("clip-rank", "round-state",
                          "caption-templates"):
