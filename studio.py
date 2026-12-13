@@ -745,6 +745,16 @@ def _is_readonly_invocation(args):
         return getattr(args, "puppet_cmd", None) == "poses"
     if args.cmd == "stage-gate":
         return getattr(args, "gate_cmd", None) == "status"
+    if args.cmd == "board":
+        return getattr(args, "action", None) in (
+            "list", "show", "artifacts", "read-artifact", "watchdog")
+    if args.cmd == "run-policy":
+        return getattr(args, "action", None) in (
+            "attendance", "exit-code", "retry", "trust-check",
+            "url-check", "turn-summary") or (
+            getattr(args, "action", None) == "autonomy"
+            and not (getattr(args, "approved", False)
+                     or getattr(args, "denied", False)))
     if args.cmd == "approval":
         sub = getattr(args, "approval_cmd", None)
         if sub == "show":
@@ -9793,8 +9803,59 @@ def cmd_trend_watch(args, out):
 
 
 def cmd_yt_research(args, out):
-    """بحث يوتيوب نظيف: أسئلة جمهور/هضم نص/دفتر حصص — بلا شبكة."""
+    """بحث يوتيوب نظيف: محلي بلا شبكة + رسمي بمفتاح المستخدم."""
     from lib import yt_research as _yr
+    if args.action in ("search", "channel", "video", "comments"):
+        from lib import yt_official as _yo
+        try:
+            client = _yo.YtOfficial()
+            if args.action == "search":
+                result = client.search_videos(
+                    args.query, max_results=args.max)
+                human = _yo.format_videos(
+                    result["videos"],
+                    "بحث رسمي «%s» — مرتب بسرعة المشاهدات/يوم "
+                    "(حصة %d وحدة)" % (args.query,
+                                        result["quota_units"]))
+                return _emit_ok(out, result, human=human)
+            if args.action == "channel":
+                result = client.channel(args.channel, latest=args.max)
+                human = _yo.format_videos(
+                    result["latest_videos"],
+                    "قناة %s (%s مشترك، %s فيديو) — أحدث الفيديوهات "
+                    "(حصة %d وحدة)" % (result["title"],
+                                        result["subscribers"],
+                                        result["video_count"],
+                                        result["quota_units"]))
+                if args.outliers and result["latest_videos"]:
+                    from lib import viral_rank as _vr
+                    ranked = _vr.rank_outliers(
+                        result["latest_videos"], top_n=args.top_n,
+                        min_videos=1)
+                    result["outliers"] = ranked
+                    human += "\n" + _vr.format_report(ranked)
+                return _emit_ok(out, result, human=human)
+            if args.action == "video":
+                result = client.video(args.video_id)
+                human = _yo.format_videos([result], "بيانات الفيديو")
+                return _emit_ok(out, result, human=human)
+            result = client.top_comments(args.video_id,
+                                         max_results=args.max)
+            if args.questions:
+                mined = _yr.mine_questions(result["comments"],
+                                           top_n=args.top_n)
+                result["questions"] = mined
+                return _emit_ok(out, result,
+                                human=_yr.format_questions(mined))
+            human = "\n".join(
+                "- (%d إعجاب) %s" % (c["likes"], c["text"][:160])
+                for c in result["comments"]) or "لا تعليقات."
+            return _emit_ok(out, result, human=human)
+        except _yo.YtOfficialError as e:
+            return _emit_err(out, str(e), code=2)
+    if not args.file:
+        return _emit_err(out, "الفعل %s يحتاج --file" % args.action,
+                         code=2)
     try:
         with open(expand(args.file), encoding="utf-8") as fh:
             raw = fh.read()
@@ -9826,6 +9887,107 @@ def cmd_yt_research(args, out):
              result["limit_day"], result["allowed"],
              result["resets_at_utc"]))
     return _emit_ok(out, result, human=human)
+
+
+def cmd_board(args, out):
+    """لوحة مهام بالأدلة (OpenWorker جولة 2) — إيصالات صغيرة."""
+    from lib import task_board as _tb
+    board = _tb.TaskBoard(expand(args.file))
+    refs = [r for r in args.refs.split(",") if r]
+    try:
+        if args.action == "add":
+            if not args.title:
+                return _emit_err(out, "add يحتاج --title", code=2)
+            deps = [int(d) for d in args.deps.split(",") if d]
+            result = board.add(args.title, assignee=args.assignee,
+                               acceptance=args.acceptance, deps=deps)
+        elif args.action == "list":
+            result = board.list_items(state=args.state,
+                                      assignee=args.assignee or None,
+                                      after_item=args.after,
+                                      limit=args.limit)
+        elif args.action == "show":
+            result = board.get_item(args.item)
+        elif args.action == "comment":
+            result = board.comment(
+                args.item, args.author, args.body, refs=refs,
+                needs_attention=args.needs_attention)
+        elif args.action == "transition":
+            result = board.transition(args.item, args.to, refs=refs,
+                                      comment=args.body,
+                                      author=args.author)
+        elif args.action == "claim":
+            result = board.claim(args.item, args.assignee)
+        elif args.action == "status":
+            result = board.set_status(args.item, args.body)
+        elif args.action == "attach":
+            result = board.attach_file(
+                args.item, expand(args.path), caption=args.caption,
+                author=args.author, artifact_id=args.artifact)
+        elif args.action == "artifacts":
+            result = board.list_artifacts(after_seq=args.after,
+                                          limit=args.limit)
+        elif args.action == "read-artifact":
+            result = board.read_artifact(args.artifact,
+                                         version=args.version)
+        else:  # watchdog
+            result = board.watchdog()
+    except _tb.BoardError as e:
+        return _emit_err(out, str(e), code=2)
+    return _emit_ok(out, result, human=json.dumps(
+        result, ensure_ascii=False))
+
+
+def cmd_run_policy(args, out):
+    """سياسات تشغيل غير مراقب (OpenWorker جولة 2)."""
+    from lib import run_policy as _rp
+    try:
+        if args.action == "attendance":
+            result = _rp.attendance_decide(
+                args.kind, attendance=args.attendance,
+                terminal=args.terminal, mode=args.mode)
+        elif args.action == "exit-code":
+            result = {"outcome": args.outcome,
+                      "exit_code": _rp.exit_code(args.outcome)}
+        elif args.action == "retry":
+            result = _rp.classify_provider_error(args.message)
+        elif args.action == "trust-check":
+            roots = []
+            for part in args.roots.split(","):
+                if not part:
+                    continue
+                path, _, mode = part.rpartition(":")
+                roots.append({"path": expand(path or part),
+                              "mode": mode or "read"})
+            result = _rp.workspace_access(expand(args.path), roots)
+        elif args.action == "url-check":
+            result = _rp.url_allowed(
+                args.url, [a for a in args.allow.split(",") if a])
+        elif args.action == "spill":
+            with open(expand(args.file), encoding="utf-8") as fh:
+                result = _rp.spill_tool_result(
+                    fh.read(), max_bytes=args.max_bytes,
+                    out_dir=expand(args.out_dir) if args.out_dir
+                    else None)
+        elif args.action == "autonomy":
+            ladder = _rp.EarnedAutonomy(
+                expand(args.file or "runs/earned-autonomy.json"))
+            if args.approved or args.denied:
+                result = ladder.record(args.kind, args.scope,
+                                       approved=args.approved)
+            else:
+                result = {"proposal": ladder.propose(args.kind,
+                                                     args.scope),
+                          "allowed": ladder.allowed(args.kind,
+                                                    args.scope)}
+        else:  # turn-summary
+            with open(expand(args.file), encoding="utf-8") as fh:
+                events = json.load(fh)
+            result = _rp.turn_summary(events)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, str(e), code=2)
+    return _emit_ok(out, result, human=json.dumps(
+        result, ensure_ascii=False))
 
 
 def cmd_settings(cfg, args, out):
@@ -12221,17 +12383,88 @@ def main():
                    help="عدد المرشحين (الافتراضي 10)")
 
     p = sub.add_parser("yt-research",
-                       help="بحث يوتيوب نظيف بلا شبكة: questions "
-                            "تعدين أسئلة جمهور، transcript هضم "
-                            "نص بالتوقيت، quota دفتر حصص")
+                       help="بحث يوتيوب نظيف: questions تعدين "
+                            "أسئلة جمهور، transcript هضم نص "
+                            "بالتوقيت، quota دفتر حصص، وsearch/"
+                            "channel/video/comments عبر Data API "
+                            "الرسمية بمفتاحك YOUTUBE_API_KEY")
     p.add_argument("action", choices=["questions", "transcript",
-                                      "quota"])
-    p.add_argument("--file", required=True,
+                                      "quota", "search", "channel",
+                                      "video", "comments"])
+    p.add_argument("--file",
                    help="تعليقات JSON/نص، أو SRT/VTT، أو "
-                        "طوابع طلبات JSON")
+                        "طوابع طلبات JSON (للأفعال المحلية)")
+    p.add_argument("--query", help="كلمات البحث (search)")
+    p.add_argument("--channel", help="@handle أو معرّف قناة (channel)")
+    p.add_argument("--video-id", help="معرّف فيديو أو رابطه "
+                                      "(video/comments)")
+    p.add_argument("--max", type=int, default=10,
+                   help="أقصى نتائج رسمية (الافتراضي 10)")
+    p.add_argument("--outliers", action="store_true",
+                   help="channel: ترتيب الضاربة بمضاعف وسيط القناة")
+    p.add_argument("--questions", action="store_true",
+                   help="comments: تعدين أسئلة الجمهور فورًا")
     p.add_argument("--top-n", type=int, default=10)
     p.add_argument("--per-hour", type=int, default=50)
     p.add_argument("--per-day", type=int, default=200)
+    # جولة OpenWorker الثانية (2026-12-13): لوحة أدلة + سياسات تشغيل.
+    p = sub.add_parser("board",
+                       help="لوحة مهام بالأدلة: add/list/show/comment/"
+                            "transition/claim/status/attach/artifacts/"
+                            "read-artifact/watchdog — قراءات مضغوطة "
+                            "بمؤشرات وأدلة معنونة بالمحتوى")
+    p.add_argument("action", choices=[
+        "add", "list", "show", "comment", "transition", "claim",
+        "status", "attach", "artifacts", "read-artifact", "watchdog"])
+    p.add_argument("--file", default="runs/task-board.json",
+                   help="ملف اللوحة JSON")
+    p.add_argument("--item", type=int)
+    p.add_argument("--title")
+    p.add_argument("--assignee", default="")
+    p.add_argument("--acceptance", default="")
+    p.add_argument("--deps", default="",
+                   help="معرّفات تبعيات مفصولة بفواصل")
+    p.add_argument("--state")
+    p.add_argument("--to")
+    p.add_argument("--body", default="")
+    p.add_argument("--author", default="")
+    p.add_argument("--refs", default="",
+                   help="مراجع أدلة مفصولة بفواصل")
+    p.add_argument("--needs-attention", action="store_true")
+    p.add_argument("--path", help="ملف الدليل للنشر (attach)")
+    p.add_argument("--caption", default="")
+    p.add_argument("--artifact")
+    p.add_argument("--version", type=int, default=0)
+    p.add_argument("--after", type=int, default=0)
+    p.add_argument("--limit", type=int, default=50)
+    p = sub.add_parser("run-policy",
+                       help="سياسات تشغيل غير مراقب: attendance "
+                            "موافقة/إجابة، exit-code، retry، "
+                            "trust-check جذور موثوقة، url-check قائمة "
+                            "سماح، spill حد نتيجة أداة، autonomy سلّم "
+                            "مكتسب، turn-summary")
+    p.add_argument("action", choices=[
+        "attendance", "exit-code", "retry", "trust-check",
+        "url-check", "spill", "autonomy", "turn-summary"])
+    p.add_argument("--kind", default="question")
+    p.add_argument("--attendance", default="inbox",
+                   choices=["attended", "inbox", "auto"])
+    p.add_argument("--mode", default="ask")
+    p.add_argument("--terminal", action="store_true")
+    p.add_argument("--outcome", default="finished")
+    p.add_argument("--message", default="")
+    p.add_argument("--path")
+    p.add_argument("--roots", default="",
+                   help="جذور path:write|read مفصولة بفواصل")
+    p.add_argument("--url")
+    p.add_argument("--allow", default="",
+                   help="مضيفون دقيقون مفصولون بفواصل")
+    p.add_argument("--file", help="ملف نص/أحداث JSON")
+    p.add_argument("--max-bytes", type=int, default=10000)
+    p.add_argument("--out-dir")
+    p.add_argument("--scope", default="*")
+    p.add_argument("--approved", action="store_true")
+    p.add_argument("--denied", action="store_true")
     p = sub.add_parser("settings",
                        help="مركز إعدادات مجمّع للعرض — الأسرار "
                             "محجوبة دائمًا")
@@ -12589,6 +12822,10 @@ def main():
         return cmd_trend_watch(args, _out)
     if args.cmd == "yt-research":
         return cmd_yt_research(args, _out)
+    if args.cmd == "board":
+        return cmd_board(args, _out)
+    if args.cmd == "run-policy":
+        return cmd_run_policy(args, _out)
     if args.cmd == "settings":
         return cmd_settings(cfg, args, _out)
     if args.cmd == "transcode":
