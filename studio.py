@@ -725,7 +725,7 @@ _READONLY_COMMANDS = ("version", "schema", "settings",
                      "metrics-board",
                      "tools-compact", "agent-ui", "mcp-kit",
                      "voice-clone", "local-ai", "fleet",
-                     "case-router") + _NEW_COMMANDS
+                     "case-router", "prompt-bank") + _NEW_COMMANDS
 
 
 def _is_readonly_invocation(args):
@@ -3174,6 +3174,57 @@ def cmd_case_router(args, out):
             report = _cr.journal_lessons(entries)
             out.result(report, human_lines=[report["note"]]
                        + report["lessons"])
+            return 0
+    except (ValueError, OSError) as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["FAIL: %s" % _friendly_error(e)])
+        return 1
+    return 2
+
+
+def cmd_prompt_bank(args, out):
+    """prompt-bank — بنك برومبتات أصلي مصنّف: قراءة فقط بلا شبكة."""
+    from lib import prompt_bank as _pb
+    try:
+        action = args.prompt_bank_cmd
+        if action == "list":
+            hits = _pb.search("", args.category or "")
+            lines = ["%s [%s] %s" % (t["id"], t["category"],
+                                      t["title"]) for t in hits]
+            out.result({"count": len(hits), "templates": hits},
+                       human_lines=lines or ["لا قوالب"])
+            return 0
+        if action == "search":
+            hits = _pb.search(args.query, args.category or "")
+            lines = ["%s [%s] %s" % (t["id"], t["category"],
+                                      t["title"]) for t in hits]
+            out.result({"count": len(hits), "templates": hits},
+                       human_lines=lines or ["لا نتائج"])
+            return 0 if hits else 1
+        if action == "render":
+            variables = {}
+            for pair in args.var or []:
+                if "=" not in pair:
+                    raise ValueError("متغير بلا = : %s" % pair)
+                k, v = pair.split("=", 1)
+                variables[k.strip()] = v.strip()
+            text = _pb.render(args.template_id, variables)
+            out.result({"id": args.template_id, "prompt": text},
+                       human_lines=[text])
+            return 0
+        if action == "check":
+            report = _pb.check_bank(_pb.load_bank_file(args.file))
+            lines = ["بنك: %d عنصرًا — %s" % (
+                report["count"],
+                "سليم" if report["ok"] else "مشاكل:")]
+            lines += report["problems"]
+            out.result(report, human_lines=lines)
+            return 0 if report["ok"] else 1
+        if action == "stats":
+            cats = _pb.categories()
+            lines = ["%s: %d" % (k, v) for k, v in cats.items()]
+            out.result({"total": sum(cats.values()),
+                        "categories": cats}, human_lines=lines)
             return 0
     except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
@@ -11137,6 +11188,26 @@ def main():
     p_cr = cr.add_parser("journal", help="دروس دفتر ميداني نظيفة")
     p_cr.add_argument("--file", required=True,
                       help="JSON: قائمة مدخلات أو {entries:[...]}")
+    p = sub.add_parser("prompt-bank",
+                       help="بنك برومبتات أصلي مصنّف: بحث وملء "
+                            "متغيرات وفحص بنك خارجي — محلي قراءة فقط")
+    pb = p.add_subparsers(dest="prompt_bank_cmd", required=True)
+    p_pb = pb.add_parser("list", help="كل القوالب أو فئة منها")
+    p_pb.add_argument("--category", default="", help="اسم الفئة")
+    p_pb = pb.add_parser("search", help="بحث بكلمات في القوالب")
+    p_pb.add_argument("--query", required=True, help="كلمات البحث")
+    p_pb.add_argument("--category", default="", help="اسم الفئة")
+    p_pb = pb.add_parser("render", help="املأ قالبًا بمتغيراته")
+    p_pb.add_argument("--template-id", required=True,
+                      help="معرّف القالب من list")
+    p_pb.add_argument("--var", action="append", default=[],
+                      metavar="اسم=قيمة",
+                      help="قيمة متغير (تُكرر لكل متغير)")
+    p_pb = pb.add_parser("check",
+                         help="فحص بنك JSON خارجي بلا استيراد")
+    p_pb.add_argument("--file", required=True,
+                      help="JSON: قائمة أو {prompts:[...]}")
+    pb.add_parser("stats", help="عدد القوالب بكل فئة")
     p = sub.add_parser("debug-config",
                        help="الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)")
     p.add_argument("--profile", default=None,
@@ -13671,6 +13742,8 @@ def main():
         return cmd_fleet(args, _out)
     if args.cmd == "case-router":
         return cmd_case_router(args, _out)
+    if args.cmd == "prompt-bank":
+        return cmd_prompt_bank(args, _out)
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
     # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":

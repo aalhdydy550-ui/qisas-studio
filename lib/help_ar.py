@@ -52,6 +52,8 @@ COMMANDS = [
      "python3 studio.py fleet plan --file tasks.json"),
     ("case-router", "توجيه حالات تحليل ساكن (قراءة فقط بلا شبكة/تنفيذ): route لوصف مهمة إلى سيناريو APK/ELF/JS/PCAP مع رفض صريح لأنماط الهجوم/تجاوز الحماية، وscope-check لبوابة تفويض/ملكية/شبكة ساكنة قبل أي فعل، وevidence-check لسلسلة دليل←نتيجة←مسار وبصماتها، وtool-index لوجود أدوات محلية، وregression لانحدار التوجيه، وjournal لدروس دفتر ميداني نظيفة من الأسرار",
      "python3 studio.py case-router route --hint \"APK أندرويد\""),
+    ("prompt-bank", "بنك برومبتات أصلي مصنّف (قراءة فقط بلا شبكة): list لكل القوالب أو فئة، وsearch بكلمات، وrender لملء قالب بمتغيراته {اسم} بفشل مسمّى عند النقص، وcheck لفحص بنك JSON خارجي (تكرار/متغيرات يتيمة/أنماط خطر) بلا استيراد محتواه، وstats لعدد كل فئة",
+     "python3 studio.py prompt-bank search --query هوك"),
     ("redub", "إعادة دبلجة: سرد جديد على فيديو موجود — الفيديو يُنسخ بلا إعادة ترميز، والموسيقى تبقى بمستواها الأصلي (يحتاج بيان الفيديو stems)",
      "python3 studio.py redub --video out.mp4 --narration new.wav"),
     ("phoneme-coverage", "تغطية الفونيمات لنص التسجيل: يقيس تغطية أصوات العربية (34 فونيمًا) قبل التسجيل — too_short/zero_shot/trainable/excellent",

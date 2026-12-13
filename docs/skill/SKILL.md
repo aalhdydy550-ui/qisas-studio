@@ -107,6 +107,23 @@
 - `case-router journal` — دروس دفتر ميداني نظيفة
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py case-router journal`
+- `prompt-bank` — بنك برومبتات أصلي مصنّف (قراءة فقط بلا شبكة): list لكل القوالب أو فئة، وsearch بكلمات، وrender لملء قالب بمتغيراته {اسم} بفشل مسمّى عند النقص، وcheck لفحص بنك JSON خارجي (تكرار/متغيرات يتيمة/أنماط خطر) بلا استيراد محتواه، وstats لعدد كل فئة
+  مثال: `python3 studio.py prompt-bank search --query هوك`
+- `prompt-bank list` — كل القوالب أو فئة منها
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py prompt-bank list`
+- `prompt-bank search` — بحث بكلمات في القوالب
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py prompt-bank search`
+- `prompt-bank render` — املأ قالبًا بمتغيراته
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py prompt-bank render`
+- `prompt-bank check` — فحص بنك JSON خارجي بلا استيراد
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py prompt-bank check`
+- `prompt-bank stats` — عدد القوالب بكل فئة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py prompt-bank stats`
 - `debug-config` — الإعداد الفعّال ومصدر كل قيمة (قراءة فقط) — مع --profile render/publish/review لعرض بروفايل بعينه، ومع --set KEY=VALUE لتجاوز قيمة من سطر الأوامر
   مثال: `python3 studio.py debug-config --profile render`
 - `protect` — فحص حماية المشروع — تقرير عربي واحد: سلامة الملفات + صلاحياتها + مسح الأسرار + آخر نسخة احتياطية (قراءة فقط، لا يحذف ولا يحجر)؛ ومعه فحص «حماية المشروع» داخل doctor

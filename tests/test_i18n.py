@@ -309,11 +309,11 @@ class TestEnglishTemplates(unittest.TestCase):
             "was wronged by her mother-in-law and thrown out of her home",
             lang="en")
         self.assertEqual(out["lang"], "en")
-        self.assertEqual(out["clips"], 6)
-        self.assertEqual(out["total_duration_seconds"], 48)
+        self.assertEqual(out["clips"], 5)
+        self.assertEqual(out["total_duration_seconds"], 40)
         self.assertEqual([s["beat"] for s in out["scenes"]],
                          ["hook", "escalation", "escalation",
-                          "twist", "twist", "moral"])
+                          "twist", "moral"])
         self.assertEqual([s["beat_label"] for s in out["scenes"]][:2],
                          ["Hook", "Escalation"])
         self.assertIn("Aisha", out["hook"])

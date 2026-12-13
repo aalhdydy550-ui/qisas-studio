@@ -97,8 +97,13 @@ class TestBoard(unittest.TestCase):
     def test_board_all_sections(self):
         def runner(argv):
             self.assertIn("account-insights", argv)
-            return 0, json.dumps([{"follower_count": 500,
-                                   "views": 12859}]), ""
+            return 0, json.dumps({"results": [{"metrics": [
+                {"field": "follower_count", "value": None,
+                 "rendered_text": "262", "availability": "available"},
+                {"field": "views", "value": None,
+                 "rendered_text": "7,396 vs 14,512 in prior "
+                                  "period (-49%)",
+                 "availability": "available"}]}]}), ""
         board = mb.build_board(yt_client=_Client(_channel()),
                                fb_runner=runner,
                                tiktok_dir=self.tiktok,
@@ -109,7 +114,8 @@ class TestBoard(unittest.TestCase):
         self.assertEqual(board["tiktok"]["likes"], 76)
         text = mb.format_board(board)
         self.assertIn("لوحة الأرقام الموحدة", text)
-        self.assertIn("12859", text)
+        self.assertIn("follower_count: 262", text)
+        self.assertIn("7,396", text)
         self.assertIn("12 متابع", text)
 
     def test_unavailable_sections_named_not_invented(self):

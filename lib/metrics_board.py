@@ -252,18 +252,28 @@ def _fb_lines(section):
     if not section.get("available"):
         return ["فيسبوك: %s" % section.get("reason", "غير متاح")]
     lines = ["فيسبوك «قصص وعبر» (%s):" % section.get("time_range")]
-    insights = section.get("insights")
-    rows = insights if isinstance(insights, list) else [insights]
+    insights = section.get("insights") or {}
     shown = 0
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        for key, value in row.items():
+    # الشكل الحي: results[].metrics[] بـfield وrendered_text
+    # (القيمة الرقمية قد تكون None والنص المعروض هو الرقم).
+    for result in insights.get("results") or []:
+        for metric in (result or {}).get("metrics") or []:
+            if not isinstance(metric, dict) or shown >= 12:
+                continue
+            value = metric.get("rendered_text")
+            if value is None:
+                value = metric.get("value")
+            if value is None:
+                value = "غير متاح (%s)" % metric.get("availability", "?")
+            lines.append("- %s: %s" % (metric.get("field", "?"), value))
+            shown += 1
+    if not shown:  # شكل آخر: أرقام مباشرة في القاموس
+        for key, value in insights.items():
             if isinstance(value, (int, float)) and shown < 12:
                 lines.append("- %s: %s" % (key, value))
                 shown += 1
     if not shown:
-        lines.append("- %s" % json.dumps(insights, ensure_ascii=False)[:300])
+        lines.append("- غير متاح: لا مقاييس في مخرجات facebook-cli")
     return lines
 
 

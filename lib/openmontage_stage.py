@@ -6,7 +6,10 @@
 
 لا يعيد تشغيل خط إنتاج OpenMontage كاملًا (بطيء ومكلف)؛ بل يتحقق من
 مشروع موجود وينسخ أصوله الجاهزة (صور + سرد + كتابة) إلى مجلد تشغيل
-studio. إن لم يوجد المشروع أو نقصت أصوله، يفشل برسالة واضحة.
+studio. إن لم يوجد المشروع أو نقص السرد/الكتابة، يفشل برسالة واضحة.
+استثناء الصور (2026-12-13): غيابها يسقط إلى بديل محلي برمجي
+(lib.local_scene) يُسجَّل في البيان، بدل إيقاف الإنتاج عند نفاد
+حصة التوليد.
 """
 import json
 import os
@@ -124,18 +127,37 @@ def build_phrases(captions_path):
     return out
 
 
-def stage(project_path, run_dir, image_clip_seconds=5):
-    """ينسخ الأصول إلى run_dir/assets ويرجع قاموس البيان (manifest)."""
+def stage(project_path, run_dir, image_clip_seconds=5,
+          local_fallback=True):
+    """ينسخ الأصول إلى run_dir/assets ويرجع قاموس البيان (manifest).
+
+    نقطة سقوط البديل المحلي (قرار 2026-12-13 «كلها»): إن غاب
+    مجلد صور المشاهد أو خلا — نفاد حصة التوليد عادة — تُولَّد
+    مشاهد برمجية محلية من عبارات الكابشن (lib.local_scene،
+    بلا خدمة مدفوعة) بدل إيقاف الإنتاج، ويُسجَّل في البيان
+    ``image_source`` و``image_fallback`` بصراحة. الصور الموجودة
+    غير الآمنة (رابط هارب) لا تُستبدل بصمت: تفشل كما قبل.
+    ``local_fallback=False`` يعيد سلوك الرفض القديم."""
     artifacts = os.path.join(project_path, "artifacts")
     img_src = os.path.join(project_path, "assets", "images")
     aud_src = os.path.join(project_path, "assets", "audio")
-    if not os.path.isdir(img_src):
-        raise StageError("مجلد الصور غير موجود: %s" % img_src)
-    images = sorted((f for f in os.listdir(img_src)
-                     if f.lower().endswith((".jpg", ".jpeg", ".png"))),
-                    key=_natural_key)
+    images = []
+    if os.path.isdir(img_src):
+        images = sorted((f for f in os.listdir(img_src)
+                         if f.lower().endswith(
+                             (".jpg", ".jpeg", ".png"))),
+                        key=_natural_key)
+    fallback_reason = None
     if not images:
-        raise StageError("لا توجد صور في: %s" % img_src)
+        if not local_fallback:
+            if not os.path.isdir(img_src):
+                raise StageError("مجلد الصور غير موجود: %s" % img_src)
+            raise StageError("لا توجد صور في: %s" % img_src)
+        fallback_reason = (
+            "مجلد صور المشاهد غير موجود — بديل محلي"
+            if not os.path.isdir(img_src) else
+            "لا صور مشاهد في المشروع (نفاد حصة التوليد غالبًا) "
+            "— بديل محلي")
     narration = None
     for cand in ("narration-full.wav", "narration-concat.wav"):
         p = os.path.join(aud_src, cand)
@@ -190,6 +212,32 @@ def stage(project_path, run_dir, image_clip_seconds=5):
     hook = dna_lib.normalize_hook(hook)
     phrases = build_phrases(captions_path)
 
+    # البديل المحلي: عبارات موزعة بالتساوي على القصة (حتى 8
+    # مشاهد) تُرسم برمجيًا في مجلد صور التشغيل نفسه، فتكمل
+    # الخلفيات الأربع عملها بلا تغيير وبلا إنفاق.
+    image_fallback = None
+    if fallback_reason is not None:
+        from lib import local_scene
+        texts = [p["text"] for p in phrases if p.get("text")]
+        if len(texts) > 8:
+            step = len(texts) / 8.0
+            texts = [texts[int(i * step)] for i in range(8)]
+        if not texts:
+            texts = [hook] if hook else []
+        try:
+            images, metas = local_scene.generate_scene_set(
+                texts, img_dst,
+                seed=os.path.basename(project_path.rstrip("/")))
+        except local_scene.LocalSceneError as e:
+            raise StageError(
+                "تعذر البديل المحلي للصور: %s" % e)
+        image_fallback = {"engine": local_scene.ENGINE,
+                          "reason": fallback_reason,
+                          "scenes": metas}
+        print("تنبيه: %s — وُلّدت %d صورة مشهد محلية "
+              "(رسم برمجي، بلا خدمة مدفوعة)"
+              % (fallback_reason, len(images)))
+
     # مدة السرد من ffprobe (إن توفر) لتوزيع الصور؛ وإلا من آخر عبارة.
     duration = phrases[-1]["end"] if phrases else 0.0
     try:
@@ -213,6 +261,9 @@ def stage(project_path, run_dir, image_clip_seconds=5):
         "hook": hook,
         "full_text": full_text,
         "images": images,
+        "image_source": (image_fallback["engine"]
+                         if image_fallback else "project"),
+        "image_fallback": image_fallback,
         "sequence": sequence,
         "image_clip_seconds": image_clip_seconds,
         "narration": "assets/audio/narration-full.wav",

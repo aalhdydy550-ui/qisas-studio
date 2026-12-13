@@ -139,9 +139,19 @@ def measure_audio_qc(path, duration=None):
     if not os.path.isfile(path):
         raise ValueError("ملف الصوت/الفيديو غير موجود: %s" % path)
 
-    loudness = peak = None
-    out = _run_ffmpeg(["-i", path, "-af", "loudnorm=print_format=json",
-                       "-f", "null", "-"])
+    # تمريرة ffmpeg واحدة بثلاثة فروع (asplit): loudnorm +
+    # volumedetect + silencedetect — ثلاث تمريرات منفصلة
+    # كلفت ~24ث لفيديو 58ث، والواحدة ~3ث.
+    loudness = peak = mean_db = max_db = None
+    silences = None
+    graph = ("[0:a]asplit=3[a][b][c];"
+             "[a]loudnorm=print_format=json[la];"
+             "[b]volumedetect[lb];"
+             "[c]silencedetect=noise=%ddB:d=%.1f[lc]"
+             % (SILENCE_NOISE_DB, SILENCE_WARN_SECONDS))
+    out = _run_ffmpeg(["-i", path, "-filter_complex", graph,
+                       "-map", "[la]", "-map", "[lb]",
+                       "-map", "[lc]", "-f", "null", "-"])
     if out is not None:
         match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", out,
                           re.DOTALL)
@@ -152,24 +162,14 @@ def measure_audio_qc(path, duration=None):
                 peak = float(data.get("input_tp"))
             except (TypeError, ValueError):
                 loudness = peak = None
-
-    mean_db = max_db = None
-    out = _run_ffmpeg(["-i", path, "-af", "volumedetect",
-                       "-f", "null", "-"])
-    if out is not None:
         m = re.search(r"mean_volume:\s*(-?[0-9.]+) dB", out)
         x = re.search(r"max_volume:\s*(-?[0-9.]+) dB", out)
         mean_db = float(m.group(1)) if m else None
         max_db = float(x.group(1)) if x else None
-
-    silences = None
-    out = _run_ffmpeg(
-        ["-i", path, "-af",
-         "silencedetect=noise=%ddB:d=%.1f"
-         % (SILENCE_NOISE_DB, SILENCE_WARN_SECONDS),
-         "-f", "null", "-"])
-    if out is not None:
-        silences = []
+        # بلا مسار صوتي يفشل الرسم كله: يبقى كل شيء غير
+        # مقاس (تحذير) — فحص «الصوت» الأساسي يرفض أصلًا.
+        if loudness is not None or mean_db is not None:
+            silences = []
         starts = [float(v) for v in
                   re.findall(r"silence_start:\s*([0-9.]+)", out)]
         ends = [(float(e), float(d)) for e, d in re.findall(
@@ -181,7 +181,8 @@ def measure_audio_qc(path, duration=None):
                 continue
             if duration and end >= duration - 0.05:
                 continue
-            silences.append(dur)
+            if silences is not None:
+                silences.append(dur)
 
     result = eval_audio_qc(loudness_lufs=loudness,
                            true_peak_dbtp=peak,

@@ -158,17 +158,19 @@ def _palm(draw, x, ground_y, scale, color, rng):
                                (ground_y + top_y) // 2 + 24),
                (top_x, top_y)],
               fill=color, width=max(6, int(20 * scale)))
-    for angle in range(-165, -10, 22):
-        rad = math.radians(angle + rng.uniform(-6, 6))
-        length = int(190 * scale)
-        end_x = top_x + int(length * math.cos(rad))
-        end_y = top_y + int(length * 0.55 * math.sin(rad)) \
-            + int(70 * scale)
-        mid_x = top_x + int(length * 0.55 * math.cos(rad))
-        mid_y = top_y + int(length * 0.4 * math.sin(rad))
-        draw.line([(top_x, top_y), (mid_x, mid_y),
-                   (end_x, end_y)],
-                  fill=color, width=max(4, int(11 * scale)))
+    for angle in range(-168, -8, 20):
+        rad = math.radians(angle + rng.uniform(-5, 5))
+        length = int(200 * scale)
+        # سعفة منحنية متدلية: نقاط على قوس يصعد ثم يهبط.
+        points = []
+        for step in range(9):
+            t = step / 8.0
+            px = top_x + int(length * t * math.cos(rad))
+            py = top_y + int(length * 0.52 * t * math.sin(rad)) \
+                + int(118 * scale * t * t)
+            points.append((px, py))
+        draw.line(points, fill=color,
+                  width=max(4, int(10 * scale)), joint="curve")
 
 
 def _tree(draw, x, ground_y, scale, color):
@@ -368,16 +370,20 @@ def render_scene_image(text, out_path, seed="", index=0,
                   (int(width * 0.28), ground_y + 60)],
                  fill=_lerp(palette["ground"], (238, 220, 180),
                             0.42) + (255,))
-    _houses(draw, width, ground_y + 8,
+    # القرية والنخيل فوق حافة لوحة النص حتى لا تختفي خلفها.
+    village_y = int(height * PANEL_TOP_RATIO) + 26
+    _houses(draw, width, village_y,
             _lerp(palette["near"], (0, 0, 0), 0.35) + (255,),
             rng, palette["windows"])
     silhouette = _lerp(palette["ground"], (0, 0, 0), 0.45) + (255,)
     for x_ratio, scale in ((0.10, 1.0), (0.88, 1.12),
                            (0.72, 0.72)):
-        _palm(draw, int(width * x_ratio), ground_y + 26, scale,
+        _palm(draw, int(width * x_ratio), village_y + 30, scale,
               silhouette, rng)
-    _tree(draw, int(width * 0.24), ground_y + 20, 0.85, silhouette)
-    _tree(draw, int(width * 0.62), ground_y + 16, 0.62, silhouette)
+    _tree(draw, int(width * 0.24), village_y + 24, 0.85,
+          silhouette)
+    _tree(draw, int(width * 0.62), village_y + 20, 0.62,
+          silhouette)
     panel_top = _draw_panel(img, text)
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
