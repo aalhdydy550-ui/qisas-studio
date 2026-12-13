@@ -53,8 +53,8 @@ class TestBuildScenePlan(unittest.TestCase):
                 plan = scene_plan.build_scene_plan(cfg, self._story())
             finally:
                 scene_plan.story_text_path = real
-            self.assertEqual(len(plan["scenes"]), 6)
-            self.assertEqual(plan["total_units"], 120)
+            self.assertEqual(len(plan["scenes"]), 5)
+            self.assertEqual(plan["total_units"], 50)
             self.assertFalse(plan["draft_prompts"])
             self.assertIn("كان فيه راجل ظالم",
                           plan["scenes"][0]["prompt"])
@@ -102,7 +102,7 @@ class TestBuildScenePlan(unittest.TestCase):
             cfg = _cfg(td)
             plan = scene_plan.build_scene_plan(cfg, self._story())
             self.assertTrue(plan["draft_prompts"])
-            self.assertEqual(len(plan["scenes"]), 6)
+            self.assertEqual(len(plan["scenes"]), 5)
             self.assertIn("العنزة المباركة",
                           plan["scenes"][0]["prompt"])
 
@@ -112,7 +112,7 @@ class TestBuildScenePlan(unittest.TestCase):
             plan = scene_plan.build_scene_plan(cfg, self._story(),
                                                clips=3)
             self.assertEqual(len(plan["scenes"]), 3)
-            self.assertEqual(plan["total_units"], 60)
+            self.assertEqual(plan["total_units"], 30)
 
     def test_invalid_clips(self):
         with tempfile.TemporaryDirectory() as td:
@@ -124,20 +124,20 @@ class TestBuildScenePlan(unittest.TestCase):
 
     def test_cap_refused(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = _cfg(td, cap=100)
+            cfg = _cfg(td, cap=40)
             with self.assertRaises(scene_plan.CapError) as cm:
                 scene_plan.build_scene_plan(cfg, self._story())
             self.assertIn("يتجاوز سقف", str(cm.exception))
 
     def test_cap_exact_passes(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = _cfg(td, cap=120)
+            cfg = _cfg(td, cap=50)
             plan = scene_plan.build_scene_plan(cfg, self._story())
-            self.assertEqual(plan["total_units"], 120)
+            self.assertEqual(plan["total_units"], 50)
 
     def test_balance_refused(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = _cfg(td, balance=100)
+            cfg = _cfg(td, balance=40)
             with self.assertRaises(scene_plan.CapError) as cm:
                 scene_plan.build_scene_plan(cfg, self._story())
             self.assertIn("الرصيد", str(cm.exception))
@@ -150,10 +150,10 @@ class TestBuildScenePlan(unittest.TestCase):
             self.assertTrue(os.path.isfile(path))
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-            self.assertEqual(data["total_units"], 120)
+            self.assertEqual(data["total_units"], 50)
             text = scene_plan.format_plan(plan)
             self.assertIn("العنزة المباركة", text)
-            self.assertIn("120 وحدة", text)
+            self.assertIn("50 وحدة", text)
 
 
 class TestRequestApproval(unittest.TestCase):

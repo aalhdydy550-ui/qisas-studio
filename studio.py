@@ -12218,7 +12218,7 @@ def main():
     p.add_argument("--story", required=True,
                    help="رقم القصة في الطابور أو جزء من عنوانها")
     p.add_argument("--clips", type=int, default=6,
-                   help="عدد المقاطع (افتراضي 6 — كل مقطع 20 وحدة)")
+                   help="عدد المقاطع (افتراضي 5 — كل مقطع Lite 10 وحدات، سقف 50/يوم)")
     p.add_argument("--queue-file", default=None,
                    help="ملف طابور بديل (للاختبار)")
     p.add_argument("--template", default=None,

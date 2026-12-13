@@ -105,6 +105,36 @@ class TestYtOfficial(unittest.TestCase):
         self.assertNotIn("SECRETKEY", str(ctx.exception))
         self.assertIn("حصة", str(ctx.exception))
 
+    def test_key_from_locked_file(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "youtube-api-key")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("FILEKEY\n")
+            os.chmod(path, 0o600)
+            self.assertEqual(
+                yo.api_key(environ={}, key_file=path), "FILEKEY")
+
+    def test_key_file_open_permissions_refused(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "youtube-api-key")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("FILEKEY\n")
+            os.chmod(path, 0o644)
+            with self.assertRaises(yo.YtOfficialError) as ctx:
+                yo.api_key(environ={}, key_file=path)
+            self.assertIn("chmod 600", str(ctx.exception))
+            self.assertNotIn("FILEKEY", str(ctx.exception))
+
+    def test_env_key_beats_file(self):
+        self.assertEqual(
+            yo.api_key(environ={"YOUTUBE_API_KEY": "ENVKEY"},
+                       key_file="/nonexistent/key"),
+            "ENVKEY")
+
     def test_parse_duration(self):
         self.assertEqual(yo.parse_duration("PT2H3M4S"), 7384)
         self.assertIsNone(yo.parse_duration("junk"))

@@ -21,6 +21,7 @@
 import json
 import os
 import re
+import stat
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -29,6 +30,10 @@ API_BASE = "https://www.googleapis.com/youtube/v3"
 QUOTA_COST = {"search": 100, "channels": 1, "videos": 1,
               "playlistItems": 1, "commentThreads": 1}
 KEY_ENVS = ("YOUTUBE_API_KEY", "YT_API_KEY")
+# ملف المفتاح المقفول خارج المستودع — يُقرأ عند غياب البيئة
+# حتى تعمل الكرونات بلا حقن يدوي، ولا يُطبع أبدًا.
+KEY_FILE = os.path.join(os.path.expanduser("~"), ".config",
+                        "qisas-studio", "youtube-api-key")
 _DURATION = re.compile(
     r"^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
 
@@ -37,17 +42,37 @@ class YtOfficialError(ValueError):
     """خطأ عربي واضح — بلا مفتاح ولا رابط طلب أبدًا."""
 
 
-def api_key(environ=None):
+def api_key(environ=None, key_file=None):
+    """المفتاح من البيئة أولًا، ثم ملف مقفول خارج المستودع.
+
+    تمرير `environ` صراحةً (اختبارات) يعزل عن الملف الحقيقي
+    ما لم يُمرَّر `key_file` أيضًا. ملف بصلاحيات مفتوحة
+    للمجموعة/الغير يُرفض — فشل مغلق لا تسرب.
+    """
     env = os.environ if environ is None else environ
     for name in KEY_ENVS:
         value = (env.get(name) or "").strip()
         if value:
             return value
+    path = key_file
+    if path is None and environ is None:
+        path = KEY_FILE
+    if path and os.path.isfile(path):
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        if mode & 0o077:
+            raise YtOfficialError(
+                "ملف مفتاح YouTube صلاحياته مفتوحة (%o) — "
+                "اقفله أولًا: chmod 600 %s" % (mode, path))
+        with open(path, encoding="utf-8") as fh:
+            value = fh.read().strip()
+        if value:
+            return value
     raise YtOfficialError(
         "لا مفتاح YouTube Data API — ضع مفتاحك الرسمي في "
-        "YOUTUBE_API_KEY (Google Cloud Console ← تفعيل "
-        "YouTube Data API v3 ← إنشاء API key). لا وسيط ولا "
-        "حساب عند طرف ثالث.")
+        "YOUTUBE_API_KEY أو في الملف المقفول "
+        "~/.config/qisas-studio/youtube-api-key (صلاحية 600؛ "
+        "Google Cloud Console ← تفعيل YouTube Data API v3 ← "
+        "إنشاء API key). لا وسيط ولا حساب عند طرف ثالث.")
 
 
 def parse_duration(iso):

@@ -58,13 +58,14 @@ class TestDecidePath(unittest.TestCase):
         self.assertEqual(path, "veo")
 
     def test_morning_low_balance_falls_back(self):
-        path, _reason = daily.decide_path("morning", 100)
+        # سقف Veo Lite اليومي المعتمد 50 كريدت (2026-12-13).
+        path, _reason = daily.decide_path("morning", 49)
         self.assertEqual(path, "openmontage")
-        path, _reason = daily.decide_path("morning", 119)
+        path, _reason = daily.decide_path("morning", 10)
         self.assertEqual(path, "openmontage")
 
     def test_morning_at_threshold_is_veo(self):
-        path, _reason = daily.decide_path("morning", 120)
+        path, _reason = daily.decide_path("morning", 50)
         self.assertEqual(path, "veo")
 
     def test_evening_always_openmontage(self):
@@ -121,7 +122,7 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(plan["path"], "openmontage")
 
     def test_low_balance_morning_falls_back(self):
-        cfg = _cfg(self.tmp, balance=50)
+        cfg = _cfg(self.tmp, balance=49)
         plan = daily.plan_daily(cfg, "morning", ready_fn=_ready)
         self.assertEqual(plan["path"], "openmontage")
 
@@ -188,7 +189,7 @@ class TestExecute(unittest.TestCase):
         return produce_fn, check_fn, thumbnail_fn, publish_fn
 
     def test_execute_openmontage_full_flow(self):
-        cfg = _cfg(self.tmp, balance=50)  # بديل OpenMontage
+        cfg = _cfg(self.tmp, balance=49)  # بديل OpenMontage
         plan = daily.plan_daily(cfg, "morning", ready_fn=_ready)
         fns = self._fakes()
         rc, result = daily.execute_daily(cfg, plan, *fns,
@@ -220,7 +221,7 @@ class TestExecute(unittest.TestCase):
         self.assertEqual(self.calls, [])  # لم يُستدعَ شيء
 
     def test_execute_check_failure_stops_before_publish(self):
-        cfg = _cfg(self.tmp, balance=50)
+        cfg = _cfg(self.tmp, balance=49)
         plan = daily.plan_daily(cfg, "morning", ready_fn=_ready)
         fns = self._fakes(check_passed=False)
         rc, result = daily.execute_daily(cfg, plan, *fns,

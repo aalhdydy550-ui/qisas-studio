@@ -8,10 +8,11 @@
 الوحدات المتوقعة) وتُطبع وتُحفظ، ويُفحص الإنفاق المتوقع مقابل
 سقف الإنفاق (`veo.cap_units` من `balance --cap`) والرصيد المسجَّل:
 
-- `build_scene_plan(cfg, story, clips=6)`: يقرأ نص القصة من ملف
+- `build_scene_plan(cfg, story, clips=5)`: يقرأ نص القصة من ملف
   الطابور (إشارة «النص: queue/<file>.txt») إن وُجد، ويقسّم أول
-  جمله إلى `clips` مشهدًا؛ كل مشهد 8 ثوانٍ × 20 وحدة (تكلفة مقطع
-  Veo 3.1 Fast كما في عائشة ج2: 6 مقاطع × 20 = 120 وحدة).
+  جمله إلى `clips` مشهدًا؛ كل مشهد 8 ثوانٍ × 10 وحدات (تكلفة مقطع
+  Veo Lite بقرار المستخدم: 5 مقاطع × 10 = 50 كريدت = سقف اليوم
+  المعتمد 2026-12-13؛ Fast متقاعد ولا يُستخدم).
   بلا نص: موجِّهات مسودة من العنوان مع تنبيه صريح أنها تحتاج
   صياغة قبل Flow. تجاوز السقف أو الرصيد يرفع CapError برسالة
   عربية — بلا أي إنفاق.
@@ -41,9 +42,9 @@ from lib import balance as balance_lib
 from lib import i18n as i18n_lib
 from lib import story_templates
 
-VEO_UNITS_PER_CLIP = 20
+VEO_UNITS_PER_CLIP = 10  # Veo Lite — Fast متقاعد
 VEO_CLIP_SECONDS = 8
-DEFAULT_CLIPS = 6
+DEFAULT_CLIPS = 5  # 5×10 = سقف اليوم 50 كريدت
 MAX_CLIPS = 12
 MIN_CLIPS = 1
 
@@ -173,6 +174,7 @@ def build_scene_plan(cfg, story, clips=DEFAULT_CLIPS,
         "clips": clips,
         "clip_seconds": VEO_CLIP_SECONDS,
         "units_per_clip": VEO_UNITS_PER_CLIP,
+        "engine": "veo-lite",
         "total_units": total_units,
         "balance_units": veo_cfg.get("balance_units"),
         "cap_units": veo_cfg.get("cap_units"),

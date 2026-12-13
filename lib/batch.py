@@ -662,9 +662,9 @@ def plan_batch_from_json(cfg, json_path=None, data=None, source=None,
     estimated_units/from_json، وحقل "json_name" باسم الدفعة.
     لمسار Veo: فحص الرصيد والسقف لكل فيديو (عبر
     balance.check_cap) ولإجمالي الدفعة، برسائل plan_batch
-    نفسها. خطة المشاهد (scene_plan) تُبنى لمحرك Fast فقط —
-    فـ build_scene_plan يفحص السقف بتسعيرة Fast (20 وحدة/
-    مقطع)؛ ومهمة Lite تُبنى خطتها عند التنفيذ بنفس المقاطع.
+    نفسها. خطة المشاهد (scene_plan) تُبنى لمحرك Veo Lite —
+    فـ build_scene_plan يفحص السقف بتسعيرة Lite (10 وحدات/
+    مقطع، 5 مقاطع = سقف اليوم 50 كريدت بقرار 2026-12-13).
     يرفع BatchError برسالة عربية عند أي عطب في الملف أو
     تجاوز للرصيد/السقف.
     """
