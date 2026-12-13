@@ -327,7 +327,7 @@ class TestDoctorCoverage(unittest.TestCase):
     def test_version_check_ok_and_bad(self):
         check = doctor._version_check()
         self.assertTrue(check["ok"])
-        self.assertIn("0.1.70", check["detail"])
+        self.assertIn("0.2.0", check["detail"])
         with tempfile.NamedTemporaryFile(
                 "w", suffix=".py", delete=False,
                 encoding="utf-8") as f:

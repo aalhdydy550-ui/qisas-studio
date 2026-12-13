@@ -247,7 +247,7 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py balance --cap 600` | Veo spend cap |
 
 ### Discovering commands — a map of the 178 commands
-Current version: **0.1.70**.
+Current version: **0.2.0**.
 Automated tests green: **6340**.
 
 The tool has 178 commands; these three reveal the map:

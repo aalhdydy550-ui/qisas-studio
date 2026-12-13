@@ -85,7 +85,7 @@ Vertical 720×1280 video ready to publish
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **6340/6340 automated tests green** (v0.1.70), `doctor` 40/40 checks,
+- **6340/6340 automated tests green** (v0.2.0), `doctor` 40/40 checks,
   CI on GitHub.
 - A provenance manifest (`<video>.manifest.json`) with every video: title,
   hook, story, moral, source, scenes, word-timed phrases, sha256 fingerprint.
@@ -472,7 +472,7 @@ does not change the license: personal use stays free.
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) — latest: **0.1.70 (2026-12-06)**.
+See [CHANGELOG.md](CHANGELOG.md) — latest: **0.2.0 (2026-12-13)**.
 
 - **0.1.70** — CI-fix round: the two red CI tests on v0.1.69 fixed
   from the root (`schema` is now a read-only command; a
