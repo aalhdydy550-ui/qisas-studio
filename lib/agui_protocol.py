@@ -1,5 +1,6 @@
 # Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
+# Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """أنماط بروتوكول AG-UI الرسمي 1.0 مكيفة من مسح docs.ag-ui.com
 (2026-12-13) — بناء من الصفر بلا نسخ كود وبلا تثبيت حزمهم.
 

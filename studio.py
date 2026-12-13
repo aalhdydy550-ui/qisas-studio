@@ -7730,6 +7730,33 @@ def _new_output(args):
         quiet=bool(getattr(args, "quiet", False)))
 
 
+def _friendly_error(e):
+    """رسالة خطأ عربية لاستثناءات الإدخال/الإخراج وJSON.
+
+    الأوامر الجديدة (موجات مسح 13 ديسمبر) كانت تطبع str(e) خامًا:
+    «[Errno 2] No such file or directory: 'None'» عند غياب --file —
+    إنجليزية ومضللة. هنا: غياب الملف يُسمّى، وعدم تمريره يُقال،
+    وJSON المشوّه يُحدَّد موضعه؛ أما أخطاء المكتبات العربية فتمر
+    كما هي.
+    """
+    if isinstance(e, FileNotFoundError):
+        if e.filename and e.filename != "None":
+            return "الملف غير موجود: %s" % e.filename
+        return "لم يُمرَّر ملف — هذا الفعل يحتاج --file (أو --spec)"
+    if isinstance(e, PermissionError):
+        return "لا صلاحية لقراءة/كتابة: %s" % (e.filename or "?")
+    if isinstance(e, IsADirectoryError):
+        return "المسار مجلد لا ملف: %s" % (e.filename or "?")
+    if isinstance(e, json.JSONDecodeError):
+        return ("JSON غير صالح (سطر %d، عمود %d) — تحقق من "
+                "صيغة الملف/القيمة" % (e.lineno, e.colno))
+    if isinstance(e, TypeError) and "JSON object" in str(e):
+        return "قيمة JSON ناقصة — مرّر الخيار المطلوب بصيغة JSON"
+    if isinstance(e, OSError):
+        return "تعذّرت عملية ملف%s (رمز %s)" % (
+            (": " + e.filename) if e.filename else "", e.errno)
+    return str(e)
+
 def _emit_ok(out, doc, human=None):
     """أصدر نجاح أمر نواة (جولة CLI-Anything، المرحلة 1): في وضع
     --json وثيقة واحدة عبر `Output.result`؛ وإلا اطبع السطر
@@ -9866,7 +9893,7 @@ def cmd_yt_research(args, out):
                 for c in result["comments"]) or "لا تعليقات."
             return _emit_ok(out, result, human=human)
         except _yo.YtOfficialError as e:
-            return _emit_err(out, str(e), code=2)
+            return _emit_err(out, _friendly_error(e), code=2)
     if not args.file:
         return _emit_err(out, "الفعل %s يحتاج --file" % args.action,
                          code=2)
@@ -9874,7 +9901,7 @@ def cmd_yt_research(args, out):
         with open(expand(args.file), encoding="utf-8") as fh:
             raw = fh.read()
     except OSError as e:
-        return _emit_err(out, "تعذّرت قراءة الملف: %s" % e, code=2)
+        return _emit_err(out, "تعذّرت قراءة الملف — %s" % _friendly_error(e), code=2)
     if args.action == "questions":
         try:
             payload = json.loads(raw)
@@ -9947,7 +9974,7 @@ def cmd_board(args, out):
         else:  # watchdog
             result = board.watchdog()
     except _tb.BoardError as e:
-        return _emit_err(out, str(e), code=2)
+        return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
         result, ensure_ascii=False))
 
@@ -9999,7 +10026,7 @@ def cmd_run_policy(args, out):
                 events = json.load(fh)
             result = _rp.turn_summary(events)
     except (ValueError, OSError) as e:
-        return _emit_err(out, str(e), code=2)
+        return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
         result, ensure_ascii=False))
 
@@ -10042,7 +10069,7 @@ def cmd_mcp_kit(args, out, parser=None):
             result = _mp.list_changed_diff(data.get("old"),
                                            data.get("new"))
     except (_mp.MCPError, ValueError, OSError, TypeError) as e:
-        return _emit_err(out, str(e), code=2)
+        return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
         result, ensure_ascii=False))
 
@@ -10131,7 +10158,7 @@ def cmd_agent_ui(args, out):
                 result = {"sse": _agp.sse_encode(_load(args.file))}
     except (_aui.AgentUIError, _agp.AGUIError, ValueError, OSError,
             TypeError) as e:
-        return _emit_err(out, str(e), code=2)
+        return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
         result, ensure_ascii=False))
 
@@ -10164,7 +10191,7 @@ def cmd_flow_graph(args, out):
                     resume_value=json.loads(args.resume or "null"),
                     _resuming=True)
     except (ValueError, OSError) as e:
-        return _emit_err(out, str(e), code=2)
+        return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
         result, ensure_ascii=False))
 
@@ -10231,7 +10258,7 @@ def cmd_governance(args, out):
             result = {"proposals": _gov.skill_proposals(
                 runs, min_repeats=args.min_repeats)}
     except (ValueError, OSError) as e:
-        return _emit_err(out, str(e), code=2)
+        return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
         result, ensure_ascii=False))
 
@@ -10263,7 +10290,7 @@ def cmd_boundary(args, out):
             result = _bp.decide(rules, context)
             result["audit"] = _bp.audit_line(result, context)
     except (ValueError, OSError) as e:
-        return _emit_err(out, str(e), code=2)
+        return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
         result, ensure_ascii=False))
 
@@ -10285,7 +10312,7 @@ def cmd_routine_guard(args, out):
         else:  # disable
             result = guard.set_enabled(args.name, False)
     except (ValueError, OSError) as e:
-        return _emit_err(out, str(e), code=2)
+        return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
         result, ensure_ascii=False))
 
@@ -10312,7 +10339,7 @@ def cmd_teach(args, out):
                 args.action.split("-", 1)[1], who=args.who,
                 reason=args.reason)
     except (ValueError, OSError) as e:
-        return _emit_err(out, str(e), code=2)
+        return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
         result, ensure_ascii=False))
 
