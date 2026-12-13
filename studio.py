@@ -767,8 +767,9 @@ _READONLY_COMMANDS = ("version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
                      "metrics-board",
                      "tools-compact", "agent-ui", "mcp-kit",
-                     "voice-clone", "local-ai", "music-gen", "video-breakdown", "parity-ledger", "fleet",
+                     "voice-clone", "local-ai", "music-gen", "video-breakdown", "parity-ledger", "transcript-edit", "fleet",
                      "case-router",
+                     "dilemma-votes",
                      "recycle") + _NEW_COMMANDS
 
 
@@ -782,6 +783,10 @@ def _is_readonly_invocation(args):
     """
     if args.cmd in _READONLY_COMMANDS:
         return True
+    if args.cmd == "caption-edit":
+        # بلا --out تحويل/فحص في الذاكرة فقط؛ الكتابة بعلم صريح
+        # إلى ملف جديد (الأصل لا يُمس أبدًا).
+        return not getattr(args, "out", None)
     if args.cmd == "caption-qc":
         return not (getattr(args, "quarantine", False)
                     or getattr(args, "fix_out", None)
@@ -795,7 +800,7 @@ def _is_readonly_invocation(args):
             "recent")
     if args.cmd == "growth-kit":
         return getattr(args, "growth_cmd", None) in (
-            "proposals", "series-show")
+            "proposals", "series-show", "slot-plan")
     if args.cmd == "notify-outbox":
         return getattr(args, "outbox_cmd", None) in ("list", "dead")
     if args.cmd == "puppet":
@@ -3014,8 +3019,10 @@ def cmd_local_ai(args, out):
     """local-ai — أنماط خادم نماذج محلي: فحص/تقدير محلي قراءة فقط.
 
     estimate/rank/fit/request-check/error-parse/discovery-check/
-    config-check/storage — بلا خادم وبلا شبكة وبلا تنزيل نماذج؛
-    تثبيت خادم أو نموذج قرار مستقل للمستخدم.
+    config-check/storage/gguf-card/engines/catalog/budget — بلا
+    خادم وبلا شبكة وبلا تنزيل نماذج؛ budget خطة اختيار نموذج
+    محلي (ومنها مزال الرقابة) لاستخدام شخصي مشروع فقط،
+    وتثبيت خادم أو نموذج قرار مستقل للمستخدم.
     """
     from lib import local_ai as _la
     try:
@@ -3154,6 +3161,56 @@ def cmd_local_ai(args, out):
             lines.append(report["download"])
             out.result(report, human_lines=lines)
             return 0
+        if action == "budget":
+            report = _la.local_model_selection_plan(
+                args.params_b, ram_gb=args.ram_gb,
+                vram_gb=args.vram_gb,
+                disk_free_gb=args.disk_free_gb,
+                desktop_gb=args.desktop_gb,
+                model_name=args.model_name,
+                license_name=args.model_license,
+                uncensored=args.uncensored,
+                lawful_personal_use=args.lawful_personal_use,
+                intended_use=args.intended_use)
+            model = report["model"]
+            lines = [
+                "النموذج: %s — %sB%s، الترخيص: %s"
+                % (model["name"], model["params_b"],
+                   "، مزال الرقابة" if model["uncensored"] else "",
+                   model["license"]),
+                "الحكم: %s — %s"
+                % (report["verdict"], report["note"])]
+            if report["budget"]:
+                budget = report["budget"]
+                lines.append(
+                    "ميزانية الذاكرة: %sGB (%s، %s)"
+                    % (budget["budget_gb"]
+                       if budget["budget_gb"] is not None
+                       else "غير معروفة",
+                       budget["basis"], budget["device"]))
+            if report["quant"]:
+                lines.append(
+                    "الاختيار: تكميم %s، سياق %d، يحتاج %.2fGB "
+                    "ذاكرة، أوزان %.2fGB"
+                    % (report["quant"], report["context"],
+                       report["needed_gb"], report["weights_gb"]))
+            if report["disk_need_gb"] is not None:
+                lines.append(
+                    "القرص: يحتاج %.2fGB حرًا (الأوزان + 5GB) — %s"
+                    % (report["disk_need_gb"],
+                       "غير معلن" if report["disk_ok"] is None
+                       else "يكفي" if report["disk_ok"]
+                       else "لا يكفي"))
+            if report["ask_before_download"]:
+                lines.append(
+                    "تنبيه: الأوزان فوق 20GB — اسأل/راجع صراحة "
+                    "قبل أي تنزيل ضخم")
+            lines.extend("مشكلة: %s" % p
+                         for p in report["problems"])
+            lines.append(report["lawful_use_gate"])
+            lines.append(report["download"])
+            out.result(report, human_lines=lines)
+            return 0 if report["verdict"] in ("fits", "slow") else 1
         if action == "storage":
             report = _la.storage_report(_la.load_json_file(args.file))
             lines = ["التخزين الإجمالي: %.2fGB، مفقود: %d"
@@ -3251,6 +3308,151 @@ def cmd_music_gen(args, out):
                    human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
     return 2
+
+
+
+def cmd_caption_edit(args, out):
+    """caption-edit — مفتّش كابشنات على عبارات الاستوديو/SRT.
+
+    فحص وبحث/استبدال وإعادة توقيت وتقسيم ودمج وكلمة-بكلمة
+    وتحويل SRT↔JSON فوق lib/caption_edit النقية. بلا --out لا
+    كتابة إطلاقًا، ومعه تُكتب نسخة جديدة فقط — الكتابة فوق
+    ملف الإدخال نفسه مرفوضة فالأصل يبقى للتراجع.
+    """
+    from lib import caption_edit as _ce
+    import json as _json
+    try:
+        with open(args.file, encoding="utf-8-sig") as fh:
+            raw = fh.read()
+        if args.file.lower().endswith(".srt"):
+            phrases = _ce.parse_srt(raw)
+        else:
+            data = _json.loads(raw)
+            if isinstance(data, dict):
+                data = data.get("phrases")
+            if not isinstance(data, list) or not data:
+                raise _ce.CaptionEditError(
+                    "ملف العبارات يجب أن يكون قائمة JSON غير فارغة "
+                    "[{text,start,end}] أو {\"phrases\": [...]}")
+            phrases = []
+            for i, p in enumerate(data, 1):
+                if (not isinstance(p, dict)
+                        or not isinstance(p.get("text"), str)
+                        or isinstance(p.get("start"), bool)
+                        or isinstance(p.get("end"), bool)
+                        or not isinstance(p.get("start"), (int, float))
+                        or not isinstance(p.get("end"), (int, float))):
+                    raise _ce.CaptionEditError(
+                        "العبارة %d مشوّهة: يلزم text نصي وstart/end "
+                        "رقميان" % i)
+                phrases.append({"text": p["text"],
+                                "start": float(p["start"]),
+                                "end": float(p["end"])})
+            _ce.validate_phrases(phrases)
+        action = args.caption_edit_cmd
+        before = len(phrases)
+        extra = {}
+        if action == "check":
+            result = phrases
+        elif action == "replace":
+            result, extra["replacements"] = _ce.find_replace(
+                phrases, args.old, args.new, count=args.count)
+        elif action == "retime":
+            result = _ce.retime(phrases, shift=args.shift,
+                                scale=args.scale, anchor=args.anchor)
+        elif action == "split":
+            result = _ce.split_phrase(phrases, args.index - 1,
+                                      at_word=args.at_word)
+        elif action == "merge":
+            result = _ce.merge_phrases(phrases, args.index - 1)
+        elif action == "words":
+            if args.min_word_seconds <= 0:
+                raise _ce.CaptionEditError(
+                    "أقصر مدة كلمة يجب أن تكون موجبة")
+            result = _ce.explode_words(
+                phrases, min_word_seconds=args.min_word_seconds)
+        elif action == "export":
+            result = phrases
+        else:  # pragma: no cover — argparse يقيّد الأفعال
+            return 2
+        report = {"action": action, "phrases_before": before,
+                  "phrases_after": len(result),
+                  "span_seconds": [result[0]["start"],
+                                   result[-1]["end"]],
+                  "phrases": result}
+        report.update(extra)
+        lines = ["%s: %d عبارة ← %d عبارة (%.2f–%.2fث)"
+                 % (action, before, len(result),
+                    result[0]["start"], result[-1]["end"])]
+        if "replacements" in extra:
+            lines.append("استبدالات: %d" % extra["replacements"])
+        if getattr(args, "out", None):
+            if (os.path.realpath(args.out)
+                    == os.path.realpath(args.file)):
+                raise _ce.CaptionEditError(
+                    "الكتابة فوق ملف الإدخال نفسه مرفوضة — "
+                    "مرّر --out لملف جديد والأصل يبقى للتراجع")
+            if args.out.lower().endswith(".srt"):
+                payload = _ce.phrases_to_srt(result)
+            else:
+                payload = _json.dumps(result, ensure_ascii=False,
+                                      indent=2) + "\n"
+            with open(args.out, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+            report["written"] = args.out
+            lines.append("كُتبت نسخة جديدة: %s" % args.out)
+        elif action == "export":
+            report["srt"] = _ce.phrases_to_srt(result)
+            lines.append("بلا كتابة — مرّر --out ملف.srt لحفظ SRT "
+                         "أو --out ملف.json لحفظ العبارات")
+        else:
+            lines.append("بلا كتابة — مرّر --out لملف جديد لحفظ "
+                         "النتيجة، والأصل لا يُمس")
+        out.result(report, human_lines=lines)
+        return 0
+    except _ce.CaptionEditError as e:
+        out.result({"ok": False, "error": str(e)},
+                   human_lines=["فشل: %s" % e])
+        return 1
+    except (OSError, ValueError) as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["فشل: %s" % _friendly_error(e)])
+        return 1
+
+
+def cmd_transcript_edit(args, out):
+    """transcript-edit — خطة قص بحذف كلمات من التفريغ، قراءة فقط."""
+    from lib import transcript_edit as _te
+    import json as _json
+    try:
+        if args.transcript_edit_cmd == "card":
+            out.result(_te.CARD, human_lines=[
+                _te.CARD["what"], _te.CARD["pricing"],
+                _te.CARD["verdict"]])
+            return 0
+        with open(args.file, encoding="utf-8") as fh:
+            words = _json.load(fh)
+        phrases = [x.strip() for x in (args.delete or "").split(";")
+                   if x.strip()]
+        fillers = _te.DEFAULT_FILLERS if args.fillers else None
+        report = _te.plan(words, phrases=phrases, fillers=fillers)
+        lines = ["حُذفت %d كلمة من %d — المدة %.1fث ← %.1fث "
+                 "(وفّرت %.1fث)" % (report["words_deleted"],
+                  report["words_total"],
+                  report["duration_before_seconds"],
+                  report["duration_after_seconds"],
+                  report["saved_seconds"]),
+                 "مقاطع إبقاء: %d، مقاطع حذف: %d"
+                 % (len(report["keep_segments"]),
+                    len(report["cut_segments"])),
+                 report["undo"]]
+        lines.extend("تنبيه: %s" % w for w in report["warnings"])
+        out.result(report, human_lines=lines)
+        return 0
+    except (_te.TranscriptEditError, OSError, ValueError) as e:
+        out.result({"ok": False, "error": str(e)},
+                   human_lines=["فشل: %s" % e])
+        return 1
 
 
 def cmd_video_breakdown(args, out):
@@ -3707,11 +3909,58 @@ def cmd_growth_kit(args, out):
             out.result(result, human_lines=lines or
                        ["لا سلاسل مسجلة بعد"])
             return 0
+        if action == "slot-plan":
+            hours = [h.strip() for h in args.hours.split(",")
+                     if h.strip()]
+            result = {"plan": _gk.slot_experiment_plan(
+                hours, days=args.days, per_day=args.per_day)}
+            lines = ["خطة تجربة مواعيد (اقتراح، لا تغيير كرونات):"]
+            for d in result["plan"]["schedule"]:
+                lines.append("  يوم %d: %s" % (
+                    d["day"], "، ".join(
+                        "%02d:00" % h for h in d["hours"])))
+            lines.append(result["plan"]["record"])
+            if args.followers is not None:
+                result["duration_ladder"] = _gk.duration_ladder(
+                    args.followers)
+                lines.append("سلّم مدة (%s): شورت %s؛ طويل %s" % (
+                    result["duration_ladder"]["stage"],
+                    result["duration_ladder"]["short"],
+                    result["duration_ladder"]["long"]))
+            if args.trials:
+                trials = _gk._load_json(args.trials, "ملف التجارب")
+                if isinstance(trials, dict):
+                    trials = trials.get("trials") or []
+                result["evaluation"] = _gk.evaluate_slot_trials(
+                    trials)
+                lines.append(result["evaluation"]["verdict"])
+            out.result(result, human_lines=lines)
+            return 0
     except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
                    human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
     return 2
+
+
+def cmd_dilemma_votes(args, out):
+    """dilemma-votes — عدّ أصوات «اكتب 1 أو 2» (أو كلمة
+    مفتاحية) من ملف تعليقات يملكه المشغّل، قراءة فقط."""
+    from lib import dilemma_votes as _dv
+    try:
+        options = tuple(o.strip() for o in
+                        (args.options or "1,2").split(",")
+                        if o.strip())
+        comments = _dv.load_comments(args.file)
+        result = _dv.tally(comments, options=options,
+                           dedupe_authors=not args.no_dedupe)
+    except _dv.DilemmaVotesError as e:
+        out.result({"ok": False, "error": str(e)},
+                   human_lines=["فشل: %s" % e])
+        return 1
+    out.result(result,
+               human_lines=_dv.format_report(result).splitlines())
+    return 0
 
 
 def cmd_doctor(cfg, fix=False, accounts_flag=False, llm_flag=False,
@@ -11790,6 +12039,31 @@ def main():
     p_cat.add_argument("--vram-gb", type=float, default=None)
     p_cat.add_argument("--modality", default=None,
                        help="text/image/audio/video")
+    p_bud = la.add_parser(
+        "budget",
+        help="خطة اختيار نموذج محلي (ومنها مزال الرقابة) بميزانية "
+             "ذاكرة وسلم تكميم/سياق وقرص — استخدام شخصي مشروع "
+             "فقط، بلا تنزيل أو تثبيت")
+    p_bud.add_argument("--params-b", type=float, required=True,
+                       help="حجم النموذج بالمعلمات بالمليار")
+    p_bud.add_argument("--ram-gb", type=float, default=None)
+    p_bud.add_argument("--vram-gb", type=float, default=None)
+    p_bud.add_argument("--disk-free-gb", type=float, default=None,
+                       help="القرص الحر بالجيجا لحكم كفاية التخزين")
+    p_bud.add_argument("--desktop-gb", type=float, default=1.0,
+                       help="احتياطي VRAM لسطح المكتب بالجيجا")
+    p_bud.add_argument("--model-name", default=None,
+                       help="اسم النموذج المحلي المرشح")
+    p_bud.add_argument("--model-license", default=None,
+                       help="ترخيص النموذج المعلن")
+    p_bud.add_argument("--uncensored", action="store_true",
+                       help="النموذج المرشح مزال الرقابة")
+    p_bud.add_argument(
+        "--lawful-personal-use", action="store_true",
+        help="إقرار أن الاستخدام شخصي مشروع على جهازك فقط")
+    p_bud.add_argument(
+        "--intended-use", default="personal-lawful",
+        help="الغرض المعلن؛ المقبول فقط personal-lawful")
     p_sto = la.add_parser("storage", help="تقرير تخزين نماذج من جرد JSON")
     p_sto.add_argument("--file", required=True)
 
@@ -11820,6 +12094,67 @@ def main():
     p_mg.add_argument("--service", required=True)
     p_mg.add_argument("--amount", type=float, required=True)
     p_mg.add_argument("--approved-amount", type=float, default=None)
+
+
+    p = sub.add_parser("transcript-edit",
+                       help="تحرير بحذف كلمات من تفريغ موقوت: خطة "
+                            "قص قابلة للتراجع بلا رندر — قراءة فقط")
+    te_ = p.add_subparsers(dest="transcript_edit_cmd", required=True)
+    te_.add_parser("card", help="بطاقة الموقع الممسوح وحكمه")
+    p_te = te_.add_parser("plan", help="خطة قص من تفريغ كلمات موقوت")
+    p_te.add_argument("--file", required=True,
+                      help="JSON: [{word,start,end}]")
+    p_te.add_argument("--delete", default="",
+                      help="عبارات تحذف مفصولة بـ;")
+    p_te.add_argument("--fillers", action="store_true",
+                      help="احذف كلمات الحشو العربية الشائعة")
+
+    p = sub.add_parser("caption-edit",
+                       help="مفتّش كابشنات على عبارات JSON أو SRT: "
+                            "فحص وبحث/استبدال وإعادة توقيت وتقسيم "
+                            "ودمج وكلمة-بكلمة وتحويل — بلا كتابة "
+                            "إلا --out لملف جديد، والأصل لا يُمس")
+    ce_ = p.add_subparsers(dest="caption_edit_cmd", required=True)
+    for _name, _help in (
+            ("check", "فحص ثوابت العبارات (ترتيب/تداخل/مدة)"),
+            ("replace", "بحث واستبدال في نصوص العبارات"),
+            ("retime", "إزاحة/تمديد التوقيتات حول نقطة ارتكاز"),
+            ("split", "تقسيم عبارة عند كلمة (رقمها يبدأ من 1)"),
+            ("merge", "دمج عبارة مع تاليتها (رقمها يبدأ من 1)"),
+            ("words", "كلمة على الشاشة كل مرة"),
+            ("export", "تحويل بين SRT وعبارات JSON")):
+        p_ce = ce_.add_parser(_name, help=_help)
+        p_ce.add_argument("--file", required=True,
+                          help="ملف .srt أو JSON عبارات "
+                               "[{text,start,end}]")
+        if _name == "replace":
+            p_ce.add_argument("--old", required=True, help="النص المطلوب")
+            p_ce.add_argument("--new", required=True, help="النص البديل")
+            p_ce.add_argument("--count", type=int, default=None,
+                              help="أقصى عدد استبدالات (افتراضي: الكل)")
+        elif _name == "retime":
+            p_ce.add_argument("--shift", type=float, default=0.0,
+                              help="إزاحة بالثواني")
+            p_ce.add_argument("--scale", type=float, default=1.0,
+                              help="مقياس تمديد التوقيت")
+            p_ce.add_argument("--anchor", type=float, default=0.0,
+                              help="نقطة ارتكاز التمديد بالثواني")
+        elif _name == "split":
+            p_ce.add_argument("--index", type=int, required=True,
+                              help="رقم العبارة (يبدأ من 1)")
+            p_ce.add_argument("--at-word", type=int, default=None,
+                              help="عدد كلمات الجزء الأول")
+        elif _name == "merge":
+            p_ce.add_argument("--index", type=int, required=True,
+                              help="رقم العبارة (يبدأ من 1)")
+        elif _name == "words":
+            p_ce.add_argument("--min-word-seconds", type=float,
+                              default=0.18,
+                              help="أقصر مدة كلمة قبل دمجها بتاليتها")
+        if _name != "check":
+            p_ce.add_argument("--out", default=None,
+                              help="ملف جديد للنتيجة (.srt أو .json) "
+                                   "— الكتابة فوق الإدخال مرفوضة")
 
     p = sub.add_parser("video-breakdown",
                        help="تفكيك فيديو لقطة بلقطة: بطاقة طبقات "
@@ -12018,6 +12353,31 @@ def main():
         "series-show", help="ما نُشر أين وما ينقص لكل جزء")
     p_g.add_argument("--series", help="سلسلة واحدة فقط")
     p_g.add_argument("--file", help="سجل سلاسل بديل")
+    p_g = gc.add_parser(
+        "slot-plan",
+        help="خطة تجربة مواعيد نشر بالتناوب + سلّم مدة "
+             "(اقتراح مراجعة، لا تغيير كرونات)")
+    p_g.add_argument("--hours", required=True,
+                     help="ساعات مرشحة مفصولة بفواصل، مثل 9,17,22")
+    p_g.add_argument("--days", type=int, default=9)
+    p_g.add_argument("--per-day", type=int, default=3)
+    p_g.add_argument("--followers", type=int,
+                     help="متابعون لسلّم المدة المقترح")
+    p_g.add_argument("--trials",
+                     help="JSON تجارب [{hour,views,source}] للحكم")
+    p = sub.add_parser(
+        "dilemma-votes",
+        help="عدّ أصوات المعضلة «اكتب 1 أو 2» أو كلمة مفتاحية "
+             "من ملف تعليقات (قراءة فقط — لا رد ولا رسائل)")
+    p.add_argument("--file", required=True,
+                   help="ملف تعليقات JSON ({data:[{text}]}) أو "
+                        "JSONL أو سطر لكل تعليق")
+    p.add_argument("--options", default="1,2",
+                   help="الخيارات مفصولة بفواصل (افتراضي 1,2 — "
+                        "أو كلمات مثل free llm,later)")
+    p.add_argument("--no-dedupe", action="store_true",
+                   help="احسب كل تعليق ولو تكرر المؤلف "
+                        "(الافتراضي: أول صوت لكل مؤلف معروف)")
     p = sub.add_parser("debug-config",
                        help="الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)")
     p.add_argument("--profile", default=None,
@@ -14614,6 +14974,10 @@ def main():
         return cmd_local_ai(args, _out)
     if args.cmd == "music-gen":
         return cmd_music_gen(args, _out)
+    if args.cmd == "caption-edit":
+        return cmd_caption_edit(args, _out)
+    if args.cmd == "transcript-edit":
+        return cmd_transcript_edit(args, _out)
     if args.cmd == "video-breakdown":
         return cmd_video_breakdown(args, _out)
     if args.cmd == "parity-ledger":
@@ -14630,6 +14994,8 @@ def main():
         return cmd_perf_memory(args, _out)
     if args.cmd == "growth-kit":
         return cmd_growth_kit(args, _out)
+    if args.cmd == "dilemma-votes":
+        return cmd_dilemma_votes(args, _out)
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
     # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":

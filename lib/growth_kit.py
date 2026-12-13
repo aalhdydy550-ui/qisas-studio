@@ -245,3 +245,124 @@ def series_show(series=None, path=None):
                 "urls": {p: have[p].get("url") for p in have}})
         out.append({"series": name, "parts": parts})
     return {"series": out, "entries": len(entries)}
+
+
+# --- تجربة مواعيد نشر مسجّلة + سلّم مدة (نمط مسح 2026-12-13) ---
+# الفكرة المأخوذة كنمط فقط: جرّب مواعيد مرشحة بالتناوب، سجّل
+# نتيجة كل موعد، وكرّر حتى تتقارب لأفضل 3 مواعيد لحسابك أنت —
+# لا موعد «سحري» عام. الحكم بوسيط عينات حقيقية بمصدرها فقط،
+# ولا تغيير كرونات من هنا (اقتراح للمراجعة).
+
+def slot_experiment_plan(candidate_hours, days=9, per_day=3):
+    """خطة تناوب مواعيد مرشحة: كل موعد يُجرَّب بالتساوي.
+
+    ``candidate_hours`` ساعات 0-23، ``per_day`` منشورات اليوم
+    (قاعدتنا: واحد في كل تشغيل، موزعة على مواعيد اليوم).
+    يرجع جدول أيام وعدد تجارب كل موعد وحد العينات للحكم.
+    """
+    hours = []
+    for h in candidate_hours or []:
+        try:
+            h = int(h)
+        except (TypeError, ValueError):
+            raise GrowthKitError("ساعة مرشحة غير رقمية: %r" % (h,))
+        if not 0 <= h <= 23:
+            raise GrowthKitError("ساعة مرشحة خارج 0-23: %d" % h)
+        if h not in hours:
+            hours.append(h)
+    if len(hours) < 2:
+        raise GrowthKitError(
+            "تجربة المواعيد تحتاج ساعتين مرشحتين على الأقل")
+    if int(days) < 1 or int(per_day) < 1:
+        raise GrowthKitError("الأيام ومنشورات اليوم ≥1")
+    days, per_day = int(days), int(per_day)
+    schedule, counts = [], {h: 0 for h in hours}
+    idx = 0
+    for day in range(1, days + 1):
+        todays = []
+        for _ in range(per_day):
+            h = hours[idx % len(hours)]
+            idx += 1
+            counts[h] += 1
+            todays.append(h)
+        schedule.append({"day": day,
+                         "hours": sorted(todays)})
+    return {
+        "candidate_hours": hours, "days": days,
+        "per_day": per_day, "schedule": schedule,
+        "trials_per_hour": counts,
+        "min_samples_for_verdict": 3,
+        "record": "سجّل مشاهدات كل منشور بعد 24 ساعة بمصدرها، "
+                  "ثم قيّم بـevaluate_slot_trials؛ لا حكم قبل "
+                  "3 عينات للموعد الواحد، ولا تغيير مواعيد "
+                  "الكرونات إلا بقرارك بعد الحكم",
+    }
+
+
+def evaluate_slot_trials(trials, min_samples=3, top=3):
+    """حكم مواعيد من تجارب مسجلة [{hour, views, source}].
+
+    الوسيط لكل موعد؛ موعد بعينات أقل من الحد يُعلَّم «عينات
+    غير كافية» ولا يدخل الترتيب. رقم بلا مصدر مرفوض.
+    """
+    import statistics
+    by_hour = {}
+    for t in trials or []:
+        if not isinstance(t, dict):
+            raise GrowthKitError("تجربة موعد يجب أن تكون كائنًا")
+        if not str(t.get("source") or "").strip():
+            raise GrowthKitError(
+                "رقم مشاهدات بلا مصدر مرفوض — اذكر مصدره")
+        try:
+            hour, views = int(t["hour"]), float(t["views"])
+        except (KeyError, TypeError, ValueError):
+            raise GrowthKitError(
+                "تجربة موعد تحتاج hour وviews رقميين")
+        if not 0 <= hour <= 23 or views < 0:
+            raise GrowthKitError("ساعة 0-23 ومشاهدات ≥0")
+        by_hour.setdefault(hour, []).append(views)
+    ranked, insufficient = [], []
+    for hour, vals in sorted(by_hour.items()):
+        row = {"hour": hour, "samples": len(vals),
+               "median_views": statistics.median(vals)}
+        if len(vals) >= int(min_samples):
+            ranked.append(row)
+        else:
+            insufficient.append(row)
+    ranked.sort(key=lambda r: -r["median_views"])
+    return {
+        "ranked": ranked, "insufficient": insufficient,
+        "best_hours": [r["hour"] for r in ranked[:int(top)]],
+        "verdict": ("أفضل مواعيد حسابك من تجاربك: %s"
+                    % "، ".join("%02d:00" % r["hour"]
+                                 for r in ranked[:int(top)]))
+        if ranked else
+        "لا حكم بعد — أكمل التجارب حتى %d عينات للموعد"
+        % int(min_samples),
+    }
+
+
+def duration_ladder(followers):
+    """سلّم مدة مقترح حسب حجم الحساب، داخل قواعد صيغتنا.
+
+    النمط: ابدأ بالأقصر والأسرع خطّافًا ثم زد المدة مع النمو؛
+    الشورت يبقى 50-60 ثانية والطويل قصة كاملة 65-120 لتيك توك.
+    اقتراح مراجعة فقط، لا تغيير إنتاج تلقائي.
+    """
+    try:
+        followers = int(followers)
+    except (TypeError, ValueError):
+        raise GrowthKitError("عدد المتابعين رقم صحيح")
+    if followers < 0:
+        raise GrowthKitError("عدد المتابعين لا يكون سالبًا")
+    if followers < 1000:
+        stage, short = "بداية", "50-55 ثانية، خطّاف في أول ثانيتين"
+    elif followers < 10000:
+        stage, short = "نمو", "55-60 ثانية، معضلة أبكر وأوضح"
+    else:
+        stage, short = "ثبات", "50-60 ثانية + طويل أسبوعي أقوى"
+    return {"followers": followers, "stage": stage,
+            "short": short,
+            "long": "65-120 ثانية قصة واحدة كاملة (تيك توك)",
+            "note": "اقتراح من نمط مسح، لا يغيّر قواعد الصيغة "
+                    "المعتمدة ولا الإنتاج تلقائيًا"}

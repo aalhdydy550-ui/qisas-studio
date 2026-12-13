@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import studio
 from lib import cli_output
+from lib import command_groups
 from lib import omniroute_client
 
 
@@ -624,9 +625,14 @@ class TestWaveCCommandsContract(unittest.TestCase):
             self.assertEqual(rc, 0)
             doc = _one_doc(out)
             self.assertTrue(doc["ok"])
+            # عقد JSON: مفاتيح المجموعات هي مفاتيح GROUPS الحالية
+            # نفسها (8 مجموعات) — لا قائمة قديمة مثبتة تنكسر كلما
+            # أُضيفت مجموعة؛ التغطية والعدد يحرسهما test_command_groups.
             self.assertEqual(set(doc["groups"]),
-                             {"video", "growth", "reliability",
-                              "team"})
+                             set(command_groups.GROUPS))
+            self.assertEqual(len(doc["groups"]), 8)
+            for members in doc["groups"].values():
+                self.assertTrue(members)
             self.assertIn("run", doc["groups"]["video"])
             self.assertIn("seo-check", doc["groups"]["growth"])
             self.assertIn("doctor", doc["groups"]["reliability"])

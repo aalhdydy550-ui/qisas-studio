@@ -6,7 +6,7 @@
 
 دوال نقية فوق قاموس مخطط من ``lib.command_schema.export_schema`` —
 بلا استيراد ``studio.py``: المجموعات الثماني تغطي الأوامر
-الـ183 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
+الـ187 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
 عليا موجودة فعلًا في
 المخطط، وتُكتشف عبره — أي أن ``list_groups`` و``commands_in_group``
 ترجعان فقط الأوامر الحاضرة في المخطط المعطى، فمخطط أقدم (أو
@@ -24,14 +24,14 @@
 # للعرض)، وكل اسم فيها أمر حقيقي في `studio.py` — لا أمر مخترع.
 # المجموعات منفصلة: لا أمر في مجموعتين.
 GROUPS = {
-    # خط إنتاج الفيديو (42 أمرًا)
-    'video': ['run', 'produce', 'assemble', 'publish', 'script', 'check', 'queue', 'run-queue', 'batch', 'daily', 'quick', 'generate-clip', 'build-storyboard', 'scene-shorts', 'shorts-cut', 'reframe', 'preview', 'transcode', 'compress-output', 'fx', 'trim', 'grade', 'thumbnail', 'quote-cards', 'quote-video', 'long-video', 'scene-plan', 'schedule', 'puppet', 'avatar-job', 'manifest', 'check-job', 'show-latest', 'expand-motion-prompts', 'clip-rank', 'caption-templates', 'video-breakdown', 'caption-qc', 'karaoke-ass', 'srt-ass', 'whisper-ass', 'subscribe-cta'],
+    # خط إنتاج الفيديو (43 أمرًا)
+    'video': ['run', 'produce', 'assemble', 'publish', 'script', 'check', 'queue', 'run-queue', 'batch', 'daily', 'quick', 'generate-clip', 'build-storyboard', 'scene-shorts', 'shorts-cut', 'reframe', 'preview', 'transcode', 'compress-output', 'fx', 'trim', 'grade', 'thumbnail', 'quote-cards', 'quote-video', 'long-video', 'scene-plan', 'schedule', 'puppet', 'avatar-job', 'manifest', 'check-job', 'show-latest', 'expand-motion-prompts', 'clip-rank', 'caption-templates', 'video-breakdown', 'transcript-edit', 'caption-edit', 'caption-qc', 'karaoke-ass', 'srt-ass', 'whisper-ass', 'subscribe-cta'],
     # الصوت والسرد (12 أمرًا)
     'audio': ['voice-roster', 'voice-clone', 'narration-gate', 'redub', 'fix-audio', 'clean-audio', 'long-narration', 'audiobook', 'tts-serve', 'tts-mcp', 'phoneme-coverage', 'arabic-text'],
     # النشر والمنصات (12 أمرًا)
     'publish': ['youtube-auth', 'youtube-reauth', 'tiktok-auth', 'instagram-auth', 'tiktok-bundle', 'tiktok-long', 'tiktok-status', 'request', 'publish-guard', 'publish-meta', 'comment-triage', 'notify-outbox'],
-    # النمو/SEO والأداء (33 أمرًا)
-    'growth': ['seo-check', 'title-lint', 'hook-score', 'viral-rank', 'retention-read', 'channel-audit', 'trend-scout', 'keyword-analyze', 'keyword-generate', 'content-optimize', 'micro-niche', 'page-analyze', 'fresh-keywords', 'topical-authority', 'topic-brief', 'hook-title', 'analyze', 'analyze-ref', 'tiktok-check', 'ab', 'ab-results', 'ideas', 'rank-ideas', 'review-draft', 'script-check', 'trend-radar', 'trend-watch', 'yt-research', 'perf-memory', 'metrics-board', 'growth-kit', 'recycle', 'prompt-bank'],
+    # النمو/SEO والأداء (34 أمرًا)
+    'growth': ['seo-check', 'title-lint', 'hook-score', 'viral-rank', 'retention-read', 'channel-audit', 'trend-scout', 'keyword-analyze', 'keyword-generate', 'content-optimize', 'micro-niche', 'page-analyze', 'fresh-keywords', 'topical-authority', 'topic-brief', 'hook-title', 'analyze', 'analyze-ref', 'tiktok-check', 'ab', 'ab-results', 'ideas', 'rank-ideas', 'review-draft', 'script-check', 'trend-radar', 'trend-watch', 'yt-research', 'perf-memory', 'metrics-board', 'growth-kit', 'recycle', 'prompt-bank', 'dilemma-votes'],
     # الذكاء والنماذج المحلية (11 أمرًا)
     'ai': ['llm-status', 'local-ai', 'music-gen', 'model-router', 'switch-model', 'keys', 'router', 'agent-ui', 'mcp-kit', 'flow-graph', 'teach'],
     # الموثوقية/SRE والحوكمة (37 أمرًا)

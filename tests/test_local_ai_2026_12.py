@@ -191,3 +191,50 @@ class EnginesCatalogTest(unittest.TestCase):
             la.catalog_fit(ram_gb=-1)
         with self.assertRaises(la.LocalAIError):
             la.catalog_fit(modality="smell")
+
+    def test_budget_plan_ladders(self):
+        # VM بلا GPU: ميزانية 60% من 7 = 4.2GB
+        b = la.memory_budget(ram_gb=7)
+        self.assertEqual(b["budget_gb"], 4.2)
+        self.assertIsNone(la.memory_budget()["budget_gb"])
+        plan = la.budget_plan(4, ram_gb=7, disk_free_gb=20)
+        self.assertEqual(plan["verdict"], "fits")
+        self.assertIn(plan["quant"], la.QUANT_LADDER)
+        self.assertTrue(plan["disk_ok"])
+        self.assertFalse(plan["ask_before_download"])
+        # نموذج ضخم لا يدخل، وبلا عتاد لا حكم مخترع
+        self.assertEqual(la.budget_plan(70, ram_gb=7)["verdict"], "no")
+        self.assertEqual(la.budget_plan(4)["verdict"], "unknown")
+        with self.assertRaises(la.LocalAIError):
+            la.budget_plan(4, ram_gb=-1)
+
+    def test_uncensored_selection_requires_lawful_personal_use(self):
+        blocked = la.local_model_selection_plan(
+            4, ram_gb=7, disk_free_gb=20, uncensored=True)
+        self.assertEqual(blocked["verdict"], "blocked")
+        self.assertIsNone(blocked["quant"])
+        self.assertIn("الشخصي المشروع", blocked["lawful_use_gate"])
+        self.assertIn("لا تنزيل", blocked["download"])
+
+        plan = la.local_model_selection_plan(
+            4, ram_gb=7, disk_free_gb=20,
+            model_name="local-uncensored-4b",
+            license_name="Apache-2.0", uncensored=True,
+            lawful_personal_use=True)
+        self.assertEqual(plan["verdict"], "fits")
+        self.assertTrue(plan["model"]["uncensored"])
+        self.assertEqual(plan["selection"]["quant"], plan["quant"])
+        self.assertEqual(plan["selection"]["context"],
+                         plan["context"])
+        self.assertTrue(plan["selection"]["disk_ok"])
+        self.assertFalse(plan["ask_before_download"])
+        self.assertIn("لا تجاوز لضوابط منصات",
+                      plan["lawful_use_gate"])
+
+    def test_selection_blocks_non_lawful_intended_use(self):
+        plan = la.local_model_selection_plan(
+            4, ram_gb=7, uncensored=True,
+            lawful_personal_use=True,
+            intended_use="platform-bypass")
+        self.assertEqual(plan["verdict"], "blocked")
+        self.assertTrue(plan["problems"])

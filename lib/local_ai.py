@@ -616,3 +616,171 @@ def catalog_fit(ram_gb=None, vram_gb=None, modality=None):
             "note": "نطاقات عتاد إرشادية من مسح معلن، لا قياس — "
                     "علّم الملاءمة قبل التنزيل لا بعده",
             "download": "لا تنزيل من الاستوديو — قرار مستقل للمستخدم"}
+
+
+# نمط ميزانية ذاكرة من مسح all-uncensored-ai (2026-12-13):
+# الميزانية ليست كل العتاد — سطح المكتب والبرامج تأكل أولًا،
+# والسياق يُضبط لأكبر حجم يدخل لا للافتراضي الصغير، والتكميم
+# ينزل درجة درجة عند الضيق بدل رفض النموذج كله.
+QUANT_LADDER = ("q4_k_m", "q3_k_m", "iq3_m", "q2_k")
+CONTEXT_LADDER = (65536, 32768, 16384, 8192)
+LAWFUL_LOCAL_USE_GATE = (
+    "بوابة الاستخدام المشروع: نموذج محلي لاستخدامك الشخصي "
+    "المشروع على جهازك فقط — لا محتوى مخالف للقانون، ولا "
+    "تجاوز لضوابط منصات، ولا خداع أو انتحال. تحقق من ترخيص "
+    "النموذج قبل أي تنزيل؛ التنزيل والتثبيت بقرارك وحدك، "
+    "والاستوديو لا ينزّل أوزانًا ولا يثبّت شيئًا تلقائيًا.")
+DOWNLOAD_DECISION = (
+    "لا تنزيل ولا تثبيت من الاستوديو — القرار والتنفيذ "
+    "للمستخدم وحده بعد مراجعة المصدر والترخيص")
+
+
+def memory_budget(ram_gb=None, vram_gb=None, desktop_gb=1.0):
+    """ميزانية ذاكرة النموذج: VRAM ناقص سطح المكتب، أو 60% RAM.
+
+    بلا عتاد معلن ترجع None — لا ميزانية مخترعة.
+    """
+    for label, value in (("RAM", ram_gb), ("VRAM", vram_gb),
+                         ("سطح المكتب", desktop_gb)):
+        if value is not None and value < 0:
+            raise LocalAIError(
+                "قيمة %s لا تكون سالبة: %s" % (label, value))
+    if vram_gb:
+        return {"budget_gb": round(max(vram_gb - desktop_gb, 0), 2),
+                "basis": "VRAM %.1f ناقص %.1f لسطح المكتب"
+                         % (vram_gb, desktop_gb), "device": "gpu"}
+    if ram_gb:
+        return {"budget_gb": round(ram_gb * 0.60, 2),
+                "basis": "60%% من RAM %.1f بلا GPU" % ram_gb,
+                "device": "cpu"}
+    return {"budget_gb": None, "basis": "لا عتاد معلن",
+            "device": "unknown"}
+
+
+def budget_plan(params_b, ram_gb=None, vram_gb=None, disk_free_gb=None,
+                desktop_gb=1.0):
+    """خطة تكميم+سياق داخل الميزانية: أكبر سياق يدخل، ثم نزول.
+
+    الحكم: fits (يدخل الميزانية) / slow (يدخل VRAM+نصف RAM
+    جزئيًا على CPU) / no / unknown. تنزيل فوق 20GB يحتاج سؤالًا
+    صريحًا دائمًا، والقرص يحتاج حجم الملف + 5GB فراغًا.
+    لا تنزيل ولا تثبيت من الاستوديو — خطة فقط.
+    """
+    if disk_free_gb is not None and disk_free_gb < 0:
+        raise LocalAIError(
+            "قيمة القرص الحر لا تكون سالبة: %s" % disk_free_gb)
+    budget = memory_budget(ram_gb, vram_gb, desktop_gb)
+    if budget["budget_gb"] is None:
+        return {"verdict": "unknown", "params_b": params_b,
+                "budget": budget,
+                "quant": None, "context": None,
+                "needed_gb": None, "weights_gb": None,
+                "disk_need_gb": None, "disk_ok": None,
+                "ask_before_download": None,
+                "note": "مرّر --ram-gb و/أو --vram-gb لخطة ميزانية",
+                "lawful_use_gate": LAWFUL_LOCAL_USE_GATE,
+                "download": DOWNLOAD_DECISION}
+    limit = budget["budget_gb"]
+    slow_limit = limit + (ram_gb or 0) / 2.0 if vram_gb else limit
+    tried = []
+    for quant in QUANT_LADDER:
+        for context in CONTEXT_LADDER:
+            est = estimate_memory(params_b, quant, context)
+            need = round(est["total_gb"] * 1.10, 2)
+            tried.append({"quant": quant, "context": context,
+                          "needed_gb": need})
+            if need <= limit or need <= slow_limit:
+                verdict = "fits" if need <= limit else "slow"
+                disk_need = round(est["weights_gb"] + 5, 2)
+                return {
+                    "verdict": verdict, "params_b": params_b,
+                    "budget": budget,
+                    "quant": quant, "context": context,
+                    "needed_gb": need,
+                    "weights_gb": est["weights_gb"],
+                    "disk_need_gb": disk_need,
+                    "disk_ok": (None if disk_free_gb is None
+                                else disk_free_gb >= disk_need),
+                    "ask_before_download": est["weights_gb"] > 20,
+                    "note": ("يدخل الميزانية" if verdict == "fits"
+                             else "يدخل جزئيًا على CPU — أبطأ"),
+                    "lawful_use_gate": LAWFUL_LOCAL_USE_GATE,
+                    "download": DOWNLOAD_DECISION,
+                }
+    smallest = estimate_memory(params_b, QUANT_LADDER[-1],
+                               CONTEXT_LADDER[-1])
+    disk_need = round(smallest["weights_gb"] + 5, 2)
+    return {"verdict": "no", "params_b": params_b,
+            "budget": budget, "tried": tried[-1:],
+            "quant": None, "context": None,
+            "needed_gb": tried[-1]["needed_gb"] if tried else None,
+            "weights_gb": smallest["weights_gb"],
+            "disk_need_gb": disk_need,
+            "disk_ok": (None if disk_free_gb is None
+                        else disk_free_gb >= disk_need),
+            "ask_before_download": smallest["weights_gb"] > 20,
+            "note": "لا تكميم في السلم يدخل الميزانية — نموذج أصغر",
+            "lawful_use_gate": LAWFUL_LOCAL_USE_GATE,
+            "download": DOWNLOAD_DECISION}
+
+
+def local_model_selection_plan(
+        params_b, ram_gb=None, vram_gb=None, disk_free_gb=None,
+        desktop_gb=1.0, model_name=None, license_name=None,
+        uncensored=False, lawful_personal_use=False,
+        intended_use="personal-lawful"):
+    """خطة اختيار نموذج محلي لاستخدام شخصي مشروع فقط.
+
+    «مزال الرقابة» هنا وصف للنموذج الذي يختاره المستخدم لجهازه،
+    لا إذن بمحتوى مخالف أو تجاوز منصات. عند إعلان نموذج مزال
+    الرقابة يلزم إقرار صريح بالاستخدام الشخصي المشروع، وأي غرض
+    آخر يغلق الخطة قبل حساب الاختيار. لا تنزيل ولا تثبيت هنا:
+    الناتج حجم/تكميم/سياق/ذاكرة/قرص وتنبيه قبل تنزيل ضخم فقط.
+    """
+    model = {
+        "name": (str(model_name).strip() if model_name
+                 else "نموذج محلي غير مسمى"),
+        "params_b": params_b,
+        "uncensored": bool(uncensored),
+        "license": (str(license_name).strip() if license_name
+                    else "غير معلن — تحقق من الترخيص قبل التنزيل"),
+    }
+    problems = []
+    if str(intended_use or "").strip().lower() != "personal-lawful":
+        problems.append(
+            "الغرض المعلن ليس استخدامًا شخصيًا مشروعًا؛ "
+            "الخطة مغلقة ولا تُستخدم لتجاوز ضوابط أو محتوى مخالف")
+    if uncensored and not lawful_personal_use:
+        problems.append(
+            "نموذج مزال الرقابة يحتاج إقرارًا صريحًا "
+            "--lawful-personal-use قبل خطة الاختيار")
+    if problems:
+        return {
+            "verdict": "blocked", "model": model,
+            "params_b": params_b, "budget": None,
+            "quant": None, "context": None,
+            "needed_gb": None, "weights_gb": None,
+            "disk_need_gb": None, "disk_ok": None,
+            "ask_before_download": None,
+            "problems": problems,
+            "note": "بوابة الاستخدام المشروع أغلقت الخطة",
+            "lawful_use_gate": LAWFUL_LOCAL_USE_GATE,
+            "download": DOWNLOAD_DECISION,
+        }
+    plan = budget_plan(
+        params_b, ram_gb=ram_gb, vram_gb=vram_gb,
+        disk_free_gb=disk_free_gb, desktop_gb=desktop_gb)
+    plan["model"] = model
+    plan["selection"] = {
+        "params_b": params_b,
+        "quant": plan.get("quant"),
+        "context": plan.get("context"),
+        "memory_budget_gb": plan["budget"]["budget_gb"],
+        "needed_gb": plan.get("needed_gb"),
+        "weights_gb": plan.get("weights_gb"),
+        "disk_need_gb": plan.get("disk_need_gb"),
+        "disk_ok": plan.get("disk_ok"),
+        "ask_before_download": plan.get("ask_before_download"),
+    }
+    plan["problems"] = []
+    return plan

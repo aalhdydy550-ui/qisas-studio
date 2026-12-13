@@ -351,18 +351,34 @@ async def _assemble_async(concat_bin, projects_root, project_name, assets_dir,
         r = await m.call("project_save", {"path": proj_dir})
         m.result(r, "project_save")
 
-        r = await m.call("export_start", {
-            "path": proj_dir, "output": out_path,
-            "codec": video["codec"], "crf": video["crf"],
-            "width": video["width"], "height": video["height"]})
-        job = m.result(r, "export_start").get("job")
+        # صمود التصدير (نمط Concat 0.2.13: التصدير في عملية
+        # مستقلة ويُستأنف من حيث توقف — مسح 2026-12-13): فشل
+        # التصدير أو إلغاؤه لا يُسقط التجميع كله؛ المشروع محفوظ
+        # أصلًا فيُعاد بدء التصدير مرة واحدة على المشروع نفسه
+        # بلا إعادة بناء (وعلى Concat >= 0.2.13 يستأنف المحرك
+        # من حيث توقف). مسار النجاح من أول مرة لا يتغير.
         state = {}
-        for _ in range(10):
-            r = await m.call("export_wait", {"job": job, "timeoutSeconds": 120},
-                             timeout=180)
-            state = m.result(r, "export_wait")
-            if state.get("state") in ("done", "failed", "cancelled"):
+        for attempt in (1, 2):
+            r = await m.call("export_start", {
+                "path": proj_dir, "output": out_path,
+                "codec": video["codec"], "crf": video["crf"],
+                "width": video["width"], "height": video["height"]})
+            job = m.result(r, "export_start").get("job")
+            state = {}
+            for _ in range(10):
+                r = await m.call("export_wait",
+                                 {"job": job, "timeoutSeconds": 120},
+                                 timeout=180)
+                state = m.result(r, "export_wait")
+                if state.get("state") in ("done", "failed",
+                                          "cancelled"):
+                    break
+            if state.get("state") == "done":
                 break
+            if attempt == 1:
+                print("تصدير Concat لم يكتمل (%s) — إعادة بدء "
+                      "التصدير على المشروع المحفوظ نفسه"
+                      % state.get("state"))
         if state.get("state") != "done":
             raise ConcatError("التصدير لم يكتمل: %s" % json.dumps(state)[:400])
         if not os.path.isfile(out_path):

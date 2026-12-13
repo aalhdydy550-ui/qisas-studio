@@ -84,5 +84,32 @@ class TestMalformedComments(unittest.TestCase):
         self.assertEqual(r["comments_seen"], 2)
 
 
+class TestSlotPlan(unittest.TestCase):
+    def test_plan_rotates_evenly(self):
+        r = gk.slot_experiment_plan([9, 17, 22], days=3, per_day=3)
+        self.assertEqual(r["trials_per_hour"], {9: 3, 17: 3, 22: 3})
+        with self.assertRaises(gk.GrowthKitError):
+            gk.slot_experiment_plan([25, 9])
+        with self.assertRaises(gk.GrowthKitError):
+            gk.slot_experiment_plan([9])
+
+    def test_evaluate_needs_samples_and_source(self):
+        trials = ([{"hour": 21, "views": v, "source": "tiktok"}
+                   for v in (100, 300, 200)]
+                  + [{"hour": 9, "views": 999, "source": "tiktok"}])
+        r = gk.evaluate_slot_trials(trials)
+        self.assertEqual(r["best_hours"], [21])
+        self.assertEqual(r["insufficient"][0]["hour"], 9)
+        with self.assertRaises(gk.GrowthKitError):
+            gk.evaluate_slot_trials(
+                [{"hour": 9, "views": 5}])
+
+    def test_duration_ladder_stages(self):
+        self.assertEqual(gk.duration_ladder(12)["stage"], "بداية")
+        self.assertEqual(gk.duration_ladder(5000)["stage"], "نمو")
+        with self.assertRaises(gk.GrowthKitError):
+            gk.duration_ladder(-1)
+
+
 if __name__ == "__main__":
     unittest.main()
