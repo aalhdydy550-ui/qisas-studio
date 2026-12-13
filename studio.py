@@ -3061,6 +3061,31 @@ def cmd_local_ai(args, out):
             lines.extend("تحذير: %s" % w for w in report["warnings"])
             out.result(report, human_lines=lines)
             return 0 if report["ok"] else 1
+        if action == "gguf-card":
+            report = _la.gguf_card(
+                ram_gb=args.ram_gb, vram_gb=args.vram_gb,
+                context=args.context,
+                need_language=args.need_language,
+                commercial=args.commercial,
+                bypass_platform_rules=args.bypass_platform_rules)
+            card = report["card"]
+            lines = ["%s — %sB، ترخيص %s، لغات %s، رفض %s"
+                     % (card["repo"], card["params_b"],
+                        card["license"],
+                        ",".join(card["languages"]),
+                        card["refusals"]),
+                     "الحكم: %s — كوانتيزات قابلة: %s"
+                     % (report["verdict"],
+                        ", ".join(report["runnable_quants"])
+                        or "لا شيء بالعتاد المعلن")]
+            lines.extend("%s: ملف %.1fGB + KV %.2f = %.2fGB — %s"
+                         % (r["quant"], r["file_gb"], r["kv_gb"],
+                            r["total_gb"], r["verdict"])
+                         for r in report["quants"])
+            lines.extend("تحذير: %s" % w for w in report["warnings"])
+            lines.append(report["download"])
+            out.result(report, human_lines=lines)
+            return 0 if report["verdict"] != "blocked" else 1
         if action == "storage":
             report = _la.storage_report(_la.load_json_file(args.file))
             lines = ["التخزين الإجمالي: %.2fGB، مفقود: %d"
@@ -11554,6 +11579,17 @@ def main():
     p_cfg = la.add_parser("config-check",
                           help="فحص إعداد نموذج YAML/JSON")
     p_cfg.add_argument("--file", required=True)
+    p_gg = la.add_parser(
+        "gguf-card",
+        help="بطاقة GGUF ممسوحة: كوانتيزات وملاءمة وبوابة حقوق")
+    p_gg.add_argument("--ram-gb", type=float, default=None)
+    p_gg.add_argument("--vram-gb", type=float, default=None)
+    p_gg.add_argument("--context", type=int, default=8192)
+    p_gg.add_argument("--need-language", default=None,
+                      help="لغة مطلوبة مثل ar أو en")
+    p_gg.add_argument("--commercial", action="store_true")
+    p_gg.add_argument("--bypass-platform-rules", action="store_true",
+                      help="إعلان نية تجاوز ضوابط — يغلق البوابة")
     p_sto = la.add_parser("storage", help="تقرير تخزين نماذج من جرد JSON")
     p_sto.add_argument("--file", required=True)
 

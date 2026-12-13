@@ -135,3 +135,24 @@ class TestDiscoveryConfigStorage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GgufCardTest(unittest.TestCase):
+    def test_card_facts_and_fit(self):
+        from lib import local_ai as la
+        r = la.gguf_card(ram_gb=7, need_language="ar")
+        self.assertEqual(r["card"]["license"], "apache-2.0")
+        self.assertIn("q4_k_m", r["runnable_quants"])
+        self.assertNotIn("f16", r["runnable_quants"])
+        self.assertFalse(r["language_ok"])
+        self.assertEqual(r["verdict"], "runnable")
+
+    def test_bypass_blocked_and_small_ram(self):
+        from lib import local_ai as la
+        self.assertEqual(
+            la.gguf_card(ram_gb=64,
+                         bypass_platform_rules=True)["verdict"],
+            "blocked")
+        self.assertEqual(la.gguf_card(ram_gb=2)["verdict"], "no-fit")
+        self.assertTrue(
+            la.gguf_card(need_language="en")["language_ok"])

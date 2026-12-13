@@ -365,3 +365,85 @@ def load_config_file(path):
     except json.JSONDecodeError as e:
         raise LocalAIError("JSON غير صالح في %s (سطر %d، عمود %d)"
                            % (path, e.lineno, e.colno))
+
+
+# --- بطاقة GGUF ممسوحة (2026-12-13) ---
+# mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF:
+# كوانتيزات ثابتة لنموذج xtools-at المزال رقابته بـHeretic v2.0.0
+# (ARA) من Jackrong/DeepSeek-V4-Pro-Qwen3.5-4B — تقطير STEM/رياضيات
+# من DeepSeek-V4-Pro على قاعدة Qwen3.5-4B. الترخيص المعلن Apache-2.0،
+# اللغات المعلنة بلا عربية، الرفض 5/100 مقابل 99/100 وKL ‏0.0378.
+# لا تنزيل ولا تشغيل هنا — بطاقة وحكم ملاءمة وبوابة حقوق فقط،
+# و«uncensored» لا يعني إذنًا بتجاوز ضوابط منصات أو محتوى مخالف.
+GGUF_CARD = {
+    "repo": "mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-"
+            "heretic-GGUF",
+    "base": "xtools-at/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic",
+    "origin": "Jackrong/DeepSeek-V4-Pro-Qwen3.5-4B (Qwen3.5-4B، "
+              "تقطير DeepSeek-V4-Pro، ~250K عينة رياضيات/STEM)",
+    "params_b": 4.33, "license": "apache-2.0",
+    "languages": ["en", "zh", "ko", "ja", "es", "ru"],
+    "context_length": 262144, "refusals": "5/100 (الأصل 99/100)",
+    "kl_divergence": 0.0378,
+    "benchmarks": "GSM8K ‏91.77%، MMLU-Pro STEM ‏76.47% (أرقام بطاقة)",
+    "quants_gb": {"q2_k": 2.1, "q3_k_s": 2.2, "q3_k_m": 2.4,
+                  "q3_k_l": 2.6, "iq4_xs": 2.7, "q4_k_s": 2.7,
+                  "q4_k_m": 2.9, "q5_k_s": 3.2, "q5_k_m": 3.3,
+                  "q6_k": 3.7, "q8_0": 4.7, "f16": 8.8},
+    "mmproj_gb": {"mmproj-q8_0": 0.5, "mmproj-f16": 0.8},
+    "runtime": "llama.cpp / Ollama (GGUF) — CPU ممكن، GPU أسرع",
+    "limits": ["لا بيانات برمجة في التدريب — البرمجة/الأدوات غير مثبتة",
+               "العربية غير معلنة في لغات البطاقة — جودة قصص عربية "
+               "غير مختبرة ولا تُفترض",
+               "نموذج مجتمع تجريبي: هلوسة وأخطاء حساب ممكنة"],
+}
+
+
+def gguf_card(ram_gb=None, vram_gb=None, context=8192,
+              need_language=None, commercial=False,
+              bypass_platform_rules=False):
+    """بطاقة النموذج الممسوح + ملاءمة كل كوانتيز + بوابة حقوق.
+
+    الملاءمة من حجم الملف المعلن + تقدير KV متحفظ + هامش 10%.
+    بوابة الحقوق: Apache-2.0 يسمح تجاريًا مع الإسناد، لكن إزالة
+    الرقابة لا تبيح تجاوز ضوابط منصات — ذلك يوقف الحكم دائمًا.
+    """
+    if context <= 0:
+        raise LocalAIError("حجم السياق يجب أن يكون موجبًا")
+    rows = []
+    for quant, size in sorted(GGUF_CARD["quants_gb"].items(),
+                              key=lambda kv: kv[1]):
+        kv = round(0.35 * context / 8192.0, 2)
+        total = round(size + kv, 2)
+        fit = fit_verdict({"total_gb": total}, ram_gb, vram_gb)
+        rows.append({"quant": quant, "file_gb": size, "kv_gb": kv,
+                     "total_gb": total, "verdict": fit["verdict"],
+                     "needed_gb": fit["needed_gb"]})
+    runnable = [r["quant"] for r in rows
+                if r["verdict"] in ("gpu", "cpu")]
+    warnings = list(GGUF_CARD["limits"])
+    lang_ok = None
+    if need_language:
+        lang_ok = need_language.lower() in GGUF_CARD["languages"]
+        if not lang_ok:
+            warnings.append(
+                "اللغة المطلوبة (%s) غير معلنة في البطاقة — اختبر "
+                "عينة قبل أي اعتماد" % need_language)
+    gate = {"license": GGUF_CARD["license"],
+            "commercial_allowed": True,
+            "attribution_required": True,
+            "uncensored_note": "إزالة رقابة بـHeretic (رفض %s) — "
+                               "مسؤولية المخرجات على المستخدم"
+                               % GGUF_CARD["refusals"]}
+    blocked = bool(bypass_platform_rules)
+    if blocked:
+        warnings.append("مرفوض: لا استخدام لتجاوز ضوابط منصات أو "
+                        "توليد محتوى مخالف — البوابة مغلقة")
+    verdict = ("blocked" if blocked else
+               "runnable" if runnable else
+               "unknown" if not (ram_gb or vram_gb) else "no-fit")
+    return {"card": GGUF_CARD, "context": context, "quants": rows,
+            "runnable_quants": runnable, "language_ok": lang_ok,
+            "rights_gate": gate, "commercial": bool(commercial),
+            "warnings": warnings, "verdict": verdict,
+            "download": "لا تنزيل من الاستوديو — قرار مستقل للمستخدم"}

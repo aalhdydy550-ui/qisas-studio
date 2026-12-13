@@ -162,7 +162,7 @@ python3 studio.py voice-clone pack-check --dir voices/my-voice
 
 ## `local-ai`
 
-أنماط خادم نماذج محلي (قراءة فقط بلا خادم/شبكة): estimate لتقدير ذاكرة نموذج وحكم ملاءمة RAM/VRAM، وrank لترتيب بنايات يقدر عليها الجهاز، وfit لفحص قدرة/وسائط قبل الإرسال، وrequest-check/error-parse لطلبات وأخطاء متوافقة OpenAI، وdiscovery-check/config-check/storage لفحص اكتشاف وإعداد وتخزين — تثبيت خادم أو تنزيل نموذج قرار مستقل
+أنماط خادم نماذج محلي (قراءة فقط بلا خادم/شبكة): estimate لتقدير ذاكرة نموذج وحكم ملاءمة RAM/VRAM، وrank لترتيب بنايات يقدر عليها الجهاز، وfit لفحص قدرة/وسائط قبل الإرسال، وrequest-check/error-parse لطلبات وأخطاء متوافقة OpenAI، وdiscovery-check/config-check/storage لفحص اكتشاف وإعداد وتخزين، وgguf-card لبطاقة نموذج GGUF ممسوح بكوانتيزاته وملاءمة عتاد وبوابة ترخيص/حقوق ولغة — تثبيت خادم أو تنزيل نموذج قرار مستقل
 
 ```sh
 python3 studio.py local-ai estimate --params-b 7 --quant q4_k_m --ram-gb 16

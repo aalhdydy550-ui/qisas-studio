@@ -41,7 +41,7 @@
 - `voice-clone sniff` — كشف صيغة ملف صوت من بايتاته
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py voice-clone sniff`
-- `local-ai` — أنماط خادم نماذج محلي (قراءة فقط بلا خادم/شبكة): estimate لتقدير ذاكرة نموذج وحكم ملاءمة RAM/VRAM، وrank لترتيب بنايات يقدر عليها الجهاز، وfit لفحص قدرة/وسائط قبل الإرسال، وrequest-check/error-parse لطلبات وأخطاء متوافقة OpenAI، وdiscovery-check/config-check/storage لفحص اكتشاف وإعداد وتخزين — تثبيت خادم أو تنزيل نموذج قرار مستقل
+- `local-ai` — أنماط خادم نماذج محلي (قراءة فقط بلا خادم/شبكة): estimate لتقدير ذاكرة نموذج وحكم ملاءمة RAM/VRAM، وrank لترتيب بنايات يقدر عليها الجهاز، وfit لفحص قدرة/وسائط قبل الإرسال، وrequest-check/error-parse لطلبات وأخطاء متوافقة OpenAI، وdiscovery-check/config-check/storage لفحص اكتشاف وإعداد وتخزين، وgguf-card لبطاقة نموذج GGUF ممسوح بكوانتيزاته وملاءمة عتاد وبوابة ترخيص/حقوق ولغة — تثبيت خادم أو تنزيل نموذج قرار مستقل
   مثال: `python3 studio.py local-ai estimate --params-b 7 --quant q4_k_m --ram-gb 16`
 - `local-ai estimate` — تقدير ذاكرة نموذج وحكم ملاءمة
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
@@ -64,6 +64,9 @@
 - `local-ai config-check` — فحص إعداد نموذج YAML/JSON
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py local-ai config-check`
+- `local-ai gguf-card` — بطاقة GGUF ممسوحة: كوانتيزات وملاءمة وبوابة حقوق
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py local-ai gguf-card`
 - `local-ai storage` — تقرير تخزين نماذج من جرد JSON
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py local-ai storage`

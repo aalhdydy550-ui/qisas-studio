@@ -93,7 +93,7 @@ snapshot with restore test.
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **6415/6415 automated tests green** (v0.2.0) and CI on GitHub.
+- **6417/6417 automated tests green** (v0.2.0) and CI on GitHub.
   `doctor` runs 40 checks; on the owner's fully set-up VM they pass
   40/40 — on a fresh machine expect honest FAIL/warn lines naming
   each missing tool until `setup.sh` installs it. That is the point:
@@ -233,7 +233,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 6415 automated tests (standard library only)
+├── tests/               # 6417 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -520,6 +520,6 @@ See [CHANGELOG.md](CHANGELOG.md) — latest: **0.2.0 (2026-12-13)**.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **6415/6415**; `doctor` 40 checks (40/40 on the
+Full test suite **6417/6417**; `doctor` 40 checks (40/40 on the
 owner's set-up VM — a fresh machine reports its missing tools). The tool has **182
 top-level commands** (verified with `python3 studio.py --help`).
