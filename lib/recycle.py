@@ -22,7 +22,7 @@ import re
 
 from lib import similarity_guard as _sim
 
-DEFAULT_CHANNEL = "@zoozka-o3f"
+DEFAULT_CHANNEL = ""  # من config: metrics.youtube_channel
 DRAFT_HEADER = ("<!-- مسودة إعادة تدوير للمراجعة فقط — لا نشر "
                 "تلقائي. راجع وحرّر قبل أي استعمال. -->")
 
@@ -66,13 +66,22 @@ def load_metrics_file(path):
     return videos
 
 
-def fetch_youtube_top(channel=DEFAULT_CHANNEL, latest=50,
+def fetch_youtube_top(channel=None, latest=50,
                       client=None):
     """أحدث فيديوهات قناتنا الرسمية بأرقامها (حصة ~3 وحدات).
 
     client قابل للحقن للاختبار؛ بلا حقن يُبنى من مفتاح
-    المستخدم المحفوظ — غياب المفتاح خطأ عربي صريح.
+    المستخدم المحفوظ — غياب المفتاح خطأ عربي صريح. القناة
+    من config (metrics.youtube_channel) إن لم تُمرَّر؛
+    غيابها خطأ «غير مضبوط» لا قناة مالك مضمّنة.
     """
+    if channel is None:
+        from lib import metrics_board as _mb
+        channel = _mb.resolve_settings()["youtube_channel"]
+    if not channel:
+        raise RecycleError(
+            "غير مضبوط: ضع metrics.youtube_channel في "
+            "config.yaml (مثال: @yourchannel) أو مرّر --channel")
     if client is None:
         from lib import yt_official
         client = yt_official.YtOfficial()

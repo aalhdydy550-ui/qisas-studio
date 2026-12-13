@@ -11,8 +11,8 @@ the three tools and does not modify them.
 ## Current status (v0.2.0)
 
 - Version: **0.2.0**
-- Commands: 180 top-level commands
-- Automated tests: **6380/6380 green**
+- Commands: 181 top-level commands
+- Automated tests: **6403/6403 green**
 - Doctor: **40/40** checks passing
 
 ## Recent rounds
@@ -162,10 +162,11 @@ Commercial use requires a paid license:
 - **Individuals: EGP 1000**
 - **Companies: EGP 5000**
 
-**Payment (Vodafone Cash):** send the amount to **01023468196**,
-then open an Issue in this repository and attach a screenshot
-of the transfer with the license type (individual or company),
-and the license file will be sent to you.
+**Payment (Vodafone Cash):** email **aalhdydy550@gmail.com** to
+arrange payment and send a screenshot of the transfer with the
+license type (individual or company) by email; the license file
+will be sent to you by email after payment is confirmed. Do not
+post the transfer screenshot in a public Issue.
 
 The three tools (OmniRoute, OpenMontage, Concat) are independent
 projects under their own licenses (see the table above) and are

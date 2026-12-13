@@ -62,6 +62,9 @@ def main(argv=None):
     if report["candidate_count"] > 30:
         print("  … و%d ملفًا آخر"
               % (report["candidate_count"] - 30))
+    for item in report.get("protected") or []:
+        print("  محمي (مرجع حي): %s — %s"
+              % (item["rel"], item["reference"]))
     if not args.execute:
         print("جرد جاف — لم يُلمس أي ملف. للتنفيذ: --execute")
         return 0

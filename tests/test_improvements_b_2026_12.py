@@ -96,6 +96,7 @@ class TestDeclineAlert(unittest.TestCase):
                              "published_at": "", "url": ""}]}
 
         board = mb.build_board(
+            channel="@test", fb_page_id="123",
             yt_client=Client(), fb_runner=runner,
             tiktok_dir=os.path.join(tmp, "missing"),
             ledger_path=os.path.join(tmp, "ledger.jsonl"), now=NOW,

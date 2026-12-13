@@ -168,8 +168,12 @@ class TestExpiredMessage(LicenseTestBase):
         lic.record_first_run(D1)
         allowed, msg = lic.commercial_allowed(D31)
         self.assertFalse(allowed)
-        for needle in ("30", "1000", "5000", "01023468196",
-                       "فودافون كاش", "Issue"):
+        for needle in ("30", "1000", "5000",
+                       "aalhdydy550@gmail.com", "بالبريد",
+                       "لا تنشر لقطة التحويل"):
+            self.assertIn(needle, msg)
+        self.assertNotIn("01023468196", msg)
+        for needle in ():
             self.assertIn(needle, msg)
         self.assertIn("انتهت", msg)
 
@@ -180,7 +184,8 @@ class TestExpiredMessage(LicenseTestBase):
         self.assertIn("انتهت فترة التجربة", text)
         self.assertIn("1000", text)
         self.assertIn("5000", text)
-        self.assertIn("01023468196", text)
+        self.assertIn("aalhdydy550@gmail.com", text)
+        self.assertNotIn("01023468196", text)
 
     def test_trial_status_lines_mention_days_left(self):
         lic.record_first_run(D1)

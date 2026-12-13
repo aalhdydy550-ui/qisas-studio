@@ -279,6 +279,8 @@ def set_platform_status(queue_path, number, platform, status):
         raise QueueError(
             "حالة نشر غير صالحة: %s (الحالات: %s)"
             % (status, "، ".join(PUBLISH_STATUSES)))
+    os.makedirs(os.path.dirname(os.path.abspath(queue_path)),
+                exist_ok=True)
     with _QUEUE_THREAD_LOCK:
         lock_path = queue_path + ".lock"
         with open(lock_path, "a+", encoding="utf-8") as lock_f:
@@ -476,6 +478,8 @@ def add_story(queue_path, title, text, parts=1, note=None,
     if not isinstance(parts, int) or parts < 1:
         raise QueueError("عدد الأجزاء يجب أن يكون 1 أو أكثر (وصل: %s)"
                          % parts)
+    os.makedirs(os.path.dirname(os.path.abspath(queue_path)),
+                exist_ok=True)
     with _QUEUE_THREAD_LOCK:
         lock_path = queue_path + ".lock"
         with open(lock_path, "a+", encoding="utf-8") as lock_f:
@@ -581,6 +585,7 @@ def _write_atomic(path, text):
     """اكتب نصًا في ملف ذريًا: ملف مؤقت بنفس المجلد ثم
     os.replace — فلا يبقى الملف نصف مكتوب أبدًا."""
     dir_name = os.path.dirname(os.path.abspath(path)) or "."
+    os.makedirs(dir_name, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=dir_name, prefix=".queue-",
                                suffix=".tmp")
     try:

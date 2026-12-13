@@ -365,6 +365,10 @@ DEFAULTS = {
                 # «معرّف قناة يوتيوب غير مضبوط» صراحةً.
                 "youtube_channel_id": ""},
     "long_video": {"default_music": ""},
+    # لوحة الأرقام (metrics-board/perf-memory feed/recycle):
+    # بلا افتراضيات مالك — فارغ = «غير مضبوط» صراحة.
+    "metrics": {"youtube_channel": "", "facebook_page_id": "",
+                "tiktok_daily_dir": "", "tiktok_username": ""},
     "schedule": {"morning": "09:00", "evening": "20:30"},
     "narration": {"voice": "piper"},
     # رصيد Veo مسجَّل يدويًا (ليس حيًا من API — لا واجهة رسمية
@@ -744,7 +748,11 @@ def _is_readonly_invocation(args):
                     or getattr(args, "fix_out", None)
                     or getattr(args, "translate_out", None))
     if args.cmd == "perf-memory":
-        return getattr(args, "perf_cmd", None) != "record"
+        return getattr(args, "perf_cmd", None) not in (
+            "record", "feed")
+    if args.cmd == "growth-kit":
+        return getattr(args, "growth_cmd", None) in (
+            "proposals", "series-show")
     if args.cmd == "notify-outbox":
         return getattr(args, "outbox_cmd", None) in ("list", "dead")
     if args.cmd == "puppet":
@@ -2887,7 +2895,7 @@ def cmd_voice_roster(args, out):
             warnings = _voice_roster.validate_roster(roster)
         except _voice_roster.RosterError as e:
             out.result({"ok": False, "error": str(e)},
-                       human_lines=["FAIL: %s" % e])
+                       human_lines=["فشل: %s" % e])
             return 1
         lines = ["PASS: قائمة الأصوات صالحة: %s (%d أصوات)"
                  % (args.file, len(roster["voices"]))]
@@ -2950,11 +2958,11 @@ def cmd_voice_clone(args, out):
             return 0
     except _vc.VoiceCloneError as e:
         out.result({"ok": False, "error": str(e)},
-                   human_lines=["FAIL: %s" % e])
+                   human_lines=["فشل: %s" % e])
         return 1
     except OSError as e:
         out.result({"ok": False, "error": _friendly_error(e)},
-                   human_lines=["FAIL: %s" % _friendly_error(e)])
+                   human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
     return 2
 
@@ -3060,11 +3068,11 @@ def cmd_local_ai(args, out):
             return 0
     except _la.LocalAIError as e:
         out.result({"ok": False, "error": str(e)},
-                   human_lines=["FAIL: %s" % e])
+                   human_lines=["فشل: %s" % e])
         return 1
     except OSError as e:
         out.result({"ok": False, "error": _friendly_error(e)},
-                   human_lines=["FAIL: %s" % _friendly_error(e)])
+                   human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
     return 2
 
@@ -3129,7 +3137,7 @@ def cmd_fleet(args, out):
             return 0
     except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
-                   human_lines=["FAIL: %s" % _friendly_error(e)])
+                   human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
     return 2
 
@@ -3180,7 +3188,7 @@ def cmd_case_router(args, out):
             return 0
     except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
-                   human_lines=["FAIL: %s" % _friendly_error(e)])
+                   human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
     return 2
 
@@ -3231,7 +3239,7 @@ def cmd_prompt_bank(args, out):
             return 0
     except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
-                   human_lines=["FAIL: %s" % _friendly_error(e)])
+                   human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
     return 2
 
@@ -3289,7 +3297,86 @@ def cmd_recycle(args, out):
             return 0 if report["ok"] is not False else 1
     except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
-                   human_lines=["FAIL: %s" % _friendly_error(e)])
+                   human_lines=["فشل: %s" % _friendly_error(e)])
+        return 1
+    return 2
+
+
+def cmd_growth_kit(args, out):
+    """growth-kit — مقترحات قصص من تعليقات الجمهور، مصغرات
+    A/B مربوطة بالأداء، وتتبع سلاسل عبر المنصات."""
+    from lib import growth_kit as _gk
+    try:
+        action = args.growth_cmd
+        if action == "proposals":
+            comments = _gk.load_comments(args.file)
+            titles = []
+            if args.queue:
+                with open(os.path.expanduser(args.queue),
+                          encoding="utf-8") as f:
+                    titles = [ln.strip("# -*0123456789.").strip()
+                              for ln in f if ln.strip()]
+            result = _gk.build_proposals(
+                comments, top=args.top, existing_titles=titles)
+            lines = ["مقترحات قصص للمراجعة (لا نشر تلقائي) "
+                     "من %d تعليقًا:" % result["comments_seen"]]
+            for pr in result["proposals"]:
+                lines.append("#%d [%s ×%d، %d إعجاب] %s%s" % (
+                    pr["rank"], pr["kind"], pr["count"],
+                    pr["likes"], pr["proposal"],
+                    " — احتمال تكرار مع الطابور"
+                    if pr["possible_duplicate"] else ""))
+            out.result(result, human_lines=lines)
+            return 0
+        if action == "thumb-ab":
+            hooks = ([h.strip() for h in args.hooks.split("|")]
+                     if args.hooks else None)
+            result = _gk.make_thumb_variants(
+                args.video, args.title, args.out,
+                count=args.count, hooks=hooks)
+            lines = ["متغيرات مصغرة A/B:"]
+            for v in result["variants"]:
+                lines.append("%s) %s ← %s" % (
+                    v["variant"], v["hook"], v["path"]))
+            out.result(result, human_lines=lines)
+            return 0
+        if action == "thumb-record":
+            result = _gk.record_thumb_choice(
+                args.variant, views=args.views,
+                source=args.source,
+                perf_file=args.perf_file,
+                platform=args.platform,
+                published_at=args.published_at,
+                duration_s=args.duration_s)
+            out.result(result, human_lines=[
+                "سُجّل اختيار المتغير %s" % args.variant])
+            return 0
+        if action == "series-add":
+            result = _gk.series_add(
+                args.series, args.part, args.platform,
+                url=args.url, path=args.file)
+            out.result(result, human_lines=[
+                "سُجّل: %s جزء %d على %s" % (
+                    args.series, args.part, args.platform)])
+            return 0
+        if action == "series-show":
+            result = _gk.series_show(series=args.series,
+                                     path=args.file)
+            lines = []
+            for srec in result["series"]:
+                lines.append("سلسلة «%s»:" % srec["series"])
+                for part in srec["parts"]:
+                    lines.append(
+                        "  جزء %d: نُشر على %s؛ ينقص %s" % (
+                            part["part"],
+                            "، ".join(part["published_on"]) or "لا شيء",
+                            "، ".join(part["missing_on"]) or "لا شيء"))
+            out.result(result, human_lines=lines or
+                       ["لا سلاسل مسجلة بعد"])
+            return 0
+    except (ValueError, OSError) as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
     return 2
 
@@ -4579,8 +4666,8 @@ def cmd_long_video(cfg, args, lang="ar"):
                 except ValueError:
                     raise long_video.LongVideoError(
                         "--since بصيغة YYYY-MM-DD (وصل: %s)" % args.since)
-            queue_path = expand(getattr(args, "queue_file", None)
-                                or cfg["paths"]["queue_file"])
+            queue_path = _queue_path(
+                cfg, getattr(args, "queue_file", None))
             try:
                 usable, skipped = autoweek.pick_week_stories(
                     queue_path, cfg, KNOWN_PROJECTS, since=since)
@@ -5002,11 +5089,14 @@ def cmd_run_queue(cfg, limit=None, continue_on_error=False, dry_run=False,
     عبر cmd_run نفسه؛ بلا مشروع تُتخطى مع تسجيل السبب. النتائج في
     runs/queue-<تاريخ>.json، وتُلحَق خلاصة بتاريخ اليوم في ملف
     الطابور (للتشغيل الحقيقي فقط)."""
-    queue_path = expand(cfg["paths"]["queue_file"])
+    queue_path = _queue_path(cfg)
     if not os.path.isfile(queue_path):
-        return _emit_err(out, "ملف الطابور غير موجود: %s" % queue_path,
-                         hint="تأكد من مسار ملف الطابور في الإعداد",
-                         code=1)
+        return _emit_err(
+            out, "لا ملف طابور بعد: %s" % queue_path,
+            hint="أنشئه بأول قصة: python3 studio.py queue add "
+                 "--title \"عنوان\" --text-file <ملف-القصة>، "
+                 "أو اعرضه بـ queue list",
+            code=1)
     try:
         stories = parse_queue(queue_path)
     except OSError as e:
@@ -5097,13 +5187,53 @@ def cmd_run_queue(cfg, limit=None, continue_on_error=False, dry_run=False,
 
 
 # ------------------------------------------------------------- queue add
+def _queue_path(cfg, queue_file=None):
+    """مسار ملف الطابور: صريح، أو من الإعداد، أو الافتراضي
+    داخل الاستوديو (runs/queue.md) — مسار فارغ في الإعداد لا
+    يعني خطأ خامًا للمستخدم الجديد؛ `queue add` ينشئ الملف
+    عند أول قصة (تدقيق مستخدم جديد)."""
+    raw = queue_file or (cfg.get("paths") or {}).get("queue_file")
+    if raw:
+        path = expand(raw)
+        if not os.path.isabs(path):
+            path = os.path.join(STUDIO_DIR, path)
+        return path
+    return os.path.join(STUDIO_DIR, "runs", "queue.md")
+
+
+def cmd_queue_list(cfg, queue_file=None):
+    """اعرض قصص الطابور في الانتظار (قراءة فقط)."""
+    queue_path = _queue_path(cfg, queue_file)
+    if not os.path.isfile(queue_path):
+        print("لا ملف طابور بعد (%s) — أنشئه بأول قصة: "
+              "python3 studio.py queue add --title \"عنوان القصة\" "
+              "--text-file <ملف-القصة>" % queue_path)
+        return 0
+    try:
+        with open(queue_path, encoding="utf-8") as f:
+            entries = queue_lib.entries_with_publish(
+                f.read(), queue_path)
+    except OSError as e:
+        print("تعذر قراءة ملف الطابور %s: %s" % (queue_path, e))
+        return 1
+    if not entries:
+        print("الطابور فارغ (%s) — أضف قصة: python3 studio.py "
+              "queue add --title \"عنوان\" --text-file <ملف>"
+              % queue_path)
+        return 0
+    print("قصص في الانتظار (%d) — %s:" % (len(entries), queue_path))
+    for entry in entries:
+        print("  %d. %s" % (entry["number"], entry["title"]))
+    return 0
+
+
 def cmd_queue_add(cfg, title, text_file, parts=1, note=None,
                   queue_file=None):
     """أضف قصة إلى ملف الطابور بسطر واحد (يرفض المكرر).
 
     يرجع 0 عند النجاح، و1 عند أي رفض (عنوان مكرر/نص فارغ/...).
     """
-    queue_path = expand(queue_file or cfg["paths"]["queue_file"])
+    queue_path = _queue_path(cfg, queue_file)
     try:
         with open(expand(text_file), encoding="utf-8") as f:
             text = f.read()
@@ -5145,7 +5275,7 @@ def cmd_queue_validate(cfg, queue_file=None):
     قراءة فقط — لا يعدّل الطابور أبدًا. يرجع 0 إن سليم، و1
     مع طباعة المشكلات إن وجدت.
     """
-    queue_path = expand(queue_file or cfg["paths"]["queue_file"])
+    queue_path = _queue_path(cfg, queue_file)
     if not queue_path or not os.path.isfile(queue_path):
         # بلا ملف طابور بعد (ج5): ليس عطبًا — أخبر المستخدم
         # كيف ينشئه بدل «مشكلات في بنية الطابور».
@@ -5172,7 +5302,7 @@ def cmd_queue_import(cfg, text_file, title, queue_file=None, start=None):
     """
     from lib import queue_import as queue_import_lib
     from lib.paths import resolve_inside_workspace
-    queue_path = expand(queue_file or cfg["paths"]["queue_file"])
+    queue_path = _queue_path(cfg, queue_file)
     try:
         text_path = resolve_inside_workspace(text_file, "ملف نص القصة")
     except ValueError as e:
@@ -5580,7 +5710,7 @@ def cmd_ideas(cfg, count=5, theme=None, add=None, queue_file=None):
     """ولّد أفكار قصص بأسلوب الصفحة (النموذج أولًا، والبنك
     المحلي بديلًا)، مع منع تكرار أي عنوان في الطابور.
     --add N يضيف الفكرة رقم N إلى الطابور عبر queue add."""
-    queue_path = expand(queue_file or cfg["paths"]["queue_file"])
+    queue_path = _queue_path(cfg, queue_file)
     cfg_o = cfg["omniroute"]
     _ideas_llm = {}
 
@@ -5739,8 +5869,8 @@ def _queue_gate_ok(cfg):
     `plan_daily` الصادقة «لا توجد قصص في الانتظار» بدل
     «بنية الطابور معطوبة». ملف موجود يُفحص كما كان.
     """
-    path = expand(cfg["paths"]["queue_file"])
-    if not path or not os.path.isfile(path):
+    path = _queue_path(cfg)
+    if not os.path.isfile(path):
         return True, []
     return queue_check.validate_queue_file(path)
 
@@ -5959,7 +6089,7 @@ def cmd_scene_plan(cfg, story=None, clips=5, queue_file=None,
             print(i18n_lib.t("sceneplan_template_lang_invalid", lang,
                              raw))
             return 2
-    queue_path = expand(queue_file or cfg["paths"]["queue_file"])
+    queue_path = _queue_path(cfg, queue_file)
     if not os.path.isfile(queue_path):
         print(i18n_lib.t("sceneplan_queue_missing", lang, queue_path))
         return 1
@@ -6792,7 +6922,7 @@ def cmd_shorts_cut(cfg, video, out_dir=None, count=3, phrases=None,
 # ------------------------------------------- queue publish (جولة v0.1.39)
 def _queue_entries_with_publish(cfg, queue_file=None):
     """اقرأ عناصر الانتظار مع حالات نشرها (لأوامر queue)."""
-    queue_path = expand(queue_file or cfg["paths"]["queue_file"])
+    queue_path = _queue_path(cfg, queue_file)
     with open(queue_path, encoding="utf-8") as f:
         text = f.read()
     return queue_lib.entries_with_publish(text, queue_path)
@@ -6809,7 +6939,7 @@ def cmd_queue_publish_status(cfg, number, platform, status,
         print("حالة غير معروفة: %s (المسموح: %s)"
               % (status, ", ".join(queue_lib.PUBLISH_STATUSES)))
         return 2
-    queue_path = expand(queue_file or cfg["paths"]["queue_file"])
+    queue_path = _queue_path(cfg, queue_file)
     if not os.path.isfile(queue_path):
         print("ملف الطابور غير موجود: %s" % queue_path)
         return 1
@@ -10355,6 +10485,18 @@ def cmd_perf_memory(args, out):
             out.result(report, human_lines=lines)
             return 0
         path = expand(args.file) if args.file else None
+        if action == "feed":
+            from lib import perf_feed as _pf
+            report = _pf.feed_all(
+                channel=args.channel, latest=args.latest,
+                include_facebook=not args.no_facebook,
+                path=path,
+                ledger_path=(expand(args.ledger)
+                             if args.ledger else None),
+                cap=args.cap)
+            out.result(report,
+                       human_lines=_pf.format_feed(report).splitlines())
+            return 0
         if action == "record":
             with open(expand(args.record_file),
                       encoding="utf-8") as fh:
@@ -10392,7 +10534,7 @@ def cmd_perf_memory(args, out):
             return 0
     except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
-                   human_lines=["FAIL: %s" % _friendly_error(e)])
+                   human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
     return 2
 
@@ -11358,8 +11500,9 @@ def main():
                       help="JSON أرقام فيديوهاتنا {videos:[...]}")
     p_rc.add_argument("--youtube", action="store_true",
                       help="أرقام قناتنا الرسمية بمفتاح المستخدم")
-    p_rc.add_argument("--channel", default="@zoozka-o3f",
-                      help="قناة يوتيوب (افتراضي @zoozka-o3f)")
+    p_rc.add_argument("--channel",
+                      help="قناة يوتيوب (الافتراضي من config: "
+                           "metrics.youtube_channel)")
     p_rc.add_argument("--latest", type=int, default=50,
                       help="أحدث كم فيديو يُفحص (افتراضي 50)")
     p_rc.add_argument("--top", type=int, default=5,
@@ -11376,6 +11519,52 @@ def main():
                            "طابور قصص (افتراضي الطابور)")
     p_rc.add_argument("--exclude-title",
                       help="عنوان القصة نفسها لاستبعادها")
+    p = sub.add_parser(
+        "growth-kit",
+        help="مقترحات قصص من تعليقات الجمهور، مصغرات A/B "
+             "مربوطة بالأداء، وتتبع سلاسل عبر المنصات")
+    gc = p.add_subparsers(dest="growth_cmd", required=True)
+    p_g = gc.add_parser(
+        "proposals",
+        help="مقترحات قصص مرقمة من أسئلة/طلبات تعليقات حقيقية")
+    p_g.add_argument("--file", required=True,
+                     help="JSON تعليقات [{text, likes}]")
+    p_g.add_argument("--top", type=int, default=10,
+                     help="عدد المقترحات (افتراضي 10)")
+    p_g.add_argument("--queue",
+                     help="ملف طابور عناوين لتنبيه التكرار")
+    p_g = gc.add_parser(
+        "thumb-ab", help="2-3 مصغرات بهوكات مختلفة للفيديو نفسه")
+    p_g.add_argument("--video", required=True, help="ملف الفيديو")
+    p_g.add_argument("--title", required=True, help="عنوان القصة")
+    p_g.add_argument("--out", required=True, help="مجلد المتغيرات")
+    p_g.add_argument("--count", type=int, default=3,
+                     help="2 أو 3 (افتراضي 3)")
+    p_g.add_argument("--hooks",
+                     help="هوكات مفصولة بـ | بدل الاقتراح المحلي")
+    p_g = gc.add_parser(
+        "thumb-record",
+        help="تسجيل أي متغير مصغرة اختير/أدى (بمصدر الرقم)")
+    p_g.add_argument("--variant", required=True, help="a أو b أو c")
+    p_g.add_argument("--views", type=int, help="مشاهدات حقيقية")
+    p_g.add_argument("--source", help="مصدر رقم المشاهدات")
+    p_g.add_argument("--perf-file",
+                     help="ملف ذاكرة أداء لربط الأداء به")
+    p_g.add_argument("--platform", default="youtube")
+    p_g.add_argument("--published-at", help="تاريخ نشر ISO")
+    p_g.add_argument("--duration-s", type=float)
+    p_g = gc.add_parser(
+        "series-add", help="تسجيل جزء سلسلة على منصة")
+    p_g.add_argument("--series", required=True, help="اسم السلسلة")
+    p_g.add_argument("--part", type=int, required=True)
+    p_g.add_argument("--platform", required=True,
+                     help="facebook/youtube/tiktok")
+    p_g.add_argument("--url", help="رابط المنشور")
+    p_g.add_argument("--file", help="سجل سلاسل بديل")
+    p_g = gc.add_parser(
+        "series-show", help="ما نُشر أين وما ينقص لكل جزء")
+    p_g.add_argument("--series", help="سلسلة واحدة فقط")
+    p_g.add_argument("--file", help="سجل سلاسل بديل")
     p = sub.add_parser("debug-config",
                        help="الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)")
     p.add_argument("--profile", default=None,
@@ -12326,6 +12515,11 @@ def main():
                         "DNA (مع --dna فقط؛ وبلا --dna يُتجاهل)")
     p = sub.add_parser("queue", help="إدارة طابور القصص")
     qp = p.add_subparsers(dest="queue_cmd", required=True)
+    ql = qp.add_parser("list", help="عرض قصص الطابور في الانتظار "
+                                    "(قراءة فقط)")
+    ql.add_argument("--queue-file",
+                    help="ملف طابور بديل (الافتراضي من config.yaml "
+                         "أو runs/queue.md)")
     qa = qp.add_parser("add", help="إضافة قصة جديدة إلى الطابور")
     qa.add_argument("--title", required=True, help="عنوان القصة")
     qa.add_argument("--text-file", required=True,
@@ -13447,6 +13641,21 @@ def main():
     p_pf.add_argument("--rerun", action="store_true",
                       help="إعادة تشغيل بنفس المخزن لإثبات "
                            "منع المزدوج")
+    p_pf = pf.add_parser(
+        "feed", help="تغذية تلقائية: أحدث فيديوهات يوتيوب "
+                     "الرسمية + منشورات فيسبوك، بلا تكرار "
+                     "يومي وضمن سقف الحصة")
+    p_pf.add_argument("--file", help="ملف سجل الأداء JSONL")
+    p_pf.add_argument("--channel",
+                      help="قناة يوتيوب (الافتراضي من config: "
+                           "metrics.youtube_channel)")
+    p_pf.add_argument("--latest", type=int, default=25,
+                      help="أحدث فيديوهات يوتيوب (الافتراضي 25)")
+    p_pf.add_argument("--no-facebook", action="store_true",
+                      help="يوتيوب فقط بلا فيسبوك")
+    p_pf.add_argument("--ledger", help="ملف دفتر حصة يوتيوب JSONL")
+    p_pf.add_argument("--cap", type=int, default=1000,
+                      help="سقف الاستوديو اليومي لوحدات يوتيوب")
     p_pf = pf.add_parser("record", help="تسجيل أداء من JSON")
     p_pf.add_argument("--record-file", required=True,
                       help="JSON: سجل أو قائمة سجلات أداء")
@@ -13466,10 +13675,12 @@ def main():
                             "حصة اليوم — غير المتاح يُسمّى بسببه")
     p.add_argument("action", nargs="?", default="show",
                    choices=["show", "pre-upload", "quota", "alert"])
-    p.add_argument("--channel", default="@zoozka-o3f",
-                   help="قناة يوتيوب (الافتراضي @zoozka-o3f)")
-    p.add_argument("--fb-page", default="1048148471706586",
-                   help="معرّف صفحة فيسبوك (الافتراضي «قصص وعبر»)")
+    p.add_argument("--channel",
+                   help="قناة يوتيوب (الافتراضي من config: "
+                        "metrics.youtube_channel)")
+    p.add_argument("--fb-page",
+                   help="معرّف صفحة فيسبوك (الافتراضي من config: "
+                        "metrics.facebook_page_id)")
     p.add_argument("--tiktok-dir",
                    help="مجلد سجلات تحليل تيك توك اليومية")
     p.add_argument("--ledger", help="ملف دفتر حصة يوتيوب JSONL")
@@ -13954,6 +14165,8 @@ def main():
         return cmd_recycle(args, _out)
     if args.cmd == "perf-memory":
         return cmd_perf_memory(args, _out)
+    if args.cmd == "growth-kit":
+        return cmd_growth_kit(args, _out)
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
     # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":
@@ -14942,6 +15155,8 @@ def main():
         help_ar.print_help()
         return 0
     if args.cmd == "queue":
+        if args.queue_cmd == "list":
+            return cmd_queue_list(cfg, queue_file=args.queue_file)
         if args.queue_cmd == "add":
             return cmd_queue_add(cfg, args.title, args.text_file,
                                  parts=args.parts, note=args.note,

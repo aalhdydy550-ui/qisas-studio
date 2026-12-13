@@ -49,7 +49,7 @@ class TestPreUpload(unittest.TestCase):
 
     def test_summary_latest_outliers_and_ledger(self):
         client = _Client(_channel())
-        s = mb.pre_upload_summary(client=client,
+        s = mb.pre_upload_summary(channel="@test", client=client,
                                   ledger_path=self.ledger, now=NOW)
         self.assertTrue(s["available"])
         self.assertEqual(s["latest_video"]["title"], "الأحدث")
@@ -62,6 +62,7 @@ class TestPreUpload(unittest.TestCase):
 
     def test_failure_never_raises(self):
         s = mb.pre_upload_summary(
+            channel="@test",
             client=_Client(error=ValueError("لا مفتاح")),
             ledger_path=self.ledger, now=NOW)
         self.assertFalse(s["available"])
@@ -71,7 +72,7 @@ class TestPreUpload(unittest.TestCase):
     def test_cap_skips_and_records(self):
         mb.ledger_record(999, "search", self.ledger, NOW)
         client = _Client(_channel())
-        s = mb.pre_upload_summary(client=client,
+        s = mb.pre_upload_summary(channel="@test", client=client,
                                   ledger_path=self.ledger, now=NOW)
         self.assertFalse(s["available"])
         self.assertEqual(client.calls, 0)
@@ -104,7 +105,8 @@ class TestBoard(unittest.TestCase):
                  "rendered_text": "7,396 vs 14,512 in prior "
                                   "period (-49%)",
                  "availability": "available"}]}]}), ""
-        board = mb.build_board(yt_client=_Client(_channel()),
+        board = mb.build_board(channel="@test", fb_page_id="123",
+                               yt_client=_Client(_channel()),
                                fb_runner=runner,
                                tiktok_dir=self.tiktok,
                                ledger_path=self.ledger, now=NOW)
@@ -122,12 +124,34 @@ class TestBoard(unittest.TestCase):
         def runner(argv):
             return 1, "", "login required"
         board = mb.build_board(
+            channel="@test", fb_page_id="123",
             yt_client=_Client(error=ValueError("حصة انتهت")),
             fb_runner=runner,
             tiktok_dir=os.path.join(self.tmp, "missing"),
             ledger_path=self.ledger, now=NOW)
         text = mb.format_board(board)
         self.assertEqual(text.count("غير متاح"), 3)
+
+
+class TestUnconfigured(unittest.TestCase):
+    """بلا إعداد metrics: «غير مضبوط» لا أرقام مالك."""
+
+    def test_resolve_settings_empty(self):
+        st = mb.resolve_settings({})
+        self.assertEqual(st["youtube_channel"], "")
+        self.assertEqual(st["facebook_page_id"], "")
+        self.assertEqual(st["tiktok_daily_dir"], "")
+
+    def test_sections_unconfigured(self):
+        yt = mb.pre_upload_summary(channel="")
+        self.assertFalse(yt["available"])
+        self.assertIn("غير مضبوط", yt["reason"])
+        fb = mb.facebook_section(page_id="")
+        self.assertFalse(fb["available"])
+        self.assertIn("غير مضبوط", fb["reason"])
+        tt = mb.tiktok_section(directory="")
+        self.assertFalse(tt["available"])
+        self.assertIn("غير مضبوط", tt["reason"])
 
 
 if __name__ == "__main__":

@@ -46,9 +46,10 @@ DEFAULT_EVENING = "20:30"
 DEFAULT_VOICE = "piper"
 VOICES = ("piper", "gtts")
 
-# رقم الدفع القديم المكتوب في README.md وREADME_EN.md — يُستبدل
-# بالرقم الجديد فقط حين يُدخله المستخدم صراحةً (لا يُخترع رقم).
-OLD_PAYMENT_NUMBER = "01023468196"
+# رقم دفع مكتوب في README.md وREADME_EN.md — يُستبدل بالرقم
+# الجديد فقط حين يُدخله المستخدم صراحةً (لا يُخترع رقم، ولا
+# رقم مالك مضمّن في الكود — أي رقم مصري في سطر الدفع).
+_PAYMENT_NUMBER_RE = re.compile(r"01[0-9]{9}")
 LOGO_BADGE_REL = os.path.join("assets", "qisas-logo-badge.png")
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
@@ -106,7 +107,7 @@ def validate_payment_number(text):
         return ""
     if not EGYPT_MOBILE_RE.match(text):
         raise InitError(
-            "رقم الدفع مصري 11 رقمًا يبدأ بـ 01 (مثال 01023468196) "
+            "رقم الدفع مصري 11 رقمًا يبدأ بـ 01 (مثال 01000000000) "
             "— وصل: %s" % text)
     if text.startswith("+20"):
         text = "0" + text[3:]
@@ -227,12 +228,12 @@ def update_readme_payment_number(studio_dir, new_number,
                                  print_fn=print):
     """حدّث رقم الدفع في README.md وREADME_EN.md داخل مجلد studio.
 
-    يستبدل الرقم القديم بالجديد فقط إن وُجد وكان مختلفًا؛
-    ويعيد قائمة الملفات المحدَّثة. بلا رقم جديد أو بلا ملفات
-    تحمل الرقم القديم لا يكتب شيئًا.
+    يستبدل أي رقم دفع مصري مكتوب بالجديد فقط إن وُجد وكان
+    مختلفًا؛ ويعيد قائمة الملفات المحدَّثة. بلا رقم جديد أو
+    بلا ملفات تحمل رقمًا لا يكتب شيئًا.
     """
     new_number = validate_payment_number(new_number or "")
-    if not new_number or new_number == OLD_PAYMENT_NUMBER:
+    if not new_number:
         return []
     updated = []
     for name in ("README.md", "README_EN.md"):
@@ -244,10 +245,13 @@ def update_readme_payment_number(studio_dir, new_number,
                 text = f.read()
         except OSError:
             continue
-        if OLD_PAYMENT_NUMBER not in text:
+        found = [m for m in _PAYMENT_NUMBER_RE.findall(text)
+                 if m != new_number]
+        if not found:
             continue
-        _write_atomic(path, text.replace(OLD_PAYMENT_NUMBER,
-                                         new_number))
+        for old in set(found):
+            text = text.replace(old, new_number)
+        _write_atomic(path, text)
         updated.append(path)
         print_fn("حُدّث رقم الدفع في %s" % name)
     return updated

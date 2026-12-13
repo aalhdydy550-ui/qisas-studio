@@ -42,7 +42,26 @@ def _commands_count():
 
 
 def _tests_count(studio_dir):
-    """عدّ ساكن لطرق test* في tests/*.py (بلا استيراد)."""
+    """عدّ ساكن رسمي للاختبارات (نفس عدّاد مزامنة الوثائق).
+
+    العدّ الساذج لطرق test* يفوّت الطرق الموروثة فينقص الرقم
+    عن الرسمي؛ نعيد استخدام count_tests_static من سكربت
+    المزامنة حتى يطابق الرقمان دائمًا.
+    """
+    try:
+        import importlib.util
+        path = os.path.join(studio_dir, "scripts",
+                            "sync_doc_numbers.py")
+        spec = importlib.util.spec_from_file_location(
+            "_sync_doc_numbers", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        total, _studio = module.count_tests_static(
+            os.path.join(studio_dir, "tests"))
+        return total
+    except Exception:
+        pass
+    # بديل ساذج لشجرة اصطناعية بلا سكربت مزامنة (اختبارات).
     total = 0
     tests_dir = os.path.join(studio_dir, "tests")
     try:

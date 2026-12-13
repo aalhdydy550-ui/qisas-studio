@@ -158,5 +158,26 @@ class TestQueueAdd(unittest.TestCase):
         self.assertEqual(len(numbers), len(set(numbers)))
 
 
+class TestQueuePathDefault(unittest.TestCase):
+    """مسار فارغ في الإعداد = افتراضي داخل الاستوديو لا خطأ خام."""
+
+    def test_empty_config_path_defaults_inside_studio(self):
+        import studio
+        cfg = {"paths": {"queue_file": ""}}
+        path = studio._queue_path(cfg)
+        self.assertTrue(path.endswith(
+            os.path.join("runs", "queue.md")))
+        self.assertTrue(os.path.isabs(path))
+
+    def test_add_creates_missing_parent_dirs(self):
+        with tempfile.TemporaryDirectory() as td:
+            qpath = os.path.join(td, "deep", "runs", "queue.md")
+            result = queue_lib.add_story(
+                qpath, "قصة أولى", "نص القصة كاملًا هنا.",
+                stories_dir=os.path.join(td, "queue"))
+            self.assertEqual(result["number"], 1)
+            self.assertTrue(os.path.isfile(qpath))
+
+
 if __name__ == "__main__":
     unittest.main()

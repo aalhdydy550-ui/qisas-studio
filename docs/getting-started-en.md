@@ -71,8 +71,11 @@ Then check status only (no repairs):
 python3 studio.py doctor
 ```
 
-You should see **40/40** checks passing. If a check fails, read its
-message — it tells you exactly what is missing and how to fix it.
+The essential checks should pass; optional warnings (tools or accounts
+you have not set up yet) do not necessarily block the demo. Do not
+expect a fixed 40/40 score on a fresh install. If an essential check
+fails, read its message — it tells you exactly what is missing and how
+to fix it.
 
 ### Installing the three tools
 
@@ -212,6 +215,11 @@ YouTube needs a one-time OAuth setup — see
 
 ## 8) The daily line — queue and batches
 
+The default queue file is `runs/queue.md` (from
+`config.example.yaml`). If your `config.yaml` is older and
+`paths.queue_file` is empty, set it to `"runs/queue.md"` before your
+first story.
+
 Add a story to the queue in one line (ready-made example — the
 built-in demo story's own text):
 
@@ -246,11 +254,11 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py scene-plan --story 4` | Scene plan before spending any credits |
 | `python3 studio.py balance --cap 600` | Veo spend cap |
 
-### Discovering commands — a map of the 180 commands
+### Discovering commands — a map of the 181 commands
 Current version: **0.2.0**.
-Automated tests green: **6380**.
+Automated tests green: **6403**.
 
-The tool has 180 commands; these three reveal the map:
+The tool has 181 commands; these three reveal the map:
 
 | Command | What it does |
 |---|---|

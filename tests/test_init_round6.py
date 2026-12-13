@@ -76,19 +76,19 @@ def _fb_fail_runner(cmd, **kw):
 class TestIdentityPaymentValidation(unittest.TestCase):
     def test_payment_number_valid(self):
         self.assertEqual(
-            init_wizard.validate_payment_number("01023468196"),
-            "01023468196")
+            init_wizard.validate_payment_number("01000000000"),
+            "01000000000")
         self.assertEqual(
-            init_wizard.validate_payment_number("+201023468196"),
-            "01023468196")
+            init_wizard.validate_payment_number("+201000000000"),
+            "01000000000")
         self.assertEqual(
-            init_wizard.validate_payment_number("0102 346 8196"),
-            "01023468196")
+            init_wizard.validate_payment_number("0100 000 0000"),
+            "01000000000")
         self.assertEqual(init_wizard.validate_payment_number(""), "")
 
     def test_payment_number_invalid(self):
-        for bad in ("123", "0102346819", "010234681960", "abc",
-                    "+442071234567", "02023468196"):
+        for bad in ("123", "0100000000", "010000000000", "abc",
+                    "+442071234567", "02000000000"):
             with self.assertRaises(init_wizard.InitError, msg=bad):
                 init_wizard.validate_payment_number(bad)
 
@@ -227,7 +227,7 @@ class TestRunWizardRound6(unittest.TestCase):
     def test_readme_payment_number_updated(self):
         for name in ("README.md", "README_EN.md"):
             Path(os.path.join(self.td, name)).write_text(
-                "ادفع إلى **01023468196** وشكرًا.\n", encoding="utf-8")
+                "ادفع إلى **01000000000** وشكرًا.\n", encoding="utf-8")
         updated = init_wizard.update_readme_payment_number(
             self.td, "01011122233", print_fn=self.printer)
         self.assertEqual(len(updated), 2)
@@ -235,11 +235,11 @@ class TestRunWizardRound6(unittest.TestCase):
             text = Path(os.path.join(self.td, name)).read_text(
                 encoding="utf-8")
             self.assertIn("01011122233", text)
-            self.assertNotIn("01023468196", text)
+            self.assertNotIn("01000000000", text)
 
     def test_readme_untouched_without_new_number(self):
         Path(os.path.join(self.td, "README.md")).write_text(
-            "ادفع إلى **01023468196**.\n", encoding="utf-8")
+            "ادفع إلى **01000000000**.\n", encoding="utf-8")
         before = Path(os.path.join(self.td, "README.md")).read_bytes()
         updated = init_wizard.update_readme_payment_number(
             self.td, "", print_fn=self.printer)
@@ -247,7 +247,7 @@ class TestRunWizardRound6(unittest.TestCase):
         self.assertEqual(
             Path(os.path.join(self.td, "README.md")).read_bytes(), before)
         updated = init_wizard.update_readme_payment_number(
-            self.td, "01023468196", print_fn=self.printer)
+            self.td, "01000000000", print_fn=self.printer)
         self.assertEqual(updated, [])
 
     def test_interactive_identity_after_overwrite_confirm(self):

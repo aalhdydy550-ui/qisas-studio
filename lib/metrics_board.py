@@ -7,7 +7,7 @@
 جزءان:
 
 1. **تحليل ما قبل الرفع** (`pre_upload_summary`): يقرأ قناة
-   يوتيوب الرسمية (@zoozka-o3f افتراضيًا) عبر
+   يوتيوب الرسمية (قناة المستخدم من إعداد ``metrics``) عبر
    `lib.yt_official` — أحدث فيديو، معدل مشاهدات/يوم،
    والشواذ بمضاعف وسيط القناة — ويسجّل ملخصًا يقارنه
    خط النشر قبل الرفع. لا يرفع أبدًا: أي فشل (لا مفتاح،
@@ -20,7 +20,8 @@
 2. **لوحة موحدة** (`build_board`): يوتيوب حيًا كما فوق +
    فيسبوك قراءة فقط عبر `facebook-cli pages
    account-insights` إن توفرت الأداة + تيك توك من أحدث
-   سجل تحليل يومي في ``~/workspace/studio-work/tiktok-daily``
+   سجل تحليل يومي في مجلد يضبطه المستخدم
+   (``metrics.tiktok_daily_dir``)
    (أرقام موثقة بتاريخها، لا قراءة حية). ما لا يمكن
    قراءته يُذكر «غير متاح» بسببه — لا أرقام مخترعة أبدًا.
 
@@ -34,8 +35,51 @@ import statistics
 import subprocess
 from datetime import datetime, timezone
 
-DEFAULT_CHANNEL = "@zoozka-o3f"
-DEFAULT_FB_PAGE_ID = "1048148471706586"  # «قصص وعبر»
+# بلا افتراضيات مالك: القيم من config.yaml قسم ``metrics``
+# (فارغة في config.example.yaml) — غيابها = «غير مضبوط» صراحة
+# بدل عرض أرقام حساب غير المستخدم (تدقيق مستخدم جديد).
+DEFAULT_CHANNEL = ""
+DEFAULT_FB_PAGE_ID = ""
+DEFAULT_TIKTOK_USERNAME = ""
+
+
+def resolve_settings(cfg=None):
+    """إعدادات اللوحة من config (قسم metrics، وبدائل publish).
+
+    cfg قاموس إعداد جاهز أو None فيُقرأ config.yaml بجانب جذر
+    الاستوديو (أو STUDIO_CONFIG). ترجع قاموسًا بقيم نصية
+    (فارغ = غير مضبوط) — لا قيم مالك مضمّنة أبدًا.
+    """
+    if cfg is None:
+        cfg = {}
+        override = os.environ.get("STUDIO_CONFIG", "").strip()
+        root = os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))
+        candidates = ([os.path.expanduser(override)] if override
+                      else [os.path.join(root, n) for n in
+                            ("config.yaml", "config.yml")])
+        for path in candidates:
+            if not os.path.isfile(path):
+                continue
+            try:
+                import yaml
+                with open(path, encoding="utf-8") as fh:
+                    cfg = yaml.safe_load(fh) or {}
+            except Exception:
+                cfg = {}
+            break
+    metrics = cfg.get("metrics") or {}
+    publish = cfg.get("publish") or {}
+    def _s(value):
+        return str(value).strip() if value not in (None, "") else ""
+    return {
+        "youtube_channel": _s(metrics.get("youtube_channel")),
+        "facebook_page_id": _s(metrics.get("facebook_page_id")
+                               or publish.get("page_id")),
+        "tiktok_daily_dir": _s(metrics.get("tiktok_daily_dir")),
+        "tiktok_username": _s(metrics.get("tiktok_username")
+                              or publish.get("tiktok_username")),
+    }
 # سقف الاستوديو اليومي المحافظ من حصة يوتيوب الرسمية
 # (10,000 وحدة/يوم): قراءة قناة=3، بحث=100 — 1000 تكفي
 # كل مواعيد اليوم وبحثًا واسعًا بلا اقتراب من الحد الرسمي.
@@ -43,9 +87,7 @@ DEFAULT_DAILY_QUOTA_CAP = 1000
 CHANNEL_COST = 3  # channels + playlistItems + videos
 LEDGER_FILE = os.path.join(os.path.expanduser("~"), ".config",
                            "qisas-studio", "yt-quota-ledger.jsonl")
-TIKTOK_DAILY_DIR = os.path.join(
-    os.path.expanduser("~"), "workspace", "studio-work",
-    "tiktok-daily")
+TIKTOK_DAILY_DIR = ""  # يُضبط في config: metrics.tiktok_daily_dir
 
 
 class MetricsBoardError(ValueError):
@@ -144,7 +186,7 @@ def summarize_channel(channel):
     }
 
 
-def pre_upload_summary(channel=DEFAULT_CHANNEL, client=None,
+def pre_upload_summary(channel=None, client=None,
                        ledger_path=None,
                        cap=DEFAULT_DAILY_QUOTA_CAP, latest=10,
                        now=None):
@@ -154,6 +196,14 @@ def pre_upload_summary(channel=DEFAULT_CHANNEL, client=None,
     ستتجاوز سقف الاستوديو اليومي تُتخطى وتُسجَّل. النجاح
     يسجّل المستهلك الفعلي من نتيجة العميل.
     """
+    if channel is None:
+        channel = resolve_settings()["youtube_channel"]
+    if not channel:
+        return {"available": False, "source": "youtube",
+                "reason": ("غير مضبوط: ضع metrics.youtube_channel "
+                           "في config.yaml (مثال: @yourchannel) "
+                           "أو مرّر --channel"),
+                "quota": quota_status(cap, ledger_path, now)}
     status = quota_status(cap, ledger_path, now)
     if status["used_today"] + CHANNEL_COST > int(cap):
         ledger_record(0, "pre-upload-skip", ledger_path, now,
@@ -214,9 +264,16 @@ def _default_fb_runner(argv):
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def facebook_section(page_id=DEFAULT_FB_PAGE_ID, runner=None,
+def facebook_section(page_id=None, runner=None,
                      binary=None, time_range="LAST_7D"):
     """رؤى صفحة فيسبوك قراءة فقط — غير متاح بسببه عند أي فشل."""
+    if page_id is None:
+        page_id = resolve_settings()["facebook_page_id"]
+    if not page_id:
+        return {"available": False, "source": "facebook",
+                "reason": ("غير مضبوط: ضع metrics.facebook_page_id "
+                           "(أو publish.page_id) في config.yaml "
+                           "أو مرّر --fb-page")}
     binary = binary or shutil.which("facebook-cli") \
         or "/opt/hatch/bin/facebook-cli"
     if runner is None and not os.path.exists(binary):
@@ -251,7 +308,9 @@ def facebook_section(page_id=DEFAULT_FB_PAGE_ID, runner=None,
 def _fb_lines(section):
     if not section.get("available"):
         return ["فيسبوك: %s" % section.get("reason", "غير متاح")]
-    lines = ["فيسبوك «قصص وعبر» (%s):" % section.get("time_range")]
+    lines = ["فيسبوك (صفحة %s، %s):"
+             % (section.get("page_id", "?"),
+                section.get("time_range"))]
     insights = section.get("insights") or {}
     shown = 0
     # الشكل الحي: results[].metrics[] بـfield وrendered_text
@@ -283,9 +342,18 @@ _FOLLOWERS = re.compile(r"المتابعون:\s*\*\*([\d,]+)\*\*")
 _LIKES = re.compile(r"تسجيلات الإعجاب:\s*\*\*([\d,]+)\*\*")
 
 
-def tiktok_section(directory=None):
+def tiktok_section(directory=None, username=None):
     """أحدث سجل تحليل تيك توك اليومي — أرقام موثقة بتاريخها."""
-    directory = directory or TIKTOK_DAILY_DIR
+    if directory is None:
+        settings = resolve_settings()
+        directory = settings["tiktok_daily_dir"]
+        if username is None:
+            username = settings["tiktok_username"]
+    directory = os.path.expanduser(directory) if directory else ""
+    if not directory:
+        return {"available": False, "source": "tiktok",
+                "reason": ("غير مضبوط: ضع metrics.tiktok_daily_dir "
+                           "في config.yaml أو مرّر --tiktok-dir")}
     try:
         names = sorted(n for n in os.listdir(directory)
                        if re.match(r"\d{4}-\d{2}-\d{2}\.md$", n))
@@ -306,6 +374,7 @@ def tiktok_section(directory=None):
     followers = _FOLLOWERS.search(text)
     likes = _LIKES.search(text)
     return {"available": True, "source": "tiktok",
+            "username": username or "",
             "record_date": name[:-3],
             "followers": (int(followers.group(1).replace(",", ""))
                           if followers else None),
@@ -317,8 +386,10 @@ def tiktok_section(directory=None):
 def _tiktok_lines(section):
     if not section.get("available"):
         return ["تيك توك: %s" % section.get("reason", "غير متاح")]
-    return ["تيك توك @qisaswaebareg (سجل %s): %s متابع، %s إعجاب"
-            % (section.get("record_date"),
+    who = ("@%s " % section["username"]
+           if section.get("username") else "")
+    return ["تيك توك %s(سجل %s): %s متابع، %s إعجاب"
+            % (who, section.get("record_date"),
                section.get("followers")
                if section.get("followers") is not None else "غير متاح",
                section.get("likes")
@@ -327,7 +398,7 @@ def _tiktok_lines(section):
 
 # --- اللوحة الموحدة ------------------------------------------------
 
-def build_board(channel=DEFAULT_CHANNEL, fb_page_id=DEFAULT_FB_PAGE_ID,
+def build_board(channel=None, fb_page_id=None,
                 yt_client=None, fb_runner=None, tiktok_dir=None,
                 ledger_path=None, cap=DEFAULT_DAILY_QUOTA_CAP,
                 now=None, history_path=None, record_history=False,

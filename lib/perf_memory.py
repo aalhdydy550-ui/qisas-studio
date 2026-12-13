@@ -57,13 +57,25 @@ def validate_record(rec):
             raise PerfMemoryError("سجل الأداء بلا %s" % field)
         out[field] = value
     try:
-        out["duration_s"] = float(rec["duration_s"])
         out["views"] = int(rec["views"])
     except (KeyError, TypeError, ValueError):
-        raise PerfMemoryError("سجل الأداء يحتاج duration_s "
-                              "وviews رقميين")
-    if out["duration_s"] <= 0 or out["views"] < 0:
-        raise PerfMemoryError("مدة/مشاهدات غير صالحة في السجل")
+        raise PerfMemoryError("سجل الأداء يحتاج views رقميًا")
+    # المدة قد تكون غير متاحة من المصدر (منشورات فيسبوك):
+    # None صريحة ولا تُخترع، وشرائح المدة تتخطاها.
+    if rec.get("duration_s") is None:
+        out["duration_s"] = None
+    else:
+        try:
+            out["duration_s"] = float(rec["duration_s"])
+        except (TypeError, ValueError):
+            raise PerfMemoryError("duration_s غير رقمي")
+        if out["duration_s"] <= 0:
+            raise PerfMemoryError("مدة غير صالحة في السجل")
+    if out["views"] < 0:
+        raise PerfMemoryError("مشاهدات غير صالحة في السجل")
+    for field in ("video_id", "url"):
+        if rec.get(field):
+            out[field] = str(rec[field]).strip()
     published = _parse_dt(rec.get("published_at"), "published_at")
     out["published_at"] = published.isoformat()
     if rec.get("measured_at"):
@@ -123,8 +135,11 @@ def _rate(rec):
 def _buckets(records, key_fn):
     groups = {}
     for rec in records:
+        key = key_fn(rec)
+        if key is None:  # قيمة غير متاحة من المصدر — تُتخطى
+            continue
         rate, normalized = _rate(rec)
-        groups.setdefault(key_fn(rec), []).append(rate)
+        groups.setdefault(key, []).append(rate)
     return {name: {"n": len(vals),
                    "median": round(statistics.median(vals), 1)}
             for name, vals in sorted(groups.items())}
@@ -137,7 +152,9 @@ def _hook_bucket(rec):
 
 
 def _duration_bucket(rec):
-    d = rec["duration_s"]
+    d = rec.get("duration_s")
+    if d is None:
+        return None
     return "مدة <50ث" if d < 50 else (
         "مدة 50-60ث" if d <= 60 else "مدة >60ث")
 

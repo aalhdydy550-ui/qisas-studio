@@ -53,7 +53,15 @@ Vertical 720×1280 video ready to publish
 - **Developers** who want a tested, self-healing CLI pipeline they can extend
   (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-## Highlights (v0.1.70)
+## Highlights (v0.2.0)
+
+**New in v0.2.0** — 181 commands: unified metrics board
+(`metrics-board`, your own accounts from `config.yaml` — unconfigured
+means "غير مضبوط", never someone else's numbers), performance memory
+with daily feeding, content recycling drafts, similarity guard before
+publishing, local procedural scene fallback when generation quota runs
+out, pre-push test gate, audio QC, weekly report and weekly backup
+snapshot with restore test.
 
 **Production — from text to a finished video**
 - One command (`python3 studio.py run`) turns a story into a 720×1280
@@ -85,8 +93,11 @@ Vertical 720×1280 video ready to publish
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **6380/6380 automated tests green** (v0.2.0), `doctor` 40/40 checks,
-  CI on GitHub.
+- **6403/6403 automated tests green** (v0.2.0) and CI on GitHub.
+  `doctor` runs 40 checks; on the owner's fully set-up VM they pass
+  40/40 — on a fresh machine expect honest FAIL/warn lines naming
+  each missing tool until `setup.sh` installs it. That is the point:
+  no fake green.
 - A provenance manifest (`<video>.manifest.json`) with every video: title,
   hook, story, moral, source, scenes, word-timed phrases, sha256 fingerprint.
 - A secret-leak guard (`lib/secret_guard.py`) scans the tree before any
@@ -143,11 +154,13 @@ python3 studio.py --noncommercial run --demo
 python3 studio.py --noncommercial run --demo --out runs/demo-first.mp4
 
 # 4) Publish (dry-run shows the exact payload before anything goes live)
-python3 studio.py publish --video ~/workspace/videos/demo-*.mp4 \
+python3 studio.py publish --video runs/demo-first.mp4 \
     --title "He sold his cow and shared the seeds | Short story" --dry-run
 ```
 
-TikTok is a third publish destination (account `@qisaswaebareg`). The studio
+TikTok is a third publish destination (owner's account
+`@qisaswaebareg` — example only; configure your own in
+`config.yaml`). The studio
 builds an upload bundle — `python3 studio.py tiktok-bundle --video ... --title ...`
 (`metadata.json` + `caption.txt` + `steps.txt`) — and a browser task performs
 the upload from the steps; see `README-AR.md`. A CLI uploader (autotok) was
@@ -173,7 +186,7 @@ python3 studio.py run --story anza --project anza-part1 \
 
 ### Discovering commands
 
-The tool has **180 top-level commands**; these three reveal the map:
+The tool has **181 top-level commands**; these three reveal the map:
 
 | Command | What it does |
 |---|---|
@@ -220,7 +233,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 6380 automated tests (standard library only)
+├── tests/               # 6403 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -507,5 +520,6 @@ See [CHANGELOG.md](CHANGELOG.md) — latest: **0.2.0 (2026-12-13)**.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **6380/6380**, `doctor` 40/40. The tool has **180
+Full test suite **6403/6403**; `doctor` 40 checks (40/40 on the
+owner's set-up VM — a fresh machine reports its missing tools). The tool has **181
 top-level commands** (verified with `python3 studio.py --help`).

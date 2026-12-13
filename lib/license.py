@@ -78,7 +78,9 @@ LICENSE_DIR_ENV = "QISAS_LICENSE_DIR"
 DEFAULT_LICENSE_DIR = os.path.join("~", ".qisas-studio")
 STATE_FILENAME = "license.json"
 
-PAYMENT_NUMBER = "01023468196"
+# رقم الدفع لا يعيش في الكود — يُرتَّب بالبريد فقط
+# (وثيقة المالك: LICENSE-COMMERCIAL-TEMPLATE.md).
+LICENSE_EMAIL = "aalhdydy550@gmail.com"
 PRICE_INDIVIDUAL_EGP = 1000
 PRICE_COMPANY_EGP = 5000
 
@@ -321,12 +323,13 @@ def expired_message(state=None):
     return ("انتهت فترة التجربة المجانية (30 يومًا، بدأت في %s) "
             "بلا رخصة تجارية — الاستخدام التجاري متوقف.\n"
             "للاستمرار: رخصة تجارية — للأفراد %d جنيه، وللشركات "
-            "%d جنيه. الدفع: فودافون كاش على %s، ثم افتح Issue "
-            "في مستودع qisas-studio مع لقطة شاشة للتحويل ونوع "
-            "الرخصة (أفراد/شركات)، وسيُرسل لك ملف الترخيص.\n"
+            "%d جنيه. راسل %s بالبريد لترتيب الدفع (فودافون "
+            "كاش) وأرسل لقطة شاشة للتحويل ونوع الرخصة "
+            "(أفراد/شركات) بالبريد نفسه — لا تنشر لقطة التحويل "
+            "في Issue عام — وسيُرسل لك ملف الترخيص بالبريد.\n"
             "الاستخدام الشخصي غير التجاري يبقى مجانيًا دائمًا."
             % (first, PRICE_INDIVIDUAL_EGP, PRICE_COMPANY_EGP,
-               PAYMENT_NUMBER))
+               LICENSE_EMAIL))
 
 
 def set_owner(now=None):
@@ -424,7 +427,7 @@ def status_lines(state=None):
                  "جنيه / شركات %d جنيه — فودافون كاش %s ثم Issue "
                  "في المستودع مع لقطة شاشة للتحويل."
                  % (PRICE_INDIVIDUAL_EGP, PRICE_COMPANY_EGP,
-                    PAYMENT_NUMBER))
+                    LICENSE_EMAIL))
     lines.append("الاستخدام الشخصي غير التجاري يبقى مجانيًا دائمًا.")
     return lines
 
@@ -568,7 +571,7 @@ def doctor_check(now=None):
                         "%d جنيه): فودافون كاش %s ثم Issue في "
                         "المستودع مع لقطة الشاشة"
                         % (PRICE_INDIVIDUAL_EGP, PRICE_COMPANY_EGP,
-                           PAYMENT_NUMBER))}
+                           LICENSE_EMAIL))}
     if st.get("first_run") is None:
         return {"name": name, "ok": True, "level": "ok",
                 "detail": "فترة التجربة (30 يومًا) لم تبدأ بعد",
@@ -582,14 +585,14 @@ def doctor_check(now=None):
                 "fix": ("اشترِ رخصة تجارية قبل انتهائها (أفراد %d "
                         "جنيه / شركات %d جنيه): فودافون كاش %s"
                         % (PRICE_INDIVIDUAL_EGP, PRICE_COMPANY_EGP,
-                           PAYMENT_NUMBER))}
+                           LICENSE_EMAIL))}
     return {"name": name, "ok": True, "level": "ok",
             "detail": ("فترة تجربة — بقي %d يومًا من 30"
                        % st["days_left"]),
             "fix": ""}
 
 
-__all__ = ["TRIAL_DAYS", "LICENSE_DIR_ENV", "PAYMENT_NUMBER",
+__all__ = ["TRIAL_DAYS", "LICENSE_DIR_ENV", "LICENSE_EMAIL",
            "PRICE_INDIVIDUAL_EGP", "PRICE_COMPANY_EGP",
            "FIRST_RUN_TIMEZONE", "FIRST_RUN_MORNING_TIME",
            "license_dir", "state_path", "record_first_run",
