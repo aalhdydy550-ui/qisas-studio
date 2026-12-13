@@ -50,6 +50,8 @@ COMMANDS = [
      "python3 studio.py local-ai estimate --params-b 7 --quant q4_k_m --ram-gb 16"),
     ("fleet", "أسطول وكلاء متوازيين (قراءة فقط بلا تنفيذ): plan لخطة مساحات معزولة بملكية ملفات وطبقات توازٍ وكشف تعارض، وreview لملاحظات مربوطة بسطور diff وكشف اليتيمة، وusage لحدود استخدام حسابات وأقرب إعادة تعيين، وtrigger لفحص جدول/محفز وإطلاقه التالي، وjump لبحث قفز ضبابي، وmove لنقل سياق محادثة/طرفية بلا فقد",
      "python3 studio.py fleet plan --file tasks.json"),
+    ("case-router", "توجيه حالات تحليل ساكن (قراءة فقط بلا شبكة/تنفيذ): route لوصف مهمة إلى سيناريو APK/ELF/JS/PCAP مع رفض صريح لأنماط الهجوم/تجاوز الحماية، وscope-check لبوابة تفويض/ملكية/شبكة ساكنة قبل أي فعل، وevidence-check لسلسلة دليل←نتيجة←مسار وبصماتها، وtool-index لوجود أدوات محلية، وregression لانحدار التوجيه، وjournal لدروس دفتر ميداني نظيفة من الأسرار",
+     "python3 studio.py case-router route --hint \"APK أندرويد\""),
     ("redub", "إعادة دبلجة: سرد جديد على فيديو موجود — الفيديو يُنسخ بلا إعادة ترميز، والموسيقى تبقى بمستواها الأصلي (يحتاج بيان الفيديو stems)",
      "python3 studio.py redub --video out.mp4 --narration new.wav"),
     ("phoneme-coverage", "تغطية الفونيمات لنص التسجيل: يقيس تغطية أصوات العربية (34 فونيمًا) قبل التسجيل — too_short/zero_shot/trainable/excellent",

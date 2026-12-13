@@ -723,7 +723,8 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
 _READONLY_COMMANDS = ("version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
                      "tools-compact", "agent-ui", "mcp-kit",
-                     "voice-clone", "local-ai", "fleet") + _NEW_COMMANDS
+                     "voice-clone", "local-ai", "fleet",
+                     "case-router") + _NEW_COMMANDS
 
 
 def _is_readonly_invocation(args):
@@ -3121,6 +3122,57 @@ def cmd_fleet(args, out):
                 if isinstance(data, dict) else data
             report = _fo.move_context(messages, args.to)
             out.result(report, human_lines=[report["text"]])
+            return 0
+    except (ValueError, OSError) as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["FAIL: %s" % _friendly_error(e)])
+        return 1
+    return 2
+
+
+def cmd_case_router(args, out):
+    """case-router — توجيه حالات تحليل ساكن: فحص محلي قراءة فقط."""
+    from lib import case_router as _cr
+    try:
+        action = args.case_router_cmd
+        if action == "route":
+            report = _cr.route_task(args.hint)
+            lines = [report["note"]]
+            if report["ok"]:
+                lines.append("خطوات: %s" % " ← ".join(report["steps"]))
+                lines.append("أدوات: %s" % ", ".join(report["tools"]))
+            out.result(report, human_lines=lines)
+            return 0 if report["ok"] else 1
+        if action == "scope-check":
+            report = _cr.scope_check(_cr.load_json_file(args.file))
+            out.result(report, human_lines=[report["note"]])
+            return 0 if report["ready"] else 1
+        if action == "evidence-check":
+            report = _cr.evidence_check(_cr.load_json_file(args.file))
+            out.result(report, human_lines=[report["note"]])
+            return 0 if report["ok"] else 1
+        if action == "tool-index":
+            names = [n.strip() for n in (args.tools or "").split(",")
+                     if n.strip()] or None
+            report = _cr.tool_index(names)
+            out.result(report, human_lines=[
+                report["note"],
+                "موجود: %s" % (", ".join(report["present"]) or "لا شيء"),
+                "غائب: %s" % (", ".join(report["missing"]) or "لا شيء")])
+            return 0
+        if action == "regression":
+            data = _cr.load_json_file(args.file)
+            cases = data.get("cases") if isinstance(data, dict) else data
+            report = _cr.routing_regression(cases)
+            out.result(report, human_lines=[report["note"]])
+            return 0 if report["ok"] else 1
+        if action == "journal":
+            data = _cr.load_json_file(args.file)
+            entries = data.get("entries") if isinstance(data, dict) \
+                else data
+            report = _cr.journal_lessons(entries)
+            out.result(report, human_lines=[report["note"]]
+                       + report["lessons"])
             return 0
     except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
@@ -11037,6 +11089,27 @@ def main():
                       help="JSON: قائمة رسائل أو {messages:[...]}")
     p_fl.add_argument("--to", required=True, choices=["chat", "terminal"],
                       help="الوجهة")
+    p = sub.add_parser("case-router",
+                       help="توجيه حالات تحليل ساكن: سيناريو وبوابة "
+                            "نطاق وسلسلة أدلة وفهرس أدوات — محلي "
+                            "قراءة فقط، أنماط الهجوم مرفوضة")
+    cr = p.add_subparsers(dest="case_router_cmd", required=True)
+    p_cr = cr.add_parser("route", help="وصف مهمة ← سيناريو ساكن")
+    p_cr.add_argument("--hint", required=True, help="وصف المهمة/الملف")
+    p_cr = cr.add_parser("scope-check", help="بوابة تفويض/ملكية/شبكة")
+    p_cr.add_argument("--file", required=True, help="JSON الحالة")
+    p_cr = cr.add_parser("evidence-check",
+                         help="سلسلة دليل←نتيجة←مسار")
+    p_cr.add_argument("--file", required=True, help="JSON الرسم")
+    p_cr = cr.add_parser("tool-index", help="وجود أدوات محلية")
+    p_cr.add_argument("--tools", default="",
+                      help="أسماء مفصولة بفواصل (فارغ = الكل)")
+    p_cr = cr.add_parser("regression", help="انحدار توجيه")
+    p_cr.add_argument("--file", required=True,
+                      help="JSON: قائمة حالات أو {cases:[...]}")
+    p_cr = cr.add_parser("journal", help="دروس دفتر ميداني نظيفة")
+    p_cr.add_argument("--file", required=True,
+                      help="JSON: قائمة مدخلات أو {entries:[...]}")
     p = sub.add_parser("debug-config",
                        help="الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)")
     p.add_argument("--profile", default=None,
@@ -13549,6 +13622,8 @@ def main():
         return cmd_local_ai(args, _out)
     if args.cmd == "fleet":
         return cmd_fleet(args, _out)
+    if args.cmd == "case-router":
+        return cmd_case_router(args, _out)
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
     # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":

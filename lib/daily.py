@@ -12,8 +12,14 @@
 - الافتراضي `--dry-run`: يطبع الخطة والحمولات بلا ريندر
   وبلا نشر وبلا كتابة أي ملف.
 - النشر الحقيقي فقط مع `--execute` صريح.
-- مسار الصباح Veo مع فحص رصيد ≥120 وحدة (وبديل OpenMontage
-  عند النقص)؛ ومسار المساء OpenMontage دائمًا.
+- مسار الصباح Veo Lite مع فحص رصيد ≥50 كريدت (سقف اليوم
+  المعتمد 2026-12-13، وبديل مجاني Wan/LTX/OpenMontage عند
+  النقص)؛ ومسار المساء OpenMontage دائمًا.
+- قرارات صيغة 2026-12-13 («كلها»): بطاقة نهاية بخيارين
+  «اكتب 1 أو 2» في آخر ثانيتين داخل المدة، موسيقى مولّدة
+  محليًا بمستوى منخفض، وبوابة موافقة مبلغ قبل أي توليد
+  مدفوع (lib.format_decisions) — Veo Lite داخل سقف 50/يوم
+  معتمد قائمًا، وما تجاوزه يُحجب بلا تأكيد مبلغ صريح.
 - إنتاج Veo نفسه يتم في Google Flow يدويًا (خارج studio) —
   فإن كان مسار الصباح Veo وبلا فيديو جاهز (`--video`)، يطبع
   الأمر خطة الإنتاج في Flow ويتوقف بلا ادعاء إنتاج.
@@ -56,7 +62,7 @@ def require_post_spendable(slug, post_store):
     post_store.require_spendable(slug)
     return state
 
-VEO_MIN_BALANCE = 120  # حد فحص الرصيد الصباحي (وحدة)
+VEO_MIN_BALANCE = 50  # سقف Veo Lite اليومي المعتمد (كريدت/يوم)
 
 DEFAULT_QUESTION = "لو كنت مكانه، كنت عملت إيه؟"
 NEXT_PART_LINE = ("الجزء الثاني بكرة 8:30 مساءً — اعمل متابعة "
@@ -96,9 +102,9 @@ def story_parts(note):
 
 
 def decide_path(slot, balance_units):
-    """مسار الإنتاج للموعد: الصباح Veo إن كان الرصيد ≥120
-    وإلا OpenMontage كبديل؛ والمساء OpenMontage دائمًا.
-    يرجع (المسار، السبب)."""
+    """مسار الإنتاج للموعد: الصباح Veo Lite إن كان الرصيد ≥50
+    كريدت (سقف اليوم المعتمد) وإلا البديل المجاني؛ والمساء
+    OpenMontage دائمًا. يرجع (المسار، السبب)."""
     if slot == "evening":
         return "openmontage", "موعد المساء OpenMontage بلا رصيد دائمًا"
     if balance_units is None:
@@ -194,6 +200,7 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         "video_ready": bool(planned_video
                             and os.path.isfile(planned_video)),
         "title": title,
+        "question": question or "",
         "caption": fb_caption,
         "youtube_description": yt_desc,
         "first_comment": first_comment,
@@ -345,6 +352,31 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                 "total_units": plan["scene_plan"]["total_units"],
             }
             print("خطة مشاهد Veo محفوظة في: %s" % plan_path)
+            # بوابة موافقة المبلغ (قرار 2026-12-13): Veo Lite
+            # داخل سقف 50 كريدت/يوم معتمد قائمًا؛ ما تجاوزه
+            # يُحجب هنا قبل الموافقة وقبل أي خصم، بلا تأكيد
+            # مبلغ صريح في cfg["paid_gate"]["veo_approved_units"].
+            from lib import format_decisions as _fmt
+            _veo_cfg = cfg.get("veo") if isinstance(cfg, dict) \
+                else None
+            _gate_cfg = cfg.get("paid_gate") \
+                if isinstance(cfg, dict) else None
+            try:
+                gate = _fmt.veo_lite_gate(
+                    plan["scene_plan"]["total_units"],
+                    daily_cap=(_veo_cfg or {}).get(
+                        "daily_cap_units",
+                        _fmt.VEO_LITE_DAILY_CAP),
+                    approved_units=(_gate_cfg or {}).get(
+                        "veo_approved_units"),
+                    spent_today=(_veo_cfg or {}).get(
+                        "spent_today_units", 0))
+            except _fmt.FormatDecisionError as e:
+                result["steps"]["paid_gate"] = {
+                    "approved": False, "reason": str(e)}
+                print(str(e))
+                return 1, result
+            result["steps"]["paid_gate"] = gate
             approved = scene_plan_lib.request_approval(
                 plan["scene_plan"], auto_approve=auto_approve)
             result["steps"]["scene_plan"]["approved"] = approved
@@ -407,6 +439,30 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     else:
         result["steps"]["produce"] = {"status": "ready-video",
                                       "video": video}
+    # قرارات صيغة 2026-12-13: موسيقى مولّدة محليًا + بطاقة
+    # نهاية بخيارين (داخل المدة) قبل فحص الجودة، بعلامة إنجاز
+    # تمنع التطبيق المزدوج عند إعادة التشغيل. فشل زينة لا
+    # يعطّل النشر: يُسجَّل تحذيرًا ويستمر بأفضل ملف متاح.
+    _fmt_cfg = cfg.get("format") if isinstance(cfg, dict) else None
+    if not (isinstance(_fmt_cfg, dict)
+            and _fmt_cfg.get("enabled") is False):
+        done_fmt = (store.is_done(run_key, "format_decisions")
+                    if store is not None else None)
+        fmt_out = os.path.splitext(video)[0] + "-final.mp4"
+        if done_fmt is not None and os.path.isfile(fmt_out):
+            video = fmt_out
+            result["steps"]["format_decisions"] = {
+                "output": fmt_out, "reused": True}
+        else:
+            from lib import format_decisions as _fmt
+            fmt_result = _fmt.apply_format_decisions(
+                video, fmt_out,
+                question=plan.get("question") or "", cfg=cfg)
+            result["steps"]["format_decisions"] = fmt_result
+            video = fmt_result["output"]
+            if store is not None:
+                store.mark_done(run_key, "format_decisions",
+                                result={"output": video})
     print("2) فحص الجودة…")
     check = check_fn(video)
     result["steps"]["check"] = {
