@@ -722,7 +722,7 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
                  "check-job", "show-latest", "rank-ideas")
 _READONLY_COMMANDS = ("version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
-                     "tools-compact") + _NEW_COMMANDS
+                     "tools-compact", "agent-ui", "mcp-kit") + _NEW_COMMANDS
 
 
 def _is_readonly_invocation(args):
@@ -755,6 +755,20 @@ def _is_readonly_invocation(args):
             getattr(args, "action", None) == "autonomy"
             and not (getattr(args, "approved", False)
                      or getattr(args, "denied", False)))
+    if args.cmd == "governance":
+        return getattr(args, "action", None) in (
+            "policy-check", "access-list", "spend-report",
+            "audit-export", "retention-plan", "ai-label-verify",
+            "skill-proposals")
+    if args.cmd == "flow-graph":
+        return getattr(args, "action", None) in ("validate", "history")
+    if args.cmd == "boundary":
+        return True  # فحص/محاكاة فقط — لا كتابة
+    if args.cmd == "routine-guard":
+        return getattr(args, "action", None) == "list"
+    if args.cmd == "teach":
+        return getattr(args, "action", None) in (
+            "show", "list", "handover-status", "guard")
     if args.cmd == "approval":
         sub = getattr(args, "approval_cmd", None)
         if sub == "show":
@@ -9990,6 +10004,319 @@ def cmd_run_policy(args, out):
         result, ensure_ascii=False))
 
 
+def cmd_mcp_kit(args, out, parser=None):
+    """أنماط MCP (مسح modelcontextprotocol.io) — قراءة/تحقق."""
+    from lib import mcp_patterns as _mp
+
+    def _load(path):
+        with open(expand(path), encoding="utf-8") as fh:
+            return json.load(fh)
+
+    try:
+        if args.action == "discover":
+            from lib.command_schema import export_schema
+            schema = export_schema(parser, VERSION) if parser else {}
+            result = _mp.discover_manifest(
+                schema, version=VERSION,
+                readonly_names=_READONLY_COMMANDS)
+        elif args.action == "resource-match":
+            result = {"match": _mp.resource_template_match(
+                args.template, args.uri)}
+        elif args.action == "prompt":
+            result = _mp.render_prompt(
+                args.template, json.loads(args.input or "{}"),
+                [d.strip() for d in (args.declared or "").split(",")
+                 if d.strip()])
+        elif args.action == "elicitation-check":
+            result = _mp.validate_elicitation(_load(args.file))
+        elif args.action == "paginate":
+            result = _mp.paginate(_load(args.file),
+                                  cursor=args.cursor or None,
+                                  page_size=args.page_size)
+        elif args.action == "structured-check":
+            data = _load(args.file)
+            result = _mp.validate_structured(
+                data.get("content"), data.get("outputSchema"))
+        else:  # list-diff
+            data = _load(args.file)
+            result = _mp.list_changed_diff(data.get("old"),
+                                           data.get("new"))
+    except (_mp.MCPError, ValueError, OSError, TypeError) as e:
+        return _emit_err(out, str(e), code=2)
+    return _emit_ok(out, result, human=json.dumps(
+        result, ensure_ascii=False))
+
+
+def cmd_agent_ui(args, out):
+    """أنماط واجهة وكيلة (مسحا CopilotKit وAG-UI) — قراءة/تحقق."""
+    from lib import agent_ui as _aui
+    from lib import agui_protocol as _agp
+
+    def _load(path):
+        with open(expand(path), encoding="utf-8") as fh:
+            text = fh.read().strip()
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return [json.loads(line) for line in text.splitlines()
+                    if line.strip()]
+
+    try:
+        if args.action == "events":
+            events = _load(args.file)
+            result = _aui.validate_event_stream(events)
+            result["state"] = _aui.replay_state(events)
+        elif args.action == "diff":
+            result = {"delta": _aui.diff_state(
+                json.loads(args.old), json.loads(args.new))}
+        elif args.action == "apply":
+            result = {"state": _aui.apply_delta(
+                json.loads(args.state), json.loads(args.delta))}
+        elif args.action == "spec":
+            result = _aui.validate_ui_spec(_load(args.file))
+        elif args.action == "context":
+            ctx = _aui.ReadableContext()
+            for name, entry in (_load(args.file) or {}).items():
+                ctx.set(name, entry.get("value"),
+                        ttl_seconds=entry.get("ttl_seconds", 3600))
+            result = ctx.snapshot()
+        elif args.action == "trajectories":
+            result = _aui.trajectory_skill_proposals(
+                _load(args.file), min_support=args.min_support)
+        elif args.action == "suggestions":
+            data = _load(args.file) or {}
+            result = _aui.suggestions(data.get("state") or {},
+                                      data.get("actions") or [])
+        elif args.action == "protocol":
+            events = _load(args.file)
+            enf = _agp.enforce(events)
+            result = {"enforce": {k: enf[k] for k in
+                                  ("ok", "warnings", "fatal")},
+                      "lifecycle": _agp.validate_protocol(
+                          enf["events"])}
+        elif args.action == "patch":
+            result = {"state": _agp.apply_json_patch(
+                json.loads(args.state), json.loads(args.delta))}
+        elif args.action == "run-input":
+            result = _agp.validate_run_input(_load(args.file))
+        elif args.action == "resume-check":
+            data = _load(args.file) or {}
+            result = _agp.validate_resume(
+                data.get("interrupts") or [],
+                data.get("entries") or [],
+                now_iso=data.get("now"))
+        elif args.action == "capabilities":
+            data = _load(args.file) or {}
+            result = _agp.check_capabilities(
+                data.get("capabilities") or data,
+                events=data.get("events"))
+        elif args.action == "version":
+            result = _agp.negotiate_version(args.old, args.new)
+        elif args.action == "usage":
+            result = _agp.usage_totals(_load(args.file) or [])
+        elif args.action == "messages":
+            data = _load(args.file) or {}
+            result = {"messages": _agp.reconcile_messages(
+                data.get("current") or [],
+                data.get("snapshot") or [])}
+        elif args.action == "downgrade":
+            fams = [f for f in (args.delta or "").split(",") if f]
+            result = _agp.downgrade(_load(args.file), fams)
+        else:  # sse: ملف أحداث -> إطارات، أو إطارات -> أحداث
+            with open(expand(args.file), encoding="utf-8") as fh:
+                text = fh.read()
+            if text.lstrip().startswith("data:"):
+                result = {"events": _agp.sse_decode(text)}
+            else:
+                result = {"sse": _agp.sse_encode(_load(args.file))}
+    except (_aui.AgentUIError, _agp.AGUIError, ValueError, OSError,
+            TypeError) as e:
+        return _emit_err(out, str(e), code=2)
+    return _emit_ok(out, result, human=json.dumps(
+        result, ensure_ascii=False))
+
+
+def cmd_flow_graph(args, out):
+    """رسم حالة تصريحي (مسح LangGraph): validate/run/resume/history/fork."""
+    from lib import state_graph as _sg
+    try:
+        store = _sg.CheckpointStore(expand(args.root))
+        if args.action == "history":
+            result = {"thread": args.thread,
+                      "checkpoints": store.history(args.thread)}
+        elif args.action == "fork":
+            result = store.fork(args.thread, args.from_step,
+                                args.to_thread)
+        else:
+            with open(expand(args.spec), encoding="utf-8") as fh:
+                spec = json.load(fh)
+            if args.action == "validate":
+                result = _sg.validate_spec(spec)
+            elif args.action == "run":
+                result = _sg.run_graph(
+                    spec, initial=json.loads(args.input or "{}"),
+                    thread=args.thread or None, store=store,
+                    max_steps=args.max_steps)
+            else:  # resume
+                result = _sg.run_graph(
+                    spec, thread=args.thread, store=store,
+                    max_steps=args.max_steps,
+                    resume_value=json.loads(args.resume or "null"),
+                    _resuming=True)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, str(e), code=2)
+    return _emit_ok(out, result, human=json.dumps(
+        result, ensure_ascii=False))
+
+
+def cmd_governance(args, out):
+    """حوكمة وكلاء محلية (مسح open.bot): منح/طلبات/إنفاق/تدقيق."""
+    from lib import governance as _gov
+    try:
+        if args.action == "policy-check":
+            with open(expand(args.file), encoding="utf-8") as fh:
+                rules = json.load(fh)
+            subjects = {}
+            for part in args.subjects.split(","):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    subjects[k.strip()] = v.strip()
+            result = _gov.policy_decide(rules, args.tool, subjects)
+        elif args.action in ("access-request", "access-list",
+                             "access-decide"):
+            store = _gov.AccessRequests(
+                expand(args.file or "runs/access-requests.json"))
+            if args.action == "access-request":
+                result = store.request(args.subject_kind,
+                                       args.subject, args.tool,
+                                       reason=args.reason)
+            elif args.action == "access-list":
+                result = {"requests": store.list(args.status)}
+            else:
+                result = store.decide(
+                    args.request_id, args.approve, args.decided_by,
+                    ttl_seconds=args.ttl_seconds or None)
+        elif args.action == "spend-report":
+            entries = []
+            with open(expand(args.file), encoding="utf-8") as fh:
+                for line in fh:
+                    if line.strip():
+                        entries.append(json.loads(line))
+            caps = {}
+            for part in args.caps.split(","):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    caps[k.strip()] = float(v)
+            result = _gov.spend_report(entries, caps=caps)
+        elif args.action == "audit-export":
+            events = []
+            with open(expand(args.file), encoding="utf-8") as fh:
+                for line in fh:
+                    if line.strip():
+                        events.append(json.loads(line))
+            result = {"lines": _gov.audit_export(events)}
+        elif args.action == "retention-plan":
+            with open(expand(args.file), encoding="utf-8") as fh:
+                files = json.load(fh)
+            result = _gov.retention_plan(
+                files, max_age_days=args.max_age_days or None,
+                person=args.person or None)
+        elif args.action == "ai-label":
+            result = _gov.ai_label(expand(args.path), args.generator)
+        elif args.action == "ai-label-verify":
+            result = _gov.verify_ai_label(expand(args.path))
+        else:  # skill-proposals
+            with open(expand(args.file), encoding="utf-8") as fh:
+                runs = json.load(fh)
+            result = {"proposals": _gov.skill_proposals(
+                runs, min_repeats=args.min_repeats)}
+    except (ValueError, OSError) as e:
+        return _emit_err(out, str(e), code=2)
+    return _emit_ok(out, result, human=json.dumps(
+        result, ensure_ascii=False))
+
+
+def cmd_boundary(args, out):
+    """سياسة حدود بسياق كامل + what-if (مسح CopilotKit/OpenBot)."""
+    from lib import boundary_policy as _bp
+    try:
+        if args.action == "classify":
+            result = {"tool": args.tool,
+                      "intent": _bp.classify_tool(args.tool)}
+        elif args.action == "endpoint-check":
+            result = _bp.endpoint_check(
+                args.url,
+                [a for a in args.allow.split(",") if a])
+        elif args.action == "what-if":
+            rules = _bp.load_rules(expand(args.file))
+            with open(expand(args.cases), encoding="utf-8") as fh:
+                cases = json.load(fh)
+            result = _bp.what_if(rules, cases)
+        else:  # check
+            rules = _bp.load_rules(expand(args.file))
+            context = {}
+            for part in args.context.split(","):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    context[k.strip()] = v.strip()
+            context.setdefault("tool", args.tool)
+            result = _bp.decide(rules, context)
+            result["audit"] = _bp.audit_line(result, context)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, str(e), code=2)
+    return _emit_ok(out, result, human=json.dumps(
+        result, ensure_ascii=False))
+
+
+def cmd_routine_guard(args, out):
+    """حارس روتينات: أرضية فاصل وسقف وإطفاء بعد إخفاق متكرر."""
+    from lib import routine_guard as _rg
+    guard = _rg.RoutineGuard(expand(args.file))
+    try:
+        if args.action == "add":
+            result = guard.add(args.name, args.interval,
+                               description=args.description)
+        elif args.action == "list":
+            result = guard.list_routines()
+        elif args.action == "record":
+            result = guard.record(args.name, ok=args.ok)
+        elif args.action == "enable":
+            result = guard.set_enabled(args.name, True)
+        else:  # disable
+            result = guard.set_enabled(args.name, False)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, str(e), code=2)
+    return _emit_ok(out, result, human=json.dumps(
+        result, ensure_ascii=False))
+
+
+def cmd_teach(args, out):
+    """تعليم إجراء باعتماد بشري + تسليم تحكم (OpenBot)."""
+    from lib import teach_handover as _th
+    store = _th.TeachStore(expand(args.file))
+    try:
+        if args.action == "record":
+            steps = [s for s in args.steps.split(";") if s.strip()]
+            result = store.record(args.name, steps, author=args.who)
+        elif args.action == "approve":
+            result = store.approve(args.name, version=args.version or None,
+                                   approved_by=args.who)
+        elif args.action == "show":
+            result = store.show(args.name)
+        elif args.action == "list":
+            result = store.list_procedures()
+        elif args.action == "guard":
+            result = store.guard_action(args.name)
+        else:  # handover-*
+            result = store.handover(
+                args.action.split("-", 1)[1], who=args.who,
+                reason=args.reason)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, str(e), code=2)
+    return _emit_ok(out, result, human=json.dumps(
+        result, ensure_ascii=False))
+
+
 def cmd_settings(cfg, args, out):
     """مركز إعدادات مجمّع للعرض — الأسرار محجوبة دائمًا."""
     from lib import settings_center as _settings
@@ -12465,6 +12792,150 @@ def main():
     p.add_argument("--scope", default="*")
     p.add_argument("--approved", action="store_true")
     p.add_argument("--denied", action="store_true")
+    p = sub.add_parser("governance",
+                       help="حوكمة وكلاء محلية: policy-check منح "
+                            "متعددة المستويات الأشد يفوز، "
+                            "access-request/list/decide طلبات وصول "
+                            "بقرار بشري، spend-report إنفاق لكل "
+                            "بوت/دور/فريق/شخص بحدود يوم/أسبوع/شهر، "
+                            "audit-export تصدير CEF للـSIEM، "
+                            "retention-plan خطة حذف جافة، ai-label "
+                            "وسم شفافية محتوى AI، skill-proposals "
+                            "اقتراح مهارات من نجاح متكرر")
+    p.add_argument("action", choices=[
+        "policy-check", "access-request", "access-list",
+        "access-decide", "spend-report", "audit-export",
+        "retention-plan", "ai-label", "ai-label-verify",
+        "skill-proposals"])
+    p.add_argument("--file", help="ملف قواعد/قيود/أحداث/تشغيلات")
+    p.add_argument("--tool", default="")
+    p.add_argument("--subjects", default="",
+                   help="bot=x,role=y,person=z,team=w")
+    p.add_argument("--subject-kind", default="bot",
+                   choices=["bot", "role", "person", "team"])
+    p.add_argument("--subject", default="")
+    p.add_argument("--reason", default="")
+    p.add_argument("--status")
+    p.add_argument("--request-id", type=int, default=0)
+    p.add_argument("--approve", action="store_true")
+    p.add_argument("--decided-by", default="")
+    p.add_argument("--ttl-seconds", type=int, default=0)
+    p.add_argument("--caps", default="",
+                   help="day=10,week=50,month=150")
+    p.add_argument("--max-age-days", type=int, default=0)
+    p.add_argument("--person", default="")
+    p.add_argument("--path")
+    p.add_argument("--generator", default="qisas-studio")
+    p.add_argument("--min-repeats", type=int, default=3)
+    # مسح CopilotKit/OpenBot (2026-12-13): حدود/روتينات/تعليم.
+    p = sub.add_parser("boundary",
+                       help="سياسة حدود بسياق كامل: check قرار "
+                            "forbid قبل permit فشل مغلق، what-if "
+                            "محاكاة قواعد على حالات، endpoint-check "
+                            "فحص نقطة نهاية وكيل، classify تصنيف "
+                            "أداة (المجهولة كتابة)")
+    p.add_argument("action", choices=[
+        "check", "what-if", "endpoint-check", "classify"])
+    p.add_argument("--file", help="ملف قواعد JSON (check/what-if)")
+    p.add_argument("--cases", help="ملف حالات JSON (what-if)")
+    p.add_argument("--tool", default="")
+    p.add_argument("--context", default="",
+                   help="tool=x,host=y,initiator=routine")
+    p.add_argument("--url", default="")
+    p.add_argument("--allow", default="",
+                   help="قائمة سماح مضيفين دقيقة بفواصل")
+    p = sub.add_parser("routine-guard",
+                       help="حارس روتينات مجدولة: add/list/record/"
+                            "enable/disable — أرضية فاصل 15 دقيقة، "
+                            "سقف 20 مفعّلًا، 10 إخفاقات متتالية "
+                            "تطفئ الروتين")
+    p.add_argument("action", choices=[
+        "add", "list", "record", "enable", "disable"])
+    p.add_argument("--file", default="runs/routine-guard.json")
+    p.add_argument("--name", default="")
+    p.add_argument("--interval", type=int, default=60,
+                   help="الفاصل بالدقائق (add)")
+    p.add_argument("--description", default="")
+    p.add_argument("--ok", action="store_true",
+                   help="record: التشغيل نجح")
+    p = sub.add_parser("teach",
+                       help="تعليم إجراء وتسليم تحكم: record خطوات "
+                            "مسودة، approve اعتماد بشري، show/list، "
+                            "handover-request/take/release/status، "
+                            "guard رفض أفعال البوت أثناء قيادة "
+                            "الإنسان")
+    p.add_argument("action", choices=[
+        "record", "approve", "show", "list", "guard",
+        "handover-request", "handover-take", "handover-release",
+        "handover-status"])
+    p.add_argument("--file", default="runs/teach-handover.json")
+    p.add_argument("--name", default="")
+    p.add_argument("--steps", default="",
+                   help="خطوات مفصولة بفاصلة منقوطة (record)")
+    p.add_argument("--who", default="",
+                   help="المؤلف/المعتمِد/السائق")
+    p.add_argument("--reason", default="")
+    p.add_argument("--version", type=int, default=0)
+    p = sub.add_parser("flow-graph",
+                       help="رسم حالة تصريحي: validate فحص تجميع، "
+                            "run تشغيل بخطوات فائقة ونقاط حفظ، "
+                            "resume استئناف مقاطعة بشرية، history "
+                            "نقاط الحفظ، fork سفر زمني من خطوة")
+    p.add_argument("action", choices=[
+        "validate", "run", "resume", "history", "fork"])
+    p.add_argument("--spec", help="ملف مواصفة الرسم JSON")
+    p.add_argument("--thread", default="")
+    p.add_argument("--to-thread", default="")
+    p.add_argument("--from-step", type=int, default=0)
+    p.add_argument("--input", default="{}")
+    p.add_argument("--resume", default="null")
+    p.add_argument("--max-steps", type=int, default=100)
+    p.add_argument("--root", default="runs/flow-graph")
+    # مسح CopilotKit (2026-12-13): أحداث وكيل-مستخدم وحالة مشتركة.
+    p = sub.add_parser("agent-ui",
+                       help="أنماط واجهة وكيلة: events فحص تدفق "
+                            "أحداث وإعادة حالة، diff/apply دلتا "
+                            "حالة مشتركة، spec تحقق واجهة توليدية "
+                            "ضد كتالوج، context سياق بصلاحية، "
+                            "trajectories اقتراحات مهارات بأدلة، "
+                            "suggestions رقائق من الحالة، "
+                            "protocol/patch/run-input/resume-check/"
+                            "capabilities/version/usage/messages/"
+                            "downgrade/sse أنماط AG-UI الرسمية")
+    p.add_argument("action", choices=[
+        "events", "diff", "apply", "spec", "context",
+        "trajectories", "suggestions", "protocol", "patch",
+        "run-input", "resume-check", "capabilities", "version",
+        "usage", "messages", "downgrade", "sse"])
+    p.add_argument("--file", help="ملف JSON/JSONL للأحداث أو المواصفة")
+    p.add_argument("--old", help="حالة قديمة JSON (diff)")
+    p.add_argument("--new", help="حالة جديدة JSON (diff)")
+    p.add_argument("--state", help="حالة JSON (apply/suggestions)")
+    p.add_argument("--delta", help="دلتا JSON (apply)")
+    p.add_argument("--min-support", type=int, default=3)
+    # مسح MCP (2026-12-13): اكتشاف/موارد/برومبتات/استنباط.
+    p = sub.add_parser("mcp-kit",
+                       help="أنماط MCP محلية: discover بيان "
+                            "اكتشاف بتلميحات أدوات، "
+                            "resource-match قوالب موارد URI، "
+                            "prompt قوالب بوسائط معلنة، "
+                            "elicitation-check مخطط استنباط "
+                            "مقيد بلا أسرار، paginate ترقيم "
+                            "بمؤشر، structured-check محتوى "
+                            "مهيكل، list-diff إشعار تغير")
+    p.add_argument("action", choices=[
+        "discover", "resource-match", "prompt",
+        "elicitation-check", "paginate", "structured-check",
+        "list-diff"])
+    p.add_argument("--file", help="ملف JSON للفحص")
+    p.add_argument("--template", help="قالب مورد URI أو برومبت")
+    p.add_argument("--uri", help="URI للمطابقة")
+    p.add_argument("--input", default="{}",
+                   help="وسائط البرومبت JSON")
+    p.add_argument("--declared", default="",
+                   help="وسائط معلنة مفصولة بفواصل")
+    p.add_argument("--cursor", default="")
+    p.add_argument("--page-size", type=int, default=50)
     p = sub.add_parser("settings",
                        help="مركز إعدادات مجمّع للعرض — الأسرار "
                             "محجوبة دائمًا")
@@ -12826,6 +13297,20 @@ def main():
         return cmd_board(args, _out)
     if args.cmd == "run-policy":
         return cmd_run_policy(args, _out)
+    if args.cmd == "flow-graph":
+        return cmd_flow_graph(args, _out)
+    if args.cmd == "governance":
+        return cmd_governance(args, _out)
+    if args.cmd == "boundary":
+        return cmd_boundary(args, _out)
+    if args.cmd == "routine-guard":
+        return cmd_routine_guard(args, _out)
+    if args.cmd == "teach":
+        return cmd_teach(args, _out)
+    if args.cmd == "agent-ui":
+        return cmd_agent_ui(args, _out)
+    if args.cmd == "mcp-kit":
+        return cmd_mcp_kit(args, _out, parser=ap)
     if args.cmd == "settings":
         return cmd_settings(cfg, args, _out)
     if args.cmd == "transcode":
