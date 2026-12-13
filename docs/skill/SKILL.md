@@ -41,6 +41,32 @@
 - `voice-clone sniff` — كشف صيغة ملف صوت من بايتاته
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py voice-clone sniff`
+- `local-ai` — أنماط خادم نماذج محلي (قراءة فقط بلا خادم/شبكة): estimate لتقدير ذاكرة نموذج وحكم ملاءمة RAM/VRAM، وrank لترتيب بنايات يقدر عليها الجهاز، وfit لفحص قدرة/وسائط قبل الإرسال، وrequest-check/error-parse لطلبات وأخطاء متوافقة OpenAI، وdiscovery-check/config-check/storage لفحص اكتشاف وإعداد وتخزين — تثبيت خادم أو تنزيل نموذج قرار مستقل
+  مثال: `python3 studio.py local-ai estimate --params-b 7 --quant q4_k_m --ram-gb 16`
+- `local-ai estimate` — تقدير ذاكرة نموذج وحكم ملاءمة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py local-ai estimate`
+- `local-ai rank` — ترتيب نماذج بملاءمة العتاد
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py local-ai rank`
+- `local-ai fit` — فحص قدرة/وسائط نموذج قبل الإرسال
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py local-ai fit`
+- `local-ai request-check` — تحقق طلب متوافق OpenAI قبل الإرسال
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py local-ai request-check`
+- `local-ai error-parse` — تحليل غلاف خطأ وتصنيفه
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py local-ai error-parse`
+- `local-ai discovery-check` — فحص بيان اكتشاف .well-known
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py local-ai discovery-check`
+- `local-ai config-check` — فحص إعداد نموذج YAML/JSON
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py local-ai config-check`
+- `local-ai storage` — تقرير تخزين نماذج من جرد JSON
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py local-ai storage`
 - `debug-config` — الإعداد الفعّال ومصدر كل قيمة (قراءة فقط) — مع --profile render/publish/review لعرض بروفايل بعينه، ومع --set KEY=VALUE لتجاوز قيمة من سطر الأوامر
   مثال: `python3 studio.py debug-config --profile render`
 - `protect` — فحص حماية المشروع — تقرير عربي واحد: سلامة الملفات + صلاحياتها + مسح الأسرار + آخر نسخة احتياطية (قراءة فقط، لا يحذف ولا يحجر)؛ ومعه فحص «حماية المشروع» داخل doctor

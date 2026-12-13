@@ -46,6 +46,8 @@ COMMANDS = [
      "python3 studio.py voice-roster validate --file config/voice-roster.example.yaml"),
     ("voice-clone", "استنساخ صوت (تجهيز محلي قراءة فقط): pack-check لفحص حزمة مقطع مرجعي 3–10ث + نصه الحرفي + إقرار موافقة (own/consented — بلا موافقة لا حزمة)، وtext-plan لتقطيع النص عند حدود الجمل، وsniff لكشف صيغة الناتج الفعلية من البايتات — بلا توليف وبلا شبكة",
      "python3 studio.py voice-clone pack-check --dir voices/my-voice"),
+    ("local-ai", "أنماط خادم نماذج محلي (قراءة فقط بلا خادم/شبكة): estimate لتقدير ذاكرة نموذج وحكم ملاءمة RAM/VRAM، وrank لترتيب بنايات يقدر عليها الجهاز، وfit لفحص قدرة/وسائط قبل الإرسال، وrequest-check/error-parse لطلبات وأخطاء متوافقة OpenAI، وdiscovery-check/config-check/storage لفحص اكتشاف وإعداد وتخزين — تثبيت خادم أو تنزيل نموذج قرار مستقل",
+     "python3 studio.py local-ai estimate --params-b 7 --quant q4_k_m --ram-gb 16"),
     ("redub", "إعادة دبلجة: سرد جديد على فيديو موجود — الفيديو يُنسخ بلا إعادة ترميز، والموسيقى تبقى بمستواها الأصلي (يحتاج بيان الفيديو stems)",
      "python3 studio.py redub --video out.mp4 --narration new.wav"),
     ("phoneme-coverage", "تغطية الفونيمات لنص التسجيل: يقيس تغطية أصوات العربية (34 فونيمًا) قبل التسجيل — too_short/zero_shot/trainable/excellent",

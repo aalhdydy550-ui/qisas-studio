@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+# Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
+# Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
+# Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
+"""أنماط خادم نماذج محلي — فحص وتقدير محلي فقط، بلا خادم وبلا شبكة.
+
+مسح LocalAI (2026-12-13): خادم MIT يشغّل نماذج مفتوحة محليًا
+بواجهة متوافقة OpenAI/Anthropic لكل الوسائط، مع معرض نماذج
+يرتّب البنايات التي يقدر عليها الجهاز، وقدرات/وسائط معلنة لكل
+نموذج، وتقدير VRAM، واكتشاف ‎.well-known‎، وأخطاء موحدة.
+الخادم نفسه وتنزيل النماذج قرار للمستخدم — أُعيد بناء الأنماط
+القابلة للتكييف من الصفر هنا كفحوص محلية قراءة فقط: تقدير
+ذاكرة، ترتيب ملاءمة عتاد، فحص قدرة/وسائط قبل الإرسال، تحقق
+طلبات متوافقة، تحليل أخطاء، فحص اكتشاف وإعداد نموذج وتخزين.
+"""
+import json
+import math
+import os
+
+# بتّات فعالة تقريبية لكل وزن حسب التكميم الشائع (GGUF).
+QUANT_BITS = {
+    "f32": 32.0, "f16": 16.0, "bf16": 16.0, "q8_0": 8.5,
+    "q6_k": 6.6, "q5_k_m": 5.7, "q5_0": 5.5, "q4_k_m": 4.9,
+    "q4_0": 4.5, "q3_k_m": 3.9, "q2_k": 3.4, "iq4_xs": 4.3,
+    "iq3_m": 3.7, "iq2_m": 2.7,
+}
+MODALITIES = ("text", "image", "audio", "video")
+CAPABILITIES = ("chat", "vision", "tools", "thinking", "transcript",
+                "tts", "embeddings", "rerank", "image", "video",
+                "music", "detection", "moderation")
+
+# خريطة نقاط نهاية متوافقة: الاسم → (method, path, حقول مطلوبة)
+ENDPOINTS = {
+    "chat": ("POST", "/v1/chat/completions", ("model", "messages")),
+    "completions": ("POST", "/v1/completions", ("model", "prompt")),
+    "embeddings": ("POST", "/v1/embeddings", ("model", "input")),
+    "images": ("POST", "/v1/images/generations", ("model", "prompt")),
+    "transcriptions": ("POST", "/v1/audio/transcriptions",
+                       ("model", "file")),
+    "speech": ("POST", "/v1/audio/speech", ("model", "input", "voice")),
+    "rerank": ("POST", "/v1/rerank", ("model", "query", "documents")),
+    "models": ("GET", "/v1/models", ()),
+    "capabilities": ("GET", "/v1/models/capabilities", ()),
+}
+
+
+class LocalAIError(Exception):
+    """خطأ فحص محلي برسالة عربية واضحة."""
+
+
+def _gb(nbytes):
+    return round(nbytes / (1024 ** 3), 2)
+
+
+def estimate_memory(params_b, quant="q4_k_m", context=8192,
+                    layers=None, kv_heads=None, head_dim=None,
+                    kv_bits=16, overhead_ratio=0.08):
+    """تقدير ذاكرة نموذج: أوزان + كاش KV + هامش تشغيل.
+
+    كاش KV الدقيق يحتاج طبقات/رؤوس KV/بُعد رأس؛ بلا ها يُقدَّر
+    بنطاق متحفظ من حجم النموذج ويُعلن كتقدير لا قياس.
+    """
+    if params_b <= 0:
+        raise LocalAIError("عدد المعلمات يجب أن يكون موجبًا (بالمليار)")
+    q = str(quant).lower()
+    if q not in QUANT_BITS:
+        raise LocalAIError(
+            "تكميم غير معروف: %s (المعروف: %s)"
+            % (quant, ", ".join(sorted(QUANT_BITS))))
+    if context <= 0:
+        raise LocalAIError("حجم السياق يجب أن يكون موجبًا")
+    weights = params_b * 1e9 * QUANT_BITS[q] / 8.0
+    assumptions = ["أوزان ≈ معلمات × %.1f بت/وزن" % QUANT_BITS[q]]
+    if layers and kv_heads and head_dim:
+        kv = 2 * layers * kv_heads * head_dim * context * kv_bits / 8.0
+        assumptions.append(
+            "كاش KV دقيق: 2×%d طبقة×%d رأس×%d بُعد×%d سياق×%d بت"
+            % (layers, kv_heads, head_dim, context, kv_bits))
+        kv_exact = True
+    else:
+        # تقدير متحفظ: ~0.5MB لكل 1K سياق لكل مليار معلمة (fp16).
+        kv = params_b * 0.5 * 1024 ** 2 * (context / 1024.0)
+        assumptions.append(
+            "كاش KV تقديري (بلا طبقات/رؤوس): 0.5MB/1K سياق/مليار")
+        kv_exact = False
+    overhead = (weights + kv) * overhead_ratio
+    total = weights + kv + overhead
+    return {
+        "params_b": params_b, "quant": q, "context": context,
+        "weights_gb": _gb(weights), "kv_cache_gb": _gb(kv),
+        "kv_exact": kv_exact, "overhead_gb": _gb(overhead),
+        "total_gb": _gb(total), "assumptions": assumptions,
+    }
+
+
+def fit_verdict(estimate, ram_gb=None, vram_gb=None):
+    """حكم ملاءمة: GPU كامل / CPU / لا يكفي — بهامش أمان 10%."""
+    total = estimate["total_gb"]
+    need = round(total * 1.10, 2)
+    if vram_gb and vram_gb >= need:
+        verdict = "gpu"
+        note = "يدخل VRAM كاملًا بهامش أمان (يحتاج %.2fGB)" % need
+    elif ram_gb and ram_gb >= need:
+        verdict = "cpu"
+        note = ("يدخل RAM (CPU أو تفريغ جزئي) بهامش أمان "
+                "(يحتاج %.2fGB) — أبطأ من GPU" % need)
+    elif ram_gb or vram_gb:
+        verdict = "no"
+        note = ("لا يكفي: يحتاج %.2fGB بهامش أمان — جرّب تكميمًا "
+                "أصغر أو سياقًا أقصر أو نموذجًا أصغر" % need)
+    else:
+        verdict = "unknown"
+        note = "مرّر --ram-gb و/أو --vram-gb لحكم ملاءمة"
+    return {"verdict": verdict, "needed_gb": need, "note": note}
+
+
+def rank_models(models, ram_gb=None, vram_gb=None, context=8192):
+    """ترتيب بنايات يقدر عليها الجهاز أولًا (نمط معرض النماذج).
+
+    كل عنصر: name, params_b, quant. القابلة للتشغيل أولًا،
+    وداخلها الأكبر معلمات أولًا (جودة أعلى ما دامت تدخل).
+    """
+    if not isinstance(models, list) or not models:
+        raise LocalAIError("قائمة النماذج فارغة أو ليست قائمة")
+    rows = []
+    for m in models:
+        if not isinstance(m, dict) or not m.get("name") \
+                or not m.get("params_b"):
+            raise LocalAIError(
+                "كل نموذج يحتاج name وparams_b: %r" % (m,))
+        est = estimate_memory(float(m["params_b"]),
+                              m.get("quant", "q4_k_m"),
+                              int(m.get("context", context)))
+        fit = fit_verdict(est, ram_gb, vram_gb)
+        rows.append({"name": m["name"], "params_b": m["params_b"],
+                     "quant": est["quant"], "total_gb": est["total_gb"],
+                     "verdict": fit["verdict"], "note": fit["note"]})
+    order = {"gpu": 0, "cpu": 1, "unknown": 2, "no": 3}
+    rows.sort(key=lambda r: (order[r["verdict"]], -r["params_b"]))
+    return {"ranked": rows,
+            "runnable": [r["name"] for r in rows
+                         if r["verdict"] in ("gpu", "cpu")]}
+
+
+def check_fit(model, need=None, inputs=(), outputs=(), context=None):
+    """فحص قدرة/وسائط نموذج قبل الإرسال (نمط models/capabilities).
+
+    يقرر: ينفع مباشرة، أم يحتاج تحويلًا/تفريغًا أولًا، أم لا.
+    """
+    if not isinstance(model, dict) or not model.get("id"):
+        raise LocalAIError("بيان النموذج يحتاج id على الأقل")
+    caps = model.get("capabilities") or []
+    in_mods = model.get("input_modalities") or ["text"]
+    out_mods = model.get("output_modalities") or ["text"]
+    problems, conversions = [], []
+    if need and need not in caps:
+        problems.append("القدرة «%s» غير معلنة (المعلن: %s)"
+                        % (need, ", ".join(caps) or "لا شيء"))
+    for mod in inputs:
+        if mod not in MODALITIES:
+            problems.append("وسيط إدخال غير معروف: %s" % mod)
+        elif mod not in in_mods:
+            if mod == "audio" and "text" in in_mods:
+                conversions.append(
+                    "الصوت يحتاج تفريغًا نصيًا قبل هذا النموذج")
+            elif mod == "image" and "text" in in_mods:
+                conversions.append(
+                    "الصورة تحتاج وصفًا/OCR نصيًا قبل هذا النموذج")
+            else:
+                problems.append("النموذج لا يقبل إدخال %s (يقبل: %s)"
+                                % (mod, ", ".join(in_mods)))
+    for mod in outputs:
+        if mod not in out_mods:
+            problems.append("النموذج لا ينتج %s (ينتج: %s)"
+                            % (mod, ", ".join(out_mods)))
+    ctx = model.get("context_size")
+    if context and ctx and context > ctx:
+        problems.append("السياق المطلوب %d أكبر من المعلن %d"
+                        % (context, ctx))
+    verdict = "no" if problems else (
+        "convert-first" if conversions else "direct")
+    return {"model": model["id"], "verdict": verdict,
+            "problems": problems, "conversions": conversions}
+
+
+def check_request(endpoint, payload):
+    """تحقق طلب متوافق OpenAI قبل الإرسال لأي خادم محلي."""
+    if endpoint not in ENDPOINTS:
+        raise LocalAIError("نقطة نهاية غير معروفة: %s (المعروف: %s)"
+                           % (endpoint, ", ".join(sorted(ENDPOINTS))))
+    method, path, required = ENDPOINTS[endpoint]
+    if not isinstance(payload, dict):
+        raise LocalAIError("حمولة الطلب يجب أن تكون كائن JSON")
+    problems = ["حقل مطلوب غائب: %s" % f for f in required
+                if payload.get(f) in (None, "", [])]
+    if endpoint == "chat" and isinstance(payload.get("messages"), list):
+        for i, msg in enumerate(payload["messages"]):
+            if not isinstance(msg, dict) or not msg.get("role") \
+                    or "content" not in msg:
+                problems.append(
+                    "رسالة %d بلا role/content" % (i + 1))
+    if endpoint == "rerank":
+        top_n = payload.get("top_n")
+        if top_n is not None and (not isinstance(top_n, int)
+                                  or top_n < 1):
+            problems.append("top_n يجب أن يكون عددًا صحيحًا ≥ 1")
+    return {"endpoint": endpoint, "method": method, "path": path,
+            "ok": not problems, "problems": problems}
+
+
+def parse_error(payload, status=None, retry_after=None):
+    """تحليل غلاف خطأ (OpenAI/Anthropic/OpenResponses) وتصنيفه."""
+    if not isinstance(payload, dict):
+        raise LocalAIError("غلاف الخطأ يجب أن يكون كائن JSON")
+    err = payload.get("error") if isinstance(
+        payload.get("error"), dict) else {}
+    message = err.get("message") or payload.get("message") or ""
+    etype = err.get("type") or ""
+    code = err.get("code", status)
+    fmt = "anthropic" if payload.get("type") == "error" else (
+        "openai-compatible" if err else "unknown")
+    try:
+        status_i = int(status if status is not None else code)
+    except (TypeError, ValueError):
+        status_i = None
+    retryable = status_i in (429, 503) or etype == "rate_limit_error"
+    if status_i == 429:
+        action = "ازدحام/حد معدل — انتظر Retry-After ثم أعد"
+    elif status_i == 503:
+        action = "لا عقدة جاهزة/تحميل بارد — قابل لإعادة بعد انتظار"
+    elif status_i in (401, 403):
+        action = "مصادقة/صلاحية — أصلح المفتاح أو الصلاحية، لا تعيد"
+    elif status_i and 400 <= status_i < 500:
+        action = "طلب خاطئ — أصلح الحمولة أو اسم النموذج، لا تعيد كما هو"
+    elif status_i and status_i >= 500:
+        action = "فشل محرك/خادم — سجّل وجرّب نموذجًا/محركًا آخر"
+    else:
+        action = "حالة غير معروفة — اقرأ الرسالة"
+    return {"format": fmt, "status": status_i, "type": etype,
+            "message": message, "retryable": retryable,
+            "retry_after": retry_after, "action": action}
+
+
+def check_discovery(doc):
+    """فحص بيان اكتشاف ‎.well-known‎: نقاط وقدرات معلنة.
+
+    الاكتشاف لا يمنح وصولًا — النقاط المعلنة قد تتطلب مصادقة.
+    """
+    if not isinstance(doc, dict):
+        raise LocalAIError("بيان الاكتشاف يجب أن يكون كائن JSON")
+    endpoints = doc.get("endpoints") or {}
+    caps = doc.get("capabilities") or {}
+    problems, warnings = [], []
+    if not endpoints:
+        problems.append("لا نقاط نهاية معلنة")
+    for name, path in endpoints.items():
+        if not isinstance(path, str) or not path.startswith("/"):
+            problems.append("مسار نقطة %s غير صالح: %r" % (name, path))
+    if not doc.get("version"):
+        warnings.append("لا إصدار معلن في البيان")
+    warnings.append(
+        "الاكتشاف لا يمنح وصولًا: النقاط المعلنة قد تتطلب مصادقة")
+    return {"version": doc.get("version"),
+            "endpoints": sorted(endpoints),
+            "capabilities_on": sorted(k for k, v in caps.items() if v),
+            "capabilities_off": sorted(
+                k for k, v in caps.items() if not v),
+            "ok": not problems, "problems": problems,
+            "warnings": warnings}
+
+
+def check_model_config(cfg):
+    """فحص إعداد نموذج YAML/JSON قبل أي خادم (name/backend/...)."""
+    if not isinstance(cfg, dict):
+        raise LocalAIError("إعداد النموذج يجب أن يكون كائنًا")
+    problems, warnings = [], []
+    if not cfg.get("name"):
+        problems.append("name غائب — هو ما يطلبه العميل في حقل model")
+    if not cfg.get("backend"):
+        problems.append("backend غائب — المحرك الذي سيشغّل النموذج")
+    params = cfg.get("parameters") or {}
+    if not isinstance(params, dict) or not params.get("model"):
+        problems.append("parameters.model غائب — ملف/معرّف النموذج")
+    ctx = cfg.get("context_size")
+    if ctx is not None and (not isinstance(ctx, int) or ctx == 0
+                            or ctx < -1):
+        problems.append("context_size غير صالح: %r" % (ctx,))
+    gpu_layers = cfg.get("gpu_layers")
+    if gpu_layers is None:
+        warnings.append(
+            "gpu_layers غير مضبوط — في خوادم محلية كثيرة الافتراضي "
+            "CPU فقط، اضبطه صراحة إن أردت GPU")
+    elif not isinstance(gpu_layers, int) or gpu_layers < 0:
+        problems.append("gpu_layers غير صالح: %r" % (gpu_layers,))
+    temp = params.get("temperature") if isinstance(params, dict) else None
+    if temp is not None and not (0 <= temp <= 2):
+        problems.append("temperature خارج 0–2: %r" % (temp,))
+    return {"name": cfg.get("name"), "backend": cfg.get("backend"),
+            "ok": not problems, "problems": problems,
+            "warnings": warnings}
+
+
+def storage_report(inventory):
+    """تقرير تخزين نماذج: حجم لكل نموذج، مشترك مقسوم، مفقود.
+
+    المدخل: {"models": [{"name":..., "files":[{"path":...,
+    "size_bytes":..., "exists":bool}]}]}
+    """
+    models = (inventory or {}).get("models")
+    if not isinstance(models, list) or not models:
+        raise LocalAIError("جرد التخزين يحتاج قائمة models غير فارغة")
+    refs = {}
+    for m in models:
+        for f in m.get("files") or []:
+            refs.setdefault(f.get("path"), []).append(m.get("name"))
+    rows, missing = [], []
+    for m in models:
+        own = shared = 0
+        for f in m.get("files") or []:
+            size = int(f.get("size_bytes") or 0)
+            n = len(refs.get(f.get("path")) or [1])
+            if f.get("exists") is False:
+                missing.append({"model": m.get("name"),
+                                "path": f.get("path")})
+                continue
+            if n > 1:
+                shared += size / n
+            else:
+                own += size
+        rows.append({"name": m.get("name"),
+                     "own_gb": _gb(own), "shared_gb": _gb(shared),
+                     "total_gb": _gb(own + shared)})
+    return {"models": rows, "missing": missing,
+            "total_gb": round(sum(r["total_gb"] for r in rows), 2)}
+
+
+def load_json_file(path):
+    if not path or not os.path.isfile(path):
+        raise LocalAIError("الملف غير موجود: %s" % (path or "—"))
+    with open(path, encoding="utf-8") as fh:
+        try:
+            return json.load(fh)
+        except json.JSONDecodeError as e:
+            raise LocalAIError(
+                "JSON غير صالح في %s (سطر %d، عمود %d)"
+                % (path, e.lineno, e.colno))
+
+
+def load_config_file(path):
+    if not path or not os.path.isfile(path):
+        raise LocalAIError("الملف غير موجود: %s" % (path or "—"))
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    if path.endswith((".yaml", ".yml")):
+        try:
+            import yaml
+        except ImportError:
+            raise LocalAIError("PyYAML غير متاح لقراءة YAML")
+        try:
+            return yaml.safe_load(text)
+        except Exception as e:
+            raise LocalAIError("YAML غير صالح في %s: %s" % (path, e))
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise LocalAIError("JSON غير صالح في %s (سطر %d، عمود %d)"
+                           % (path, e.lineno, e.colno))

@@ -723,7 +723,7 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
 _READONLY_COMMANDS = ("version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
                      "tools-compact", "agent-ui", "mcp-kit",
-                     "voice-clone") + _NEW_COMMANDS
+                     "voice-clone", "local-ai") + _NEW_COMMANDS
 
 
 def _is_readonly_invocation(args):
@@ -2944,6 +2944,116 @@ def cmd_voice_clone(args, out):
             out.result(report, human_lines=lines)
             return 0
     except _vc.VoiceCloneError as e:
+        out.result({"ok": False, "error": str(e)},
+                   human_lines=["FAIL: %s" % e])
+        return 1
+    except OSError as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["FAIL: %s" % _friendly_error(e)])
+        return 1
+    return 2
+
+
+def cmd_local_ai(args, out):
+    """local-ai — أنماط خادم نماذج محلي: فحص/تقدير محلي قراءة فقط.
+
+    estimate/rank/fit/request-check/error-parse/discovery-check/
+    config-check/storage — بلا خادم وبلا شبكة وبلا تنزيل نماذج؛
+    تثبيت خادم أو نموذج قرار مستقل للمستخدم.
+    """
+    from lib import local_ai as _la
+    try:
+        action = args.local_ai_cmd
+        if action == "estimate":
+            est = _la.estimate_memory(
+                args.params_b, args.quant, args.context,
+                layers=args.layers, kv_heads=args.kv_heads,
+                head_dim=args.head_dim)
+            fit = _la.fit_verdict(est, args.ram_gb, args.vram_gb)
+            report = dict(est, fit=fit)
+            lines = ["التقدير: %.2fGB إجمالًا (أوزان %.2f + KV %.2f"
+                     " + هامش %.2f) — %s"
+                     % (est["total_gb"], est["weights_gb"],
+                        est["kv_cache_gb"], est["overhead_gb"],
+                        fit["note"])]
+            lines.extend("افتراض: %s" % a for a in est["assumptions"])
+            out.result(report, human_lines=lines)
+            return 0
+        if action == "rank":
+            data = _la.load_json_file(args.file)
+            models = data.get("models") if isinstance(data, dict) else data
+            report = _la.rank_models(models, args.ram_gb, args.vram_gb,
+                                     args.context)
+            lines = ["القابلة للتشغيل: %s"
+                     % (", ".join(report["runnable"]) or "لا شيء")]
+            lines.extend("%s (%sB %s): %.2fGB — %s"
+                         % (r["name"], r["params_b"], r["quant"],
+                            r["total_gb"], r["verdict"])
+                         for r in report["ranked"])
+            out.result(report, human_lines=lines)
+            return 0
+        if action == "fit":
+            model = _la.load_json_file(args.file)
+            report = _la.check_fit(
+                model, need=args.need,
+                inputs=[x for x in (args.input or "").split(",") if x],
+                outputs=[x for x in (args.output or "").split(",") if x],
+                context=args.context)
+            lines = ["الحكم: %s لنموذج %s"
+                     % (report["verdict"], report["model"])]
+            lines.extend("مشكلة: %s" % p for p in report["problems"])
+            lines.extend("تحويل أولًا: %s" % c
+                         for c in report["conversions"])
+            out.result(report, human_lines=lines)
+            return 0 if report["verdict"] != "no" else 1
+        if action == "request-check":
+            payload = _la.load_json_file(args.file)
+            report = _la.check_request(args.endpoint, payload)
+            lines = ["%s %s — %s" % (report["method"], report["path"],
+                     "صالح" if report["ok"] else "غير صالح")]
+            lines.extend("مشكلة: %s" % p for p in report["problems"])
+            out.result(report, human_lines=lines)
+            return 0 if report["ok"] else 1
+        if action == "error-parse":
+            payload = _la.load_json_file(args.file)
+            report = _la.parse_error(payload, args.status,
+                                     args.retry_after)
+            lines = ["خطأ %s (%s): %s — %s"
+                     % (report["status"], report["format"],
+                        report["message"] or "بلا رسالة",
+                        report["action"])]
+            out.result(report, human_lines=lines)
+            return 0
+        if action == "discovery-check":
+            report = _la.check_discovery(_la.load_json_file(args.file))
+            lines = ["اكتشاف %s: %d نقطة، قدرات مفعّلة: %s"
+                     % (report["version"] or "بلا إصدار",
+                        len(report["endpoints"]),
+                        ", ".join(report["capabilities_on"]) or "لا شيء")]
+            lines.extend("مشكلة: %s" % p for p in report["problems"])
+            lines.extend("تحذير: %s" % w for w in report["warnings"])
+            out.result(report, human_lines=lines)
+            return 0 if report["ok"] else 1
+        if action == "config-check":
+            report = _la.check_model_config(
+                _la.load_config_file(args.file))
+            lines = ["إعداد %s (%s): %s"
+                     % (report["name"], report["backend"],
+                        "صالح" if report["ok"] else "غير صالح")]
+            lines.extend("مشكلة: %s" % p for p in report["problems"])
+            lines.extend("تحذير: %s" % w for w in report["warnings"])
+            out.result(report, human_lines=lines)
+            return 0 if report["ok"] else 1
+        if action == "storage":
+            report = _la.storage_report(_la.load_json_file(args.file))
+            lines = ["التخزين الإجمالي: %.2fGB، مفقود: %d"
+                     % (report["total_gb"], len(report["missing"]))]
+            lines.extend("%s: %.2fGB (خاص %.2f + مشترك %.2f)"
+                         % (r["name"], r["total_gb"], r["own_gb"],
+                            r["shared_gb"]) for r in report["models"])
+            out.result(report, human_lines=lines)
+            return 0
+    except _la.LocalAIError as e:
         out.result({"ok": False, "error": str(e)},
                    human_lines=["FAIL: %s" % e])
         return 1
@@ -10787,6 +10897,54 @@ def main():
     p_sniff = vc.add_parser("sniff",
                             help="كشف صيغة ملف صوت من بايتاته")
     p_sniff.add_argument("--file", required=True, help="ملف الصوت")
+
+    p = sub.add_parser("local-ai",
+                       help="أنماط خادم نماذج محلي: تقدير ذاكرة وترتيب "
+                            "ملاءمة وفحص قدرات/طلبات/أخطاء/اكتشاف/"
+                            "إعداد/تخزين — محلي قراءة فقط بلا خادم")
+    la = p.add_subparsers(dest="local_ai_cmd", required=True)
+    p_est = la.add_parser("estimate", help="تقدير ذاكرة نموذج وحكم ملاءمة")
+    p_est.add_argument("--params-b", type=float, required=True,
+                       help="المعلمات بالمليار")
+    p_est.add_argument("--quant", default="q4_k_m", help="التكميم")
+    p_est.add_argument("--context", type=int, default=8192,
+                       help="حجم السياق")
+    p_est.add_argument("--ram-gb", type=float, default=None)
+    p_est.add_argument("--vram-gb", type=float, default=None)
+    p_est.add_argument("--layers", type=int, default=None)
+    p_est.add_argument("--kv-heads", type=int, default=None)
+    p_est.add_argument("--head-dim", type=int, default=None)
+    p_rank = la.add_parser("rank", help="ترتيب نماذج بملاءمة العتاد")
+    p_rank.add_argument("--file", required=True,
+                        help="JSON: قائمة أو {models:[...]}")
+    p_rank.add_argument("--ram-gb", type=float, default=None)
+    p_rank.add_argument("--vram-gb", type=float, default=None)
+    p_rank.add_argument("--context", type=int, default=8192)
+    p_fit = la.add_parser("fit", help="فحص قدرة/وسائط نموذج قبل الإرسال")
+    p_fit.add_argument("--file", required=True, help="JSON بيان النموذج")
+    p_fit.add_argument("--need", default=None, help="قدرة مطلوبة")
+    p_fit.add_argument("--input", default=None,
+                       help="وسائط إدخال بفواصل: text,image,audio")
+    p_fit.add_argument("--output", default=None,
+                       help="وسائط إخراج بفواصل")
+    p_fit.add_argument("--context", type=int, default=None)
+    p_req = la.add_parser("request-check",
+                          help="تحقق طلب متوافق OpenAI قبل الإرسال")
+    p_req.add_argument("--endpoint", required=True,
+                       help="chat/embeddings/images/speech/rerank/...")
+    p_req.add_argument("--file", required=True, help="JSON الحمولة")
+    p_err = la.add_parser("error-parse", help="تحليل غلاف خطأ وتصنيفه")
+    p_err.add_argument("--file", required=True, help="JSON الخطأ")
+    p_err.add_argument("--status", type=int, default=None)
+    p_err.add_argument("--retry-after", default=None)
+    p_dis = la.add_parser("discovery-check",
+                          help="فحص بيان اكتشاف .well-known")
+    p_dis.add_argument("--file", required=True)
+    p_cfg = la.add_parser("config-check",
+                          help="فحص إعداد نموذج YAML/JSON")
+    p_cfg.add_argument("--file", required=True)
+    p_sto = la.add_parser("storage", help="تقرير تخزين نماذج من جرد JSON")
+    p_sto.add_argument("--file", required=True)
     p = sub.add_parser("debug-config",
                        help="الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)")
     p.add_argument("--profile", default=None,
@@ -13295,6 +13453,8 @@ def main():
         return cmd_voice_roster(args, _out)
     if args.cmd == "voice-clone":
         return cmd_voice_clone(args, _out)
+    if args.cmd == "local-ai":
+        return cmd_local_ai(args, _out)
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
     # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":
