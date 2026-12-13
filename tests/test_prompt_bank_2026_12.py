@@ -62,6 +62,24 @@ class TestPromptBank(unittest.TestCase):
         with self.assertRaises(ValueError):
             pb.check_bank({"prompts": []})
 
+    def test_expansion_patterns_clean_and_searchable(self):
+        # توسعة الأنماط الهيكلية 2026-12-13: دور+سياق+قيود+
+        # مخرجات، صورة طبقات ثنائية اللغة، فئة بيانات جديدة.
+        items = pb.templates()
+        self.assertGreaterEqual(len(items), 70)
+        self.assertIn("بيانات", pb.categories())
+        self.assertTrue(pb.check_bank(items)["ok"])
+        layered = {t["id"] for t in pb.search("طبقات")}
+        self.assertEqual(layered,
+                         {"image-layered-ar", "image-layered-en"})
+        text = pb.render("role-brief",
+                         {"الدور": "محرر قصص", "السياق": "صفحة قصص",
+                          "المهمة": "مراجعة هوك", "القيود": "سطران",
+                          "شكل_المخرجات": "قائمة"})
+        self.assertNotIn("{", text)
+        for t in items:
+            self.assertTrue(t["variables"], t["id"])
+
 
 if __name__ == "__main__":
     unittest.main()
