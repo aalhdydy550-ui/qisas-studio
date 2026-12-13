@@ -1,3 +1,6 @@
+<!-- Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui) -->
+<!-- Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE. -->
+<!-- Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md. -->
 # تقييم AlphaCLI / AlphaCode — هندسة عكسية + فرز لمشروع qisas-studio
 
 > تاريخ التقييم: 2026-11-23 — النسخة المدروسة: **1.1.19** (commit ‏`3d240a9417454de91911ee2da723a94aa1782cb9` بتاريخ 2026-11-22، استُنسخت إلى `~/workspace/alphacli-eval/repo/`)

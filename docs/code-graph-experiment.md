@@ -1,3 +1,6 @@
+<!-- Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui) -->
+<!-- Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE. -->
+<!-- Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md. -->
 # تجربة الرسم المعرفي للكود — تقييم الاعتماد أو الإبقاء تجربة
 
 **الجولة:** Ibrahim ‏v0.1.67 — المهمة T6 (المرحلة 6: ملحق Graphify)
