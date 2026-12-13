@@ -177,6 +177,12 @@ def load_recipe(recipes_dir, name):
         raise RecipeError("لا توجد وصفة باسم: %s" % name)
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
+    # Skip leading HTML comments (license headers) before the YAML frontmatter.
+    while text.startswith("<!--"):
+        close = text.find("-->")
+        if close < 0:
+            break
+        text = text[close + 3:].lstrip("\n")
     if not text.startswith("---\n"):
         raise RecipeError("ملف الوصفة %s بلا واجهة YAML." % slug)
     end = text.find("\n---\n", 4)
