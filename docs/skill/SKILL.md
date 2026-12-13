@@ -236,14 +236,29 @@
   مثال: `python3 studio.py shorts-cut --video long.mp4 --count 3`
 - `balance` — توقع رصيد Veo بالأيام: كم يوم يكفي + تاريخ النفاد + توصية — من الرصيد المسجَّل في الإعداد وليس حيًا من API — ويُعرض عمر الرقم دائمًا بجانب القيمة، ورصيد أقدم من 24 ساعة يُحذَّر منه، وعمر مجهول (بلا updated_at) أو أقدم من 7 أيام يُحذَّر منه صراحةً؛ ومع --record N --video NAME تسجيل إنفاق فعلي بعد توليد Flow (يسجَّل معه وقت التحديث)، و--history عرض السجل؛ ومع --cap N سقف إنفاق لكل توليد Veo (0 يلغي السقف) — أي توليد متوقع فوقه يُرفض تلقائيًا؛ ومع --set N ضبط الرصيد المسجَّل مع ختم وقت التحديث بتوقيت القاهرة الآن
   مثال: `python3 studio.py balance --cap 200`
-- `approval` — مستويات الموافقة: approval show يعرض المستوى والوضع والمنح، وapproval set يضبط المستوى (ask/edits/auto/full/custom) أو الوضع (normal/read-and-draft)
-  مثال: `python3 studio.py approval show`
+- `approval` — مستويات الموافقة وحارس المراجعة: approval show يعرض المستوى والوضع والمنح، وapproval set يضبط المستوى (ask/edits/auto/full/custom) أو الوضع (normal/read-and-draft)، وapproval guidance إرشاد مراجعة لكل دور (≤2400 حرف، لا يمنح وصولًا)، وapproval breaker قاطع الرفض المتكرر (status/reset/deny — المقطوع يوقف الموافقة التلقائية)، وapproval parked صندوق الأسئلة غير المراقبة (list/resolve)
+  مثال: `python3 studio.py approval breaker status`
 - `approval show` — اعرض مستوى الموافقة والوضع والمنح
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py approval show`
 - `approval set` — اضبط مستوى الموافقة أو الوضع
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py approval set`
+- `approval guidance` — إرشاد مراجعة لكل دور: عرض، أو ضبط بـ--role و--text (≤2400 حرف، لا يمنح وصولًا)
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py approval guidance`
+- `approval breaker` — قاطع الرفض المتكرر: status|reset|deny
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py approval breaker`
+- `approval parked` — صندوق الأسئلة غير المراقبة: list|resolve
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py approval parked`
+- `approval parked list` — اعرض الأسئلة المركونة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py approval parked list`
+- `approval parked resolve` — حلّ سؤالًا مركونًا
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py approval parked resolve`
 - `team` — ملف الفريق الإعلاني: team apply يطبع الخطة ثم يطبّق ملف team.yaml (مع --dry-run للخطة فقط)، وteam check يفحص هل سيتغيّر شيء (خروج 6 إن نعم)، وteam export يصدّر الحالة المحفوظة للفريق
   مثال: `python3 studio.py team export`
 - `team apply` — اطبع الخطة ثم طبّق ملف فريق
@@ -549,6 +564,8 @@
   مثال: `python3 studio.py quote-video --quote 5 --illustration story.jpg --out quote-05.mp4`
 - `trend-watch` — مراقبة ترند/منافسين: قصص رائجة جديدة من قائمة فيديوهات عامة، بفلتر كلمات مقتبسة وإزالة تكرار مقابل الطابور — لاستلهام قصص أصلية، بلا تنزيل
   مثال: `python3 studio.py trend-watch --videos-file trends.json --queue-file queue.md --keywords "قصة حقيقية"`
+- `yt-research` — بحث يوتيوب نظيف بلا شبكة ولا حساب: questions تعدين أسئلة الجمهور المتكررة من تعليقات تملكها، وtranscript هضم نص SRT/VTT بالتوقيت لفصول وجمل مفتاحية، وquota دفتر حصص ساعة/يوم UTC
+  مثال: `python3 studio.py yt-research questions --file comments.json`
 - `settings` — مركز إعدادات مجمّع للعرض (ذكاء/فيديو/نشر/مسارات) — الأسرار محجوبة دائمًا؛ و--group لمجموعة واحدة
   مثال: `python3 studio.py settings --group "النشر والحسابات"`
 - `transcode` — ترميز فيديو بسلسلة مسارات احتياطية libx264 ثم libx265 ثم mpeg4 مع سجل محاولات وتحقق ffprobe

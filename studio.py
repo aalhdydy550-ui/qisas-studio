@@ -721,7 +721,7 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
                  # (جولة أنماط v0.1.68): بلا استرداد بيئة وبلا خادم.
                  "check-job", "show-latest", "rank-ideas")
 _READONLY_COMMANDS = ("version", "schema", "settings",
-                     "trend-watch", "compress-output",
+                     "trend-watch", "compress-output", "yt-research",
                      "tools-compact") + _NEW_COMMANDS
 
 
@@ -745,6 +745,16 @@ def _is_readonly_invocation(args):
         return getattr(args, "puppet_cmd", None) == "poses"
     if args.cmd == "stage-gate":
         return getattr(args, "gate_cmd", None) == "status"
+    if args.cmd == "approval":
+        sub = getattr(args, "approval_cmd", None)
+        if sub == "show":
+            return True
+        if sub == "guidance":
+            return getattr(args, "text", None) is None
+        if sub == "breaker":
+            return getattr(args, "breaker_cmd", "status") == "status"
+        if sub == "parked":
+            return getattr(args, "parked_cmd", None) in (None, "list")
     return False
 # "schema" قراءة فقط: يبني المحلل ويطبع JSON — بلا استرداد بيئة
 # ولا فحص أدوات حماية ولا تشغيل خادم؛ وإلا كسر تحذير البيئة
@@ -7981,6 +7991,8 @@ def cmd_approval(args, out):
     if args.approval_cmd == "show":
         state = _approval.show()
         return _approval_show_result(state, out)
+    if args.approval_cmd in ("guidance", "breaker", "parked"):
+        return _cmd_approval_review_guard(args, out)
     gate = _approval.ApprovalGate()
     changed = []
     try:
@@ -8016,6 +8028,69 @@ def cmd_approval(args, out):
         "ما تغيّر: %s" % "، ".join(changed),
     ])
     return 0
+
+
+def _cmd_approval_review_guard(args, out):
+    """approval guidance|breaker|parked — حارس المراجعة (OpenWorker).
+
+    guidance: إرشاد مراجعة لكل دور (≤2400 حرف، لا يمنح وصولًا).
+    breaker: قاطع الرفض المتكرر (status/reset/deny).
+    parked: صندوق الأسئلة غير المراقبة (list/resolve).
+    """
+    from lib import review_guard as _rg
+    try:
+        if args.approval_cmd == "guidance":
+            if getattr(args, "role", None) and \
+                    getattr(args, "text", None) is not None:
+                entry = _rg.set_guidance(args.role, args.text)
+                out.result(entry, human_lines=[
+                    "إرشاد الدور %s: %s" % (
+                        args.role,
+                        "مُسح" if entry.get("cleared")
+                        else "حُفظ (بصمة %s، لا يمنح وصولًا)"
+                        % entry["fingerprint"])])
+                return 0
+            data = _rg.get_guidance(getattr(args, "role", None))
+            if getattr(args, "role", None):
+                data = {args.role: data} if data else {}
+            out.result({"guidance": data}, human_lines=[
+                "إرشادات مراجعة: %d دور" % len(data)] + [
+                "%s: %s" % (r, e["text"][:80])
+                for r, e in sorted(data.items())])
+            return 0
+        if args.approval_cmd == "breaker":
+            action = getattr(args, "breaker_cmd", None) or "status"
+            if action == "reset":
+                status = _rg.reset_breaker()
+            elif action == "deny":
+                status = _rg.record_denial()
+            else:
+                status = _rg.breaker_status()
+            out.result({"breaker": status}, human_lines=[
+                "قاطع الرفض المتكرر: %s (رفض متتالٍ %d/%d)" % (
+                    "مقطوع — الموافقة التلقائية موقوفة"
+                    if status["tripped"] else "سليم",
+                    status["consecutive_denials"],
+                    status["threshold"])])
+            return 0
+        # parked
+        action = getattr(args, "parked_cmd", None) or "list"
+        if action == "resolve":
+            item = _rg.resolve_parked(
+                args.item_id, args.resolution,
+                context=getattr(args, "context", None))
+            out.result({"parked": item}, human_lines=[
+                "حُلّ %s: %s (%s)" % (item["id"], item["action"],
+                                      item["resolution"])])
+            return 0
+        items = _rg.list_parked()
+        out.result({"parked": items}, human_lines=[
+            "أسئلة مركونة بانتظار إنسان: %d" % len(items)] + [
+            "%s: %s (%s) — %s" % (i["id"], i["action"], i["scope"],
+                                  i["reason"]) for i in items])
+        return 0
+    except _rg.ReviewGuardError as e:
+        return out.error(str(e), code=2)
 
 
 def _approval_show_result(state, out):
@@ -9715,6 +9790,42 @@ def cmd_trend_watch(args, out):
         mode=args.mode, watch_channels=channels,
         top_n=args.top_n)
     return _emit_ok(out, result, human=_tw.format_report(result))
+
+
+def cmd_yt_research(args, out):
+    """بحث يوتيوب نظيف: أسئلة جمهور/هضم نص/دفتر حصص — بلا شبكة."""
+    from lib import yt_research as _yr
+    try:
+        with open(expand(args.file), encoding="utf-8") as fh:
+            raw = fh.read()
+    except OSError as e:
+        return _emit_err(out, "تعذّرت قراءة الملف: %s" % e, code=2)
+    if args.action == "questions":
+        try:
+            payload = json.loads(raw)
+            comments = payload.get("comments", payload) \
+                if isinstance(payload, dict) else payload
+        except ValueError:
+            comments = [l for l in raw.splitlines() if l.strip()]
+        result = _yr.mine_questions(comments, top_n=args.top_n)
+        return _emit_ok(out, result, human=_yr.format_questions(result))
+    if args.action == "transcript":
+        result = _yr.digest_transcript(_yr.parse_transcript(raw))
+        return _emit_ok(out, result, human=_yr.format_digest(result))
+    try:
+        events = json.loads(raw)
+        if isinstance(events, dict):
+            events = events.get("events", [])
+    except ValueError:
+        events = [l.strip() for l in raw.splitlines() if l.strip()]
+    result = _yr.quota_status(events, per_hour=args.per_hour,
+                              per_day=args.per_day)
+    human = ("الحصة: ساعة %d/%d، يوم %d/%d، مسموح: %s، "
+             "إعادة الضبط %s" % (result["used_hour"],
+             result["limit_hour"], result["used_day"],
+             result["limit_day"], result["allowed"],
+             result["resets_at_utc"]))
+    return _emit_ok(out, result, human=human)
 
 
 def cmd_settings(cfg, args, out):
@@ -11427,6 +11538,32 @@ def main():
                    metavar="ACTION=DECISION",
                    help="قرار فعل في خريطة custom (يُكرَّر، مثال: "
                         "--custom publish=ask)")
+    p = _sp.add_parser(
+        "guidance",
+        help="إرشاد مراجعة لكل دور: عرض، أو ضبط بـ--role و--text "
+             "(≤2400 حرف، لا يمنح وصولًا)")
+    p.add_argument("--role", help="اسم الدور/الفريق")
+    p.add_argument("--text",
+                   help="نص الإرشاد (فارغ يمسح؛ بلا --text عرض)")
+    p = _sp.add_parser(
+        "breaker",
+        help="قاطع الرفض المتكرر: status|reset|deny")
+    p.add_argument("breaker_cmd", nargs="?", default="status",
+                   choices=["status", "reset", "deny"],
+                   help="status افتراضي؛ reset تصفير بشري؛ "
+                        "deny تسجيل رفض")
+    p = _sp.add_parser(
+        "parked",
+        help="صندوق الأسئلة غير المراقبة: list|resolve")
+    _pp = p.add_subparsers(dest="parked_cmd")
+    _pp.add_parser("list", help="اعرض الأسئلة المركونة")
+    p = _pp.add_parser("resolve", help="حلّ سؤالًا مركونًا")
+    p.add_argument("item_id", help="معرّف البند (ask-0001)")
+    p.add_argument("resolution", choices=["approved", "denied"],
+                   help="قرار الإنسان")
+    p.add_argument("--context",
+                   help="سياق الحل الحالي؛ اختلافه عن سياق الركن "
+                        "يُبطل البند (stale)")
     p = sub.add_parser("team", help="ملف الفريق الإعلاني: تطبيق/تصدير/فحص")
     _sp = p.add_subparsers(dest="team_cmd", required=True)
     p = _sp.add_parser("apply", help="اطبع الخطة ثم طبّق ملف فريق")
@@ -12082,6 +12219,19 @@ def main():
                         "(تُرفع أولويتها)")
     p.add_argument("--top-n", type=int, default=10,
                    help="عدد المرشحين (الافتراضي 10)")
+
+    p = sub.add_parser("yt-research",
+                       help="بحث يوتيوب نظيف بلا شبكة: questions "
+                            "تعدين أسئلة جمهور، transcript هضم "
+                            "نص بالتوقيت، quota دفتر حصص")
+    p.add_argument("action", choices=["questions", "transcript",
+                                      "quota"])
+    p.add_argument("--file", required=True,
+                   help="تعليقات JSON/نص، أو SRT/VTT، أو "
+                        "طوابع طلبات JSON")
+    p.add_argument("--top-n", type=int, default=10)
+    p.add_argument("--per-hour", type=int, default=50)
+    p.add_argument("--per-day", type=int, default=200)
     p = sub.add_parser("settings",
                        help="مركز إعدادات مجمّع للعرض — الأسرار "
                             "محجوبة دائمًا")
@@ -12437,6 +12587,8 @@ def main():
         return cmd_quote_video(args, _out)
     if args.cmd == "trend-watch":
         return cmd_trend_watch(args, _out)
+    if args.cmd == "yt-research":
+        return cmd_yt_research(args, _out)
     if args.cmd == "settings":
         return cmd_settings(cfg, args, _out)
     if args.cmd == "transcode":
