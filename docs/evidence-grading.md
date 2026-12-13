@@ -1,5 +1,6 @@
 <!-- Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui) -->
 <!-- Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE. -->
+<!-- Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md. -->
 # تدريج قوة الدليل — منهج توثيق قواعد الاستوديو
 
 > المصدر: مسح shorts-studio (`~/workspace/studio-work/shorts-studio-survey/REPORT-AR.md`، §6 بند 12 + §8 الأولوية 3 بند 14).
