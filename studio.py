@@ -722,7 +722,8 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
                  "check-job", "show-latest", "rank-ideas")
 _READONLY_COMMANDS = ("version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
-                     "tools-compact", "agent-ui", "mcp-kit") + _NEW_COMMANDS
+                     "tools-compact", "agent-ui", "mcp-kit",
+                     "voice-clone") + _NEW_COMMANDS
 
 
 def _is_readonly_invocation(args):
@@ -2895,6 +2896,61 @@ def cmd_voice_roster(args, out):
                     "warnings": warnings},
                    human_lines=lines)
         return 0
+    return 2
+
+
+def cmd_voice_clone(args, out):
+    """voice-clone — تجهيز/فحص استنساخ صوت محليًا (قراءة فقط).
+
+    pack-check: حزمة ref.wav+prompt.txt+consent.txt ببوابة موافقة.
+    text-plan: تقطيع نص عند حدود الجمل. sniff: صيغة فعلية من
+    البايتات. لا توليف ولا شبكة — التوليف قرار مستقل للمستخدم.
+    """
+    from lib import voice_clone as _vc
+    try:
+        if args.voice_clone_cmd == "pack-check":
+            report = _vc.check_pack(args.dir)
+            lines = ["PASS: حزمة الصوت صالحة: %s (موافقة: %s، "
+                     "مقطع %.1fث @%dHz، نص %d حرفًا)"
+                     % (args.dir, report["consent"],
+                        report["duration_seconds"],
+                        report["sample_rate"],
+                        report["prompt_chars"])]
+            lines.extend("تحذير: %s" % w for w in report["warnings"])
+            out.result(report, human_lines=lines)
+            return 0
+        if args.voice_clone_cmd == "text-plan":
+            if args.file:
+                with open(args.file, encoding="utf-8") as fh:
+                    text = fh.read()
+            else:
+                text = args.text or ""
+            plan = _vc.plan_text(text)
+            lines = ["خطة النص: %d قطعة من %d حرفًا"
+                     % (plan["chunk_count"], plan["total_chars"])]
+            lines.extend("%d. %s" % (i, c) for i, c in
+                         enumerate(plan["chunks"], 1))
+            lines.extend("تحذير: %s" % w for w in plan["warnings"])
+            out.result(plan, human_lines=lines)
+            return 0
+        if args.voice_clone_cmd == "sniff":
+            report = _vc.sniff_format(args.file)
+            lines = ["الصيغة الفعلية: %s (الامتداد: %s)"
+                     % (report["format"], report["extension"] or "—")]
+            if not report["extension_matches"] and \
+                    report["format"] != "unknown":
+                lines.append("الامتداد لا يطابق المحتوى — الاسم "
+                             "الصحيح: %s" % report["suggested_path"])
+            out.result(report, human_lines=lines)
+            return 0
+    except _vc.VoiceCloneError as e:
+        out.result({"ok": False, "error": str(e)},
+                   human_lines=["FAIL: %s" % e])
+        return 1
+    except OSError as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["FAIL: %s" % _friendly_error(e)])
+        return 1
     return 2
 
 
@@ -10714,6 +10770,23 @@ def main():
                           help="تحقق من ملف قائمة أصوات (PASS/FAIL)")
     p_val.add_argument("--file", required=True,
                        help="مسار ملف YAML لقائمة الأصوات")
+    p = sub.add_parser("voice-clone",
+                       help="استنساخ صوت: فحص حزمة (مقطع+نص حرفي+"
+                            "موافقة) وتخطيط نص وكشف صيغة — محلي "
+                            "قراءة فقط، بلا توليف")
+    vc = p.add_subparsers(dest="voice_clone_cmd", required=True)
+    p_pack = vc.add_parser("pack-check",
+                           help="فحص حزمة صوت ref.wav+prompt.txt+"
+                                "consent.txt")
+    p_pack.add_argument("--dir", required=True,
+                        help="مجلد حزمة الصوت")
+    p_plan = vc.add_parser("text-plan",
+                           help="تقطيع نص عند حدود الجمل للتوليف")
+    p_plan.add_argument("--text", default=None, help="النص مباشرة")
+    p_plan.add_argument("--file", default=None, help="ملف النص")
+    p_sniff = vc.add_parser("sniff",
+                            help="كشف صيغة ملف صوت من بايتاته")
+    p_sniff.add_argument("--file", required=True, help="ملف الصوت")
     p = sub.add_parser("debug-config",
                        help="الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)")
     p.add_argument("--profile", default=None,
@@ -13220,6 +13293,8 @@ def main():
                           as_json=bool(getattr(args, "json", False)))
     if args.cmd == "voice-roster":
         return cmd_voice_roster(args, _out)
+    if args.cmd == "voice-clone":
+        return cmd_voice_clone(args, _out)
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
     # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":

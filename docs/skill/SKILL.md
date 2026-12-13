@@ -30,6 +30,17 @@
 - `voice-roster validate` — تحقق من ملف قائمة أصوات (PASS/FAIL)
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py voice-roster validate`
+- `voice-clone` — استنساخ صوت (تجهيز محلي قراءة فقط): pack-check لفحص حزمة مقطع مرجعي 3–10ث + نصه الحرفي + إقرار موافقة (own/consented — بلا موافقة لا حزمة)، وtext-plan لتقطيع النص عند حدود الجمل، وsniff لكشف صيغة الناتج الفعلية من البايتات — بلا توليف وبلا شبكة
+  مثال: `python3 studio.py voice-clone pack-check --dir voices/my-voice`
+- `voice-clone pack-check` — فحص حزمة صوت ref.wav+prompt.txt+consent.txt
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py voice-clone pack-check`
+- `voice-clone text-plan` — تقطيع نص عند حدود الجمل للتوليف
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py voice-clone text-plan`
+- `voice-clone sniff` — كشف صيغة ملف صوت من بايتاته
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py voice-clone sniff`
 - `debug-config` — الإعداد الفعّال ومصدر كل قيمة (قراءة فقط) — مع --profile render/publish/review لعرض بروفايل بعينه، ومع --set KEY=VALUE لتجاوز قيمة من سطر الأوامر
   مثال: `python3 studio.py debug-config --profile render`
 - `protect` — فحص حماية المشروع — تقرير عربي واحد: سلامة الملفات + صلاحياتها + مسح الأسرار + آخر نسخة احتياطية (قراءة فقط، لا يحذف ولا يحجر)؛ ومعه فحص «حماية المشروع» داخل doctor

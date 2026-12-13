@@ -44,6 +44,8 @@ COMMANDS = [
      "python3 studio.py narration-gate --wav narration.wav"),
     ("voice-roster", "سجل أصوات: صوت واحد لكل شخصية في الحوارات (راوٍ Piper + أصوات شخصيات بملفات مرجعية 15–30ث) — validate للتحقق من السجل وassign لتعيين الأصوات لسطور الحوار",
      "python3 studio.py voice-roster validate --file config/voice-roster.example.yaml"),
+    ("voice-clone", "استنساخ صوت (تجهيز محلي قراءة فقط): pack-check لفحص حزمة مقطع مرجعي 3–10ث + نصه الحرفي + إقرار موافقة (own/consented — بلا موافقة لا حزمة)، وtext-plan لتقطيع النص عند حدود الجمل، وsniff لكشف صيغة الناتج الفعلية من البايتات — بلا توليف وبلا شبكة",
+     "python3 studio.py voice-clone pack-check --dir voices/my-voice"),
     ("redub", "إعادة دبلجة: سرد جديد على فيديو موجود — الفيديو يُنسخ بلا إعادة ترميز، والموسيقى تبقى بمستواها الأصلي (يحتاج بيان الفيديو stems)",
      "python3 studio.py redub --video out.mp4 --narration new.wav"),
     ("phoneme-coverage", "تغطية الفونيمات لنص التسجيل: يقيس تغطية أصوات العربية (34 فونيمًا) قبل التسجيل — too_short/zero_shot/trainable/excellent",
