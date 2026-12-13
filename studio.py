@@ -725,7 +725,8 @@ _READONLY_COMMANDS = ("version", "schema", "settings",
                      "metrics-board",
                      "tools-compact", "agent-ui", "mcp-kit",
                      "voice-clone", "local-ai", "fleet",
-                     "case-router", "prompt-bank") + _NEW_COMMANDS
+                     "case-router", "prompt-bank",
+                     "recycle") + _NEW_COMMANDS
 
 
 def _is_readonly_invocation(args):
@@ -742,6 +743,8 @@ def _is_readonly_invocation(args):
         return not (getattr(args, "quarantine", False)
                     or getattr(args, "fix_out", None)
                     or getattr(args, "translate_out", None))
+    if args.cmd == "perf-memory":
+        return getattr(args, "perf_cmd", None) != "record"
     if args.cmd == "notify-outbox":
         return getattr(args, "outbox_cmd", None) in ("list", "dead")
     if args.cmd == "puppet":
@@ -3226,6 +3229,64 @@ def cmd_prompt_bank(args, out):
             out.result({"total": sum(cats.values()),
                         "categories": cats}, human_lines=lines)
             return 0
+    except (ValueError, OSError) as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["FAIL: %s" % _friendly_error(e)])
+        return 1
+    return 2
+
+
+def cmd_recycle(args, out):
+    """recycle — إعادة تدوير أفضل فيديوهاتنا مسودات مراجعة
+    (drafts: اقتباس+مدونة+لغز بأرقام حقيقية، لا نشر
+    تلقائي) وفحص تشابه قبل النشر ضد منشوراتنا فقط
+    (similarity)."""
+    from lib import recycle as _rc
+    from lib import similarity_guard as _sim
+    try:
+        action = args.recycle_cmd
+        if action == "drafts":
+            if args.youtube:
+                videos = _rc.fetch_youtube_top(
+                    channel=args.channel, latest=args.latest)
+            elif args.file:
+                videos = _rc.load_metrics_file(args.file)
+            else:
+                raise ValueError(
+                    "drafts يحتاج --file أرقام أو --youtube")
+            result = _rc.build_drafts(
+                videos, top=args.top, out_dir=args.out)
+            lines = ["مسودات إعادة تدوير للمراجعة فقط "
+                     "(لا نشر تلقائي): %d" % result["count"]]
+            for d in result["drafts"]:
+                lines.append(
+                    "#%d %s — %s مشاهدة، تشابه مع المصدر "
+                    "%.0f%%%s%s" % (
+                        d["rank"], d["title"],
+                        format(d["views"], ","),
+                        d["similarity_to_source"] * 100,
+                        "، يحتاج عبرة" if d["needs_moral"]
+                        else "",
+                        " ← " + d["path"] if d.get("path")
+                        else ""))
+            if not args.out:
+                for d in result["drafts"]:
+                    lines += ["", d["draft"]]
+            out.result(result, human_lines=lines)
+            return 0
+        if action == "similarity":
+            text = args.text or ""
+            if args.text_file:
+                with open(os.path.expanduser(args.text_file),
+                          encoding="utf-8") as f:
+                    text = f.read()
+            report = _sim.check_against_file(
+                text, corpus_path=args.corpus,
+                exclude_title=args.exclude_title)
+            out.result(report,
+                       human_lines=[report["detail"],
+                                    report["scope"]])
+            return 0 if report["ok"] is not False else 1
     except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
                    human_lines=["FAIL: %s" % _friendly_error(e)])
@@ -10265,6 +10326,77 @@ def cmd_yt_research(args, out):
     return _emit_ok(out, result, human=human)
 
 
+def cmd_perf_memory(args, out):
+    """perf-memory — محاكاة نشر + ذاكرة أداء + جدولة ذكية."""
+    from lib import perf_memory as _pm
+    from lib import publish_sim as _ps
+    try:
+        action = args.perf_cmd
+        if action == "simulate":
+            script = [x.strip() for x in
+                      (args.scenario or "success").split(",")
+                      if x.strip()]
+            names = ([args.platform] if args.platform
+                     else list(_ps.PLATFORMS))
+            platforms = {n: _ps.SimulatedPlatform(n, list(script))
+                         for n in names}
+            payload = {"title": args.title or "قصة محاكاة",
+                       "text": args.text or "نص محاكاة",
+                       "video_ref": args.video_ref or "sim.mp4"}
+            store = {}
+            report = _ps.run_publish(payload, platforms, store)
+            if args.rerun:
+                report["rerun"] = _ps.run_publish(
+                    payload, platforms, store)
+            lines = ["%s: %s%s" % (
+                n, r["status"],
+                " — " + r["note"] if r.get("note") else "")
+                for n, r in report["results"].items()]
+            out.result(report, human_lines=lines)
+            return 0
+        path = expand(args.file) if args.file else None
+        if action == "record":
+            with open(expand(args.record_file),
+                      encoding="utf-8") as fh:
+                data = json.load(fh)
+            rows = data if isinstance(data, list) else [data]
+            saved = [_pm.append_record(r, path) for r in rows]
+            out.result({"recorded": len(saved)},
+                       human_lines=["سُجّل %d سجل أداء"
+                                    % len(saved)])
+            return 0
+        loaded = _pm.load_records(path)
+        records = loaded["records"]
+        if action == "list":
+            lines = ["%s | %s | %d مشاهدة | %s" % (
+                r["platform"], r["title"], r["views"],
+                r["published_at"]) for r in records]
+            out.result({"count": len(records),
+                        "bad_lines": loaded["bad_lines"],
+                        "records": records},
+                       human_lines=lines or ["لا سجلات أداء بعد"])
+            return 0
+        if action == "suggest":
+            report = _pm.suggest(records)
+            lines = report["suggestions"] or [report.get(
+                "note", "لا اقتراح")]
+            out.result(report, human_lines=lines)
+            return 0
+        if action == "schedule":
+            report = _pm.schedule(records)
+            lines = [report["note"]] + [
+                "ساعة %d: وسيط %.1f (عينة %d)" % (
+                    h["hour"], h["median"], h["n"])
+                for h in report["suggested_hours"]]
+            out.result(report, human_lines=lines)
+            return 0
+    except (ValueError, OSError) as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["FAIL: %s" % _friendly_error(e)])
+        return 1
+    return 2
+
+
 def cmd_metrics_board(args, out):
     """لوحة أرقام موحدة + تحليل يوتيوب قبل الرفع (2026-12-13)."""
     from lib import metrics_board as _mb
@@ -11214,6 +11346,36 @@ def main():
     p_pb.add_argument("--file", required=True,
                       help="JSON: قائمة أو {prompts:[...]}")
     pb.add_parser("stats", help="عدد القوالب بكل فئة")
+    p = sub.add_parser("recycle",
+                       help="إعادة تدوير أفضل فيديوهاتنا مسودات "
+                            "مراجعة وفحص تشابه قبل النشر ضد "
+                            "منشوراتنا فقط — لا نشر تلقائي")
+    rc = p.add_subparsers(dest="recycle_cmd", required=True)
+    p_rc = rc.add_parser(
+        "drafts",
+        help="مسودات اقتباس+مدونة+لغز من الأعلى مشاهدات")
+    p_rc.add_argument("--file",
+                      help="JSON أرقام فيديوهاتنا {videos:[...]}")
+    p_rc.add_argument("--youtube", action="store_true",
+                      help="أرقام قناتنا الرسمية بمفتاح المستخدم")
+    p_rc.add_argument("--channel", default="@zoozka-o3f",
+                      help="قناة يوتيوب (افتراضي @zoozka-o3f)")
+    p_rc.add_argument("--latest", type=int, default=50,
+                      help="أحدث كم فيديو يُفحص (افتراضي 50)")
+    p_rc.add_argument("--top", type=int, default=5,
+                      help="عدد الأفضل مشاهدات (افتراضي 5)")
+    p_rc.add_argument("--out",
+                      help="مجلد كتابة مسودات Markdown للمراجعة")
+    p_rc = rc.add_parser(
+        "similarity",
+        help="فحص تشابه نص مرشح مع منشوراتنا السابقة فقط")
+    p_rc.add_argument("--text", help="النص المرشح مباشرة")
+    p_rc.add_argument("--text-file", help="ملف النص المرشح")
+    p_rc.add_argument("--corpus",
+                      help="مدونة منشوراتنا JSON/JSONL أو ملف "
+                           "طابور قصص (افتراضي الطابور)")
+    p_rc.add_argument("--exclude-title",
+                      help="عنوان القصة نفسها لاستبعادها")
     p = sub.add_parser("debug-config",
                        help="الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)")
     p.add_argument("--profile", default=None,
@@ -13261,6 +13423,39 @@ def main():
     p.add_argument("--top-n", type=int, default=10)
     p.add_argument("--per-hour", type=int, default=50)
     p.add_argument("--per-day", type=int, default=200)
+    p = sub.add_parser("perf-memory",
+                       help="ذاكرة أداء ذاتية ومحاكاة نشر: "
+                            "simulate لسيناريوهات منصات "
+                            "(نجاح/رفض/كابتشا/حد نص/جلسة "
+                            "منتهية/غير مؤكد) بلا مزدوج، "
+                            "وrecord/list لسجل أداء كل فيديو، "
+                            "وsuggest لاقتراحات هوك/مدة "
+                            "بعينة كافية، وschedule لاقتراح "
+                            "مواعيد — الحالية تبقى بلا دليل")
+    pf = p.add_subparsers(dest="perf_cmd", required=True)
+    p_pf = pf.add_parser("simulate", help="محاكاة نشر بسيناريو")
+    p_pf.add_argument("--platform",
+                      choices=["facebook", "youtube", "tiktok"],
+                      help="منصة واحدة (الافتراضي الكل)")
+    p_pf.add_argument("--scenario", default="success",
+                      help="نتائج مفصولة بفواصل: success/"
+                           "rejected/captcha/text_limit/"
+                           "session_expired/unknown")
+    p_pf.add_argument("--title", help="عنوان المحاكاة")
+    p_pf.add_argument("--text", help="نص المحاكاة")
+    p_pf.add_argument("--video-ref", help="مرجع فيديو المحاكاة")
+    p_pf.add_argument("--rerun", action="store_true",
+                      help="إعادة تشغيل بنفس المخزن لإثبات "
+                           "منع المزدوج")
+    p_pf = pf.add_parser("record", help="تسجيل أداء من JSON")
+    p_pf.add_argument("--record-file", required=True,
+                      help="JSON: سجل أو قائمة سجلات أداء")
+    p_pf.add_argument("--file", help="ملف سجل الأداء JSONL")
+    for _name, _help in (("list", "عرض سجلات الأداء"),
+                         ("suggest", "اقتراحات هوك/مدة"),
+                         ("schedule", "اقتراح مواعيد نشر")):
+        p_pf = pf.add_parser(_name, help=_help)
+        p_pf.add_argument("--file", help="ملف سجل الأداء JSONL")
     # لوحة الأرقام الموحدة (تحسينات 2026-12-13 «كلها»).
     p = sub.add_parser("metrics-board",
                        help="لوحة أرقام موحدة: show يوتيوب+فيسبوك+"
@@ -13755,6 +13950,10 @@ def main():
         return cmd_case_router(args, _out)
     if args.cmd == "prompt-bank":
         return cmd_prompt_bank(args, _out)
+    if args.cmd == "recycle":
+        return cmd_recycle(args, _out)
+    if args.cmd == "perf-memory":
+        return cmd_perf_memory(args, _out)
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
     # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":

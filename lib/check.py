@@ -1089,7 +1089,9 @@ def qa_safe_area(video_path, duration, width, height, ass_path=None):
     return True, summary
 
 
-def run_checks(path, long_mode=False, cut_mode=False, ass_path=None):
+def run_checks(path, long_mode=False, cut_mode=False, ass_path=None,
+               story_text=None, caption_text=None, title=None,
+               similarity_corpus=None):
     """شغّل كل فحوصات الجودة على فيديو. يرجع تقريرًا قاموسيًا.
 
     {"path", "long", "duration", "width", "height",
@@ -1184,6 +1186,30 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None):
         audio_qc = {"ok": None, "level": "unmeasured",
                     "checks": [], "detail": str(e)}
 
+    # تشابه/حقوق قبل النشر (2026-12-13): نص القصة/الكابشن
+    # المرشح ضد مدونة منشوراتنا السابقة عبر
+    # lib.similarity_guard — تحذير فقط خارج "passed" (قد
+    # تكون إعادة مقصودة بقرار)، ولا فحص لمحتوى الغير.
+    # بلا نص مرشح يُعلَّم «غير مفحوص» صراحة لا سلامة مدّعاة.
+    candidate = "\n".join(
+        t for t in (title, story_text, caption_text) if t)
+    if candidate.strip():
+        try:
+            from lib import similarity_guard as _sim
+            similarity = _sim.check_against_file(
+                candidate, corpus_path=similarity_corpus,
+                exclude_title=title)
+        except Exception as e:  # فحص مساعِد لا يعطّل النشر
+            similarity = {"ok": None, "level": "unmeasured",
+                          "score": None, "best": None,
+                          "detail": "تعذّر فحص التشابه: %s" % e}
+    else:
+        similarity = {"ok": None, "level": "unmeasured",
+                      "score": None, "best": None,
+                      "detail": "لا نص قصة/كابشن مرشح لفحص "
+                                "التشابه — مرّر story_text/"
+                                "caption_text"}
+
     return {"path": os.path.abspath(path),
             "long": long_mode,
             "duration": round(duration, 1),
@@ -1194,7 +1220,8 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None):
                       and audio_qc.get("ok") is not False,
             "caption_readability": readability,
             "pacing": pacing,
-            "audio_qc": audio_qc}
+            "audio_qc": audio_qc,
+            "similarity": similarity}
 
 
 def format_report(result):

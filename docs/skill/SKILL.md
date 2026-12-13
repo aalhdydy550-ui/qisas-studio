@@ -3,7 +3,7 @@
 <!-- Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md. -->
 # مهارة وكيل قصص وعبر — توليد فيديو قصة كامل من جملة واحدة
 
-> نسخة الاستوديو: v0.1.70 — أوامر حقيقية فقط من `studio.py`.
+> نسخة الاستوديو: v0.2.0 — أوامر حقيقية فقط من `studio.py`.
 > كل أمر في هذا الملف موجود فعلًا في الاستوديو (تحقّق منه قبل
 > الاستخدام بـ `python3 studio.py help-ar`). لا تخترع أوامر ولا
 > وسائط غير مذكورة هنا.
@@ -124,6 +124,14 @@
 - `prompt-bank stats` — عدد القوالب بكل فئة
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py prompt-bank stats`
+- `recycle` — إعادة تدوير المحتوى وفحص تشابه قبل النشر: drafts يأخذ أفضل فيديوهاتنا بأرقام حقيقية (--file أرقام JSON أو --youtube قناتنا الرسمية) ويجهّز مسودات مراجعة اقتباس+مدونة+لغز بلا نسخ حرفي وبلا نشر تلقائي، وsimilarity يقارن نص قصة/كابشن مرشح بمدونة منشوراتنا السابقة فقط (بصمات مقاطع محلية) ويحذّر عند تطابق عالٍ — لا فحص لمحتوى الغير
+  مثال: `python3 studio.py recycle drafts --youtube --top 5 --out ~/workspace/studio-work/recycle-drafts`
+- `recycle drafts` — مسودات اقتباس+مدونة+لغز من الأعلى مشاهدات
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py recycle drafts`
+- `recycle similarity` — فحص تشابه نص مرشح مع منشوراتنا السابقة فقط
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py recycle similarity`
 - `debug-config` — الإعداد الفعّال ومصدر كل قيمة (قراءة فقط) — مع --profile render/publish/review لعرض بروفايل بعينه، ومع --set KEY=VALUE لتجاوز قيمة من سطر الأوامر
   مثال: `python3 studio.py debug-config --profile render`
 - `protect` — فحص حماية المشروع — تقرير عربي واحد: سلامة الملفات + صلاحياتها + مسح الأسرار + آخر نسخة احتياطية (قراءة فقط، لا يحذف ولا يحجر)؛ ومعه فحص «حماية المشروع» داخل doctor
@@ -660,7 +668,24 @@
   مثال: `python3 studio.py trend-watch --videos-file trends.json --queue-file queue.md --keywords "قصة حقيقية"`
 - `yt-research` — بحث يوتيوب نظيف: questions تعدين أسئلة الجمهور من تعليقات تملكها، transcript هضم نص SRT/VTT بالتوقيت، quota دفتر حصص، وsearch/channel/video/comments عبر YouTube Data API الرسمية بمفتاحك YOUTUBE_API_KEY (بحث ضاربة بسرعة المشاهدات، بيانات قناة وأحدث فيديوهاتها مع --outliers، أهم تعليقات مع --questions) — بلا وسيط جمع ولا حساب عند طرف ثالث
   مثال: `python3 studio.py yt-research search --query "قصص وعبر" --max 10`
-- `metrics-board` — لوحة أرقام موحدة: show يوتيوب حيًا بالمفتاح الرسمي + فيسبوك قراءة فقط عبر facebook-cli + تيك توك من أحدث سجل تحليل يومي في تقرير عربي واحد، pre-upload تحليل قناة @zoozka-o3f قبل الرفع (أحدث فيديو ومعدل مشاهدات/يوم وشواذ بمضاعف الوسيط) بدفتر حصة وسقف استوديو يومي 1000 وحدة (قناة=3، بحث=100) لا يوقف النشر عند أي فشل، quota حالة حصة اليوم — غير المتاح يُسمّى بسببه بلا أرقام مخترعة
+- `perf-memory` — ذاكرة أداء ذاتية ومحاكاة نشر: simulate لسيناريوهات فيسبوك/يوتيوب/تيك توك (نجاح/رفض/كابتشا/حد نص/جلسة منتهية/غير مؤكد) بمنع نشر مزدوج وبلا ادعاء نجاح كاذب، وrecord/list لسجل أداء كل فيديو (هوك/مدة/موعد/مشاهدات/احتفاظ/مصدر)، وsuggest لاقتراحات هوك ومدة بعينة كافية مع حجمها، وschedule لاقتراح مواعيد من شرائح الساعة — المواعيد الحالية تبقى بلا دليل واضح
+  مثال: `python3 studio.py perf-memory simulate --scenario captcha --rerun`
+- `perf-memory simulate` — محاكاة نشر بسيناريو
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py perf-memory simulate`
+- `perf-memory record` — تسجيل أداء من JSON
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py perf-memory record`
+- `perf-memory list` — عرض سجلات الأداء
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py perf-memory list`
+- `perf-memory suggest` — اقتراحات هوك/مدة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py perf-memory suggest`
+- `perf-memory schedule` — اقتراح مواعيد نشر
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py perf-memory schedule`
+- `metrics-board` — لوحة أرقام موحدة: show يوتيوب حيًا بالمفتاح الرسمي + فيسبوك قراءة فقط عبر facebook-cli + تيك توك من أحدث سجل تحليل يومي في تقرير عربي واحد، pre-upload تحليل قناة @zoozka-o3f قبل الرفع (أحدث فيديو ومعدل مشاهدات/يوم وشواذ بمضاعف الوسيط) بدفتر حصة وسقف استوديو يومي 1000 وحدة (قناة=3، بحث=100) لا يوقف النشر عند أي فشل، quota حالة حصة اليوم، وalert تنبيه تراجع أسبوعي (مقارنة مشاهدات فيسبوك ووسيط يوتيوب بلقطة قبل ~7 أيام من سجل خارج المستودع، حد افتراضي -30%، وبلا أساس «لا أساس للمقارنة») يظهر أيضًا داخل show — غير المتاح يُسمّى بسببه بلا أرقام مخترعة
   مثال: `python3 studio.py metrics-board pre-upload`
 - `board` — لوحة مهام بالأدلة: add/list/show/comment/transition/claim/status/attach/artifacts/read-artifact/watchdog — قراءات مضغوطة بمؤشرات صريحة، انتقال للمراجعة بأدلة منشورة معنونة بالمحتوى بإصدارات لا تُستبدل، وتنسيق هادئ لا يوقظ القائد إلا لحاجب أو مراجعة
   مثال: `python3 studio.py board list --state doing`

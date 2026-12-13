@@ -473,6 +473,30 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                      if check.get("passed") else "فشل فحص الجودة"))
     if not check.get("passed"):
         return 1, result
+    # فحص تشابه/حقوق قبل النشر (2026-12-13): عنوان+كابشن+
+    # ملاحظة القصة ضد مدونة منشوراتنا (ملف الطابور من cfg
+    # أو الافتراضي) مع استبعاد القصة نفسها — تحذير مسجّل
+    # ومطبوع عند تطابق عالٍ، لا بوابة (إعادة مقصودة ممكنة
+    # بقرار)، ولا ادعاء فحص محتوى الغير.
+    try:
+        from lib import similarity_guard as _sim
+        _queue = ((cfg.get("paths") or {}).get("queue_file")
+                  if isinstance(cfg, dict) else None)
+        _candidate = "\n".join(t for t in (
+            plan.get("title"),
+            (plan.get("story") or {}).get("note"),
+            plan.get("caption")) if t)
+        similarity = _sim.check_against_file(
+            _candidate,
+            corpus_path=(os.path.expanduser(_queue)
+                         if _queue else None),
+            exclude_title=plan.get("title"))
+    except Exception as e:  # فحص مساعِد لا يعطّل النشر
+        similarity = {"ok": None, "level": "unmeasured",
+                      "detail": "تعذّر فحص التشابه: %s" % e}
+    result["steps"]["similarity"] = similarity
+    if similarity.get("level") in ("high", "medium"):
+        print("   ⚠️ %s" % similarity.get("detail"))
     _advance_post_state(post_store, post_slug, "final")
     print("3) الصورة المصغرة…")
     thumb = thumbnail_fn(video, plan["title"],

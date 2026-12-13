@@ -142,14 +142,30 @@ def archive_candidates(report, archive_root=DEFAULT_ARCHIVE,
     manifest = None
     if moved:
         os.makedirs(archive_root, exist_ok=True)
-        manifest = os.path.join(
-            archive_root,
-            "manifest-%s.json" % time.strftime(
-                "%Y%m%d-%H%M%S",
-                time.localtime(now or time.time())))
-        with open(manifest, "w", encoding="utf-8") as f:
-            json.dump({"moved": moved, "refused": refused},
-                      f, ensure_ascii=False, indent=2)
+        # اسم بيان فريد دائمًا (عيب 2026-12-13: أرشفتان في
+        # الثانية نفسها كتبت ثانيتهما فوق بيان الأولى ففُقد
+        # توثيقها): ميكروثانية + معرّف عملية، وفتح حصري
+        # "x" مع عدّاد عند أي تصادم متبقٍّ — لا كتابة فوق
+        # بيان سابق أبدًا.
+        moment = time.localtime(now or time.time())
+        base = "manifest-%s-%06d-%d" % (
+            time.strftime("%Y%m%d-%H%M%S", moment),
+            int(((now or time.time()) % 1) * 1000000),
+            os.getpid())
+        manifest = os.path.join(archive_root, base + ".json")
+        suffix = 2
+        while True:
+            try:
+                with open(manifest, "x", encoding="utf-8") as f:
+                    json.dump({"moved": moved,
+                               "refused": refused},
+                              f, ensure_ascii=False, indent=2)
+                break
+            except FileExistsError:
+                manifest = os.path.join(
+                    archive_root,
+                    "%s-%d.json" % (base, suffix))
+                suffix += 1
     return {"moved": moved, "refused": refused,
             "manifest": manifest}
 
