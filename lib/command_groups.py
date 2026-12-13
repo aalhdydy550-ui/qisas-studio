@@ -6,7 +6,7 @@
 
 دوال نقية فوق قاموس مخطط من ``lib.command_schema.export_schema`` —
 بلا استيراد ``studio.py``: المجموعات الثماني تغطي الأوامر
-الـ182 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
+الـ183 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
 عليا موجودة فعلًا في
 المخطط، وتُكتشف عبره — أي أن ``list_groups`` و``commands_in_group``
 ترجعان فقط الأوامر الحاضرة في المخطط المعطى، فمخطط أقدم (أو
@@ -24,8 +24,8 @@
 # للعرض)، وكل اسم فيها أمر حقيقي في `studio.py` — لا أمر مخترع.
 # المجموعات منفصلة: لا أمر في مجموعتين.
 GROUPS = {
-    # خط إنتاج الفيديو (41 أمرًا)
-    'video': ['run', 'produce', 'assemble', 'publish', 'script', 'check', 'queue', 'run-queue', 'batch', 'daily', 'quick', 'generate-clip', 'build-storyboard', 'scene-shorts', 'shorts-cut', 'reframe', 'preview', 'transcode', 'compress-output', 'fx', 'trim', 'grade', 'thumbnail', 'quote-cards', 'quote-video', 'long-video', 'scene-plan', 'schedule', 'puppet', 'avatar-job', 'manifest', 'check-job', 'show-latest', 'expand-motion-prompts', 'clip-rank', 'caption-templates', 'caption-qc', 'karaoke-ass', 'srt-ass', 'whisper-ass', 'subscribe-cta'],
+    # خط إنتاج الفيديو (42 أمرًا)
+    'video': ['run', 'produce', 'assemble', 'publish', 'script', 'check', 'queue', 'run-queue', 'batch', 'daily', 'quick', 'generate-clip', 'build-storyboard', 'scene-shorts', 'shorts-cut', 'reframe', 'preview', 'transcode', 'compress-output', 'fx', 'trim', 'grade', 'thumbnail', 'quote-cards', 'quote-video', 'long-video', 'scene-plan', 'schedule', 'puppet', 'avatar-job', 'manifest', 'check-job', 'show-latest', 'expand-motion-prompts', 'clip-rank', 'caption-templates', 'video-breakdown', 'caption-qc', 'karaoke-ass', 'srt-ass', 'whisper-ass', 'subscribe-cta'],
     # الصوت والسرد (12 أمرًا)
     'audio': ['voice-roster', 'voice-clone', 'narration-gate', 'redub', 'fix-audio', 'clean-audio', 'long-narration', 'audiobook', 'tts-serve', 'tts-mcp', 'phoneme-coverage', 'arabic-text'],
     # النشر والمنصات (12 أمرًا)

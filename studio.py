@@ -767,7 +767,7 @@ _READONLY_COMMANDS = ("version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
                      "metrics-board",
                      "tools-compact", "agent-ui", "mcp-kit",
-                     "voice-clone", "local-ai", "music-gen", "fleet",
+                     "voice-clone", "local-ai", "music-gen", "video-breakdown", "fleet",
                      "case-router",
                      "recycle") + _NEW_COMMANDS
 
@@ -3247,6 +3247,67 @@ def cmd_music_gen(args, out):
                    human_lines=["فشل: %s" % e])
         return 1
     except OSError as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["فشل: %s" % _friendly_error(e)])
+        return 1
+    return 2
+
+
+def cmd_video_breakdown(args, out):
+    """video-breakdown — تفكيك لقطة بلقطة وخطة إعادة صنع، قراءة فقط."""
+    from lib import video_breakdown as _vb
+    try:
+        action = args.video_breakdown_cmd
+        if action == "card":
+            evidence = {}
+            if args.evidence:
+                for part in args.evidence.split(";"):
+                    num, _, keys = part.partition(":")
+                    evidence[int(num)] = [k.strip() for k in keys.split(",")
+                                          if k.strip()]
+            report = _vb.card_from_video(args.video, evidence)
+            obs, ov = report["observed"], report["overview"]
+            lines = ["%s: %.1fث، %d لقطة، متوسط %.2fث/لقطة"
+                     % (report["source"], obs["duration_seconds"],
+                        obs["shot_count"], obs["avg_shot_seconds"]),
+                     "حصص الإنتاج (ثوانٍ): %s"
+                     % ov["production_share_seconds"],
+                     "يحتاج مراجعة بصرية: %s"
+                     % (ov["needs_visual_review"] or "لا شيء"),
+                     ov["note"]]
+            lines.extend("لقطة %d: %.2f–%.2fث %s (%s)"
+                         % (r["n"], r["start"], r["end"], r["kind"],
+                            r["confidence"]) for r in report["timeline"])
+            out.result(report, human_lines=lines)
+            return 0
+        if action == "classify":
+            keys = [k.strip() for k in (args.evidence or "").split(",")
+                    if k.strip()]
+            report = _vb.classify_shot(keys)
+            out.result(report, human_lines=[
+                "الحكم: %s (ثقة %s) — %s"
+                % (report["kind"], report["confidence"], report["reason"])])
+            return 0
+        if action == "remake-plan":
+            report = _vb.remake_plan(
+                args.shots, target_seconds=args.seconds,
+                clips_per_day=args.clips_per_day,
+                rights_declared=args.rights)
+            lines = ["%d لقطة في %dث — Veo Lite: %d يوم، %d كريدت"
+                     % (report["shots"], report["target_seconds"],
+                        report["veo_lite"]["days_needed"],
+                        report["veo_lite"]["total_credits"]),
+                     report["local_fallback"],
+                     report["rights_gate"]["rule"]]
+            if not report["executable"]:
+                lines.append("محجوب: %s" % report["blocked_reason"])
+            out.result(report, human_lines=lines)
+            return 0 if report["executable"] else 1
+    except _vb.BreakdownError as e:
+        out.result({"ok": False, "error": str(e)},
+                   human_lines=["فشل: %s" % e])
+        return 1
+    except (OSError, ValueError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
                    human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
@@ -11725,6 +11786,25 @@ def main():
     p_mg.add_argument("--amount", type=float, required=True)
     p_mg.add_argument("--approved-amount", type=float, default=None)
 
+    p = sub.add_parser("video-breakdown",
+                       help="تفكيك فيديو لقطة بلقطة: بطاقة طبقات "
+                            "مشاهَد/مستنتَج وحكم إنتاج بالأدلة وخطة "
+                            "إعادة صنع ضمن سقف Veo — قراءة فقط")
+    vb = p.add_subparsers(dest="video_breakdown_cmd", required=True)
+    p_vb = vb.add_parser("card", help="بطاقة تفكيك من ملف فيديو")
+    p_vb.add_argument("--video", required=True)
+    p_vb.add_argument("--evidence", default=None,
+                      help="أدلة لكل لقطة: 1:aigc_tag;2:natural_light")
+    p_vb = vb.add_parser("classify", help="حكم إنتاج لقطة من أدلة")
+    p_vb.add_argument("--evidence", default="",
+                      help="مفاتيح أدلة مفصولة بفواصل")
+    p_vb = vb.add_parser("remake-plan", help="خطة إعادة صنع بدفعات")
+    p_vb.add_argument("--shots", type=int, required=True)
+    p_vb.add_argument("--seconds", type=int, default=55)
+    p_vb.add_argument("--clips-per-day", type=int, default=None)
+    p_vb.add_argument("--rights", action="store_true",
+                      help="إعلان أن مواد الإعادة بحقوقك")
+
     p = sub.add_parser("fleet",
                        help="أسطول وكلاء متوازيين: خطة مساحات معزولة "
                             "وملاحظات مراجعة وحدود استخدام ومحفزات "
@@ -14484,6 +14564,8 @@ def main():
         return cmd_local_ai(args, _out)
     if args.cmd == "music-gen":
         return cmd_music_gen(args, _out)
+    if args.cmd == "video-breakdown":
+        return cmd_video_breakdown(args, _out)
     if args.cmd == "fleet":
         return cmd_fleet(args, _out)
     if args.cmd == "case-router":
