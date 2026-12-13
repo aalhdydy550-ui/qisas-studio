@@ -8,12 +8,18 @@
 وأُعيدت صياغتها أصلية، لا نسخ ولا ترجمة قريبة إطلاقًا).
 
 كل القوالب هنا مكتوبة من الصفر لخدمة خط قصص وعبر والمجالات
-المجاورة، بمتغيرات {اسم} تُملأ قبل الاستعمال. قراءة فقط،
-بلا شبكة وبلا تنفيذ: list/search/render/check/stats، وفحص
-بنك خارجي (JSON) للتكرار والمتغيرات اليتيمة وأنماط الخطر
-(طلب أسرار/تجاوز حماية/انتحال) دون استيراد محتواه تلقائيًا.
+المجاورة، بمتغيرات {اسم} تُملأ قبل الاستعمال ولكل متغير قيمة
+مثال. الأفعال: list/search/render/check/stats/export، ومفضلة
+وسجل آخر استخدام محليان خارج المستودع
+(~/.config/qisas-studio/prompt-bank-state.json) — نمط «اختر،
+عدّل الخانات، انسخ» من مسح Ihemax Prompts ‏2026-12-13 (أنماط
+فقط، لا نصوص منسوخة). بلا شبكة وبلا تنفيذ، وفحص بنك خارجي
+(JSON) للتكرار والمتغيرات اليتيمة وأنماط الخطر (طلب
+أسرار/تجاوز حماية/انتحال) دون استيراد محتواه تلقائيًا.
 """
+import datetime
 import json
+import os
 import re
 
 # (id, category, title, template, tags)
@@ -392,6 +398,36 @@ _TEMPLATES = [
      "واختيار أخير يدفع ثمنه. ثمانية فصول بعنوان مؤقت "
      "لكل فصل.",
      "قوس حبكة فصول"),
+    # --- توسعة 2026-12-13 (مسح Ihemax Prompts): فئات قابلة
+    # لشغلنا بأنماط فقط — كل قالب مكتوب من الصفر.
+    ("image-product-ref", "صور", "صورة منتج بمرجع صورة",
+     "استخدم صورة المرجع المرفقة لمنتج {المنتج} كما هي: "
+     "حافظ على الشكل والألوان والشعار والنسب دون أي تغيير، "
+     "وغيّر فقط الخلفية إلى {الخلفية} والإضاءة إلى "
+     "{الإضاءة}. لا تضف عناصر جديدة ولا نصًا داخل الصورة، "
+     "واترك مساحة هادئة أسفل الإطار.",
+     "منتج مرجع حفاظ شكل متجر"),
+    ("marketing-store-spec", "تسويق", "مواصفة متجر كامل",
+     "اكتب مواصفة متجر إلكتروني لبيع {المنتج} لجمهور "
+     "{الجمهور} على منصة {المنصة}: أقسام الصفحة الرئيسية "
+     "بالترتيب، صفحة المنتج وعناصر الثقة، الدفع والشحن "
+     "والاسترجاع، ورسائل ما بعد الشراء. لكل قسم هدفه ونصه "
+     "الأساسي، بلا وعود لا يمكن تنفيذها.",
+     "متجر مواصفة أقسام بيع"),
+    ("video-brief-audience", "فيديو", "بريف فيديو لمن سترسله",
+     "اكتب بريف فيديو سأرسله إلى {الجمهور} عن {الموضوع}: "
+     "أول ثلاث ثوانٍ تخاطبهم مباشرة، حركة كاميرا {الحركة}، "
+     "مدة {المدة} ثانية، مقاس {المقاس}، والصوت {الصوت}. "
+     "اختم بدعوة واحدة تناسب من سيشاهده، واذكر ما يجب "
+     "ألا يظهر.",
+     "بريف جمهور كاميرا مقاس صوت"),
+    ("agent-memory-files", "إنتاجية", "ذاكرة وكيل خارجية",
+     "صمم ذاكرة خارجية لوكيل {الوكيل} في ثلاثة ملفات: "
+     "ملف حقائق ثابتة لا يتغير إلا بقرار، وسجل يومي لما "
+     "حدث وقُرر، وملخص أسبوعي يضغط اليومي ويرفع المهم "
+     "للثابت. حدد لكل ملف ما يُكتب فيه وما يُمنع، وقاعدة "
+     "حذف أو أرشفة حتى لا تتضخم الذاكرة.",
+     "وكيل ذاكرة ملفات يومي أسبوعي"),
 ]
 
 
@@ -407,10 +443,97 @@ _DANGER = (
 )
 
 
+# قيمة مثال لكل متغير (نمط «خانة بشرح وقيمة مثال وأمثلة
+# سريعة»): تملأ render --example وتظهر في export.
+_EXAMPLES = {
+    "الأرقام": "مشاهدات 1200، تعليقات 14، متابعون +30",
+    "الأسلوب": "سينمائي واقعي دافئ",
+    "الأعمدة": "التاريخ، المنتج، الكمية، السعر",
+    "الألوان": "ذهبي وكحلي وعاجي",
+    "الإجابة": "لأن الماء يتبخر عند الغليان",
+    "الإضاءة": "ذهبية عند الغروب",
+    "الادعاء": "النوم المبكر يضاعف الإنتاجية",
+    "البيانات": "مبيعات شهرية لسنة كاملة",
+    "الجمهور": "أمهات يتابعن قصصًا قصيرة مساءً",
+    "الحد": "300",
+    "الخدمة": "حجز مواعيد عيادة",
+    "الخطأ": "KeyError: 'title'",
+    "الخيار_الأول": "يرد المال لصاحبه",
+    "الخيار_الثاني": "يحتفظ به سرًا",
+    "الدالة": "calculate_total(items)",
+    "الدخل": "8000 جنيه",
+    "الدور": "محرر قصص قصيرة",
+    "الزي": "عباءة رمادية وحزام جلدي",
+    "السؤال": "لماذا يغلي الماء أسرع على الجبل؟",
+    "السوق": "مصر، بيع عبر فيسبوك",
+    "السياق": "صفحة قصص تنشر فيديو يوميًا",
+    "الشخصية": "حارس بئر عجوز يعرف أسرار القرية",
+    "الشخصية_الأولى": "الأخ الأكبر",
+    "الشخصية_الثانية": "الأخت الصغرى",
+    "العادة": "المشي عشر دقائق بعد العشاء",
+    "العمر": "12",
+    "العنوان": "بئر النداء",
+    "الفصل": "الرابع",
+    "الفكرة": "كتب صوتية قصيرة بالعامية",
+    "القيود": "سطران كحد أقصى وبلا حرق للنهاية",
+    "اللغة": "بايثون",
+    "المادة": "الفيزياء",
+    "المجال": "قصص وعبر أخلاقية",
+    "المدة": "55",
+    "المزاج": "غموض هادئ",
+    "المستلم": "مدير دار نشر",
+    "المستوى": "الصف الثاني الثانوي",
+    "المشروع": "استوديو فيديوهات قصص",
+    "المشكلات": "تواريخ بصيغ مختلفة وصفوف مكررة",
+    "المشهد": "رجل يقف عند بئر قديم ليلًا",
+    "المصروفات": "إيجار 2500 ومواصلات 600",
+    "المفهوم": "الجاذبية",
+    "المنتج": "كتاب «كهف الأسرار»",
+    "المهام": "تصوير، مونتاج، رد على التعليقات",
+    "المهمة": "مراجعة هوك قصة قبل النشر",
+    "الموضوع": "أمانة بائع فقير",
+    "الموعد": "الأحد القادم",
+    "الميزة": "جدولة نشر أسبوعية",
+    "النص": "الصق النص هنا",
+    "النوع": "غموض تاريخي",
+    "الهدف": "زيادة تعليقات الجمهور",
+    "شكل_المخرجات": "قائمة مرقمة قصيرة",
+    "عدد": "5",
+    "الخلفية": "طاولة خشبية فاتحة بلا عناصر",
+    "المنصة": "متجر مستقل بسيط",
+    "الحركة": "اقتراب بطيء نحو الوجه",
+    "المقاس": "عمودي 1080x1920",
+    "الصوت": "راوٍ رجل هادئ بلا موسيقى",
+    "الوكيل": "مساعد نشر يومي",
+}
+
+
 def templates():
     return [{"id": i, "category": c, "title": t, "template": x,
-             "tags": g, "variables": _VAR.findall(x)}
+             "tags": g, "variables": _VAR.findall(x),
+             "examples": {v: _EXAMPLES.get(v, "")
+                          for v in _VAR.findall(x)}}
             for i, c, t, x, g in _TEMPLATES]
+
+
+def _find(template_id):
+    match = [t for t in templates() if t["id"] == template_id]
+    if not match:
+        raise ValueError(f"قالب غير معروف: {template_id} — "
+                         "جرّب prompt-bank list")
+    return match[0]
+
+
+def completeness(template_id, variables):
+    """عدّاد اكتمال الخانات: كم متغيرًا مُلئ من الكل."""
+    t = _find(template_id)
+    total = len(t["variables"])
+    missing = [v for v in t["variables"]
+               if not str((variables or {}).get(v, "")).strip()]
+    filled = total - len(missing)
+    return {"filled": filled, "total": total,
+            "percent": round(100 * filled / total) if total else 100,
+            "missing": missing}
 
 
 def categories():
@@ -434,19 +557,107 @@ def search(query="", category=""):
     return hits
 
 
-def render(template_id, variables):
-    """املأ قالبًا؛ متغير ناقص = خطأ مسمّى، لا فراغ صامت."""
-    match = [t for t in templates() if t["id"] == template_id]
-    if not match:
-        raise ValueError(f"قالب غير معروف: {template_id} — "
-                         "جرّب prompt-bank list")
-    t = match[0]
-    missing = [v for v in t["variables"]
-               if not str((variables or {}).get(v, "")).strip()]
-    if missing:
-        raise ValueError("متغيرات ناقصة: " + "، ".join(missing))
+def render(template_id, variables, use_examples=False):
+    """املأ قالبًا؛ متغير ناقص = خطأ مسمّى بعدّاد اكتمال،
+    لا فراغ صامت. use_examples يملأ الناقص بقيم المثال."""
+    t = _find(template_id)
+    variables = dict(variables or {})
+    if use_examples:
+        for v in t["variables"]:
+            if not str(variables.get(v, "")).strip():
+                variables[v] = _EXAMPLES.get(v, "")
+    comp = completeness(template_id, variables)
+    if comp["missing"]:
+        raise ValueError(
+            "متغيرات ناقصة (اكتمال %d/%d — %d%%): %s — "
+            "أو جرّب --example" % (
+                comp["filled"], comp["total"], comp["percent"],
+                "، ".join(comp["missing"])))
     return _VAR.sub(lambda m: str(variables[m.group(1)]),
                     t["template"])
+
+
+# --- مفضلة وسجل آخر استخدام (حالة محلية خارج المستودع) ---
+def state_path():
+    return os.environ.get("PROMPT_BANK_STATE") or os.path.join(
+        os.path.expanduser("~"), ".config", "qisas-studio",
+        "prompt-bank-state.json")
+
+
+def _load_state():
+    path = state_path()
+    if not os.path.exists(path):
+        return {"favorites": [], "recent": {}}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as e:
+        raise ValueError(
+            f"ملف حالة بنك البرومبتات تالف ({path}): {e}")
+    if not isinstance(data, dict):
+        raise ValueError(f"ملف حالة بنك البرومبتات تالف ({path})")
+    data.setdefault("favorites", [])
+    data.setdefault("recent", {})
+    return data
+
+
+def _save_state(data):
+    path = state_path()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def toggle_favorite(template_id, remove=False):
+    """بدّل المفضلة (أو أزلها بـremove)؛ يرجع True إن صار مفضلًا."""
+    _find(template_id)
+    data = _load_state()
+    favs = [f for f in data["favorites"]
+            if any(t["id"] == f for t in templates())]
+    if remove or template_id in favs:
+        favs = [f for f in favs if f != template_id]
+        now = False
+    else:
+        favs.append(template_id)
+        now = True
+    data["favorites"] = favs
+    _save_state(data)
+    return now
+
+
+def favorites():
+    ids = _load_state()["favorites"]
+    by_id = {t["id"]: t for t in templates()}
+    return [by_id[i] for i in ids if i in by_id]
+
+
+def record_use(template_id):
+    """حدّث «آخر حاجة فتحتها أو نسختها» عند كل render."""
+    _find(template_id)
+    data = _load_state()
+    entry = data["recent"].get(template_id) or {}
+    entry["uses"] = int(entry.get("uses", 0)) + 1
+    entry["last_used"] = datetime.datetime.now().isoformat(
+        timespec="seconds")
+    data["recent"][template_id] = entry
+    _save_state(data)
+    return entry
+
+
+def recent(limit=10):
+    by_id = {t["id"]: t for t in templates()}
+    rows = []
+    for tid, entry in (_load_state()["recent"] or {}).items():
+        if tid in by_id and isinstance(entry, dict):
+            rows.append({"id": tid,
+                         "category": by_id[tid]["category"],
+                         "title": by_id[tid]["title"],
+                         "uses": int(entry.get("uses", 0)),
+                         "last_used": entry.get("last_used", "")})
+    rows.sort(key=lambda r: r["last_used"], reverse=True)
+    return rows[:max(1, int(limit))]
 
 
 def check_bank(items):
@@ -492,3 +703,27 @@ def load_bank_file(path):
     if isinstance(data, dict):
         data = data.get("prompts") or data.get("templates") or []
     return data
+
+
+def export_markdown(category=""):
+    """مكتبة نسخ جاهزة بملف ماركداون واحد (نمط مكتبات البرومبتات:
+    تصفح بالفئة + نسخ فوري + متغيرات معلنة تحت كل قالب).
+    قراءة فقط: يرجع نصًا، والحفظ قرار المستدعي."""
+    hits = search("", category or "")
+    if category and not hits:
+        raise ValueError(f"فئة غير معروفة: {category} — "
+                         "جرّب prompt-bank stats")
+    lines = ["# مكتبة البرومبتات — qisas-studio", "",
+             f"{len(hits)} قالبًا أصليًا؛ انسخ القالب واستبدل "
+             "ما بين { } ببياناتك.", ""]
+    current = None
+    for t in hits:
+        if t["category"] != current:
+            current = t["category"]
+            lines += [f"## {current}", ""]
+        lines += [f"### {t['title']} (`{t['id']}`)", "",
+                  "المتغيرات: " + "، ".join(
+                      "{%s} (مثال: %s)" % (v, t["examples"][v])
+                      for v in t["variables"]), "",
+                  "```text", t["template"], "```", ""]
+    return "\n".join(lines)

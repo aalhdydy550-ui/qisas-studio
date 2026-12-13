@@ -728,8 +728,8 @@ _READONLY_COMMANDS = ("version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
                      "metrics-board",
                      "tools-compact", "agent-ui", "mcp-kit",
-                     "voice-clone", "local-ai", "fleet",
-                     "case-router", "prompt-bank",
+                     "voice-clone", "local-ai", "music-gen", "fleet",
+                     "case-router",
                      "recycle") + _NEW_COMMANDS
 
 
@@ -750,6 +750,10 @@ def _is_readonly_invocation(args):
     if args.cmd == "perf-memory":
         return getattr(args, "perf_cmd", None) not in (
             "record", "feed")
+    if args.cmd == "prompt-bank":
+        return getattr(args, "prompt_bank_cmd", None) in (
+            "list", "search", "check", "stats", "export",
+            "recent")
     if args.cmd == "growth-kit":
         return getattr(args, "growth_cmd", None) in (
             "proposals", "series-show")
@@ -3077,6 +3081,85 @@ def cmd_local_ai(args, out):
     return 2
 
 
+def cmd_music_gen(args, out):
+    """music-gen — أنماط توليد موسيقى محلي: فحص/تخطيط قراءة فقط.
+
+    card/fit/license/plan/pack-check/paid-gate — بلا تنزيل أوزان
+    وبلا توليد؛ النموذج الممسوح أثقل من VM الحالية وترخيصه
+    مجتمعي بسقف إيراد، فالبوابات قبل أي استخدام فعلي.
+    """
+    from lib import music_gen as _mg
+    try:
+        action = args.music_gen_cmd
+        if action == "card":
+            report = _mg.model_card()
+            lines = ["%s — %s" % (report["id"], report["verdict"]),
+                     "الترخيص: %s" % report["license"]]
+            lines.extend("%s: %.1fGB — %s"
+                         % (n, c["weights_gb"], c["needs"])
+                         for n, c in report["configs"].items())
+            out.result(report, human_lines=lines)
+            return 0
+        if action == "fit":
+            report = _mg.hardware_fit(args.ram_gb, args.vram_gb,
+                                      args.disk_free_gb)
+            lines = ["القابلة ظاهريًا: %s"
+                     % (", ".join(report["runnable"]) or "لا شيء"),
+                     report["note"]]
+            lines.extend("%s: %s — %s"
+                         % (r["config"], r["verdict"],
+                            "؛ ".join(r["problems"]) or "بلا مانع")
+                         for r in report["rows"])
+            out.result(report, human_lines=lines)
+            return 0 if report["runnable"] else 1
+        if action == "license":
+            report = _mg.license_gate(
+                annual_revenue_usd=args.revenue_usd,
+                hosted_service=args.hosted_service,
+                product_for_others=args.product,
+                imitates_singer=args.imitates_singer,
+                singer_consent=args.singer_consent)
+            lines = ["بوابة الترخيص: %s"
+                     % ("تمر" if report["ok"] else "محجوبة")]
+            lines.extend("حاجب: %s" % b for b in report["blockers"])
+            lines.extend("واجب: %s" % d for d in report["duties"])
+            out.result(report, human_lines=lines)
+            return 0 if report["ok"] else 1
+        if action == "plan":
+            report = _mg.plan_background(args.mood, args.seconds,
+                                         args.seed)
+            lines = ["خطة خلفية %s %dث (مزج %ddB):"
+                     % (report["mood"], report["seconds"],
+                        report["mix_gain_db"]),
+                     report["prompt"], report["score_first"],
+                     report["fallback"]]
+            out.result(report, human_lines=lines)
+            return 0
+        if action == "pack-check":
+            report = _mg.check_pack(args.dir)
+            lines = ["PASS: حزمة طلب صالحة (مصدر %s، وصف %d حرفًا)"
+                     % (report["source"], report["prompt_chars"])]
+            lines.extend("تحذير: %s" % w for w in report["warnings"])
+            out.result(report, human_lines=lines)
+            return 0
+        if action == "paid-gate":
+            report = _mg.paid_plan_gate(args.service, args.amount,
+                                        args.approved_amount)
+            out.result(report, human_lines=[
+                "بوابة المبلغ: %s — %s"
+                % (report["service"], report["reason"])])
+            return 0
+    except _mg.MusicGenError as e:
+        out.result({"ok": False, "error": str(e)},
+                   human_lines=["فشل: %s" % e])
+        return 1
+    except OSError as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["فشل: %s" % _friendly_error(e)])
+        return 1
+    return 2
+
+
 def cmd_fleet(args, out):
     """fleet — أنماط أسطول وكلاء متوازيين: فحص/تخطيط محلي قراءة فقط."""
     from lib import fleet_orca as _fo
@@ -3194,16 +3277,44 @@ def cmd_case_router(args, out):
 
 
 def cmd_prompt_bank(args, out):
-    """prompt-bank — بنك برومبتات أصلي مصنّف: قراءة فقط بلا شبكة."""
+    """prompt-bank — بنك برومبتات أصلي مصنّف بلا شبكة؛
+    المفضلة وآخر استخدام حالة محلية خارج المستودع."""
     from lib import prompt_bank as _pb
     try:
         action = args.prompt_bank_cmd
         if action == "list":
-            hits = _pb.search("", args.category or "")
-            lines = ["%s [%s] %s" % (t["id"], t["category"],
-                                      t["title"]) for t in hits]
+            if getattr(args, "fav", False):
+                hits = [t for t in _pb.favorites()
+                        if not args.category
+                        or t["category"] == args.category]
+            else:
+                hits = _pb.search("", args.category or "")
+            fav_ids = {t["id"] for t in _pb.favorites()}
+            lines = ["%s%s [%s] %s" % (
+                "★ " if t["id"] in fav_ids else "",
+                t["id"], t["category"], t["title"])
+                for t in hits]
             out.result({"count": len(hits), "templates": hits},
                        human_lines=lines or ["لا قوالب"])
+            return 0
+        if action == "fav":
+            now = _pb.toggle_favorite(
+                args.template_id,
+                remove=getattr(args, "remove", False))
+            out.result({"id": args.template_id, "favorite": now},
+                       human_lines=["%s %s" % (
+                           "★ أُضيف للمفضلة:" if now
+                           else "أُزيل من المفضلة:",
+                           args.template_id)])
+            return 0
+        if action == "recent":
+            rows = _pb.recent(args.limit)
+            lines = ["%s [%s] %s — آخر استخدام %s (%d مرة)" % (
+                r["id"], r["category"], r["title"],
+                r["last_used"], r["uses"]) for r in rows]
+            out.result({"count": len(rows), "recent": rows},
+                       human_lines=lines or
+                       ["لا استخدام مسجل بعد — جرّب render"])
             return 0
         if action == "search":
             hits = _pb.search(args.query, args.category or "")
@@ -3219,9 +3330,29 @@ def cmd_prompt_bank(args, out):
                     raise ValueError("متغير بلا = : %s" % pair)
                 k, v = pair.split("=", 1)
                 variables[k.strip()] = v.strip()
-            text = _pb.render(args.template_id, variables)
-            out.result({"id": args.template_id, "prompt": text},
-                       human_lines=[text])
+            comp = _pb.completeness(args.template_id, variables)
+            text = _pb.render(
+                args.template_id, variables,
+                use_examples=getattr(args, "example", False))
+            lines = []
+            if getattr(args, "example", False) and comp["missing"]:
+                lines.append(
+                    "اكتمال %d/%d (%d%%) — مُلئت بالأمثلة: %s" % (
+                        comp["filled"], comp["total"],
+                        comp["percent"],
+                        "، ".join(comp["missing"])))
+            lines.append(text)
+            state_error = ""
+            try:
+                _pb.record_use(args.template_id)
+            except (ValueError, OSError) as e:
+                state_error = _friendly_error(e)
+                lines.append("تنبيه: لم يُسجل آخر استخدام: %s"
+                             % state_error)
+            out.result({"id": args.template_id, "prompt": text,
+                        "completeness": comp,
+                        "state_error": state_error},
+                       human_lines=lines)
             return 0
         if action == "check":
             report = _pb.check_bank(_pb.load_bank_file(args.file))
@@ -3231,6 +3362,11 @@ def cmd_prompt_bank(args, out):
             lines += report["problems"]
             out.result(report, human_lines=lines)
             return 0 if report["ok"] else 1
+        if action == "export":
+            text = _pb.export_markdown(args.category or "")
+            out.result({"chars": len(text), "markdown": text},
+                       human_lines=text.splitlines())
+            return 0
         if action == "stats":
             cats = _pb.categories()
             lines = ["%s: %d" % (k, v) for k, v in cats.items()]
@@ -11421,6 +11557,34 @@ def main():
     p_sto = la.add_parser("storage", help="تقرير تخزين نماذج من جرد JSON")
     p_sto.add_argument("--file", required=True)
 
+    p = sub.add_parser("music-gen",
+                       help="أنماط توليد موسيقى محلي: بطاقة نموذج "
+                            "وملاءمة عتاد وبوابة ترخيص/مبلغ وخطة "
+                            "خلفية وفحص حزمة — قراءة فقط بلا تنزيل")
+    mg = p.add_subparsers(dest="music_gen_cmd", required=True)
+    mg.add_parser("card", help="بطاقة النموذج الممسوح وإعداداته")
+    p_mg = mg.add_parser("fit", help="حكم ملاءمة عتاد لكل إعداد")
+    p_mg.add_argument("--ram-gb", type=float, default=None)
+    p_mg.add_argument("--vram-gb", type=float, default=None)
+    p_mg.add_argument("--disk-free-gb", type=float, default=None)
+    p_mg = mg.add_parser("license", help="بوابة ترخيص الأوزان")
+    p_mg.add_argument("--revenue-usd", type=float, default=None)
+    p_mg.add_argument("--hosted-service", action="store_true")
+    p_mg.add_argument("--product", action="store_true")
+    p_mg.add_argument("--imitates-singer", action="store_true")
+    p_mg.add_argument("--singer-consent", action="store_true")
+    p_mg = mg.add_parser("plan", help="خطة خلفية آلية تحت الراوي")
+    p_mg.add_argument("--mood", default="دافئ")
+    p_mg.add_argument("--seconds", type=int, default=60)
+    p_mg.add_argument("--seed", type=int, default=7)
+    p_mg = mg.add_parser("pack-check",
+                         help="فحص حزمة طلب prompt+rights")
+    p_mg.add_argument("--dir", required=True)
+    p_mg = mg.add_parser("paid-gate", help="بوابة مبلغ لمسار مدفوع")
+    p_mg.add_argument("--service", required=True)
+    p_mg.add_argument("--amount", type=float, required=True)
+    p_mg.add_argument("--approved-amount", type=float, default=None)
+
     p = sub.add_parser("fleet",
                        help="أسطول وكلاء متوازيين: خطة مساحات معزولة "
                             "وملاحظات مراجعة وحدود استخدام ومحفزات "
@@ -11474,6 +11638,16 @@ def main():
     pb = p.add_subparsers(dest="prompt_bank_cmd", required=True)
     p_pb = pb.add_parser("list", help="كل القوالب أو فئة منها")
     p_pb.add_argument("--category", default="", help="اسم الفئة")
+    p_pb.add_argument("--fav", action="store_true",
+                      help="المفضلة فقط")
+    p_pb = pb.add_parser("fav", help="بدّل مفضلة قالب")
+    p_pb.add_argument("--template-id", required=True,
+                      help="معرّف القالب من list")
+    p_pb.add_argument("--remove", action="store_true",
+                      help="إزالة من المفضلة فقط")
+    p_pb = pb.add_parser("recent", help="آخر قوالب استُخدمت")
+    p_pb.add_argument("--limit", type=int, default=10,
+                      help="أقصى عدد (افتراضي 10)")
     p_pb = pb.add_parser("search", help="بحث بكلمات في القوالب")
     p_pb.add_argument("--query", required=True, help="كلمات البحث")
     p_pb.add_argument("--category", default="", help="اسم الفئة")
@@ -11483,11 +11657,17 @@ def main():
     p_pb.add_argument("--var", action="append", default=[],
                       metavar="اسم=قيمة",
                       help="قيمة متغير (تُكرر لكل متغير)")
+    p_pb.add_argument("--example", action="store_true",
+                      help="املأ الناقص بقيم المثال مع عدّاد اكتمال")
     p_pb = pb.add_parser("check",
                          help="فحص بنك JSON خارجي بلا استيراد")
     p_pb.add_argument("--file", required=True,
                       help="JSON: قائمة أو {prompts:[...]}")
     pb.add_parser("stats", help="عدد القوالب بكل فئة")
+    p_pb = pb.add_parser("export",
+                         help="مكتبة نسخ جاهزة بماركداون واحد")
+    p_pb.add_argument("--category", default="",
+                      help="فئة واحدة فقط (اختياري)")
     p = sub.add_parser("recycle",
                        help="إعادة تدوير أفضل فيديوهاتنا مسودات "
                             "مراجعة وفحص تشابه قبل النشر ضد "
@@ -14155,6 +14335,8 @@ def main():
         return cmd_voice_clone(args, _out)
     if args.cmd == "local-ai":
         return cmd_local_ai(args, _out)
+    if args.cmd == "music-gen":
+        return cmd_music_gen(args, _out)
     if args.cmd == "fleet":
         return cmd_fleet(args, _out)
     if args.cmd == "case-router":
