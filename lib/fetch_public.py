@@ -20,8 +20,17 @@
   (أعد الجدولة لاحقًا بدل النوم).
 - طلب واحد لكل مضيف في المرة (بلا تزامن)؛ وrobots.txt
   يُخزَّن مؤقتًا ساعة لكل مضيف.
+- حارس SSRF (نمط obscura الآمن، مسح 2026-12-13): عنوان IP
+  حرفي غير عام أو localhost أو بيانات دخول داخل الرابط ←
+  رفض قبل أي اتصال حتى لو المضيف في قائمة السماح؛ وعلى
+  مسار الشبكة الحقيقي تُفحص عناوين DNS المحلولة كلها ويجب
+  أن تكون عامة (is_global) — عنوان خاص واحد يكفي للرفض.
+  أنماط obscura الأخرى (stealth/anti-fingerprint/بروكسيات)
+  مرفوضة: لا تجاوز ضوابط منصات ولا إخفاء هوية.
 """
+import ipaddress
 import logging
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -32,7 +41,8 @@ from lib import retry_policy as retry_lib
 
 __all__ = [
     "FetchBlockedError", "RobotsBlockedError",
-    "AllowlistBlockedError", "fetch_public",
+    "AllowlistBlockedError", "PrivateNetworkBlockedError",
+    "assert_public_host", "fetch_public",
 ]
 
 _LOG = logging.getLogger("studio.fetch_public")
@@ -62,6 +72,64 @@ class AllowlistBlockedError(FetchBlockedError):
 
 class RobotsBlockedError(FetchBlockedError):
     """robots.txt يمنع هذا المسار لهذا الوكيل."""
+
+
+class PrivateNetworkBlockedError(FetchBlockedError):
+    """المضيف يشير لشبكة خاصة/داخلية (SSRF) — بلا أي اتصال."""
+
+
+def _default_resolver(host):
+    """عناوين DNS للمضيف كنصوص (getaddrinfo)."""
+    infos = socket.getaddrinfo(host, None)
+    return sorted({info[4][0] for info in infos})
+
+
+def assert_public_host(host, resolver=None):
+    """ارفض مضيفًا خاصًا/داخليًا قبل أي اتصال (حارس SSRF).
+
+    - localhost وأسماؤه الفرعية مرفوضة دائمًا.
+    - IP حرفي: يجب أن يكون عامًا (is_global) — الخاص والحلقي
+      والمحجوز وCGNAT مرفوضة.
+    - اسم مضيف مع resolver: كل عنوان محلول يجب أن يكون عامًا؛
+      عنوان خاص واحد (DNS rebinding جزئي) يكفي للرفض، وفشل
+      الحل نفسه رفض مسمّى لا سماح صامت.
+    بلا resolver يُفحص الحرفي والاسم المحلي فقط (مسار الاختبار
+    المحقون بلا شبكة).
+    """
+    name = (host or "").strip().lower().strip("[]")
+    if not name or name == "localhost" or name.endswith(".localhost"):
+        raise PrivateNetworkBlockedError(
+            "المضيف %s محلي — الجلب العام لا يلمس الشبكة الداخلية"
+            % (host or ""))
+    try:
+        literal = ipaddress.ip_address(name)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if not literal.is_global:
+            raise PrivateNetworkBlockedError(
+                "العنوان %s غير عام (خاص/داخلي) — رفض SSRF" % name)
+        return
+    if resolver is None:
+        return
+    try:
+        addresses = resolver(name)
+    except Exception as e:
+        raise PrivateNetworkBlockedError(
+            "تعذر حلّ المضيف %s للتحقق أنه عام: %s" % (name, e))
+    if not addresses:
+        raise PrivateNetworkBlockedError(
+            "المضيف %s بلا عناوين محلولة — رفض احتياطي" % name)
+    for addr in addresses:
+        try:
+            ip = ipaddress.ip_address(str(addr).split("%")[0])
+        except ValueError:
+            raise PrivateNetworkBlockedError(
+                "عنوان محلول غير مفهوم للمضيف %s: %s" % (name, addr))
+        if not ip.is_global:
+            raise PrivateNetworkBlockedError(
+                "المضيف %s يحلّ إلى عنوان غير عام %s — رفض SSRF"
+                % (name, addr))
 
 
 def _default_fetcher(url, headers, timeout):
@@ -141,7 +209,8 @@ def _robots_allows(rules, user_agent, url):
 def fetch_public(url, allowlist=DEFAULT_ALLOWLIST,
                  user_agent=DEFAULT_USER_AGENT, timeout=FETCH_TIMEOUT,
                  policy=None, fetcher=None, robots_fetcher=None,
-                 robots_cache=None, logger=None, now=None):
+                 robots_cache=None, logger=None, now=None,
+                 resolver=None):
     """اجلب صفحة عامة بعد فحص السماح وrobots.txt.
 
     allowlist: مضيفون مسموحون صراحةً (قائمة يدوية) — بلا
@@ -153,18 +222,32 @@ def fetch_public(url, allowlist=DEFAULT_ALLOWLIST,
     robots_cache: قاموس ذاكرة robots.txt (الافتراضي ذاكرة
       الوحدة)؛ مرّر {} لعزل الاختبارات.
     logger: دالة logger(msg) أو None (يستخدم logging).
+    resolver(host) -> عناوين DNS: قابل للحقن؛ الافتراضي حلّ
+      حقيقي على مسار الشبكة الفعلي فقط (fetcher غير محقون)،
+      فلا شبكة في اختبارات المحاكاة. فحص IP الحرفي وlocalhost
+      وبيانات الدخول في الرابط يعمل دائمًا قبل أي اتصال.
     يرجع {"url", "status", "headers", "body"} — body بايتات.
-    يرفع AllowlistBlockedError / RobotsBlockedError عند الرفض،
+    يرفع AllowlistBlockedError / RobotsBlockedError /
+    PrivateNetworkBlockedError عند الرفض،
     وHttpStatusError عند 4xx منطقي، وRetryAfterTooLong عند
     Retry-After فوق سقف النوم، وRetryBudgetExceeded عند نفاد
     الميزانية.
     """
     log = logger or _LOG.info
     parsed = urllib.parse.urlparse(url or "")
-    host = (parsed.netloc or "").lower().split(":")[0]
+    host = (parsed.hostname or "").lower()
     if not host or parsed.scheme not in ("http", "https"):
         raise FetchBlockedError("رابط غير صالح للجلب العام: %s"
                                 % (url or ""))
+    if parsed.username or parsed.password:
+        raise FetchBlockedError(
+            "رابط ببيانات دخول مدمجة مرفوض للجلب العام: %s" % host)
+    # حارس SSRF قبل السماح وrobots وأي اتصال: حرفي/localhost
+    # دائمًا، وحلّ DNS على مسار الشبكة الحقيقي أو بحقن صريح.
+    effective_resolver = resolver
+    if effective_resolver is None and fetcher is None:
+        effective_resolver = _default_resolver
+    assert_public_host(host, resolver=effective_resolver)
     allowed = {str(h).strip().lower() for h in (allowlist or ())
                if str(h).strip()}
     if host not in allowed:

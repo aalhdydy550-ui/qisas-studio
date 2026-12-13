@@ -651,7 +651,7 @@ class TestIbrahimSchemaAndHelp(_MainMixin):
             self.assertEqual(rc, 0)
             doc = json.loads(out)
             names = [c["name"] for c in doc["commands"]]
-            self.assertEqual(len(names), 183)
+            self.assertEqual(len(names), 184)
             self.assertEqual(len(names), len(set(names)))
             for want in ("publish-guard", "model-router",
                          "stock-dashboard", "comment-triage",

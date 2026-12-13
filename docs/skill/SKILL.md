@@ -107,6 +107,17 @@
 - `video-breakdown remake-plan` — خطة إعادة صنع بدفعات
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py video-breakdown remake-plan`
+- `parity-ledger` — دفتر تغطية/تكافؤ محسوب لا مروي (قراءة فقط): card لبطاقة vsrustium/rscode الممسوح وحكمه (لا اعتماد محررًا)، وcheck لتغطية من دفتر JSON أجزاء بحالات matched/adapted/open/left_out — المنجز بلا فحص مسمّى يُنزَّل إلى مفتوح والمستبعد عمدًا خارج المقام وبقرار مكتوب، وbench لحكم قياس بوسيط ثلاث عينات خام على الأقل مع طريقة معلنة — رقم واحد لا يُقبل حكمًا
+  مثال: `python3 studio.py parity-ledger bench --samples 1.10,0.83,0.90 --method "دافئ"`
+- `parity-ledger card` — بطاقة المشروع الممسوح وحكمه
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py parity-ledger card`
+- `parity-ledger check` — تغطية محسوبة من دفتر JSON
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py parity-ledger check`
+- `parity-ledger bench` — وسيط عينات قياس خام
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py parity-ledger bench`
 - `fleet` — أسطول وكلاء متوازيين (قراءة فقط بلا تنفيذ): plan لخطة مساحات معزولة بملكية ملفات وطبقات توازٍ وكشف تعارض، وreview لملاحظات مربوطة بسطور diff وكشف اليتيمة، وusage لحدود استخدام حسابات وأقرب إعادة تعيين، وtrigger لفحص جدول/محفز وإطلاقه التالي، وjump لبحث قفز ضبابي، وmove لنقل سياق محادثة/طرفية بلا فقد
   مثال: `python3 studio.py fleet plan --file tasks.json`
 - `fleet plan` — خطة مساحات وطبقات توازٍ وتعارض

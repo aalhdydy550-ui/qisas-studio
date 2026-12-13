@@ -55,7 +55,7 @@ class TestGroupsDefinition(unittest.TestCase):
                          ["ai", "audio", "growth", "meta", "publish",
                           "reliability", "team", "video"])
         flat = [c for members in GROUPS.values() for c in members]
-        self.assertEqual(len(flat), 183)
+        self.assertEqual(len(flat), 184)
 
     def test_video_group_starts_with_core_commands(self):
         self.assertEqual(GROUPS["video"][:10],

@@ -6,7 +6,7 @@
 
 صفحة مولّدة تلقائيًا من `lib/help_ar.py` — لا تعدّلها يدويًا؛ أعد توليدها بـ `python3 scripts/gen_commands_ar.py --write`.
 
-الإدخالات: 198 (أوامر علوية وأوامر فرعية موثقة).
+الإدخالات: 199 (أوامر علوية وأوامر فرعية موثقة).
 
 ## `status`
 
@@ -182,6 +182,14 @@ python3 studio.py music-gen fit --ram-gb 7
 
 ```sh
 python3 studio.py video-breakdown card --video ~/workspace/videos/out.mp4
+```
+
+## `parity-ledger`
+
+دفتر تغطية/تكافؤ محسوب لا مروي (قراءة فقط): card لبطاقة vsrustium/rscode الممسوح وحكمه (لا اعتماد محررًا)، وcheck لتغطية من دفتر JSON أجزاء بحالات matched/adapted/open/left_out — المنجز بلا فحص مسمّى يُنزَّل إلى مفتوح والمستبعد عمدًا خارج المقام وبقرار مكتوب، وbench لحكم قياس بوسيط ثلاث عينات خام على الأقل مع طريقة معلنة — رقم واحد لا يُقبل حكمًا
+
+```sh
+python3 studio.py parity-ledger bench --samples 1.10,0.83,0.90 --method "دافئ"
 ```
 
 ## `fleet`

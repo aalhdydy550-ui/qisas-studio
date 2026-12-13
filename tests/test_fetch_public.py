@@ -186,5 +186,63 @@ class TestRetry(unittest.TestCase):
         self.assertEqual(len(fetch.calls), 2)
 
 
+class TestSsrfGuard(unittest.TestCase):
+    """حارس SSRF (نمط obscura الآمن): لا شبكة داخلية أبدًا."""
+
+    def test_private_literal_refused_even_if_allowlisted(self):
+        fetch = _fetcher([(200, {}, b"ok")])
+        for url, host in (("http://127.0.0.1/admin", "127.0.0.1"),
+                          ("http://10.0.0.5/", "10.0.0.5"),
+                          ("http://192.168.1.1/", "192.168.1.1"),
+                          ("http://[::1]/", "::1"),
+                          ("http://169.254.169.254/latest", "169.254.169.254")):
+            with self.assertRaises(fp.PrivateNetworkBlockedError):
+                fp.fetch_public(url, allowlist=(host,),
+                                robots_fetcher=_robots(ROBOTS_ALLOW),
+                                fetcher=fetch, robots_cache={})
+        self.assertEqual(fetch.calls, [])
+
+    def test_localhost_and_credentials_refused(self):
+        fetch = _fetcher([(200, {}, b"ok")])
+        with self.assertRaises(fp.PrivateNetworkBlockedError):
+            fp.fetch_public("http://localhost:9222/json",
+                            allowlist=("localhost",),
+                            robots_fetcher=_robots(ROBOTS_ALLOW),
+                            fetcher=fetch, robots_cache={})
+        with self.assertRaises(fp.FetchBlockedError):
+            fp.fetch_public("https://user:pass@example.com/page",
+                            allowlist=ALLOW,
+                            robots_fetcher=_robots(ROBOTS_ALLOW),
+                            fetcher=fetch, robots_cache={})
+        self.assertEqual(fetch.calls, [])
+
+    def test_dns_resolving_private_refused(self):
+        fetch = _fetcher([(200, {}, b"ok")])
+        with self.assertRaises(fp.PrivateNetworkBlockedError):
+            fp.fetch_public(URL, allowlist=ALLOW,
+                            robots_fetcher=_robots(ROBOTS_ALLOW),
+                            fetcher=fetch, robots_cache={},
+                            resolver=lambda h: ["93.184.216.34",
+                                                "10.1.2.3"])
+        self.assertEqual(fetch.calls, [])
+
+    def test_dns_public_and_resolution_failure(self):
+        fetch = _fetcher([(200, {}, b"ok")])
+        res = fp.fetch_public(URL, allowlist=ALLOW,
+                              robots_fetcher=_robots(ROBOTS_ALLOW),
+                              fetcher=fetch, robots_cache={},
+                              resolver=lambda h: ["93.184.216.34"])
+        self.assertEqual(res["body"], b"ok")
+
+        def boom(host):
+            raise OSError("no dns")
+
+        with self.assertRaises(fp.PrivateNetworkBlockedError):
+            fp.fetch_public(URL, allowlist=ALLOW,
+                            robots_fetcher=_robots(ROBOTS_ALLOW),
+                            fetcher=fetch, robots_cache={},
+                            resolver=boom)
+
+
 if __name__ == "__main__":
     unittest.main()

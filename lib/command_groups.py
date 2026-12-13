@@ -34,8 +34,8 @@ GROUPS = {
     'growth': ['seo-check', 'title-lint', 'hook-score', 'viral-rank', 'retention-read', 'channel-audit', 'trend-scout', 'keyword-analyze', 'keyword-generate', 'content-optimize', 'micro-niche', 'page-analyze', 'fresh-keywords', 'topical-authority', 'topic-brief', 'hook-title', 'analyze', 'analyze-ref', 'tiktok-check', 'ab', 'ab-results', 'ideas', 'rank-ideas', 'review-draft', 'script-check', 'trend-radar', 'trend-watch', 'yt-research', 'perf-memory', 'metrics-board', 'growth-kit', 'recycle', 'prompt-bank'],
     # الذكاء والنماذج المحلية (11 أمرًا)
     'ai': ['llm-status', 'local-ai', 'music-gen', 'model-router', 'switch-model', 'keys', 'router', 'agent-ui', 'mcp-kit', 'flow-graph', 'teach'],
-    # الموثوقية/SRE والحوكمة (36 أمرًا)
-    'reliability': ['doctor', 'status', 'reliability-report', 'failure-classify', 'incident-probe', 'runbook-check', 'failure-drill', 'sentinel', 'balance', 'usage', 'models', 'logs', 'jobs', 'routines', 'check-back', 'update', 'restore', 'backup', 'export', 'protect', 'debug-config', 'id-mask', 'dep-audit', 'workflow-check', 'stage-gate', 'governance', 'boundary', 'routine-guard', 'run-policy', 'code-graph', 'ops', 'tools-compact', 'read-log', 'search-log', 'stock-dashboard', 'release-guard'],
+    # الموثوقية/SRE والحوكمة (37 أمرًا)
+    'reliability': ['doctor', 'status', 'reliability-report', 'failure-classify', 'incident-probe', 'runbook-check', 'failure-drill', 'sentinel', 'balance', 'usage', 'models', 'logs', 'jobs', 'routines', 'check-back', 'update', 'restore', 'backup', 'export', 'protect', 'debug-config', 'id-mask', 'dep-audit', 'workflow-check', 'stage-gate', 'governance', 'boundary', 'routine-guard', 'run-policy', 'code-graph', 'ops', 'tools-compact', 'read-log', 'search-log', 'stock-dashboard', 'release-guard', 'parity-ledger'],
     # الفريق/التنسيق (23 أمرًا)
     'team': ['team', 'approval', 'orders', 'client-run', 'process-queue', 'handoffs', 'brief', 'workers', 'send-work', 'wait-job', 'interrupt-job', 'wait', 'events', 'inspect', 'control', 'recipe', 'triage', 'round-pack', 'fleet', 'case-router', 'webhook', 'round-state', 'board'],
     # الميتا والاكتشاف والإعداد (14 أمرًا)

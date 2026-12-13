@@ -767,7 +767,7 @@ _READONLY_COMMANDS = ("version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
                      "metrics-board",
                      "tools-compact", "agent-ui", "mcp-kit",
-                     "voice-clone", "local-ai", "music-gen", "video-breakdown", "fleet",
+                     "voice-clone", "local-ai", "music-gen", "video-breakdown", "parity-ledger", "fleet",
                      "case-router",
                      "recycle") + _NEW_COMMANDS
 
@@ -3312,6 +3312,41 @@ def cmd_video_breakdown(args, out):
                    human_lines=["فشل: %s" % _friendly_error(e)])
         return 1
     return 2
+
+
+def cmd_parity_ledger(args, out):
+    """parity-ledger — دفتر تغطية محسوب وقياس بالوسيط، قراءة فقط."""
+    from lib import parity_ledger as _pl
+    try:
+        if args.parity_ledger_cmd == "card":
+            report = _pl.card()
+            out.result(report, human_lines=[
+                "%s — %s" % (report["project"], report["what"]),
+                "الترخيص: %s" % report["license"], report["verdict"]])
+            return 0
+        if args.parity_ledger_cmd == "check":
+            report = _pl.check_file(args.file)
+            lines = ["التغطية %s%% (%d/%d) — مستبعد عمدًا %d، مفتوح %d"
+                     % (report["coverage_pct"], report["done"],
+                        report["denominator"], report["counts"]["left_out"],
+                        report["counts"]["open"]), report["note"]]
+            if report["demoted_no_check"]:
+                lines.append("نُزّل لعدم فحص مسمّى: %s"
+                             % "، ".join(report["demoted_no_check"]))
+            out.result(report, human_lines=lines)
+            return 0
+        if args.parity_ledger_cmd == "bench":
+            report = _pl.bench([x for x in args.samples.split(",") if x.strip()],
+                               unit=args.unit, method=args.method or "")
+            out.result(report, human_lines=[
+                "الوسيط %s %s من %d عينات %s — الطريقة: %s"
+                % (report["median"], report["unit"], report["n"],
+                   report["samples"], report["method"])])
+            return 0
+    except (OSError, ValueError) as e:
+        out.result({"ok": False, "error": _friendly_error(e)},
+                   human_lines=["فشل: %s" % _friendly_error(e)])
+        return 1
 
 
 def cmd_fleet(args, out):
@@ -11805,6 +11840,21 @@ def main():
     p_vb.add_argument("--rights", action="store_true",
                       help="إعلان أن مواد الإعادة بحقوقك")
 
+
+    p = sub.add_parser("parity-ledger",
+                       help="دفتر تغطية/تكافؤ محسوب من أجزاء بحالات "
+                            "وفحص مسمّى ومستبعد عمدًا بقرار، وقياس "
+                            "أداء بوسيط عينات خام — قراءة فقط")
+    pl_ = p.add_subparsers(dest="parity_ledger_cmd", required=True)
+    pl_.add_parser("card", help="بطاقة المشروع الممسوح وحكمه")
+    p_pl = pl_.add_parser("check", help="تغطية محسوبة من دفتر JSON")
+    p_pl.add_argument("--file", required=True,
+                      help="JSON: [{name,status,check?,reason?,area?}]")
+    p_pl = pl_.add_parser("bench", help="وسيط عينات قياس خام")
+    p_pl.add_argument("--samples", required=True, help="أرقام بفواصل، 3+")
+    p_pl.add_argument("--unit", default="ثانية")
+    p_pl.add_argument("--method", default=None, help="طريقة القياس المعلنة")
+
     p = sub.add_parser("fleet",
                        help="أسطول وكلاء متوازيين: خطة مساحات معزولة "
                             "وملاحظات مراجعة وحدود استخدام ومحفزات "
@@ -14566,6 +14616,8 @@ def main():
         return cmd_music_gen(args, _out)
     if args.cmd == "video-breakdown":
         return cmd_video_breakdown(args, _out)
+    if args.cmd == "parity-ledger":
+        return cmd_parity_ledger(args, _out)
     if args.cmd == "fleet":
         return cmd_fleet(args, _out)
     if args.cmd == "case-router":
