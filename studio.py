@@ -10283,11 +10283,17 @@ def cmd_metrics_board(args, out):
             channel=args.channel, ledger_path=ledger, cap=args.cap)
         return _emit_ok(out, result,
                         human=_mb.format_pre_upload(result))
+    # show/alert: مقارنة أسبوعية + تسجيل لقطة اليوم في السجل.
     result = _mb.build_board(
         channel=args.channel, fb_page_id=args.fb_page,
         tiktok_dir=(expand(args.tiktok_dir)
                     if args.tiktok_dir else None),
-        ledger_path=ledger, cap=args.cap)
+        ledger_path=ledger, cap=args.cap,
+        history_path=(expand(args.history) if args.history else None),
+        record_history=True, decline_threshold=args.threshold)
+    if args.action == "alert":
+        return _emit_ok(out, result["decline"],
+                        human=_mb.format_decline(result["decline"]))
     return _emit_ok(out, result, human=_mb.format_board(result))
 
 
@@ -13264,7 +13270,7 @@ def main():
                             "بدفتر حصة وسقف يومي)، quota حالة "
                             "حصة اليوم — غير المتاح يُسمّى بسببه")
     p.add_argument("action", nargs="?", default="show",
-                   choices=["show", "pre-upload", "quota"])
+                   choices=["show", "pre-upload", "quota", "alert"])
     p.add_argument("--channel", default="@zoozka-o3f",
                    help="قناة يوتيوب (الافتراضي @zoozka-o3f)")
     p.add_argument("--fb-page", default="1048148471706586",
@@ -13275,6 +13281,11 @@ def main():
     p.add_argument("--cap", type=int, default=1000,
                    help="سقف الاستوديو اليومي لوحدات يوتيوب "
                         "(الافتراضي 1000 من 10000 رسمية)")
+    p.add_argument("--history",
+                   help="سجل لقطات الأرقام JSONL للمقارنة الأسبوعية")
+    p.add_argument("--threshold", type=float, default=-30.0,
+                   help="حد تنبيه التراجع الأسبوعي بالمئة "
+                        "(الافتراضي -30)")
     # جولة OpenWorker الثانية (2026-12-13): لوحة أدلة + سياسات تشغيل.
     p = sub.add_parser("board",
                        help="لوحة مهام بالأدلة: add/list/show/comment/"

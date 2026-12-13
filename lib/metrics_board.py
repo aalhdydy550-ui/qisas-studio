@@ -330,9 +330,15 @@ def _tiktok_lines(section):
 def build_board(channel=DEFAULT_CHANNEL, fb_page_id=DEFAULT_FB_PAGE_ID,
                 yt_client=None, fb_runner=None, tiktok_dir=None,
                 ledger_path=None, cap=DEFAULT_DAILY_QUOTA_CAP,
-                now=None):
-    """لوحة الأرقام الثلاثة — كل قسم مستقل الفشل."""
-    return {
+                now=None, history_path=None, record_history=False,
+                decline_threshold=None):
+    """لوحة الأرقام الثلاثة — كل قسم مستقل الفشل.
+
+    مع record_history تُقارن اللوحة بلقطة ~7 أيام سابقة من
+    السجل (تنبيه تراجع) ثم تُسجَّل لقطة اليوم — بهذا الترتيب
+    حتى لا تقارن اللوحة بنفسها.
+    """
+    board = {
         "generated_at": (now or datetime.now(timezone.utc)).isoformat(),
         "youtube": pre_upload_summary(
             channel, client=yt_client, ledger_path=ledger_path,
@@ -340,6 +346,12 @@ def build_board(channel=DEFAULT_CHANNEL, fb_page_id=DEFAULT_FB_PAGE_ID,
         "facebook": facebook_section(fb_page_id, runner=fb_runner),
         "tiktok": tiktok_section(tiktok_dir),
     }
+    if record_history:
+        board["decline"] = decline_report(
+            board, history=load_history(history_path),
+            threshold=decline_threshold, now=now)
+        record_snapshot(board, path=history_path, now=now)
+    return board
 
 
 def format_board(board):
@@ -350,4 +362,170 @@ def format_board(board):
     lines.extend(_fb_lines(board.get("facebook") or {}))
     lines.append("")
     lines.extend(_tiktok_lines(board.get("tiktok") or {}))
+    if board.get("decline") is not None:
+        lines.append("")
+        lines.append(format_decline(board["decline"]))
+    return "\n".join(lines)
+
+
+# --- تنبيه تراجع أسبوعي (تحسينات 2026-12-13 «كلها» جولة 2) ------
+# كل عرض للوحة (show/alert) يسجّل لقطة أرقام في سجل JSONL خارج
+# المستودع، وتُقارن اللقطة الحالية بأقرب لقطة قبل ~7 أيام:
+# مشاهدات فيسبوك (نافذة LAST_7D أصلًا) ووسيط مشاهدات أحدث
+# فيديوهات يوتيوب (المجموع التراكمي لا يتراجع فلا يصلح مؤشرًا).
+# نزول عند الحد أو أعمق (الافتراضي -30%) = تنبيه عربي في الموجز.
+# غياب لقطة أساس = «لا أساس للمقارنة» — لا أرقام مخترعة أبدًا.
+
+HISTORY_FILE = os.path.join(os.path.expanduser("~"), ".config",
+                            "qisas-studio", "metrics-history.jsonl")
+DEFAULT_DECLINE_THRESHOLD = -30.0  # بالمئة
+
+
+def _first_number(value):
+    if isinstance(value, (int, float)):
+        return float(value)
+    match = re.search(r"[\d][\d,]*\.?\d*", str(value or ""))
+    if not match:
+        return None
+    try:
+        return float(match.group(0).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def extract_views(board):
+    """أرقام المقارنة الأسبوعية من لوحة مبنية (None = غير متاح)."""
+    fb_views = None
+    fb = board.get("facebook") or {}
+    if fb.get("available"):
+        for result in (fb.get("insights") or {}).get("results") or []:
+            for metric in (result or {}).get("metrics") or []:
+                if isinstance(metric, dict) \
+                        and metric.get("field") == "views":
+                    fb_views = _first_number(
+                        metric.get("rendered_text")
+                        if metric.get("rendered_text") is not None
+                        else metric.get("value"))
+    yt = board.get("youtube") or {}
+    yt_median = yt.get("median_views_latest") \
+        if yt.get("available") else None
+    return {"facebook_views_7d": fb_views,
+            "youtube_median_views": (float(yt_median)
+                                     if yt_median is not None
+                                     else None)}
+
+
+def snapshot_from_board(board, now=None):
+    snap = {"date": _today_utc(now),
+            "ts": (now or datetime.now(timezone.utc)).isoformat()}
+    snap.update(extract_views(board))
+    return snap
+
+
+def load_history(path=None):
+    """لقطات السجل مرتبة بالتاريخ (الأحدث لكل يوم يفوز)."""
+    path = path or HISTORY_FILE
+    by_date = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("date"):
+                    by_date[row["date"]] = row
+    except OSError:
+        return []
+    return [by_date[d] for d in sorted(by_date)]
+
+
+def record_snapshot(board, path=None, now=None):
+    """سجّل لقطة اليوم (استبدال ضمني عند إعادة العرض)."""
+    path = path or HISTORY_FILE
+    snap = snapshot_from_board(board, now)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(snap, ensure_ascii=False) + "\n")
+    except OSError:
+        pass  # السجل توثيق لا حاجب موجز
+    return snap
+
+
+def decline_report(board, history=None, threshold=None, now=None):
+    """قارن لوحة اليوم بأقرب لقطة قبل 5–10 أيام (هدفها 7).
+
+    يرجع {threshold, baseline_date, platforms:{...}, alerts:[...],
+    has_basis}. بلا أساس: has_basis=False وتنبيهات فارغة.
+    """
+    threshold = (DEFAULT_DECLINE_THRESHOLD if threshold is None
+                 else float(threshold))
+    today = (now or datetime.now(timezone.utc)).date()
+    current = extract_views(board)
+    baseline, best_gap = None, None
+    for row in history or []:
+        try:
+            day = datetime.strptime(row["date"], "%Y-%m-%d").date()
+        except (KeyError, ValueError):
+            continue
+        age = (today - day).days
+        if 5 <= age <= 10 and (best_gap is None
+                               or abs(age - 7) < best_gap):
+            baseline, best_gap = row, abs(age - 7)
+    labels = {"facebook_views_7d": "مشاهدات فيسبوك (7 أيام)",
+              "youtube_median_views": "وسيط مشاهدات أحدث فيديوهات يوتيوب"}
+    platforms, alerts = {}, []
+    for key, label in labels.items():
+        cur = current.get(key)
+        base = baseline.get(key) if baseline else None
+        pct = None
+        if cur is not None and base:
+            pct = round((cur - base) / base * 100.0, 1)
+        entry = {"label": label, "current": cur, "baseline": base,
+                 "change_pct": pct,
+                 "alert": pct is not None and pct <= threshold}
+        platforms[key] = entry
+        if entry["alert"]:
+            alerts.append(
+                "تنبيه تراجع: %s نزلت %.1f%% أسبوعيًا "
+                "(%s ← %s، أساس %s، الحد %.0f%%)"
+                % (label, pct, _fmt_num(base), _fmt_num(cur),
+                   baseline["date"], threshold))
+    return {"threshold_pct": threshold,
+            "baseline_date": baseline["date"] if baseline else None,
+            "has_basis": baseline is not None,
+            "platforms": platforms, "alerts": alerts}
+
+
+def _fmt_num(value):
+    if value is None:
+        return "غير متاح"
+    return format(int(value), ",") if float(value).is_integer() \
+        else "%.1f" % value
+
+
+def format_decline(report):
+    if not report.get("has_basis"):
+        return ("تنبيه التراجع الأسبوعي: لا أساس للمقارنة بعد "
+                "(لا لقطة قبل ~7 أيام في السجل) — تُبنى اللقطات "
+                "من عرض اللوحة اليومي.")
+    lines = ["تنبيه التراجع الأسبوعي (أساس %s، حد %.0f%%):"
+             % (report["baseline_date"], report["threshold_pct"])]
+    for entry in report["platforms"].values():
+        if entry["change_pct"] is None:
+            lines.append("- %s: لا مقارنة (رقم اليوم أو الأساس "
+                         "غير متاح)" % entry["label"])
+        else:
+            lines.append("- %s: %s ← %s (%+.1f%%)"
+                         % (entry["label"],
+                            _fmt_num(entry["baseline"]),
+                            _fmt_num(entry["current"]),
+                            entry["change_pct"]))
+    lines.extend("⚠ " + a for a in report["alerts"])
+    if not report["alerts"]:
+        lines.append("- لا تراجع فوق الحد هذا الأسبوع.")
     return "\n".join(lines)
