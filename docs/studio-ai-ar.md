@@ -43,7 +43,7 @@
 ## إزالة سلوك الرفض (heretic)
 
 خيار توجيه صريح `--uncensored-local` لمهمة مشروعة رفضتها
-النماذج السحابية، عبر `~/workspace/custom-skills/heretic/heretic.py`
+النماذج السحابية، عبر `lib/heretic_local.py` داخل المستودع
 (يُحمَّل بالمسار، لا يُنسخ):
 
 - بوابة `--lawful-personal-use` قبل أي إرسال؛ غرض غير

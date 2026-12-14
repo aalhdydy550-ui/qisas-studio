@@ -35,7 +35,7 @@
 إزالة سلوك الرفض (heretic): خيار توجيه صريح
 ``uncensored_local=True`` للمهام المشروعة التي ترفضها
 النماذج السحابية — يمر ببوابة ``--lawful-personal-use`` من
-``~/workspace/custom-skills/heretic/heretic.py`` (يُحمَّل
+``lib/heretic_local.py`` داخل المستودع (يُحمَّل
 بالمسار، لا يُنسخ كوده)، ويرسل للمحلي وحده، وبلا تنزيل
 تلقائي وبلا إزالة قيود سحابية وبلا تجاوز ضوابط منصات وبلا
 محتوى غير قانوني. توليد إعداد config والتحقق
@@ -564,7 +564,8 @@ def heretic_module(path=None):
         return _HERETIC_CACHE
     target = os.path.expanduser(
         path or os.environ.get("QISAS_HERETIC_PATH")
-        or "~/workspace/custom-skills/heretic/heretic.py")
+        or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "heretic_local.py"))
     if not os.path.isfile(target):
         raise StudioAIError(
             "وحدة heretic غير موجودة في %s — مسار إزالة الرفض "
