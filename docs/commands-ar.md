@@ -6,7 +6,7 @@
 
 صفحة مولّدة تلقائيًا من `lib/help_ar.py` — لا تعدّلها يدويًا؛ أعد توليدها بـ `python3 scripts/gen_commands_ar.py --write`.
 
-الإدخالات: 215 (أوامر علوية وأوامر فرعية موثقة).
+الإدخالات: 217 (أوامر علوية وأوامر فرعية موثقة).
 
 ## `today`
 
@@ -230,6 +230,14 @@ python3 studio.py checkin-plan --file pending.json --budget 3
 
 ```sh
 python3 studio.py credit-ledger spend --amount 20 --plan-remaining 100
+```
+
+## `goal-loop`
+
+حلقة هدف بمعايير قبول رقمية (أنماط DevEco Plan+Build/Goal من الصفر): init خطة بمعايير اسم:عامل:قيمة وقواعد إيقاف (أقصى محاولات/ركود بلا تحسّن/موعد نهائي)، وapprove اعتماد بشري يربط بصمة المعايير فلا محاولة قبله وتعديل معيار بعده يُبطل الاعتماد، وattempt قيم مقاسة بمصدرها الإلزامي فيحسب لكل معيار تحقق/فجوة/تقدم من خط الأساس ومعيار بلا قياس لا يُحسب محققًا، وverdict حكم محسوب محقق/متوقف/جارٍ مع الفعل التالي، وreopen بشري بسبب مكتوب وحده بعد الإيقاف — حالة JSON محلية بلا شبكة
+
+```sh
+python3 studio.py goal-loop init --title "ألف مشترك" --criterion "مشتركون:>=:1000" --baseline مشتركون=65
 ```
 
 ## `fleet`
@@ -1338,7 +1346,7 @@ python3 studio.py skillgen --check
 
 ## `groups`
 
-مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ195 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)، والأوامر التجريبية معلَّمة «(تجريبي)» في العرض وفي JSON
+مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ196 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)، والأوامر التجريبية معلَّمة «(تجريبي)» في العرض وفي JSON
 
 ```sh
 python3 studio.py groups list
@@ -1710,6 +1718,14 @@ python3 studio.py compress-output --file suite.log --command "python3 -m unittes
 
 ```sh
 python3 studio.py tools-compact describe doctor
+```
+
+## `context-store`
+
+مخزن سياق محلي FTS5: index/batch فهرسة ملفات ومخرجات طويلة، وsearch يرجع مقتطفات محدودة بنسبة تقليل مقاسة، وsnapshot/resume حالة جلسة، وstats/doctor/purge — بلا شبكة وبلا تنفيذ كود وبلا خدمة مستضافة
+
+```sh
+python3 studio.py context-store index --file suite.log
 ```
 
 ## `puppet`

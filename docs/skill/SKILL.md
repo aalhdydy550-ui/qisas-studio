@@ -690,7 +690,7 @@
   مثال: `python3 studio.py templates outline`
 - `skillgen` — ولّد مرجع أوامر SKILL.md من المخطط الحي (skillgen --write) أو افحص انحرافه بلا كتابة (skillgen --check — خروج 1 عند انحراف)
   مثال: `python3 studio.py skillgen --check`
-- `groups` — مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ195 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)، والأوامر التجريبية معلَّمة «(تجريبي)» في العرض وفي JSON
+- `groups` — مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ196 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)، والأوامر التجريبية معلَّمة «(تجريبي)» في العرض وفي JSON
   مثال: `python3 studio.py groups list`
 - `groups list` — اسرد المجموعات الثماني وأوامرها الحاضرة في المخطط
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
@@ -877,6 +877,8 @@
   مثال: `python3 studio.py checkin-plan --file pending.json --budget 3`
 - `credit-ledger` — دفتر رصيد ترويجي/استخدام بحالة JSON محلية: grant منح أسبوعي بسقف عمر 24 ساعة ينتهي بلا ترحيل، وspend يستهلك الرصيد قبل حد الخطة (وإن لم يكفِ المجموع رُفض كله بلا خصم جزئي)، وreport الرصيد المتبقي وموعد الانتهاء والمنح التالي وإجماليات المنح والصرف والانتهاء
   مثال: `python3 studio.py credit-ledger spend --amount 20 --plan-remaining 100`
+- `goal-loop` — حلقة هدف بمعايير قبول رقمية (أنماط DevEco Plan+Build/Goal من الصفر): init خطة بمعايير اسم:عامل:قيمة وقواعد إيقاف (أقصى محاولات/ركود بلا تحسّن/موعد نهائي)، وapprove اعتماد بشري يربط بصمة المعايير فلا محاولة قبله وتعديل معيار بعده يُبطل الاعتماد، وattempt قيم مقاسة بمصدرها الإلزامي فيحسب لكل معيار تحقق/فجوة/تقدم من خط الأساس ومعيار بلا قياس لا يُحسب محققًا، وverdict حكم محسوب محقق/متوقف/جارٍ مع الفعل التالي، وreopen بشري بسبب مكتوب وحده بعد الإيقاف — حالة JSON محلية بلا شبكة
+  مثال: `python3 studio.py goal-loop init --title "ألف مشترك" --criterion "مشتركون:>=:1000" --baseline مشتركون=65`
 - `teach` — تعليم إجراء وتسليم تحكم: record خطوات مسودة لا تُعتمد إلا بـapprove بشري، show/list، handover-request/take/release/status عند جدار دخول، guard يرفض أفعال البوت أثناء قيادة الإنسان ولا يركنها
   مثال: `python3 studio.py teach record --name claim --steps 'اقرأ الإيصال;قارن بالسياسة'`
 - `flow-graph` — رسم حالة تصريحي محلي: validate فحص تجميع (مدخل/أهداف/مخفّضات)، run تشغيل بخطوات فائقة وقنوات بمخفّضات دمج وحواف شرطية وتفريع send فوق قائمة، resume استئناف مقاطعة بشرية بقيمة، history نقاط حفظ الخيط، fork سفر زمني بتفرّع من خطوة — بلا شبكة وبلا تنفيذ أوامر
@@ -902,6 +904,32 @@
 - `tools-compact instructions` — تعليمات مضغوطة: الأوامر الأساسية فقط
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py tools-compact instructions`
+- `context-store` — مخزن سياق محلي FTS5: index/batch فهرسة ملفات ومخرجات طويلة، وsearch يرجع مقتطفات محدودة بنسبة تقليل مقاسة، وsnapshot/resume حالة جلسة، وstats/doctor/purge — بلا شبكة وبلا تنفيذ كود وبلا خدمة مستضافة
+  مثال: `python3 studio.py context-store index --file suite.log`
+- `context-store index` — فهرسة ملف محلي أو stdin
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py context-store index`
+- `context-store batch` — فهرسة عدة ملفات ثم بحث واحد
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py context-store batch`
+- `context-store search` — بحث مقتطفات في المفهرس
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py context-store search`
+- `context-store snapshot` — حفظ حالة جلسة JSON
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py context-store snapshot`
+- `context-store resume` — استرجاع حالة جلسة محفوظة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py context-store resume`
+- `context-store stats` — أحجام المخزن
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py context-store stats`
+- `context-store doctor` — فحص FTS5 وسلامة القاعدة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py context-store doctor`
+- `context-store purge` — حذف مفهرس صراحة
+  ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
+  مثال: `python3 studio.py context-store purge`
 - `puppet` — دمية ستيكمان ثنائية الأبعاد: poses الأوضاع الخمسة، وrender إطارات PNG عبرها مع beauty/identity/qa.json — QA الآلي للمراجعة البصرية فقط ولا يعني قبولًا
   مثال: `python3 studio.py puppet render --out-dir runs/puppet`
 - `puppet poses` — الأوضاع الخمسة المؤلَّفة

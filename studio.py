@@ -807,7 +807,8 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
 _READONLY_COMMANDS = ("today", "version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
                      "metrics-board",
-                     "tools-compact", "agent-ui", "mcp-kit",
+                     "tools-compact", "context-store",
+                     "agent-ui", "mcp-kit",
                      "voice-clone", "local-ai", "music-gen", "video-breakdown", "parity-ledger", "transcript-edit", "fleet", "checkin-plan",
                      "case-router",
                      "dilemma-votes", "scene-style",
@@ -871,6 +872,8 @@ def _is_readonly_invocation(args):
         return getattr(args, "action", None) == "list"
     if args.cmd == "credit-ledger":
         return getattr(args, "action", None) == "report"
+    if args.cmd == "goal-loop":
+        return getattr(args, "action", None) in ("verdict", "show")
     if args.cmd == "teach":
         return getattr(args, "action", None) in (
             "show", "list", "handover-status", "guard")
@@ -12181,6 +12184,69 @@ def cmd_credit_ledger(args, out):
     return _emit_ok(out, result, human=human)
 
 
+
+def cmd_goal_loop(args, out):
+    """حلقة هدف بمعايير قبول مقاسة: Plan ثم اعتماد ثم محاولات وحكم."""
+    from lib import goal_loop as _gl
+
+    def _pairs(text):
+        result = {}
+        for part in (text or "").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if "=" not in part:
+                raise ValueError("صيغة اسم=قيمة: %r" % part)
+            name, value = part.split("=", 1)
+            result[name.strip()] = float(value)
+        return result
+
+    try:
+        goal = _gl.GoalLoop(expand(args.file))
+        now = _parse_now_arg(args.now)
+        if args.action == "init":
+            result = goal.init(
+                args.title, args.criterion or [], now,
+                max_attempts=args.max_attempts,
+                plateau=args.plateau,
+                deadline=(_parse_now_arg(args.deadline)
+                          if args.deadline else None),
+                baseline=_pairs(args.baseline))
+        elif args.action == "approve":
+            result = goal.approve(now, by=args.by)
+        elif args.action == "amend":
+            if not args.criterion:
+                raise ValueError("amend يحتاج --criterion واحدًا")
+            result = goal.amend_criterion(args.criterion[0], now)
+        elif args.action == "attempt":
+            result = goal.attempt(
+                _pairs(args.values), now, note=args.note,
+                evidence=args.evidence)
+        elif args.action == "reopen":
+            result = goal.reopen(
+                now, reason=args.reason,
+                extra_attempts=args.extra_attempts)
+        elif args.action == "show":
+            result = goal.show(now)
+        else:  # verdict
+            result = goal.verdict(now)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    lines = ["الهدف «%s»: %s — محاولات %d (متبقٍ %d)"
+             % (result["title"], result["state_ar"],
+                result["attempts"], result["attempts_left"])]
+    for row in result["criteria"]:
+        lines.append(
+            "  %s %s %s%s: %s%s"
+            % (row["name"], row["op"], row["target"], row["unit"],
+               "غير مقاس" if not row["measured"] else row["value"],
+               " ✓" if row["met"] else
+               (" (تقدم %s%%)" % row["progress_pct"]
+                if row["measured"] else "")))
+    lines.append("التالي: %s" % result["next_ar"])
+    return _emit_ok(out, result, human="\n".join(lines))
+
+
 def cmd_teach(args, out):
     """تعليم إجراء باعتماد بشري + تسليم تحكم (OpenBot)."""
     from lib import teach_handover as _th
@@ -12290,6 +12356,92 @@ def cmd_tools_compact(args, out, parser=None):
                          hint="جرّب: tools-compact list", code=2)
     return _emit_ok(out, {"tools": names, "count": len(names)},
                     human="\n".join(names))
+
+
+def cmd_context_store(args, out):
+    """مخزن سياق محلي FTS5: فهرسة/بحث مقتطفات/حالة جلسة."""
+    from lib import context_store as _cs
+    try:
+        if args.ctx_cmd == "index":
+            if args.file == "-":
+                result = _cs.index_text(
+                    sys.stdin.read(),
+                    args.source or "stdin",
+                    session=args.session or "",
+                    db_path=args.db)
+            else:
+                result = _cs.index_file(
+                    expand(args.file), source=args.source,
+                    session=args.session or "", db_path=args.db)
+            human = ("فُهرس %s: %d قطعة، %d بايت خام — البحث "
+                     "يرجع مقتطفات فقط"
+                     % (result["source"], result["chunks"],
+                        result["raw_bytes"]))
+        elif args.ctx_cmd == "batch":
+            result = _cs.batch_index(
+                [expand(f) for f in args.files],
+                query=args.query, session=args.session or "",
+                db_path=args.db)
+            human = ("فُهرست %d ملفات: %d قطعة، %d بايت خام"
+                     % (len(result["indexed"]),
+                        result["total_chunks"],
+                        result["total_raw_bytes"]))
+            if "search" in result:
+                human += "\n" + "\n".join(
+                    "%s:%d %s" % (r["source"], r["start_line"],
+                                  r["snippet"])
+                    for r in result["search"]["results"])
+        elif args.ctx_cmd == "search":
+            result = _cs.search(
+                args.query, limit=args.limit,
+                session=args.session, db_path=args.db)
+            human = "\n".join(
+                "%s:%d %s" % (r["source"], r["start_line"],
+                              r["snippet"])
+                for r in result["results"]) or "لا نتائج"
+            human += ("\nرجع %d بايت من %d خام (تقليل %.1f%%)"
+                      % (result["returned_bytes"],
+                         result["indexed_raw_bytes"],
+                         result["reduction_pct"]))
+        elif args.ctx_cmd == "snapshot":
+            try:
+                state = json.loads(args.state)
+            except ValueError as e:
+                return _emit_err(
+                    out, "حالة الجلسة ليست JSON صالحًا: %s" % e,
+                    hint='مثال: --state \'{"chapter": 4}\'',
+                    code=2)
+            result = _cs.snapshot(args.session, state,
+                                  db_path=args.db)
+            human = "حُفظت حالة الجلسة %s" % result["session"]
+        elif args.ctx_cmd == "resume":
+            result = _cs.resume(args.session, db_path=args.db)
+            human = json.dumps(result["state"],
+                               ensure_ascii=False)
+        elif args.ctx_cmd == "stats":
+            result = _cs.stats(db_path=args.db)
+            human = ("المصادر %d، القطع %d، الخام %d بايت، "
+                     "حالات الجلسات %d"
+                     % (result["sources"], result["chunks"],
+                        result["raw_bytes"], result["snapshots"]))
+        elif args.ctx_cmd == "doctor":
+            result = _cs.doctor(db_path=args.db)
+            human = ("سليم ✅ FTS5 يعمل والقاعدة محلية"
+                     if result["ok"] else
+                     "مشكلة: سلامة=%s FTS5=%s"
+                     % (result["integrity"], result["fts5"]))
+        else:  # purge
+            result = _cs.purge(source=args.source,
+                               session=args.session,
+                               all_=args.all, db_path=args.db)
+            human = ("حُذفت %d قطعة و%d حالة جلسة"
+                     % (result["deleted_chunks"],
+                        result["deleted_snapshots"]))
+    except _cs.ContextStoreError as e:
+        return _emit_err(out, str(e),
+                         hint="جرّب: context-store doctor",
+                         code=2)
+    return _emit_ok(out, result, human=human)
 
 
 def cmd_puppet(args, out):
@@ -15540,6 +15692,38 @@ def main():
                    help="وقت مُحقن epoch أو ISO (افتراضي الآن)")
     p.add_argument("--force", action="store_true",
                    help="grant: منح فوري ولو لم يستحق (البقايا تُفقد)")
+    # أنماط DevEco Code (2026-12-14): حلقة هدف بمعايير مقاسة.
+    p = sub.add_parser("goal-loop",
+                       help="حلقة هدف بمعايير قبول رقمية: init خطة "
+                            "بمعايير وقواعد إيقاف، approve اعتماد "
+                            "بشري قبل أي محاولة، attempt قيم مقاسة "
+                            "بمصدرها، verdict حكم محسوب "
+                            "(محقق/متوقف ركود أو محاولات أو موعد/"
+                            "جارٍ) — حالة JSON محلية")
+    p.add_argument("action", choices=[
+        "init", "approve", "amend", "attempt", "verdict",
+        "show", "reopen"])
+    p.add_argument("--file", default="runs/goal-loop.json")
+    p.add_argument("--title", default="", help="عنوان الهدف (init)")
+    p.add_argument("--criterion", action="append", default=[],
+                   help="معيار اسم:عامل:قيمة[:وحدة] — يكرر (init/amend)")
+    p.add_argument("--baseline", default="",
+                   help="خط أساس اسم=قيمة,اسم=قيمة (init)")
+    p.add_argument("--values", default="",
+                   help="قيم مقاسة اسم=قيمة,اسم=قيمة (attempt)")
+    p.add_argument("--evidence", default="",
+                   help="مصدر القياس (attempt) — مطلوب")
+    p.add_argument("--note", default="")
+    p.add_argument("--by", default="", help="المعتمِد (approve)")
+    p.add_argument("--reason", default="", help="سبب إعادة الفتح (reopen)")
+    p.add_argument("--max-attempts", type=int, default=10)
+    p.add_argument("--plateau", type=int, default=3,
+                   help="محاولات بلا تحسّن توقف الحلقة")
+    p.add_argument("--extra-attempts", type=int, default=0)
+    p.add_argument("--deadline", default="",
+                   help="موعد نهائي epoch أو ISO (init)")
+    p.add_argument("--now", default="",
+                   help="وقت مُحقن epoch أو ISO (افتراضي الآن)")
     p = sub.add_parser("teach",
                        help="تعليم إجراء وتسليم تحكم: record خطوات "
                             "مسودة، approve اعتماد بشري، show/list، "
@@ -15659,6 +15843,57 @@ def main():
                                  "«usage caps»)")
     _sp.add_parser("instructions",
                    help="تعليمات مضغوطة: الأوامر الأساسية فقط")
+    p = sub.add_parser("context-store",
+                       help="مخزن سياق محلي FTS5: فهرسة ملفات/"
+                            "مخرجات طويلة والبحث يرجع مقتطفات "
+                            "محدودة بدل النص كاملًا، مع حالة "
+                            "جلسة وإحصاء وحذف — بلا شبكة وبلا "
+                            "تنفيذ كود")
+    _sp = p.add_subparsers(dest="ctx_cmd", required=True, parser_class=ArabicArgumentParser)
+    _p = _sp.add_parser("index", help="فهرسة ملف محلي أو stdin")
+    _p.add_argument("--file", required=True,
+                    help="ملف نصي (أو - للقراءة من stdin)")
+    _p.add_argument("--source", help="اسم المصدر (الافتراضي "
+                                     "مسار الملف)")
+    _p.add_argument("--session", help="اسم جلسة اختياري")
+    _p.add_argument("--db", help="مسار القاعدة (الافتراضي "
+                                 "~/.config/qisas-studio/"
+                                 "context-store.db)")
+    _p = _sp.add_parser("batch",
+                        help="فهرسة عدة ملفات ثم بحث واحد")
+    _p.add_argument("files", nargs="+", help="ملفات للفهرسة")
+    _p.add_argument("--query", help="استعلام بحث بعد الفهرسة")
+    _p.add_argument("--session", help="اسم جلسة اختياري")
+    _p.add_argument("--db", help="مسار القاعدة")
+    _p = _sp.add_parser("search",
+                        help="بحث مقتطفات في المفهرس")
+    _p.add_argument("query", help="كلمات البحث")
+    _p.add_argument("--limit", type=int, default=5,
+                    help="أقصى نتائج (سقف 20)")
+    _p.add_argument("--session", help="تقييد بجلسة")
+    _p.add_argument("--db", help="مسار القاعدة")
+    _p = _sp.add_parser("snapshot",
+                        help="حفظ حالة جلسة JSON")
+    _p.add_argument("--session", required=True,
+                    help="اسم الجلسة")
+    _p.add_argument("--state", required=True,
+                    help="حالة JSON")
+    _p.add_argument("--db", help="مسار القاعدة")
+    _p = _sp.add_parser("resume",
+                        help="استرجاع حالة جلسة محفوظة")
+    _p.add_argument("--session", required=True,
+                    help="اسم الجلسة")
+    _p.add_argument("--db", help="مسار القاعدة")
+    for _name, _help in (("stats", "أحجام المخزن"),
+                         ("doctor", "فحص FTS5 وسلامة القاعدة")):
+        _p = _sp.add_parser(_name, help=_help)
+        _p.add_argument("--db", help="مسار القاعدة")
+    _p = _sp.add_parser("purge", help="حذف مفهرس صراحة")
+    _p.add_argument("--source", help="حذف مصدر بعينه")
+    _p.add_argument("--session", help="حذف جلسة وحالتها")
+    _p.add_argument("--all", action="store_true",
+                    help="حذف كل شيء")
+    _p.add_argument("--db", help="مسار القاعدة")
     p = sub.add_parser("puppet",
                        help="دمية ستيكمان ثنائية الأبعاد: الأوضاع "
                             "أو ريندر إطارات PNG مع QA")
@@ -16053,6 +16288,8 @@ def main():
         return cmd_checkin_plan(args, _out)
     if args.cmd == "credit-ledger":
         return cmd_credit_ledger(args, _out)
+    if args.cmd == "goal-loop":
+        return cmd_goal_loop(args, _out)
     if args.cmd == "teach":
         return cmd_teach(args, _out)
     if args.cmd == "agent-ui":
@@ -16067,6 +16304,8 @@ def main():
         return cmd_compress_output(args, _out)
     if args.cmd == "tools-compact":
         return cmd_tools_compact(args, _out, parser=ap)
+    if args.cmd == "context-store":
+        return cmd_context_store(args, _out)
     if args.cmd == "puppet":
         return cmd_puppet(args, _out)
     if args.cmd == "stage-gate":
