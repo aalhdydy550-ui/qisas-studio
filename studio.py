@@ -808,9 +808,9 @@ _READONLY_COMMANDS = ("today", "version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
                      "metrics-board",
                      "tools-compact", "agent-ui", "mcp-kit",
-                     "voice-clone", "local-ai", "music-gen", "video-breakdown", "parity-ledger", "transcript-edit", "fleet",
+                     "voice-clone", "local-ai", "music-gen", "video-breakdown", "parity-ledger", "transcript-edit", "fleet", "checkin-plan",
                      "case-router",
-                     "dilemma-votes",
+                     "dilemma-votes", "scene-style",
                      "recycle") + _NEW_COMMANDS
 
 
@@ -869,6 +869,8 @@ def _is_readonly_invocation(args):
         return True  # فحص/محاكاة فقط — لا كتابة
     if args.cmd == "routine-guard":
         return getattr(args, "action", None) == "list"
+    if args.cmd == "credit-ledger":
+        return getattr(args, "action", None) == "report"
     if args.cmd == "teach":
         return getattr(args, "action", None) in (
             "show", "list", "handover-status", "guard")
@@ -4024,6 +4026,48 @@ def cmd_dilemma_votes(args, out):
     out.result(result,
                human_lines=_dv.format_report(result).splitlines())
     return 0
+
+
+def cmd_scene_style(args, out):
+    """scene-style — كتالوج أساليب مشاهد أصلية لقصص عربية:
+    list وsuggest (حتى 3 + ترشيح مبرر) وrecipe قابلة للنسخ
+    وshot-test قبل الإنتاج الكامل؛ قراءة فقط بلا شبكة."""
+    from lib import scene_style as _ss
+    try:
+        action = args.scene_style_cmd
+        if action == "list":
+            styles = _ss.list_styles(args.tag or "")
+            out.result({"count": len(styles), "styles": styles},
+                       human_lines=_ss.format_list(styles)
+                       if styles else ["لا أسلوب بهذا الوسم"])
+            return 0 if styles else 1
+        if action == "suggest":
+            result = _ss.suggest(mood=args.mood or "",
+                                 genre=args.genre or "",
+                                 text=args.text or "")
+            out.result(result,
+                       human_lines=_ss.format_suggest(result))
+            return 0
+        if action == "recipe":
+            result = _ss.recipe(args.style_id,
+                                scene=args.scene or "",
+                                kind=args.kind)
+            out.result(result,
+                       human_lines=result["copy_block"]
+                       .splitlines())
+            return 0
+        if action == "shot-test":
+            result = _ss.shot_test(style_id=args.style or "",
+                                   scene=args.scene or "",
+                                   seconds=args.seconds)
+            out.result(result,
+                       human_lines=_ss.format_shot_test(result))
+            return 0
+    except _ss.SceneStyleError as e:
+        out.result({"ok": False, "error": str(e)},
+                   human_lines=["فشل: %s" % e])
+        return 1
+    return 2
 
 
 def _make_progress(label, total=None, json_mode=False):
@@ -10724,6 +10768,31 @@ def cmd_apk_audit(args, out):
     return _aa.main(argv)
 
 
+def cmd_token_pool(args, out):
+    """مخطط الرصيد اليومي الموحّد: هل خطة اليوم تدخل في المجاني؟"""
+    from lib import token_pool as _tp
+    argv = [args.action or "catalog"]
+    if args.action == "plan":
+        argv += list(args.tasks or [])
+        for lim in args.limit or []:
+            argv += ["--limit", lim]
+        if args.json_out:
+            argv.append("--json")
+    elif args.action == "pools":
+        for lim in args.limit or []:
+            argv += ["--limit", lim]
+    elif args.json_out:
+        argv.append("--json")
+    return _tp.main(argv)
+
+
+
+def cmd_relay_kit(args, out):
+    """عدة ترحيل آمن: توكنات مقيدة وحارس أصل وبوابة موافقة مهام."""
+    from lib import relay_kit as _rk
+    return _rk.main([args.action] + list(args.rest or []))
+
+
 def cmd_arabic_text(args, out):
     """محرك النص العربي: تطبيع وعزل BiDi واقتطاع آمن وفحص RTL."""
     from lib import arabic_text as _at
@@ -12033,6 +12102,85 @@ def cmd_routine_guard(args, out):
         result, ensure_ascii=False))
 
 
+def _parse_now_arg(text):
+    """--now: epoch رقمي أو ISO-8601؛ فارغ = الآن الحقيقي."""
+    if not text:
+        return time.time()
+    try:
+        return float(text)
+    except ValueError:
+        import datetime as _dt
+        parsed = _dt.datetime.fromisoformat(
+            text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=_dt.timezone.utc)
+        return parsed.timestamp()
+
+
+def cmd_checkin_plan(args, out):
+    """مخطط مقاطعات/متابعات: الآن/ملخص/موجز صباحي (قراءة فقط)."""
+    from lib import checkin_plan as _cp
+    try:
+        if args.file == "-":
+            items = json.loads(sys.stdin.read())
+        else:
+            with open(expand(args.file), encoding="utf-8") as fh:
+                items = json.load(fh)
+        result = _cp.plan(
+            items, _parse_now_arg(args.now),
+            quiet_start=args.quiet_start, quiet_end=args.quiet_end,
+            daily_budget=args.budget, used_today=args.used,
+            tz_offset_hours=args.tz_offset,
+            digest_hour=args.digest_hour, brief_hour=args.brief_hour)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    lines = ["الآن %d — ملخص %d — موجز صباحي %d%s"
+             % (result["counts"]["now"], result["counts"]["digest"],
+                result["counts"]["morning_brief"],
+                " (ساعات هدوء)" if result["quiet"] else "")]
+    lines.extend("[%s] %s — %s | %s"
+                 % (c["decision_ar"], c["title"], c["reason_ar"],
+                    c["quick_decision"]) for c in result["cards"])
+    return _emit_ok(out, result, human="\n".join(lines))
+
+
+def cmd_credit_ledger(args, out):
+    """دفتر رصيد ترويجي: منح أسبوعي ينتهي بعد 24 ساعة بلا ترحيل."""
+    from lib import credit_ledger as _cl
+    try:
+        ledger = _cl.CreditLedger(
+            expand(args.file),
+            weekly_amount=args.weekly_amount or None)
+        now = _parse_now_arg(args.now)
+        if args.action == "grant":
+            result = ledger.grant(now, force=args.force)
+            human = ("مُنح %s — الرصيد %s"
+                     % (result["granted"], result["balance"])
+                     if result["granted"] else
+                     "لا منح مستحق بعد — الرصيد %s"
+                     % result["balance"])
+        elif args.action == "spend":
+            if not args.amount:
+                raise ValueError("spend يحتاج --amount موجبًا")
+            result = ledger.spend(
+                args.amount, now,
+                plan_remaining=args.plan_remaining)
+            human = ("خُصم %s (رصيد %s + خطة %s) — المتبقي %s"
+                     % (result["spent"], result["from_credit"],
+                        result["from_plan"], result["balance"]))
+        else:  # report
+            result = ledger.report(now)
+            human = ("الرصيد المتبقي %s — منح أسبوعي %s، "
+                     "انتهى %s، صُرف رصيد %s/خطة %s"
+                     % (result["balance"], result["weekly_amount"],
+                        result["total_expired"],
+                        result["total_spent_credit"],
+                        result["total_spent_plan"]))
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=human)
+
+
 def cmd_teach(args, out):
     """تعليم إجراء باعتماد بشري + تسليم تحكم (OpenBot)."""
     from lib import teach_handover as _th
@@ -12886,6 +13034,42 @@ def main():
     p.add_argument("--no-dedupe", action="store_true",
                    help="احسب كل تعليق ولو تكرر المؤلف "
                         "(الافتراضي: أول صوت لكل مؤلف معروف)")
+    p = sub.add_parser(
+        "scene-style",
+        help="أساليب مشاهد أصلية لقصص عربية (قراءة فقط): "
+             "list للكتالوج، وsuggest حتى 3 أساليب مع "
+             "ترشيح مبرر، وrecipe وصفة نسخ جاهزة، "
+             "وshot-test فحص لقطة قصيرة قبل الإنتاج الكامل")
+    ss = p.add_subparsers(dest="scene_style_cmd", required=True, parser_class=ArabicArgumentParser)
+    p_ss = ss.add_parser("list", help="كتالوج الأساليب الستة عشر")
+    p_ss.add_argument("--tag", default="",
+                      help="تصفية بوسم أو نوع أو كلمة مزاج")
+    p_ss = ss.add_parser(
+        "suggest",
+        help="حتى 3 أساليب مرتبة وترشيح واحد مبرر بأثره")
+    p_ss.add_argument("--mood", default="",
+                      help="مزاج القصة (حزن/أمل/قهر...)")
+    p_ss.add_argument("--genre", default="",
+                      help="نوع القصة (ظلم/رعب/بر والدين...)")
+    p_ss.add_argument("--text", default="",
+                      help="نص أو ملخص القصة لمطابقة الوسوم")
+    p_ss = ss.add_parser(
+        "recipe", help="وصفة نسخ جاهزة: عربي + برومبت إنجليزي")
+    p_ss.add_argument("style_id", help="معرّف الأسلوب من list")
+    p_ss.add_argument("--scene", default="",
+                      help="وصف المشهد/البطل في لحظة الذروة")
+    p_ss.add_argument("--kind", choices=["video", "image"],
+                      default="video",
+                      help="وصفة فيديو (افتراضي) أو صورة")
+    p_ss = ss.add_parser(
+        "shot-test",
+        help="قائمة فحص لقطة اختبار قصيرة قبل الإنتاج الكامل")
+    p_ss.add_argument("--style", default="",
+                      help="معرّف الأسلوب لإضافة محذوره")
+    p_ss.add_argument("--scene", default="",
+                      help="وصف اللقطة: البطل والفعل والذروة")
+    p_ss.add_argument("--seconds", type=float, default=6,
+                      help="مدة لقطة الاختبار (افتراضي 6)")
     p = sub.add_parser("debug-config",
                        help="الإعداد الفعّال ومصدر كل قيمة (قراءة فقط)")
     p.add_argument("--profile", default=None,
@@ -14770,6 +14954,34 @@ def main():
                    help="التحذيرات أيضًا تُسقط الفحص (بوابة تسليم)")
     p.add_argument("--json", action="store_true", dest="json_out",
                    help="اطبع التقرير JSON بدل النص العربي")
+    p = sub.add_parser("token-pool",
+                       help="مخطط الرصيد اليومي الموحّد: كتالوج "
+                            "مهام وتكاليفها ومجمّعات مجانية وخطة "
+                            "يوم — هل تدخل في المجاني؟")
+    p.add_argument("action", nargs="?",
+                   choices=["catalog", "pools", "plan"],
+                   default="catalog",
+                   help="catalog افتراضي، pools، أو plan")
+    p.add_argument("tasks", nargs="*", metavar="TASK=N",
+                   help="مهام الخطة مع plan مثل story=3 "
+                        "video-clip=5")
+    p.add_argument("--limit", action="append", default=[],
+                   metavar="POOL=N",
+                   help="تجاوز حد مجمّع مثل veo=50")
+    p.add_argument("--json", action="store_true", dest="json_out",
+                   help="اطبع JSON بدل النص العربي")
+    p = sub.add_parser("relay-kit",
+                       help="عدة ترحيل آمن: توكنات HMAC مقيدة "
+                            "وحارس أصل وبوابة موافقة مهام وخطة "
+                            "استطلاع مرحّلة ودمج إعداد MCP آمن")
+    p.add_argument("action", choices=["token-mint", "token-verify",
+                                      "origin-check", "poll-plan",
+                                      "task-state", "config-merge",
+                                      "code-block", "translate"],
+                   help="الفرع المطلوب")
+    p.add_argument("rest", nargs=argparse.REMAINDER,
+                   help="وسائط الفرع كما هي (جرّب relay-kit "
+                        "poll-plan --minutes 30)")
     p = sub.add_parser("arabic-text",
                        help="محرك النص العربي: تطبيع وعزل BiDi "
                             "واقتطاع آمن وفحص RTL")
@@ -15288,6 +15500,46 @@ def main():
     p.add_argument("--description", default="")
     p.add_argument("--ok", action="store_true",
                    help="record: التشغيل نجح")
+    # نمطا Claude Duet (2026-12-14): متابعات ورصيد ترويجي.
+    p = sub.add_parser("checkin-plan",
+                       help="مخطط مقاطعات/متابعات من عناصر معلقة "
+                            "JSON (عنوان/إلحاح 0-3/موعد/توصية): "
+                            "الآن أو تجميع في ملخص أو موجز صباحي، "
+                            "بساعات هدوء وميزانية مقاطعات يومية "
+                            "وبطاقة قرار سريع لكل عنصر — قراءة فقط")
+    p.add_argument("--file", required=True,
+                   help="JSON: [{title,urgency,deadline?,"
+                        "recommendation?}] أو - للـstdin")
+    p.add_argument("--now", default="",
+                   help="وقت مُحقن epoch أو ISO (افتراضي الآن)")
+    p.add_argument("--quiet-start", type=int, default=23)
+    p.add_argument("--quiet-end", type=int, default=7)
+    p.add_argument("--budget", type=int, default=3,
+                   help="ميزانية مقاطعات اليوم")
+    p.add_argument("--used", type=int, default=0,
+                   help="مقاطعات استُخدمت اليوم أصلًا")
+    p.add_argument("--tz-offset", type=float, default=2,
+                   help="إزاحة المنطقة الزمنية بالساعات")
+    p.add_argument("--digest-hour", type=int, default=18)
+    p.add_argument("--brief-hour", type=int, default=8)
+    p = sub.add_parser("credit-ledger",
+                       help="دفتر رصيد ترويجي: grant منح أسبوعي "
+                            "ينتهي بعد 24 ساعة بلا ترحيل، spend "
+                            "يستهلك الرصيد قبل حد الخطة، report "
+                            "الرصيد المتبقي والتقرير — حالة JSON "
+                            "محلية")
+    p.add_argument("action", choices=["grant", "spend", "report"])
+    p.add_argument("--file", default="runs/credit-ledger.json")
+    p.add_argument("--amount", type=float, default=0,
+                   help="مبلغ الاستهلاك (spend)")
+    p.add_argument("--weekly-amount", type=float, default=0,
+                   help="مبلغ المنح الأسبوعي (يسري على التالي)")
+    p.add_argument("--plan-remaining", type=float, default=None,
+                   help="المتبقي من حد الخطة (spend)")
+    p.add_argument("--now", default="",
+                   help="وقت مُحقن epoch أو ISO (افتراضي الآن)")
+    p.add_argument("--force", action="store_true",
+                   help="grant: منح فوري ولو لم يستحق (البقايا تُفقد)")
     p = sub.add_parser("teach",
                        help="تعليم إجراء وتسليم تحكم: record خطوات "
                             "مسودة، approve اعتماد بشري، show/list، "
@@ -15673,6 +15925,8 @@ def main():
         return cmd_growth_kit(args, _out)
     if args.cmd == "dilemma-votes":
         return cmd_dilemma_votes(args, _out)
+    if args.cmd == "scene-style":
+        return cmd_scene_style(args, _out)
     # أوامر الموجة ب (جولة v0.1.63) — أغلفة رقيقة فوق وحدات الموجة أ.
     # (`_out` بُني أعلاه قبل تحقق run — انظر هناك.)
     if args.cmd == "approval":
@@ -15749,6 +16003,10 @@ def main():
         return cmd_dep_audit(args, _out)
     if args.cmd == "apk-audit":
         return cmd_apk_audit(args, _out)
+    if args.cmd == "token-pool":
+        return cmd_token_pool(args, _out)
+    if args.cmd == "relay-kit":
+        return cmd_relay_kit(args, _out)
     if args.cmd == "arabic-text":
         return cmd_arabic_text(args, _out)
     if args.cmd == "phoneme-coverage":
@@ -15791,6 +16049,10 @@ def main():
         return cmd_boundary(args, _out)
     if args.cmd == "routine-guard":
         return cmd_routine_guard(args, _out)
+    if args.cmd == "checkin-plan":
+        return cmd_checkin_plan(args, _out)
+    if args.cmd == "credit-ledger":
+        return cmd_credit_ledger(args, _out)
     if args.cmd == "teach":
         return cmd_teach(args, _out)
     if args.cmd == "agent-ui":
