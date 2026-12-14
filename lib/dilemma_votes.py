@@ -35,7 +35,18 @@ JSONL أو سطر لكل تعليق).
   من author_id/author_name/author/from)؛ المكرر يُعدّ ويُعلن.
 - عينة أقل من 10 أصوات محسوبة: تحذير صريح أن النسبة
   إرشادية لا حكم جمهور.
+
+إعلان النتيجة في الفيديو التالي (2026-12-14): عدّ ذلك اليوم
+وجد صوت جمهور واحدًا فقط على 6 فيديوهات، فلا يصح «أغلبكم
+اختار 1». ``announcement_line`` يصوغ سطرًا صادقًا بحجم
+العينة (صوت واحد/عينة صغيرة/تعادل/غالب بعينة كافية)،
+و``queue_announcement`` يحفظه معلَّقًا في ملف حالة
+(``runs/dilemma-announcement.json`` افتراضيًا) يقرأه الأمر
+اليومي فيضعه في كابشن وأول تعليق الفيديو التالي،
+و``consume_announcement`` يستهلكه مرة واحدة عند نجاح
+النشر فقط — فلا يتكرر كل يوم ولا يضيع إن فشل النشر.
 """
+import datetime
 import json
 import os
 import re
@@ -326,3 +337,134 @@ def format_report(result):
                      "النسبة إرشادية لا حكم جمهور."
                      % SMALL_SAMPLE)
     return "\n".join(lines)
+
+
+# ─── إعلان نتيجة المعضلة في الفيديو التالي (مرة واحدة) ───
+ANNOUNCEMENT_FILENAME = "dilemma-announcement.json"
+
+
+def announcement_line(result, question="", labels=None):
+    """سطر إعلان نتيجة صادق بحجم العينة — أو None إن لا صوت.
+
+    result: مخرجات ``tally``. labels: {خيار: اسم مقروء}
+    مثل {"1": "الصبر", "2": "العفة"}. «أغلبكم اختار» لا
+    تُقال إلا بعينة ≥ SMALL_SAMPLE وغالب فعلي؛ دونها يُعلن
+    العدد الحقيقي وتُدعى الأصوات لمعضلة اليوم — لا فائز
+    مخترع من صوت واحد."""
+    counted = int((result or {}).get("counted") or 0)
+    if counted <= 0:
+        return None
+    votes = (result or {}).get("votes") or {}
+    winner = (result or {}).get("winner")
+    labels = labels or {}
+
+    def named(opt):
+        label = str(labels.get(opt) or "").strip()
+        return "«%s» %s" % (opt, label) if label else "«%s»" % opt
+
+    prefix = ("سألناكم: %s " % question.strip()
+              if (question or "").strip() else "")
+    invite = "اكتب 1 أو 2 في تعليق"
+    if counted == 1 and winner is not None:
+        return ("%sوصلنا صوت واحد بس اختار %s… لسه مستنيين "
+                "صوتك في معضلة النهارده: %s، والنتيجة هنعلنها "
+                "أول ما الأصوات تكمل."
+                % (prefix, named(winner), invite))
+    if winner is None:
+        if counted < SMALL_SAMPLE:
+            return ("%sوصلنا %d أصوات بس ومتعادلين لحد "
+                    "دلوقتي… صوتك هو اللي هيحسم: %s في معضلة "
+                    "النهارده، والنتيجة هنعلنها أول ما الأصوات "
+                    "تكمل." % (prefix, counted, invite))
+        return ("%sتعادلتم بـ%d صوت ولسه مفيش غالب… ومعضلة "
+                "النهارده مستنية صوتك: %s 👇"
+                % (prefix, counted, invite))
+    if counted < SMALL_SAMPLE:
+        return ("%sوصلنا %d أصوات بس، والأكتر لحد دلوقتي %s "
+                "(%d من %d)… عينة صغيرة لسه وصوتك يفرق: %s "
+                "في معضلة النهارده، والنتيجة هنعلنها أول ما "
+                "الأصوات تكمل."
+                % (prefix, counted, named(winner),
+                   int(votes.get(winner) or 0), counted, invite))
+    return ("%sأغلبكم اختار %s: %d من %d صوت… ومعضلة "
+            "النهارده مستنية صوتك: %s 👇"
+            % (prefix, named(winner),
+               int(votes.get(winner) or 0), counted, invite))
+
+
+def _now_iso(now=None):
+    if now:
+        return str(now)
+    return datetime.datetime.now().astimezone().isoformat(
+        timespec="seconds")
+
+
+def _write_state(path, record):
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def peek_announcement(path):
+    """اقرأ سجل الإعلان المعلَّق بلا استهلاك — أو None.
+
+    غياب الملف أو سجل مستهلَك = None. ملف تالف يرفع
+    DilemmaVotesError برسالة عربية (المستدعي يقرر: الأمر
+    اليومي يحذّر ويمضي بلا إعلان بدل كسر النشر)."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            record = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise DilemmaVotesError(
+            "ملف إعلان نتيجة المعضلة تالف (%s): %s" % (path, exc))
+    if not isinstance(record, dict) \
+            or record.get("status") != "pending" \
+            or not str(record.get("line") or "").strip():
+        return None
+    return dict(record, line=str(record["line"]).strip(),
+                path=os.path.abspath(path))
+
+
+def queue_announcement(path, line, source="", now=None):
+    """علّق سطر إعلان نتيجة للفيديو اليومي التالي.
+
+    يرفض الكتابة فوق إعلان معلَّق لم يُعلن بعد (لا تضيع
+    نتيجة بصمت)؛ بعد الاستهلاك يصح تعليق إعلان جديد.
+    يرجع السجل المحفوظ."""
+    line = str(line or "").strip()
+    if not line:
+        raise DilemmaVotesError("سطر إعلان النتيجة فارغ")
+    if peek_announcement(path) is not None:
+        raise DilemmaVotesError(
+            "يوجد إعلان نتيجة معلَّق لم يُنشر بعد في %s — "
+            "انشره أو احذف الملف يدويًا قبل تعليق إعلان جديد"
+            % path)
+    record = {"line": line, "status": "pending",
+              "source": str(source or ""),
+              "queued_at": _now_iso(now),
+              "consumed_at": None, "consumed_for": None}
+    _write_state(path, record)
+    return dict(record, path=os.path.abspath(path))
+
+
+def consume_announcement(path, consumed_for="", now=None):
+    """استهلك الإعلان المعلَّق مرة واحدة — يرجع السجل أو None.
+
+    يُستدعى عند نجاح نشر الفيديو الذي حمل السطر فقط؛
+    استدعاء ثانٍ (أو بلا معلَّق) يرجع None فلا يتكرر
+    الإعلان في فيديو لاحق."""
+    record = peek_announcement(path)
+    if record is None:
+        return None
+    record.pop("path", None)
+    record.update(status="consumed",
+                  consumed_at=_now_iso(now),
+                  consumed_for=str(consumed_for or ""))
+    _write_state(path, record)
+    return dict(record, path=os.path.abspath(path))

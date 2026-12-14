@@ -39,6 +39,13 @@
   إعداد يدوي بلا القسم = مطفأ فلا شبكة في الاختبارات).
   الوضع التجريبي في CLI لا ينفق افتراضيًا — ``--ai``
   للمعاينة الحية و``--no-ai`` للإيقاف الصريح.
+- إعلان نتيجة المعضلة (2026-12-14): سطر نتيجة معلَّق في
+  ``runs/dilemma-announcement.json`` (أو
+  ``paths.dilemma_announcement_file``) يظهر مرة واحدة في
+  كابشن وأول تعليق الفيديو اليومي التالي — التخطيط
+  والتجريبي يقرآنه بلا استهلاك، والاستهلاك عند نجاح
+  النشر في ``execute_daily`` فقط، فلا يتكرر كل يوم ولا
+  يضيع إن فشل النشر (lib.dilemma_votes).
 """
 import json
 import os
@@ -208,6 +215,42 @@ def dilemma_line(question=""):
     if q.startswith("اكتب 1 أو 2"):
         return q if "👇" in q else q + " 👇"
     return "اكتب 1 أو 2: %s 👇" % q
+
+
+def announcement_path(cfg):
+    """مسار ملف إعلان نتيجة المعضلة المعلَّق أو None.
+
+    ``paths.dilemma_announcement_file`` صريح يغلب، وبلاه
+    ``<runs_dir>/dilemma-announcement.json``؛ بلا أيٍّ منهما
+    لا آلية إعلان (إعدادات قديمة/اختبارات بلا runs_dir)."""
+    paths = cfg.get("paths") if isinstance(cfg, dict) else None
+    paths = paths if isinstance(paths, dict) else {}
+    explicit = str(paths.get("dilemma_announcement_file")
+                   or "").strip()
+    if explicit:
+        return os.path.abspath(os.path.expanduser(explicit))
+    runs_dir = str(paths.get("runs_dir") or "").strip()
+    if runs_dir:
+        from lib import dilemma_votes as _dv
+        return os.path.join(
+            os.path.abspath(os.path.expanduser(runs_dir)),
+            _dv.ANNOUNCEMENT_FILENAME)
+    return None
+
+
+def _pending_announcement(cfg):
+    """(سجل الإعلان المعلَّق أو None، تحذير أو None) — قراءة
+    فقط بلا استهلاك؛ ملف تالف يحذّر ويمضي اليوم بلا إعلان
+    بدل كسر النشر أو اختراع نتيجة."""
+    path = announcement_path(cfg)
+    if not path:
+        return None, None
+    from lib import dilemma_votes as _dv
+    try:
+        return _dv.peek_announcement(path), None
+    except _dv.DilemmaVotesError as e:
+        return None, ("إعلان نتيجة المعضلة لم يُقرأ (%s) — "
+                      "يمضي اليوم بدونه والملف كما هو" % e)
 
 
 # ─── هوك وكابشن اليوم عبر studio-ai ───
@@ -406,11 +449,15 @@ def default_slot(now=None):
     return "morning" if hour < 12 else "evening"
 
 
-def build_first_comment(title, moral, question, parts):
-    """نص أول تعليق المثبّت: سؤال المعضلة أول سطر + العبرة +
+def build_first_comment(title, moral, question, parts,
+                        announcement=""):
+    """نص أول تعليق المثبّت: سؤال المعضلة أول سطر + إعلان
+    نتيجة المعضلة السابقة إن عُلّق (مرة واحدة) + العبرة +
     موعد الجزء التالي (أو سطر «ابعت قصتك» للقصة الكاملة).
     بلا بوابة متابعة — دعوة لطيفة فقط."""
     lines = [dilemma_line(question)]
+    if (announcement or "").strip():
+        lines.append(announcement.strip())
     if moral:
         lines.append("«%s»" % moral.strip())
     lines.append(NEXT_PART_LINE if parts > 1 else FINAL_PART_LINE)
@@ -520,8 +567,38 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
                 "من العبرة اليدوية"
                 % (pieces["caption"].get("error")
                    or pieces["caption"]["status"]))
-    fb_caption = publish.build_caption(title, caption_text,
-                                       dilemma=dilemma)
+    # إعلان نتيجة المعضلة المعلَّق (مرة واحدة): أول سطر جسم
+    # الكابشن بعد سطر معضلة اليوم والعنوان، وسطر ثانٍ في أول
+    # تعليق — لا يدخل وصف يوتيوب. التخطيط يقرأ بلا استهلاك؛
+    # الاستهلاك عند نجاح النشر في execute_daily فقط.
+    announcement, ann_warning = _pending_announcement(cfg)
+    if ann_warning:
+        warnings.append(ann_warning)
+    ann_line = announcement["line"] if announcement else ""
+    if ann_line:
+        warnings.append(
+            "إعلان نتيجة معضلة معلَّق في كابشن وأول تعليق "
+            "النهارده — يُستهلك مرة واحدة عند نجاح النشر "
+            "فقط (التخطيط/التجريبي لا يستهلكه)")
+    caption_body = ((ann_line + "\n" + caption_text).strip()
+                    if ann_line else caption_text)
+    try:
+        fb_caption = publish.build_caption(
+            title, caption_body, dilemma=dilemma)
+    except publish.PublishError:
+        # الإعلان لا يُحذف بصمت لتجاوز حد المنصة: جسم AI
+        # الطويل يرجع للعبرة اليدوية والإعلان باقٍ؛ وإن فشل
+        # حتى ذلك فالخطأ يظهر كما هو.
+        if not ann_line or caption_text == (moral or "").strip():
+            raise
+        caption_body = (ann_line + "\n"
+                        + (moral or "").strip()).strip()
+        fb_caption = publish.build_caption(
+            title, caption_body, dilemma=dilemma)
+        caption_source = "manual-fallback"
+        warnings.append(
+            "كابشن اليوم تجاوز حد فيسبوك مع سطر إعلان "
+            "النتيجة — استُخدمت العبرة اليدوية والإعلان باقٍ")
     yt_desc = publish.build_youtube_description(
         title, caption_text,
         moral=(moral or "").strip(), dilemma=dilemma)
@@ -535,7 +612,8 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
             veo_cfg.get("updated_at")))
     # أول تعليق يحمل العبرة اليدوية دائمًا — لا جسم كابشن AI.
     first_comment = build_first_comment(
-        title, (moral or "").strip(), question, parts)
+        title, (moral or "").strip(), question, parts,
+        announcement=ann_line)
     videos_dir = os.path.expanduser(
         (cfg.get("paths") or {}).get("videos_dir") or "~/workspace/videos")
     planned_video = None
@@ -563,6 +641,7 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         "question": question or "",
         "caption": fb_caption,
         "dilemma": dilemma,
+        "dilemma_announcement": announcement,
         "warnings": warnings,
         "youtube_description": yt_desc,
         "first_comment": first_comment,
@@ -605,6 +684,11 @@ def format_plan(plan):
                  " (جاهز)" if plan["video_ready"] else " (سيُنتَج)")]
     for warning in plan.get("warnings") or []:
         lines.append("تنبيه: %s" % warning)
+    announcement = plan.get("dilemma_announcement")
+    if announcement:
+        lines.append("إعلان نتيجة المعضلة (مرة واحدة، "
+                     "يُستهلك عند نجاح النشر): %s"
+                     % announcement["line"])
     ai_state = plan.get("ai") or {}
     if plan.get("hook"):
         lines.append("الهوك (%s): %s" % (
@@ -917,6 +1001,34 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     if rc != 0:
         print("فشل النشر — راجع الخطوات أعلاه")
         return 1, result
+    # إعلان نتيجة المعضلة: النشر نجح والكابشن المنشور حمل
+    # السطر — يُستهلك الآن مرة واحدة فلا يتكرر غدًا. فشل
+    # النشر أعلاه يبقيه معلَّقًا للفيديو التالي، والتخطيط
+    # وحده لا يستهلك أبدًا. نشر مُعاد استخدامه (علامة
+    # إنجاز) يُستهلك أيضًا: كابشنه المنشور حمل السطر.
+    announcement = plan.get("dilemma_announcement")
+    if announcement and announcement.get("path"):
+        from lib import dilemma_votes as _dv
+        try:
+            consumed = _dv.consume_announcement(
+                announcement["path"],
+                consumed_for="daily %s story %s %s" % (
+                    plan["slot"], plan["story"]["number"],
+                    plan["title"]))
+        except _dv.DilemmaVotesError as e:
+            consumed = None
+            result["steps"]["dilemma_announcement"] = {
+                "line": announcement["line"],
+                "status": "consume-failed", "error": str(e)}
+            print("⚠️ تعذّر استهلاك إعلان نتيجة المعضلة: %s" % e)
+        else:
+            result["steps"]["dilemma_announcement"] = {
+                "line": announcement["line"],
+                "status": ("consumed" if consumed
+                           else "already-consumed"),
+                "path": announcement["path"]}
+            print("إعلان نتيجة المعضلة نُشر مع الكابشن "
+                  "واستُهلك مرة واحدة — لن يتكرر غدًا")
     _advance_post_state(post_store, post_slug, "published")
     result["steps"]["first_comment"] = {
         "text": plan["first_comment"],
