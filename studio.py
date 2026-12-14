@@ -346,8 +346,9 @@ SYNC_LOG_PATH = os.path.join(os.path.dirname(STUDIO_DIR),
 def cmd_version(as_json=False):
     """اطبع إصدار studio + حالة التحديث بلغة بسيطة (بلا شبكة).
 
-    العرض عبر lib.version_info: سطر إصدار + آخر نسخة محفوظة
-    على GitHub وخطوة التحقق — و--json وثيقة منظمة واحدة.
+    العرض عبر lib.version_info: سطر إصدار + آخر مزامنة مسجلة
+    محليًا بتاريخها (قد لا تكون الأحدث على GitHub) وخطوة
+    التحقق — و--json وثيقة منظمة واحدة.
     يرجع 0 دائمًا."""
     from lib import version_info
     state = version_info.read_sync_state(SYNC_LOG_PATH)
@@ -653,33 +654,36 @@ def _cmd_status_body(cfg, lang="ar"):
             print(i18n_lib.t("status_memory_free", lang, free))
     else:
         print(_status_ar.memory_line(free, total))
-    return 0 if ok else 1
+    # الذاكرة كما قُرئت هنا تُمرَّر للحكم — قراءة واحدة، فلا
+    # يقول الحكم «جاهز ✅» وسطر الذاكرة «الريندر قد يفشل».
+    return (0 if ok else 1), free
 
 
 def cmd_status(cfg, lang="ar", as_json=False):
-    """حالة الطبقات بسطر حكم أول: «جاهز» أو «ينقصك كذا» بأسماء
-    النواقص — و--json العالمي وثيقة واحدة فعلًا لا تجاهل صامت."""
+    """حالة الطبقات بسطر حكم أول: «جاهز» أو «جاهز مع تحذير» أو
+    «غير جاهز للريندر» (ذاكرة حرجة) أو «ينقصك كذا» بأسماء
+    النواقص — و--json العالمي وثيقة واحدة فعلًا لا تجاهل صامت.
+    ok تعني الطبقات موجودة وترد؛ تحذير الذاكرة في warnings
+    والحكم نفسه، ولا يغيّر رمز الخروج (تحذير لا عطل طبقة)."""
     import contextlib
     import io
+    from lib import status_ar as _status_ar
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = _cmd_status_body(cfg, lang=lang)
+        rc, free_mb = _cmd_status_body(cfg, lang=lang)
     lines = [ln for ln in buf.getvalue().splitlines() if ln.strip()]
     markers = ("غير موجود", "غير متاح", "لا يرد", "missing",
                "not available", "not responding")
     missing = [ln.strip() for ln in lines
                if any(m in ln for m in markers)]
-    if rc == 0 and not missing:
-        verdict = "الحكم: جاهز ✅ — كل الطبقات موجودة وترد"
-        ok = True
-    else:
-        verdict = "الحكم: ينقصك كذا — %s" % (
-            "؛ ".join(missing[:4]) if missing
-            else "راجع الأسطر التالية")
-        ok = False
+    if rc != 0 and not missing:
+        missing = ["راجع الأسطر التالية"]
+    verdict, warnings = _status_ar.verdict_line(missing, free_mb)
+    ok = rc == 0 and not missing
     if as_json:
         print(json.dumps({"ok": ok, "verdict": verdict,
-                          "missing": missing, "lines": lines},
+                          "missing": missing, "warnings": warnings,
+                          "lines": lines},
                          ensure_ascii=False))
     else:
         print(verdict)
@@ -11032,9 +11036,9 @@ def cmd_studio_ai(args, out):
             status = _sa.quota_status()
             doc = status if isinstance(status, dict) \
                 else {"quota": status}
-            lines = ["حصة مساعد الاستوديو اليوم:"]
-            lines.extend(_flat_lines(doc, "  "))
-            return _emit_ok(out, doc, human="\n".join(lines))
+            # بشري عربي مقروء؛ --json يبقى الوثيقة كما هي.
+            return _emit_ok(out, doc,
+                            human=_sa.format_quota_ar(doc))
         if args.studio_ai_cmd == "decisions":
             items = _sa.decisions(limit=args.limit) or []
             lines = ["آخر قرارات التوجيه (%d):" % len(items)]
@@ -14166,8 +14170,9 @@ def main():
                    help="أقصى عدد تشغيلات (افتراضي 20)")
     p = sub.add_parser("jobs",
                        help="سجل المهام الدائم — اعرض مهام الدفعات "
-                            "والتشغيلات المسجلة")
-    jp = p.add_subparsers(dest="jobs_cmd", required=True, parser_class=ArabicArgumentParser)
+                            "والتشغيلات المسجلة "
+                            "(بلا فعل فرعي = list)")
+    jp = p.add_subparsers(dest="jobs_cmd", required=False, parser_class=ArabicArgumentParser)
     jl = jp.add_parser("list", help="اعرض المهام (الأحدث أولًا)")
     jl.add_argument("--status", default=None,
                     choices=["running", "done", "failed", "skipped",
@@ -14584,8 +14589,8 @@ def main():
     p = sub.add_parser("groups", help="مجموعات الأوامر الثماني "
                                       "تغطي الـ189 كلها (اكتشاف "
                                       "عبر المخطط، والتجريبي "
-                                      "معلَّم)")
-    _sp = p.add_subparsers(dest="groups_cmd", required=True, parser_class=ArabicArgumentParser)
+                                      "معلَّم؛ بلا فعل فرعي = list)")
+    _sp = p.add_subparsers(dest="groups_cmd", required=False, parser_class=ArabicArgumentParser)
     _sp.add_parser("list", help="اسرد المجموعات الثماني وأوامرها "
                                 "الحاضرة في المخطط")
     p = _sp.add_parser("show", help="اعرض أوامر مجموعة واحدة")
@@ -15940,7 +15945,7 @@ def main():
         from lib import command_schema
         schema = command_schema.export_schema(ap, VERSION)
         detailed = _groups.list_groups_detailed(schema)
-        if args.groups_cmd == "list":
+        if args.groups_cmd in (None, "list"):
             lines = ["%s: %s" % (
                 name, ", ".join(c["display"] for c in cmds) or "—")
                 for name, cmds in detailed.items()]
@@ -16884,10 +16889,15 @@ def main():
                            cap=args.cap,
                            set_balance=args.set_balance)
     if args.cmd == "jobs":
-        if args.jobs_cmd == "list":
-            return cmd_jobs_list(cfg, status=args.status,
-                                 story=args.story, date=args.date,
-                                 kind=args.kind, limit=args.limit)
+        if args.jobs_cmd in (None, "list"):
+            # بلا فعل فرعي = list بافتراضياته (وسائط list
+            # غير موجودة أصلًا عندها — getattr بالافتراضي).
+            return cmd_jobs_list(
+                cfg, status=getattr(args, "status", None),
+                story=getattr(args, "story", None),
+                date=getattr(args, "date", None),
+                kind=getattr(args, "kind", None),
+                limit=getattr(args, "limit", 20))
         if args.jobs_cmd == "show":
             return cmd_jobs_show(cfg, args.job_id)
         return 2

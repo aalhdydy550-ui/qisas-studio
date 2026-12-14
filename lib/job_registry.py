@@ -972,13 +972,15 @@ def format_jobs(jobs):
     """نص عربي لقائمة مهام (لعرض `jobs list` مستقبلًا)."""
     if not jobs:
         return "لا مهام مسجلة بعد — شغّل دفعة أو إنتاجًا أولًا"
+    _status_ar = {"done": "ناجح", "failed": "فاشل", "running": "جارٍ",
+                  "crashed": "تعطّل", "pending": "معلّق", "queued": "في الطابور"}
     lines = []
     for job in jobs:
         started = str(job.get("started_at") or "؟")[:16].replace("T", " ")
         line = "%s — %s «%s» — %s" % (
             started, job.get("kind") or "؟",
             job.get("title") or job.get("story") or "؟",
-            job.get("status") or "؟")
+            _status_ar.get(str(job.get("status") or ""), job.get("status") or "؟"))
         if job.get("job_id"):
             # المعرّف في السطر نفسه — بدونه لا يعمل `jobs show`.
             line += " — %s" % job["job_id"]

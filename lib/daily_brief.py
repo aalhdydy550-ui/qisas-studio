@@ -4,8 +4,8 @@
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """الموجز اليومي «راقب يومي» — جولة v0.1.63 (بندا 22 و33، عقد ع16).
 
-موجز واحد في اليوم بأقسام: Needs you / Your day /
-Important emails / Routines. نتائج الروتينات تُسلَّم هنا
+موجز واحد في اليوم بأقسام عربية: يحتاجك / يومك /
+بريد مهم / روتينات. نتائج الروتينات تُسلَّم هنا
 لا في سطور دردشة مستقلة.
 
 القواعد (ع16):
@@ -51,10 +51,10 @@ CAIRO = ZoneInfo(TIMEZONE)
 
 SECTIONS = ("needs_you", "your_day", "important_emails", "routines")
 SECTION_TITLES = {
-    "needs_you": "Needs you — يحتاجك",
-    "your_day": "Your day — يومك",
-    "important_emails": "Important emails — بريد مهم",
-    "routines": "Routines — روتينات",
+    "needs_you": "يحتاجك",
+    "your_day": "يومك",
+    "important_emails": "بريد مهم",
+    "routines": "روتينات",
 }
 STATE_FILENAME = "brief.json"
 
@@ -305,6 +305,32 @@ def pause_brief(brief):
     brief["status"] = "paused"
     return brief
 
+def _dedupe_rows(rows):
+    """يجمع الصفوف المتماثلة (عنوان+تفصيل) في صف واحد بعدّاد.
+
+    كان قسم «يومك» يعرض نفس التحليل مرات كثيرة (كل تشغيل
+    analyze متكرر سطرًا) فيبتلع القسم. الترتيب: أول ظهور؛
+    والعدّاد «تكرر N مرة» في التفصيل عند التكرار فقط.
+    """
+    grouped = {}
+    order = []
+    for row in rows:
+        key = (row.get("title"), row.get("detail"))
+        if key not in grouped:
+            grouped[key] = [dict(row), 0]
+            order.append(key)
+        grouped[key][1] += 1
+    deduped = []
+    for key in order:
+        row, count = grouped[key]
+        if count > 1:
+            note = "تكرر %d مرة" % count
+            row["detail"] = ("%s (%s)" % (row["detail"], note)
+                             if row.get("detail") else note)
+        deduped.append(row)
+    return deduped
+
+
 def build_brief_from_runs(runs_dir, date=None, now=None):
     """موجز مبني من مصادر الحالة الموحدة — لا فارغًا أبدًا
     في يوم فيه نشاط (بند UX 4).
@@ -332,7 +358,7 @@ def build_brief_from_runs(runs_dir, date=None, now=None):
         day_entries = [e for e in entries
                        if e.get("date_key") == shown_day]
     your_day = []
-    for entry in day_entries[:12]:
+    for entry in day_entries:
         detail = entry.get("detail") or ""
         if shown_day != day:
             detail = ("آخر نشاط %s%s" % (
@@ -385,8 +411,10 @@ def build_brief_from_runs(runs_dir, date=None, now=None):
             "detail": str(record.get("reason") or ""),
             "source": "routines.ledger",
         })
+    # التجميع قبل القصّ: المكرر لا يزاحم المختلف على الـ12.
     brief = build_brief(date=day, needs_you=needs_you,
-                        your_day=your_day, routines=routines[:12])
+                        your_day=_dedupe_rows(your_day)[:12],
+                        routines=routines[:12])
     brief["shown_day"] = shown_day
     return brief
 

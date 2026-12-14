@@ -92,6 +92,21 @@ def read_memory_mb(meminfo_text=None):
         return None, None
 
 
+def memory_level(free_mb):
+    """مستوى الذاكرة المتاحة: ok/tight/critical/unknown.
+
+    مصدر واحد لعتبات سطر الذاكرة وحكم `status` معًا — حتى لا
+    يقول السطر «الريندر قد يفشل» ويقول الحكم «جاهز ✅».
+    """
+    if free_mb is None:
+        return "unknown"
+    if free_mb >= 2048:
+        return "ok"
+    if free_mb >= 1024:
+        return "tight"
+    return "critical"
+
+
 def memory_line(free_mb, total_mb=None):
     """سطر ذاكرة بسياق: جيجا + نسبة + هل تكفي للإنتاج."""
     if free_mb is None:
@@ -101,10 +116,49 @@ def memory_line(free_mb, total_mb=None):
     if total_mb:
         text += " من %.1f جيجا (%d%%)" % (
             total_mb / 1024.0, round(100.0 * free_mb / total_mb))
-    if free_mb >= 2048:
+    level = memory_level(free_mb)
+    if level == "ok":
         text += " — تكفي للإنتاج والريندر"
-    elif free_mb >= 1024:
+    elif level == "tight":
         text += " — ضيقة؛ أغلق ما لا تحتاجه قبل الريندر"
     else:
         text += " — قليلة جدًا؛ الريندر قد يفشل، حرّر ذاكرة أولًا"
     return text
+
+
+def verdict_line(missing, free_mb=None):
+    """حكم `status` الأول + قائمة تحذيراته — بلا تناقض داخلي.
+
+    missing: أسطر النواقص (طبقات غائبة/لا ترد). free_mb: الذاكرة
+    المتاحة بالميجا كما قُرئت فعلًا (None = تعذّرت قراءتها).
+    يرجع (سطر الحكم، [تحذيرات]): ذاكرة حرجة (<1 جيجا) تعني
+    «غير جاهز للريندر» لا «جاهز ✅»، والضيقة/المجهولة «جاهز
+    مع تحذير» — الحكم يعكس تحذير سطر الذاكرة دائمًا.
+    """
+    missing = [str(m).strip() for m in (missing or [])
+               if str(m).strip()]
+    level = memory_level(free_mb)
+    warnings = []
+    if level == "critical":
+        warnings.append(
+            "الذاكرة المتاحة %.1f جيجا قليلة جدًا؛ "
+            "الريندر قد يفشل، حرّر ذاكرة أولًا"
+            % (free_mb / 1024.0))
+    elif level == "tight":
+        warnings.append(
+            "الذاكرة المتاحة %.1f جيجا ضيقة؛ "
+            "أغلق ما لا تحتاجه قبل الريندر" % (free_mb / 1024.0))
+    elif level == "unknown":
+        warnings.append("تعذّرت قراءة الذاكرة المتاحة من هذا الجهاز")
+    if missing:
+        verdict = "الحكم: ينقصك كذا — %s" % "؛ ".join(missing[:4])
+        if warnings:
+            verdict += "؛ وتحذير: %s" % "؛ ".join(warnings)
+        return verdict, warnings
+    if level == "critical":
+        return ("الحكم: غير جاهز للريندر ⚠️ — كل الطبقات موجودة "
+                "وترد، لكن %s" % warnings[0]), warnings
+    if warnings:
+        return ("الحكم: جاهز مع تحذير ⚠️ — كل الطبقات موجودة "
+                "وترد، لكن %s" % warnings[0]), warnings
+    return "الحكم: جاهز ✅ — كل الطبقات موجودة وترد", warnings

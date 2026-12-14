@@ -82,7 +82,8 @@ __all__ = [
     "heretic_plan", "refusal_check", "DEFAULT_CONTEXT",
     "context_path", "load_context", "save_context",
     "context_summary", "cache_path", "DAILY_LIMITS",
-    "quota_status", "decisions", "analytics_context",
+    "quota_status", "format_quota_ar", "decisions",
+    "analytics_context",
 ]
 
 # ─── ملفات تعريف مهام مساعد الاستوديو ───
@@ -461,6 +462,37 @@ def quota_status(path=None, now=None):
         providers[provider] = info
     return {"date": today.isoformat(), "providers": providers,
             "warnings_ar": warnings}
+
+
+def format_quota_ar(status):
+    """عرض عربي مقروء لحالة الحصة (ناتج quota_status).
+
+    العرض البشري فقط — وثيقة --json تبقى quota_status كما
+    هي بمفاتيحها. غير المعلن حدّه يُقال صراحة بلا تخمين.
+    """
+    status = status if isinstance(status, dict) else {}
+    lines = ["حصة مساعد الاستوديو — اليوم %s:"
+             % (status.get("date") or "؟")]
+    providers = status.get("providers") or {}
+    if not providers:
+        lines.append("- لا استخدام مسجل اليوم")
+    for provider, info in providers.items():
+        info = info if isinstance(info, dict) else {}
+        used = info.get("used") or 0
+        limit = info.get("limit")
+        if limit:
+            percent = round((info.get("used_ratio") or 0) * 100, 1)
+            percent_text = ("%g" % percent)
+            lines.append(
+                "- %s: استُخدم %d من %d (المتبقي %d، %s%% مستخدم)"
+                % (provider, used, limit,
+                   info.get("remaining") or 0, percent_text))
+        else:
+            lines.append("- %s: استُخدم %d (لا حد يومي معلن)"
+                         % (provider, used))
+    for warning in status.get("warnings_ar") or []:
+        lines.append("- %s" % warning)
+    return "\n".join(lines)
 
 
 def decisions(path=None, limit=20):

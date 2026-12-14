@@ -26,11 +26,16 @@ import sys
 
 HELP_HINT = "للمساعدة بالعربية: python3 studio.py help-ar"
 
+# وسائط عالمية على الجذر فقط — توضع قبل اسم الأمر لا بعده.
+GLOBAL_OPTIONS = ("--json", "--quiet", "--noncommercial")
+
 
 def suggest(name, candidates, cutoff=0.55):
     """أقرب مرشّح لاسم مكتوب خطأً، أو None. بادئة صريحة تغلب."""
     name = (name or "").strip()
-    cands = [c for c in (candidates or []) if c]
+    # لا اقتراح عبثي: المرشّح المطابق للمدخل نفسه ليس اقتراحًا
+    # (كان «--json» بعد الأمر يقترح «هل تقصد --json؟»).
+    cands = [c for c in (candidates or []) if c and c != name]
     if not name or not cands:
         return None
     prefix = [c for c in cands
@@ -49,12 +54,43 @@ def _choices_from(message):
     return re.findall(r"'([^']*)'", m.group(1))
 
 
-def translate_error(message, known_options=None):
+def _global_option_example(option, argv):
+    """مثال صحيح لوسيط عالمي وُضع بعد الأمر: يُنقل قبل الأمر.
+
+    الأمر يُستخرج من argv (أول موضعيين متتاليين بعد وسائط
+    الجذر، مثل «studio-ai quota»)؛ وبلا أمر معروف مثال عام.
+    """
+    tokens = list(argv or [])
+    if option in tokens:
+        tokens = tokens[:tokens.index(option)]
+    command = []
+    skip_next = False
+    for token in tokens:
+        if skip_next:
+            skip_next = False
+            continue
+        if token == "--lang":
+            skip_next = True
+            continue
+        if token.startswith("-"):
+            if command:
+                break
+            continue
+        command.append(token)
+        if len(command) == 2:
+            break
+    return "python3 studio.py %s %s" % (
+        option, " ".join(command) if command else "today")
+
+
+def translate_error(message, known_options=None, argv=None):
     """ترجم رسالة خطأ argparse شائعة إلى عربية مفهومة + اقتراح.
 
     known_options: أسماء وسائط معروفة (مثل «--video») لاقتراح
-    الأقرب عند وسيط مجهول؛ اختياري. رسالة غير معروفة النمط
-    ترجع بصياغة عربية عامة مع الأصل بين قوسين للتشخيص.
+    الأقرب عند وسيط مجهول؛ اختياري. argv: وسائط التشغيل
+    لبناء مثال صحيح عند وسيط عالمي بعد الأمر. رسالة غير
+    معروفة النمط ترجع بصياغة عربية عامة مع الأصل بين قوسين
+    للتشخيص.
     """
     msg = (message or "").strip()
 
@@ -73,6 +109,10 @@ def translate_error(message, known_options=None):
     m = re.match(r"unrecognized arguments: (.+)$", msg)
     if m:
         bad = m.group(1).split()[0]
+        if bad in GLOBAL_OPTIONS:
+            return ("الوسيط %s عالمي ويوضع قبل الأمر لا بعده — "
+                    "جرّب: %s"
+                    % (bad, _global_option_example(bad, argv)))
         text = "وسيط غير معروف: %s." % bad
         near = suggest(bad, known_options)
         if near:
@@ -156,6 +196,8 @@ class ArabicArgumentParser(argparse.ArgumentParser):
         known = []
         for action in self._actions:
             known.extend(action.option_strings)
-        self.print_usage(sys.stderr)
+        # بلا جدار استخدام: سطر خطأ عربي قصير واحد (الاستخدام
+        # الكامل في --help/help-ar) — جدار الـ189 أمرًا كان
+        # يبتلع الرسالة نفسها.
         self.exit(2, "خطأ: %s\n" % translate_error(
-            message, known_options=known))
+            message, known_options=known, argv=sys.argv[1:]))
