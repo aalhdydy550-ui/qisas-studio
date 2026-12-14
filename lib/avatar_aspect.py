@@ -49,7 +49,6 @@ ASPECT_DIVISOR = 8
 
 import json
 import os
-import shutil
 import subprocess
 import time
 

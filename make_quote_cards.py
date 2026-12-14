@@ -9,7 +9,6 @@ Usage:
 Arabic shaping is handled by Pillow's raqm layout (direction='rtl').
 """
 import argparse
-import math
 import os
 import sys
 from pathlib import Path

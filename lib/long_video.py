@@ -497,7 +497,6 @@ def chapter_from_text(title, text, narration_info, images, moral=""):
 
 def _content_images(images, duration, clip_seconds=IMAGE_CLIP_SECONDS):
     """وزّع صور الفصل على مدة السرد (clip_seconds للصورة، الأخيرة تُمدَّد)."""
-    import math
     n = max(1, int(round(duration / clip_seconds)))
     clips = []
     for i in range(n):

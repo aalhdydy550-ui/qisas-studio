@@ -54,7 +54,6 @@ Hooks/Subagents/Memory من دليل Claude How-To (تقرير ابراهيم
   round-state resume  → resume_plan(path) وطباعة بقية DAG
 """
 import json
-import os
 
 from lib.run_record import _atomic_write_json, now_cairo_iso
 

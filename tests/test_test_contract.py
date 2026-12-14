@@ -61,11 +61,17 @@ def build_mock_schema(commands=None, exit_codes=None):
 
 
 def build_full_skill_text(schema):
-    """نص SKILL.md وهمي يوثّق كل أمر في المخطط."""
-    lines = []
-    for entry in schema["commands"]:
-        lines.append("python3 studio.py %s" % entry["name"])
-    return "\n".join("`%s`" % line for line in lines)
+    """نص SKILL.md وهمي يوثّق كل أمر في المخطط + ترويسة نسخته.
+
+    الترويسة جزء من العقد منذ مسح جودة 2026-12-14:
+    drift_report يقارنها بـschema["version"].
+    """
+    header = ("> نسخة الاستوديو: v%s — أوامر حقيقية فقط من "
+              "`studio.py`." % schema["version"])
+    lines = ["python3 studio.py %s" % entry["name"]
+             for entry in schema["commands"]]
+    return header + "\n" + "\n".join(
+        "`%s`" % line for line in lines)
 
 
 class TestCheckSchema(unittest.TestCase):

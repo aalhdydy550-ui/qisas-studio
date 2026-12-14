@@ -679,7 +679,6 @@ def link_legacy_aliases(root=None, dry_run=False):
     {"linked", "kept", "would-link", "failed"}.
     """
     root = studio_dir(root)
-    shared = os.path.join(root, SHARED_VENV)
     results = []
     for name in TOOLS:
         spec = TOOLS[name]

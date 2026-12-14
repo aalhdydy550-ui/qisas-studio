@@ -30,7 +30,6 @@ import json
 import os
 import re
 import sqlite3
-import stat
 
 __all__ = [
     "SentinelError", "TITLE_MAX_LEN", "WINDOW_SECONDS",

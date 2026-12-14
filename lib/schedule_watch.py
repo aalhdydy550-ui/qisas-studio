@@ -29,7 +29,7 @@ AlphaCLI، REPORT-AR.md §4.1): كل occurrence تُسجَّل في سجل
 توقف تُلحق occurrence متأخرة واحدة فقط ثم يستأنف الفاصل
 الأصلي؛ والإيقاف/الإلغاء للمستقبل فقط.
 """
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import fcntl

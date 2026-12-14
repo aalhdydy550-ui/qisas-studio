@@ -252,7 +252,6 @@ def stage(project_path, run_dir, image_clip_seconds=5,
 
     # تسلسل الصور: كل صورة 5 ثوانٍ، وتكرار من البداية حتى تغطية مدة السرد
     # (بالتقريب لا بالسقف، حتى لا يمتد الفيديو ثواني صامتة بعد السرد).
-    import math
     n_clips = max(1, round(duration / image_clip_seconds))
     sequence = [images[i % len(images)] for i in range(n_clips)]
 

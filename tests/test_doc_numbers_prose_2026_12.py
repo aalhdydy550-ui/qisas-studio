@@ -47,6 +47,14 @@ class TestDoctorCountProse(unittest.TestCase):
         text = (ROOT / "README-AR.md").read_text(encoding="utf-8")
         self.assertIn("الإجمالي 40", text)
 
+    def test_omniroute_loopback_bullet_not_duplicated(self):
+        # انحدار مسح جودة 2026-12-14: سطرا أمان متطابقان
+        # تقريبًا عن خادم OmniRoute في README-AR.md (الثاني
+        # شامل للأول + التشغيل التلقائي) — يبقى واحد فقط.
+        text = (ROOT / "README-AR.md").read_text(encoding="utf-8")
+        self.assertEqual(
+            text.count("127.0.0.1:20128` فقط (loopback)"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

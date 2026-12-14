@@ -60,14 +60,6 @@ from lib import caption_templates as caption_templates_lib
 from lib import errors as errors_lib
 from lib import retry_policy as retry_lib
 
-import json
-import math
-import os
-import sys
-import time
-import urllib.error
-import urllib.request
-
 TIKTOK_API_BASE = "https://open.tiktokapis.com"
 TIKTOK_INIT_PATH = "/v2/post/publish/video/init/"
 TIKTOK_STATUS_PATH = "/v2/post/publish/status/fetch/"
@@ -660,7 +652,6 @@ def validate_social_payload(platform, video, title, caption,
     """
     if platform not in ("tiktok", "instagram"):
         raise SocialPublishError("منصة غير معروفة: %s" % platform)
-    name = PLATFORM_NAMES[platform]
     text = _caption_text(title, caption)
     _validate_text(platform, text)
     tags = validate_hashtags(text, platform)

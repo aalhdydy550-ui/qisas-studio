@@ -218,7 +218,9 @@ class TestDriftReport(unittest.TestCase):
 
     def test_fully_documented_skill_is_ok(self):
         report = drift_report(self.schema, FULL_SKILL_TEXT)
-        self.assertEqual(report, {"missing": [], "extra": [], "ok": True})
+        self.assertEqual(report, {"missing": [], "extra": [], "version": VERSION,
+                          "documented_version": VERSION,
+                          "version_ok": True, "ok": True})
 
     def test_missing_command_detected(self):
         text = FULL_SKILL_TEXT.replace(
@@ -259,21 +261,50 @@ class TestDriftReport(unittest.TestCase):
             text = text.replace(invocation, "")
         text += "\nالأوامر المجمّعة: `queue add` و`queue validate`.\n"
         report = drift_report(self.schema, text)
-        self.assertEqual(report, {"missing": [], "extra": [], "ok": True})
+        self.assertEqual(report, {"missing": [], "extra": [], "version": VERSION,
+                          "documented_version": VERSION,
+                          "version_ok": True, "ok": True})
 
     def test_non_command_backticked_words_are_ignored(self):
         # `halign` و`ask` و`cwd` أسماء في النص ليست أوامر — لا
         # تُحسب زائدة ولا تُسقط التقرير.
         text = FULL_SKILL_TEXT + "\nالحقل `cwd` والمستوى `ask` والخاصية `halign`.\n"
         report = drift_report(self.schema, text)
-        self.assertEqual(report, {"missing": [], "extra": [], "ok": True})
+        self.assertEqual(report, {"missing": [], "extra": [], "version": VERSION,
+                          "documented_version": VERSION,
+                          "version_ok": True, "ok": True})
 
     def test_positional_args_do_not_change_documented_path(self):
         text = FULL_SKILL_TEXT.replace(
             "python3 studio.py queue add --title \"قصة\" --text-file story.txt\n",
             "python3 studio.py queue add story.txt\n")
         report = drift_report(self.schema, text)
-        self.assertEqual(report, {"missing": [], "extra": [], "ok": True})
+        self.assertEqual(report, {"missing": [], "extra": [], "version": VERSION,
+                          "documented_version": VERSION,
+                          "version_ok": True, "ok": True})
+
+    def test_stale_version_header_is_drift(self):
+        # انحدار 2026-12-14: SKILL.md بترويسة v0.2.0 مقابل
+        # VERSION 0.2.1 وكان skillgen --check يقول «لا انحراف»
+        # لأن drift_report لم يقارن النسخة أصلًا.
+        text = FULL_SKILL_TEXT.replace(
+            "v" + VERSION, "v0.0.1")
+        report = drift_report(self.schema, text)
+        self.assertEqual(report["missing"], [])
+        self.assertEqual(report["extra"], [])
+        self.assertEqual(report["documented_version"], "0.0.1")
+        self.assertEqual(report["version"], VERSION)
+        self.assertFalse(report["version_ok"])
+        self.assertFalse(report["ok"])
+
+    def test_missing_version_header_is_drift(self):
+        text = FULL_SKILL_TEXT.replace(
+            "> نسخة الاستوديو: v%s — أوامر حقيقية فقط من "
+            "`studio.py`.\n" % VERSION, "")
+        report = drift_report(self.schema, text)
+        self.assertIsNone(report["documented_version"])
+        self.assertFalse(report["version_ok"])
+        self.assertFalse(report["ok"])
 
     def test_empty_skill_text_reports_all_missing(self):
         report = drift_report(self.schema, "")

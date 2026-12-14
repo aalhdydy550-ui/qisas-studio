@@ -24,7 +24,10 @@
 - كل أمر في المخطط — بما فيه الأوامر المجمّعة نفسها
   (``queue``، ``usage caps``) — له إدخال واحد بالضبط،
   وبالترتيب الذي في المخطط؛ ولا إدخال لأمر ليس في المخطط.
-- ``drift_report`` يقرأ الأوامر الموثقة في نص SKILL.md من
+- ``drift_report`` يقارن أيضًا ترويسة «نسخة الاستوديو: vX»
+  مع ``schema["version"]`` — ترويسة قديمة أو غائبة انحراف
+  يُسقط ``ok`` ولو تطابقت الأوامر كلها. ويقرأ الأوامر
+  الموثقة في نص SKILL.md من
   صيغتين فقط: استدعاءات ``python3 studio.py <أمر> ...``
   (تُحلّ لأطول مسار صحيح في شجرة المخطط، فيتجاهل الحل
   الرايات والوسائط الموضعية) وأسماء منفردة بين backticks
@@ -305,20 +308,35 @@ def check_routed_ids(schema, commands_help, groups=None):
             "detail": detail}
 
 
+_VERSION_HEADER_RE = re.compile(
+    r"^> نسخة الاستوديو: v([0-9]+(?:\.[0-9]+)*) —", re.MULTILINE)
+
+
 def drift_report(schema, skill_text):
     """قارن أوامر المخطط الحي بالأوامر الموثقة في نص SKILL.md.
 
-    يرجع ``{"missing": [...], "extra": [...], "ok": bool}``:
+    يرجع ``{"missing": [...], "extra": [...], "version": ...,
+    "documented_version": ..., "version_ok": bool, "ok": bool}``:
     ``missing`` أوامر في المخطط بلا توثيق، و``extra`` أوامر
-    موثقة ليست في المخطط، و``ok`` صحيح فقط عند خلو القائمتين.
-    القائمتان مرتبتان أبجديًا.
+    موثقة ليست في المخطط، و``version_ok`` يطابق ترويسة
+    «نسخة الاستوديو: vX» في النص مع ``schema["version"]``
+    (غياب أيٍّ منهما انحراف — ترويسة قديمة لا تمرّ صامتة كما
+    حدث مع v0.2.0 مقابل 0.2.1)، و``ok`` صحيح فقط عند خلو
+    القائمتين وتطابق النسخة. القائمتان مرتبتان أبجديًا.
     """
     paths = _schema_paths(schema)
     documented = _documented_commands(schema, skill_text)
     missing = sorted(paths - documented)
     extra = sorted(documented - paths)
+    version = str(schema.get("version") or "").strip().lstrip("v")
+    header = _VERSION_HEADER_RE.search(skill_text or "")
+    documented_version = header.group(1) if header else None
+    version_ok = bool(version) and documented_version == version
     return {"missing": missing, "extra": extra,
-            "ok": not missing and not extra}
+            "version": version or None,
+            "documented_version": documented_version,
+            "version_ok": version_ok,
+            "ok": not missing and not extra and version_ok}
 
 
 def render_skill_commands_section(schema, commands_help, version):

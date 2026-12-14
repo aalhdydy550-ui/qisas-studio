@@ -697,7 +697,7 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
     # نسبة العرض تُحسب من الأبعاد نفسها (كانت 9/16 مثبتة — خطأ
     # للأفقي 1280×720 الذي يحتاج 16/9). إصلاح 2026-11-21.
     _g = gcd(width, height)
-    profile = ET.SubElement(root, "profile", {
+    ET.SubElement(root, "profile", {
         "width": str(width), "height": str(height),
         "display_aspect_num": str(width // _g),
         "display_aspect_den": str(height // _g),

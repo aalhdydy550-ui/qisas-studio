@@ -316,7 +316,6 @@ def record_veo_spend(config_path, units, now=None):
     إن لم يكن رصيد مسجَّل أصلًا أو كانت قيمته غير صالحة (لا
     خصم ممكن). يرفع ValueError عند وحدات غير صالحة.
     """
-    import os
     import re
     units = _as_int(units, "الإنفاق")
     if units <= 0:

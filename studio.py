@@ -1184,7 +1184,6 @@ def _llm_chat(cfg, prompt, max_tokens=200, temperature=0.7, system=None):
 
 
 def cmd_script(cfg, story, allow_fallback, run_dir=None, lang="ar"):
-    cfg_o = cfg["omniroute"]
     # الموجّه حسب اللغة (الموجة الأولى — W4): العربي افتراضيًا حرفيًا
     # كما كان؛ و--lang en يمرّر الموجّه الإنجليزي الأصلي.
     _system = omniroute_client.load_system_prompt(lang)
@@ -1573,7 +1572,6 @@ def cmd_assemble_headless(cfg, run_dir, title, out_path,
         json.dump(project, f, ensure_ascii=False, indent=2)
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
-    t0 = time.time()
     result = headless_stage.render_project(editor_path, project_path,
                                            out_path)
     print("صُدّر الفيديو عبر headless-editor: %s (%.0f ثانية ريندر، "
@@ -1628,7 +1626,6 @@ def cmd_assemble_mlt(cfg, run_dir, title, out_path,
         f.write(xml_text)
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
-    t0 = time.time()
     result = mlt_stage.render_mlt(mlt_path, out_path)
     print("صُدّر الفيديو عبر MLT/melt: %s (%.0f ثانية ريندر، %.1f ميجا)"
           % (result["output"], result["seconds"],
@@ -1682,7 +1679,6 @@ def cmd_assemble_openreel(cfg, run_dir, title, out_path,
         json.dump(project, f, ensure_ascii=False, indent=2)
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
-    t0 = time.time()
     result = openreel_lib.render_project(render_path, project_path,
                                          out_path)
     print("صُدّر الفيديو عبر OpenReel: %s (%.0f ثانية ريندر، %.1f ميجا)"
@@ -6278,7 +6274,6 @@ def cmd_ab_eval_set(cfg, variants=3, cost_per_video=0):
         print("تعذرت قراءة مجموعة التقييم: %s" % e)
         return 1
     videos = eval_set_lib.eval_videos(data)
-    cfg_o = cfg["omniroute"]
     _eval_llm = {}
 
     def chat_fn(prompt):
@@ -6422,7 +6417,6 @@ def cmd_ideas(cfg, count=5, theme=None, add=None, queue_file=None):
     المحلي بديلًا)، مع منع تكرار أي عنوان في الطابور.
     --add N يضيف الفكرة رقم N إلى الطابور عبر queue add."""
     queue_path = _queue_path(cfg, queue_file)
-    cfg_o = cfg["omniroute"]
     _ideas_llm = {}
 
     def chat_fn(prompt):
@@ -7068,7 +7062,6 @@ def _cmd_ab_variants(cfg, video, hook_a, hook_b, title, out_dir,
     """اختبار A/B بعدة نسخ (≥3): اقتراح N هوكًا + نسخ مرتبة
     بدرجة DNA + الفائز (الأعلى درجة)."""
     runs_dir = expand(out_dir or cfg["paths"]["runs_dir"])
-    cfg_o = cfg["omniroute"]
     _ab_llm = {}
 
     def chat_fn(prompt):
@@ -7147,7 +7140,6 @@ def cmd_ab(cfg, video, hook_a=None, hook_b=None, title=None,
     runs_dir = expand(out_dir or cfg["paths"]["runs_dir"])
     _ab2_llm = {}
     if not hook_a or not hook_b:
-        cfg_o = cfg["omniroute"]
 
         def chat_fn(prompt):
             text, _via, _model = _llm_chat(
@@ -9153,14 +9145,14 @@ def _splice_skillgen_section(text, header, section):
 def _skillgen_write(skill_path, schema, version):
     """نفّذ `skillgen --write` على ملف SKILL.md بالمسار المعطى.
 
-    يرجع (تغيّر؟، تقرير الانحراف). ترويسة القسم المولّد
-    تُسقط (الترويسة تُحدَّث في مكانها أصلًا) حتى لا تتكرر.
+    يرجع (تغيّر؟، تقرير الانحراف بعد الكتابة). ترويسة القسم
+    المولّد تُسقط (الترويسة تُحدَّث في مكانها أصلًا) حتى لا
+    تتكرر.
     """
     from lib import skillgen as _skillgen
     from lib import help_ar as _help_ar
     with open(skill_path, encoding="utf-8") as f:
         skill_text = f.read()
-    report = _skillgen.drift_report(schema, skill_text)
     header = _skillgen.render_version_header(version)
     section = _skillgen.render_skill_commands_section(
         schema, _help_ar.COMMANDS, version)
@@ -9172,7 +9164,9 @@ def _skillgen_write(skill_path, schema, version):
     if changed:
         with open(skill_path, "w", encoding="utf-8") as f:
             f.write(new_text)
-    return changed, report
+    # التقرير على النص بعد الكتابة: ok تعني «الملف الآن
+    # متزامن» لا «كان منحرفًا قبل الإصلاح».
+    return changed, _skillgen.drift_report(schema, new_text)
 
 
 def _runs_dir_of(cfg):
@@ -9964,7 +9958,6 @@ def cmd_wait_job(cfg, args, out):
     النتيجة settled عند انتهاء المهمة، وtimed-out عند انتهاء
     المهلة. خروج 0 عند done، و1 عند فشل/مهلة.
     """
-    from lib import job_registry as _job_registry
     job, settled = _poll_job(cfg, args.job_id, args.timeout, args.poll)
     if job is None:
         return out.error("لا توجد مهمة بهذا المعرف: %s" % args.job_id,
@@ -15914,7 +15907,11 @@ def main():
                                               VERSION)
             _out.result({"written": changed, "ok": report["ok"],
                          "missing": report["missing"],
-                         "extra": report["extra"]},
+                         "extra": report["extra"],
+                         "version": report["version"],
+                         "documented_version":
+                             report["documented_version"],
+                         "version_ok": report["version_ok"]},
                         human_lines=[
                             "كُتب قسم الأوامر المولّد في SKILL.md"
                             if changed else
@@ -15929,14 +15926,21 @@ def main():
             skill_text = f.read()
         report = _skillgen.drift_report(schema, skill_text)
         _out.result({"ok": report["ok"], "missing": report["missing"],
-                     "extra": report["extra"]},
+                     "extra": report["extra"],
+                     "version": report["version"],
+                     "documented_version":
+                         report["documented_version"],
+                     "version_ok": report["version_ok"]},
                     human_lines=[
                         "الانحراف: %s" % ("لا يوجد" if report["ok"]
                                          else "موجود"),
                         "ناقص: %s" % (", ".join(report["missing"])
                                      or "لا شيء"),
                         "زائد: %s" % (", ".join(report["extra"])
-                                     or "لا شيء")])
+                                     or "لا شيء"),
+                        "النسخة الموثقة: %s (الحالية %s)" % (
+                            report["documented_version"] or "غائبة",
+                            report["version"] or "؟")])
         return 0 if report["ok"] else 1
     if args.cmd == "groups":
         # المرحلة 6: مجموعات الأوامر كاكتشاف عبر المخطط الحي —

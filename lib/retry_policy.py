@@ -25,7 +25,6 @@
 """
 import json
 import logging
-import math
 import random
 import time
 import urllib.error

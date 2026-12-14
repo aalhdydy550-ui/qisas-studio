@@ -18,7 +18,6 @@
 """
 import json
 import os
-import re
 from datetime import datetime
 
 from lib import yt_research
@@ -42,7 +41,7 @@ def _load_json(path, what):
     try:
         with open(os.path.expanduser(path), encoding="utf-8") as f:
             return json.load(f)
-    except OSError as e:
+    except OSError:
         raise GrowthKitError("%s غير مقروء: %s" % (what, path))
     except json.JSONDecodeError as e:
         raise GrowthKitError("%s JSON مشوّه (سطر %d): %s"

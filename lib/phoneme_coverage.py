@@ -62,7 +62,6 @@ import argparse
 import json
 import re
 import sys
-import unicodedata
 
 from lib.arabic_text import normalize_for_render
 

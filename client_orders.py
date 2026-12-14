@@ -34,7 +34,6 @@ import argparse
 from datetime import datetime, timezone
 import fcntl
 import json
-import math
 import os
 import re
 import subprocess

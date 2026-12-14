@@ -302,7 +302,7 @@ def render_scene_image(text, out_path, seed="", index=0,
             "امتداد الصورة غير مدعوم: %s (المسموح jpg/png)"
             % (ext or "بلا امتداد"))
     try:
-        from PIL import Image, ImageDraw
+        from PIL import ImageDraw
     except ImportError:
         raise LocalSceneError(
             "Pillow غير مثبتة — البديل المحلي يحتاجها "

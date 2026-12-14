@@ -37,7 +37,6 @@
 import datetime
 import json
 import os
-import sys
 
 from lib import analyze as analyze_lib
 from lib import balance as balance_lib

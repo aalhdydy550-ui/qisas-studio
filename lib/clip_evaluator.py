@@ -672,7 +672,6 @@ def _score_first_frame_point(first_frame_path, timed_text):
     مزمّن يبدأ ≤1ث. حجم البطل/الخطر نفسه لا يُقاس بكسلًا —
     يُراجَع بشريًا. ملف غائب أو PIL/numpy غائبة ← 5 محايدة.
     """
-    note = ""
     try:
         from PIL import Image
         import numpy as np

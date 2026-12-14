@@ -36,9 +36,8 @@ clips=5)` يرجع مخطط مشاهد: كل مشهد جملة سرد واحدة
 `ar`، ويعيدها `studio.py` كما كانت بـ try/finally بعد
 بناء الخطة.
 """
-import re
 
-from lib.story_schema import StorySchemaError, validate_story
+from lib.story_schema import validate_story
 
 # لغة القالب الافتراضية للعملية (ar دائمًا ما لم يضبطها
 # studio.py مؤقتًا لأمر scene-plan --template-lang).

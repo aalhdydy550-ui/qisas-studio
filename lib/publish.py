@@ -20,7 +20,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import time
 
 from lib import caption_templates as caption_templates_lib

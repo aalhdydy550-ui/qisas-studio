@@ -198,8 +198,9 @@ def check_skill_drift(schema, skill_text):
     """افحص انحراف توثيق SKILL.md عن المخطط الحي.
 
     يرجع تقرير ``lib.skillgen.drift_report`` نفسه:
-    ``{"missing", "extra", "ok"}`` — أوامر في المخطط بلا
-    توثيق، وأوامر موثقة ليست في المخطط.
+    ``{"missing", "extra", "version", "documented_version",
+    "version_ok", "ok"}`` — أوامر في المخطط بلا توثيق،
+    وأوامر موثقة ليست في المخطط، وترويسة نسخة قديمة/غائبة.
     """
     return _skillgen.drift_report(schema, skill_text or "")
 
