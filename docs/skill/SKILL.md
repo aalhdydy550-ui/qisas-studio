@@ -676,7 +676,7 @@
   مثال: `python3 studio.py templates outline`
 - `skillgen` — ولّد مرجع أوامر SKILL.md من المخطط الحي (skillgen --write) أو افحص انحرافه بلا كتابة (skillgen --check — خروج 1 عند انحراف)
   مثال: `python3 studio.py skillgen --check`
-- `groups` — مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ189 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)، والأوامر التجريبية معلَّمة «(تجريبي)» في العرض وفي JSON
+- `groups` — مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ190 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)، والأوامر التجريبية معلَّمة «(تجريبي)» في العرض وفي JSON
   مثال: `python3 studio.py groups list`
 - `groups list` — اسرد المجموعات الثماني وأوامرها الحاضرة في المخطط
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
@@ -735,6 +735,8 @@
   مثال: `python3 studio.py workflow-check`
 - `dep-audit` — تدقيق تبعيات بايثون مقابل requirements.txt (الملف الافتراضي requirements.txt)
   مثال: `python3 studio.py dep-audit`
+- `apk-audit` — فحص APK ساكن قبل التسليم بلا شبكة وبلا تنفيذ: كشف توقيع Android Debug، الصلاحيات الخطرة وREQUEST_INSTALL_PACKAGES، المكونات المصدّرة، debuggable/allowBackup/النص الصريح، ومعماريات المكتبات الأصلية — خروج 1 عند حرج، و--strict يجعل التحذيرات تُسقط الفحص، و--json وثيقة واحدة
+  مثال: `python3 studio.py apk-audit app.apk --strict`
 - `arabic-text` — محرك النص العربي: تطبيع وعزل BiDi واقتطاع آمن وفحص RTL — --normalize للطبع بعد التطبيع، و--isolate لعزل المقاطع اللاتينية، و--truncate للاقتطاع على حدود الغرافيم (افتراضي 100 حرف)، و--check لفحص قواعد RTL
   مثال: `python3 studio.py arabic-text --check "قصة النجار الأمين"`
 - `phoneme-coverage` — تغطية الفونيمات لنص التسجيل: يقيس تغطية أصوات العربية (34 فونيمًا) قبل التسجيل — too_short/zero_shot/trainable/excellent
