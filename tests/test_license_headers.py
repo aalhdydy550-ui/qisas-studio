@@ -43,8 +43,12 @@ EXCLUDED = {
     "skills/library/README.md",  # README بيانات (ملك المنسقة)
 }
 EXCLUDED_PREFIXES = ("tests/fixtures/", "memory/")
-CODE_EXTS = {".py", ".sh", ".js", ".yaml", ".yml"}
-DOC_EXTS = {".md"}
+CODE_EXTS = {".py", ".sh", ".js", ".yaml", ".yml", ".txt",
+             ".toml"}
+DOC_EXTS = {".md", ".html"}
+# مستثنى بلا تعليقات ممكنة/بيانات: json/jsonl/log/lock/env
+# وbinaries (apk/zip/ttf/wav/mp3/png/cube/ass) — لا ترويسة
+# نصية تناسبها، وحقوقها محفوظة بملف LICENSE في الجذر.
 
 
 def _in_scope(rel):
@@ -69,7 +73,8 @@ class TestLicenseHeaders(unittest.TestCase):
                 with open(path, encoding="utf-8",
                           errors="ignore") as fh:
                     head = fh.read(900)
-                want = (HTML_HEADER if rel.endswith(".md")
+                want = (HTML_HEADER
+                        if rel.endswith((".md", ".html"))
                         else HASH_HEADER)
                 if want not in head:
                     missing.append(rel)
