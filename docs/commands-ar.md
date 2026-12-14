@@ -586,7 +586,7 @@ python3 studio.py publish --video ~/workspace/videos/out.mp4 --title "العنو
 
 ## `version`
 
-إصدار studio الحالي + حالة التحديث بجملة بسيطة (آخر نسخة محفوظة على GitHub وخطوة التحقق من تحديث أحدث)؛ و--json العالمي وثيقة JSON واحدة
+إصدار studio الحالي + حالة التحديث بجملة بسيطة (آخر مزامنة مسجلة محليًا بتاريخها وخطوة التحقق من تحديث أحدث)؛ و--json العالمي وثيقة JSON واحدة
 
 ```sh
 python3 studio.py version

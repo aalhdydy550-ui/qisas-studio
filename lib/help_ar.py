@@ -152,7 +152,7 @@ COMMANDS = [
      "python3 studio.py publish --video ~/workspace/videos/out.mp4 --title \"العنوان\" --schedule \"2026-11-23 19:00\" --dry-run"),
     ("publish --preflight", "فحص ما قبل النشر على يوتيوب: صلاحية التوكن أولًا ثم إنشاء جلسة رفع قابلة للاستئناف بلا إرسال أي بايت من الفيديو وبلا نشر — فإن نجح يطبع «المسار يعمل من الـVM»، وإن فشل بخطأ SSL (بروكسي الـVM) يطبع رسالة الرفع اليدوي من YouTube Studio",
      "python3 studio.py publish --video ~/workspace/videos/out.mp4 --title \"العنوان\" --preflight"),
-    ("version", "إصدار studio الحالي + حالة التحديث بجملة بسيطة (آخر نسخة محفوظة على GitHub وخطوة التحقق من تحديث أحدث)؛ و--json العالمي وثيقة JSON واحدة",
+    ("version", "إصدار studio الحالي + حالة التحديث بجملة بسيطة (آخر مزامنة مسجلة محليًا بتاريخها وخطوة التحقق من تحديث أحدث)؛ و--json العالمي وثيقة JSON واحدة",
      "python3 studio.py version"),
     ("tiktok-auth", "إعداد نشر TikTok: يطبع الخطوات اليدوية الدقيقة (تطبيق مطوّر + موافقة Content Posting API) ويحفظ أي توكن يُعطى في ملف 600",
      "python3 studio.py tiktok-auth"),

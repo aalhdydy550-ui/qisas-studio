@@ -17,7 +17,7 @@
   مثال: `python3 studio.py today`
 - `status` — فحص حالة الطبقات الثلاث (OmniRoute وOpenMontage وConcat) — سطر حكم أول «جاهز/ينقصك كذا»، و--json العالمي وثيقة JSON واحدة
   مثال: `python3 studio.py status`
-- `version` — إصدار studio الحالي + حالة التحديث بجملة بسيطة (آخر نسخة محفوظة على GitHub وخطوة التحقق من تحديث أحدث)؛ و--json العالمي وثيقة JSON واحدة
+- `version` — إصدار studio الحالي + حالة التحديث بجملة بسيطة (آخر مزامنة مسجلة محليًا بتاريخها وخطوة التحقق من تحديث أحدث)؛ و--json العالمي وثيقة JSON واحدة
   مثال: `python3 studio.py version`
 - `license` — حالة الترخيص وفترة التجربة (قراءة فقط) — مالك المشروع معفى، والتجربة 30 يومًا من أول تشغيل، وبعدها رخصة تجارية (أفراد 1000 / شركات 5000 جنيه)
   مثال: `python3 studio.py license`
@@ -1275,7 +1275,7 @@ python3 studio.py usage caps show
 python3 studio.py keys set --provider NAME --token-file FILE
 # مفاتيح كتابة فقط: تُختبر عند الحفظ والمرفوض لا يُحفظ؛ والتدوير بعد نجاح الاختبار فقط؛ والمفتاح عبر --token-file أبدًا --token على سطر الأوامر
 python3 studio.py brief show
-# الموجز اليومي (Needs you / Your day / Important emails / Routines) — والفارغ لا يُنشر أبدًا؛ والكرون 08:00 ليس في الشجرة بعد
+# الموجز اليومي (يحتاجك / يومك / بريد مهم / روتينات) — والفارغ لا يُنشر أبدًا؛ والكرون 08:00 ليس في الشجرة بعد
 python3 studio.py webhook serve
 # مرفوض والراية webhookReceiver مطفأة (الافتراضي) — لا مستمع حي بلا قرار صريح لاحق
 ```
