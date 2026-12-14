@@ -10713,6 +10713,17 @@ def cmd_dep_audit(args, out):
                     else [])
 
 
+def cmd_apk_audit(args, out):
+    """فحص APK ساكن قبل التسليم: توقيع Debug/صلاحيات/مكونات مصدّرة."""
+    from lib import apk_audit as _aa
+    argv = [args.apk]
+    if args.strict:
+        argv.append("--strict")
+    if args.json_out:
+        argv.append("--json")
+    return _aa.main(argv)
+
+
 def cmd_arabic_text(args, out):
     """محرك النص العربي: تطبيع وعزل BiDi واقتطاع آمن وفحص RTL."""
     from lib import arabic_text as _at
@@ -14750,6 +14761,15 @@ def main():
                             "requirements.txt")
     p.add_argument("requirements", nargs="?", default="requirements.txt",
                    help="ملف المتطلبات (الافتراضي: requirements.txt)")
+    p = sub.add_parser("apk-audit",
+                       help="فحص APK ساكن قبل التسليم: توقيع "
+                            "Debug وصلاحيات خطرة ومكونات مصدّرة "
+                            "ومعماريات — بلا شبكة وبلا تنفيذ")
+    p.add_argument("apk", help="مسار ملف APK المحلي")
+    p.add_argument("--strict", action="store_true",
+                   help="التحذيرات أيضًا تُسقط الفحص (بوابة تسليم)")
+    p.add_argument("--json", action="store_true", dest="json_out",
+                   help="اطبع التقرير JSON بدل النص العربي")
     p = sub.add_parser("arabic-text",
                        help="محرك النص العربي: تطبيع وعزل BiDi "
                             "واقتطاع آمن وفحص RTL")
@@ -15727,6 +15747,8 @@ def main():
         return cmd_workflow_check(args, _out)
     if args.cmd == "dep-audit":
         return cmd_dep_audit(args, _out)
+    if args.cmd == "apk-audit":
+        return cmd_apk_audit(args, _out)
     if args.cmd == "arabic-text":
         return cmd_arabic_text(args, _out)
     if args.cmd == "phoneme-coverage":
