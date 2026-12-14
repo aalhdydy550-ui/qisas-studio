@@ -133,107 +133,163 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-import urllib.request
+# --- استيراد كسول (بند UX 7) -----------------------------------
+# كان بدء كل أمر يستورد 97 وحدة lib + urllib.request (~95ms
+# تراكميًا وحده: email/ssl/http) قبل أي عمل — أرضية ~0.45ث
+# حتى لـversion/--help. الآن كل اسم وحدة وكيل كسول يستورد
+# وحدته عند أول لمس لخاصية ثم يستبدل نفسه بالوحدة الحقيقية
+# في globals (فالهوية والـmonkeypatch على الوحدة يعملان كما
+# قبل بعد أول لمس؛ وpatch.object(studio.<lib>, ...) يفوَّض
+# للوحدة الحقيقية). PEP 562 (__getattr__ على الوحدة) لا
+# يكفي: لا يُستشار عند بحث اسم عام داخل الدوال.
+import importlib as _importlib
+
+
+class _LazyModule:
+    """وكيل وحدة: الاستيراد عند أول خاصية، ثم الوحدة نفسها."""
+
+    __slots__ = ("_lazy_name", "_lazy_alias", "_lazy_bind",
+                 "_lazy_module")
+
+    def __init__(self, name, alias, bind=None):
+        object.__setattr__(self, "_lazy_name", name)
+        object.__setattr__(self, "_lazy_alias", alias)
+        object.__setattr__(self, "_lazy_bind", bind or name)
+        object.__setattr__(self, "_lazy_module", None)
+
+    def _load(self):
+        module = object.__getattribute__(self, "_lazy_module")
+        if module is None:
+            _importlib.import_module(
+                object.__getattribute__(self, "_lazy_name"))
+            module = _importlib.import_module(
+                object.__getattribute__(self, "_lazy_bind"))
+            object.__setattr__(self, "_lazy_module", module)
+            globals()[object.__getattribute__(
+                self, "_lazy_alias")] = module
+        return module
+
+    def __getattr__(self, item):
+        return getattr(self._load(), item)
+
+    def __setattr__(self, item, value):
+        setattr(self._load(), item, value)
+
+    def __delattr__(self, item):
+        delattr(self._load(), item)
+
+    def __dir__(self):
+        return dir(self._load())
+
+    def __repr__(self):
+        module = object.__getattribute__(self, "_lazy_module")
+        if module is None:
+            return "<lazy module %r (not loaded)>" % (
+                object.__getattribute__(self, "_lazy_name"),)
+        return repr(module)
+
+
+# urllib.request وحده أثقل استيراد مفرد؛ الاسم العام يبقى
+# حزمة urllib (urllib.request.X كما قبل تمامًا).
+urllib = _LazyModule("urllib.request", "urllib", bind="urllib")
+ab_lib = _LazyModule('lib.ab', 'ab_lib')
+omniroute_client = _LazyModule('lib.omniroute_client', 'omniroute_client')
+llm_state = _LazyModule('lib.llm_state', 'llm_state')
+openmontage_stage = _LazyModule('lib.openmontage_stage', 'openmontage_stage')
+concat_mcp = _LazyModule('lib.concat_mcp', 'concat_mcp')
+headless_stage = _LazyModule('lib.headless_stage', 'headless_stage')
+autoedit = _LazyModule('lib.autoedit', 'autoedit')
+moviepy_fx = _LazyModule('lib.moviepy_fx', 'moviepy_fx')
+capite_captions = _LazyModule('lib.capite_captions', 'capite_captions')
+latin_captions = _LazyModule('lib.latin_captions', 'latin_captions')
+trim = _LazyModule('lib.trim', 'trim')
+mlt_stage = _LazyModule('lib.mlt_stage', 'mlt_stage')
+thumbnail = _LazyModule('lib.thumbnail', 'thumbnail')
+whisper_captions = _LazyModule('lib.whisper_captions', 'whisper_captions')
+ref_analyzer = _LazyModule('lib.ref_analyzer', 'ref_analyzer')
+watermark = _LazyModule('lib.watermark', 'watermark')
+long_narration = _LazyModule('lib.long_narration', 'long_narration')
+audiobook = _LazyModule('lib.audiobook', 'audiobook')
+long_video = _LazyModule('lib.long_video', 'long_video')
+motion_clips = _LazyModule('lib.motion_clips', 'motion_clips')
+doctor = _LazyModule('lib.doctor', 'doctor')
+protect_lib = _LazyModule('lib.protect', 'protect_lib')
+demo = _LazyModule('lib.demo', 'demo')
+publish = _LazyModule('lib.publish', 'publish')
+queue_lib = _LazyModule('lib.queue', 'queue_lib')
+queue_check = _LazyModule('lib.queue_check', 'queue_check')
+first_scene = _LazyModule('lib.first_scene', 'first_scene')
+run_record = _LazyModule('lib.run_record', 'run_record')
+run_resume = _LazyModule('lib.run_resume', 'run_resume')
+manifest_lib = _LazyModule('lib.manifest', 'manifest_lib')
+redub_lib = _LazyModule('lib.redub', 'redub_lib')
+coverage_lib = _LazyModule('lib.coverage', 'coverage_lib')
+autoweek = _LazyModule('lib.autoweek', 'autoweek')
+analyze = _LazyModule('lib.analyze', 'analyze')
+insights = _LazyModule('lib.insights', 'insights')
+help_ar = _LazyModule('lib.help_ar', 'help_ar')
+license_lib = _LazyModule('lib.license', 'license_lib')
+star_gate_lib = _LazyModule('lib.star_gate', 'star_gate_lib')
+request_flow = _LazyModule('lib.request_flow', 'request_flow')
+check_lib = _LazyModule('lib.check', 'check_lib')
+narration_gate_lib = _LazyModule('lib.narration_gate', 'narration_gate_lib')
+fix_audio_lib = _LazyModule('lib.fix_audio', 'fix_audio_lib')
+lut_grade_lib = _LazyModule('lib.lut_grade', 'lut_grade_lib')
+openreel_lib = _LazyModule('lib.openreel_render', 'openreel_lib')
+init_wizard = _LazyModule('lib.init_wizard', 'init_wizard')
+ideas = _LazyModule('lib.ideas', 'ideas')
+daily = _LazyModule('lib.daily', 'daily')
+update_backup = _LazyModule('lib.update_backup', 'update_backup')
+balance_lib = _LazyModule('lib.balance', 'balance_lib')
+run_log_lib = _LazyModule('lib.run_log', 'run_log_lib')
+stage_cache_lib = _LazyModule('lib.stage_cache', 'stage_cache_lib')
+batch_lib = _LazyModule('lib.batch', 'batch_lib')
+dna_lib = _LazyModule('lib.dna', 'dna_lib')
+avatar_job_lib = _LazyModule('lib.avatar_job', 'avatar_job_lib')
+avatar_profiles_lib = _LazyModule('lib.avatar_profiles', 'avatar_profiles_lib')
+audio_profile_lib = _LazyModule('lib.audio_profile', 'audio_profile_lib')
+scene_plan_lib = _LazyModule('lib.scene_plan', 'scene_plan_lib')
+social_lib = _LazyModule('lib.social_publish', 'social_lib')
+tiktok_lib = _LazyModule('lib.tiktok_publish', 'tiktok_lib')
+tiktok_long_lib = _LazyModule('lib.tiktok_long', 'tiktok_long_lib')
+ass_shaping_lib = _LazyModule('lib.ass_shaping', 'ass_shaping_lib')
+script_meta_lib = _LazyModule('lib.script_meta', 'script_meta_lib')
+schedule_watch_lib = _LazyModule('lib.schedule_watch', 'schedule_watch_lib')
+publish_meta_lib = _LazyModule('lib.publish_meta', 'publish_meta_lib')
+story_templates_lib = _LazyModule('lib.story_templates', 'story_templates_lib')
+job_registry_lib = _LazyModule('lib.job_registry', 'job_registry_lib')
+shorts_cut_lib = _LazyModule('lib.shorts_cut', 'shorts_cut_lib')
+avatar_aspect_lib = _LazyModule('lib.avatar_aspect', 'avatar_aspect_lib')
+cost_ledger_lib = _LazyModule('lib.cost_ledger', 'cost_ledger_lib')
+i18n_lib = _LazyModule('lib.i18n', 'i18n_lib')
+profiles_lib = _LazyModule('lib.profiles', 'profiles_lib')
+channel_audit_lib = _LazyModule('lib.channel_audit', 'channel_audit_lib')
+hook_panel_lib = _LazyModule('lib.hook_panel', 'hook_panel_lib')
+retention_read_lib = _LazyModule('lib.retention_read', 'retention_read_lib')
+seo_check_lib = _LazyModule('lib.seo_check', 'seo_check_lib')
+title_lint_lib = _LazyModule('lib.title_lint', 'title_lint_lib')
+viral_rank_lib = _LazyModule('lib.viral_rank', 'viral_rank_lib')
+trend_scout_lib = _LazyModule('lib.trend_scout', 'trend_scout_lib')
+scene_shorts_lib = _LazyModule('lib.scene_shorts', 'scene_shorts_lib')
+tiktok_check_lib = _LazyModule('lib.tiktok_check', 'tiktok_check_lib')
+script_check_lib = _LazyModule('lib.script_check', 'script_check_lib')
+topic_brief_lib = _LazyModule('lib.topic_brief', 'topic_brief_lib')
+hook_title_lib = _LazyModule('lib.hook_title', 'hook_title_lib')
+reliability_report_lib = _LazyModule('lib.reliability_report', 'reliability_report_lib')
+failure_classify_lib = _LazyModule('lib.failure_classify', 'failure_classify_lib')
+incident_probe_lib = _LazyModule('lib.incident_probe', 'incident_probe_lib')
+id_mask_lib = _LazyModule('lib.id_mask', 'id_mask_lib')
+runbook_check_lib = _LazyModule('lib.runbook_check', 'runbook_check_lib')
+failure_drill_lib = _LazyModule('lib.failure_drill', 'failure_drill_lib')
+keyword_analyze_lib = _LazyModule('lib.keyword_analyze', 'keyword_analyze_lib')
+content_optimizer_lib = _LazyModule('lib.content_optimizer', 'content_optimizer_lib')
+keyword_generate_lib = _LazyModule('lib.keyword_generate', 'keyword_generate_lib')
+micro_niche_lib = _LazyModule('lib.micro_niche', 'micro_niche_lib')
+page_analyze_lib = _LazyModule('lib.page_analyze', 'page_analyze_lib')
+fresh_keywords_lib = _LazyModule('lib.fresh_keywords', 'fresh_keywords_lib')
+topical_authority_lib = _LazyModule('lib.topical_authority', 'topical_authority_lib')
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from lib import ab as ab_lib
-from lib import omniroute_client
-from lib import llm_state
-from lib import openmontage_stage
-from lib import concat_mcp
-from lib import headless_stage
-from lib import autoedit
-from lib import moviepy_fx
-from lib import capite_captions
-from lib import latin_captions
-from lib import trim
-from lib import mlt_stage
-from lib import thumbnail
-from lib import whisper_captions
-from lib import ref_analyzer
-from lib import watermark
-from lib import long_narration
-from lib import audiobook
-from lib import long_video
-from lib import motion_clips
-from lib import doctor
-from lib import protect as protect_lib
-from lib import demo
-from lib import publish
-from lib import queue as queue_lib
-from lib import queue_check
-from lib import first_scene
-from lib import run_record
-from lib import run_resume
-from lib import manifest as manifest_lib
-from lib import redub as redub_lib
-from lib import coverage as coverage_lib
-from lib import autoweek
-from lib import analyze
-from lib import insights
-from lib import help_ar
-from lib import license as license_lib
-from lib import star_gate as star_gate_lib
-from lib import request_flow
-from lib import check as check_lib
-from lib import narration_gate as narration_gate_lib
-from lib import fix_audio as fix_audio_lib
-from lib import lut_grade as lut_grade_lib
-from lib import openreel_render as openreel_lib
-from lib import init_wizard
-from lib import ideas
-from lib import daily
-from lib import ab as ab_lib
-from lib import update_backup
-from lib import balance as balance_lib
-from lib import run_log as run_log_lib
-from lib import stage_cache as stage_cache_lib
-from lib import batch as batch_lib
-from lib import dna as dna_lib
-from lib import avatar_job as avatar_job_lib
-from lib import avatar_profiles as avatar_profiles_lib
-from lib import audio_profile as audio_profile_lib
-from lib import scene_plan as scene_plan_lib
-from lib import social_publish as social_lib
-from lib import tiktok_publish as tiktok_lib
-from lib import tiktok_long as tiktok_long_lib
-from lib import ass_shaping as ass_shaping_lib
-from lib import script_meta as script_meta_lib
-from lib import schedule_watch as schedule_watch_lib
-from lib import publish_meta as publish_meta_lib
-from lib import story_templates as story_templates_lib
-from lib import job_registry as job_registry_lib
-from lib import shorts_cut as shorts_cut_lib
-from lib import avatar_aspect as avatar_aspect_lib
-from lib import cost_ledger as cost_ledger_lib
-from lib import i18n as i18n_lib
-from lib import profiles as profiles_lib
-from lib import channel_audit as channel_audit_lib
-from lib import hook_panel as hook_panel_lib
-from lib import retention_read as retention_read_lib
-from lib import seo_check as seo_check_lib
-from lib import title_lint as title_lint_lib
-from lib import viral_rank as viral_rank_lib
-from lib import trend_scout as trend_scout_lib
-from lib import scene_shorts as scene_shorts_lib
-from lib import tiktok_check as tiktok_check_lib
-from lib import script_check as script_check_lib
-from lib import topic_brief as topic_brief_lib
-from lib import hook_title as hook_title_lib
-from lib import reliability_report as reliability_report_lib
-from lib import failure_classify as failure_classify_lib
-from lib import incident_probe as incident_probe_lib
-from lib import id_mask as id_mask_lib
-from lib import runbook_check as runbook_check_lib
-from lib import failure_drill as failure_drill_lib
-from lib import keyword_analyze as keyword_analyze_lib
-from lib import content_optimizer as content_optimizer_lib
-from lib import keyword_generate as keyword_generate_lib
-from lib import micro_niche as micro_niche_lib
-from lib import page_analyze as page_analyze_lib
-from lib import fresh_keywords as fresh_keywords_lib
-from lib import topical_authority as topical_authority_lib
 
 
 def _print_translated(prefix, exc, context, lang="ar"):
@@ -286,48 +342,20 @@ SYNC_LOG_PATH = os.path.join(os.path.dirname(STUDIO_DIR),
                              "studio.muse-github-snapshot-sync.json")
 
 
-def remote_status_line(sync_log=None):
-    """سطر حالة البعيد من سجل المزامنة المحلي (بلا شبكة).
-
-    يرجع نصًا عربيًا: آخر إدخال مزامنة (المستودع/الفرع + أول
-    8 أحرف من الالتزام + عدد الإدخالات)، أو «غير معروفة» إن
-    غاب السجل أو فسد — ولا يفشل أبدًا.
-    """
-    path = sync_log or SYNC_LOG_PATH
-    try:
-        with open(path, encoding="utf-8") as f:
-            entries = json.load(f)
-        if not isinstance(entries, list) or not entries:
-            raise ValueError("سجل مزامنة فارغ")
-        # إدخالات الالتزام «dddd…» قطع اختبار وهمية يكتبها تشغيل
-        # مجموعة الاختبارات في السجل — تُتخطى، وآخر إدخال حقيقي
-        # هو المرجع.
-        real = [e for e in entries
-                if isinstance(e, dict) and e.get("commit_sha")
-                and set(str(e["commit_sha"])) != {"d"}]
-        if not real:
-            raise ValueError("سجل مزامنة بلا إدخالات حقيقية")
-        last = real[-1]
-        return ("البعيد: آخر مزامنة محفوظة %s/%s@%s (%d إدخالًا "
-                "حقيقيًا في السجل المحلي — بلا شبكة)"
-                % (last.get("owner"), last.get("repo"),
-                   str(last.get("commit_sha") or "?")[:8],
-                   len(real)))
-    except (OSError, ValueError, TypeError, KeyError):
-        return ("حالة البعيد: غير معروفة (سجل المزامنة المحلي "
-                "غير متاح)")
-
 
 def cmd_version(as_json=False):
-    """اطبع إصدار studio + حالة البعيد (بلا شبكة). يرجع 0.
-    --json العالمي يُنفَّذ هنا فعلًا — لا تجاهل صامت."""
-    remote = remote_status_line()
+    """اطبع إصدار studio + حالة التحديث بلغة بسيطة (بلا شبكة).
+
+    العرض عبر lib.version_info: سطر إصدار + آخر نسخة محفوظة
+    على GitHub وخطوة التحقق — و--json وثيقة منظمة واحدة.
+    يرجع 0 دائمًا."""
+    from lib import version_info
+    state = version_info.read_sync_state(SYNC_LOG_PATH)
     if as_json:
-        print(json.dumps({"version": VERSION, "remote": remote},
+        print(json.dumps(version_info.version_dict(VERSION, state),
                          ensure_ascii=False))
         return 0
-    print("studio %s" % VERSION)
-    print(remote)
+    print(version_info.format_version(VERSION, state))
     return 0
 # الموسيقى الخلفية المدمجة (شوبان — ملكية عامة، assets/music/).
 DEFAULT_MUSIC = os.path.join(
@@ -575,29 +603,31 @@ def _cmd_status_body(cfg, lang="ar"):
     try:
         out = subprocess.run(["omniroute", "providers", "list"],
                              capture_output=True, text=True, timeout=30)
-        import re as _re
-        clean = _re.sub(r"\x1b\[[0-9;]*m", "", out.stdout or "")
-        rows = [l.strip() for l in clean.splitlines()
-                if l.strip() and not l.strip().startswith(("Loaded", "📋",
-                      "STORAGE", "OmniRoute Providers", "⚠"))]
-        print(i18n_lib.t("status_providers", lang,
-                         ("؛ ".join(rows) if rows
-                          else i18n_lib.t("status_no_providers", lang))))
+        from lib import status_ar
+        rows = status_ar.clean_provider_rows(out.stdout)
+        if lang == "en":
+            print(i18n_lib.t("status_providers", lang,
+                             ("; ".join(rows) if rows
+                              else i18n_lib.t("status_no_providers",
+                                              lang))))
+        else:
+            print(status_ar.providers_line(rows))
     except Exception as e:
         print(i18n_lib.t("status_providers_error", lang, e))
     print(i18n_lib.t("status_openmontage", lang))
+    from lib import status_ar as _status_ar
     root = expand(cfg["openmontage"]["root"])
-    print("  %s: %s" % (root, i18n_lib.t(
+    print("  %s: %s" % (_status_ar.short_path(root), i18n_lib.t(
         "status_exists" if os.path.isdir(root) else "status_missing",
         lang)))
     print(i18n_lib.t("status_concat", lang))
     b = expand(cfg["concat"]["bin"])
-    print("  %s: %s" % (b, i18n_lib.t(
+    print("  %s: %s" % (_status_ar.short_path(b), i18n_lib.t(
         "status_exists" if os.path.isfile(b) else "status_missing",
         lang)))
     print(i18n_lib.t("status_headless", lang))
     h = expand(cfg["headless"]["editor"])
-    print("  %s: %s" % (h, i18n_lib.t(
+    print("  %s: %s" % (_status_ar.short_path(h), i18n_lib.t(
         "status_exists" if os.path.isfile(h) else "status_missing",
         lang)))
     print(i18n_lib.t("status_mlt", lang))
@@ -609,13 +639,12 @@ def _cmd_status_body(cfg, lang="ar"):
                      if shutil_which("ffmpeg")
                      else i18n_lib.t("status_unavailable", lang)))
     print(i18n_lib.t("status_memory", lang))
-    try:
-        with open("/proc/meminfo") as f:
-            mem = dict(l.split(":") for l in f.read().splitlines())
-        free = int(mem["MemAvailable"].split()[0]) // 1024
-        print(i18n_lib.t("status_memory_free", lang, free))
-    except Exception:
-        pass
+    free, total = _status_ar.read_memory_mb()
+    if lang == "en":
+        if free is not None:
+            print(i18n_lib.t("status_memory_free", lang, free))
+    else:
+        print(_status_ar.memory_line(free, total))
     return 0 if ok else 1
 
 
@@ -763,7 +792,7 @@ _NEW_COMMANDS = ("approval", "team", "routines", "check-back", "usage",
                  # أوامر قراءة فقط من الأدوات الداخلية الصغيرة
                  # (جولة أنماط v0.1.68): بلا استرداد بيئة وبلا خادم.
                  "check-job", "show-latest", "rank-ideas")
-_READONLY_COMMANDS = ("version", "schema", "settings",
+_READONLY_COMMANDS = ("today", "version", "schema", "settings",
                      "trend-watch", "compress-output", "yt-research",
                      "metrics-board",
                      "tools-compact", "agent-ui", "mcp-kit",
@@ -2506,7 +2535,8 @@ def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
 # ---------------------------------------------------------------- doctor
 def cmd_check(cfg, video, long_mode=False, cut_mode=False,
               as_json=False, captions_dir=None, avatar_image=None,
-              aspect_policy="native", caption_qc=True, out=None):
+              aspect_policy="native", caption_qc=True, out=None,
+              quick=False, use_cache=True, samples=False):
     """فحص جودة فيديو قبل النشر (تقرير عربي PASS/FAIL).
 
     يرجع 0 إن نجحت كل الفحوصات، و1 عند أي فشل (أو تعذر القراءة).
@@ -2516,6 +2546,10 @@ def cmd_check(cfg, video, long_mode=False, cut_mode=False,
     ملفات ASS بالمجلد (حروف متصلة، RTL، بلا U+FFFD).
     مع --avatar-image تُقارن نسبة أبعاد الفيديو بنسبة صورة
     الأفاتار (تحذير فقط — لا أثر في كود الخروج).
+    --quick: الفحوصات الست الأساسية كاملة مع تخطي الاستشاري
+    المكلف. الكاش مفعَّل افتراضيًا (بصمة ملف خارج المستودع)
+    و--no-cache يعطّله. --samples: عيّنة سلوكية بعد الحكم
+    فقط — بلا الراية الفحص قراءة فقط لا يكتب أي ملف.
     """
     # وضع JSON (المرحلة 1): `out` يحمل الوضع من راية الجذر؛
     # و`as_json` القديم يبني Output بنفسه لتوافق الاستدعاءات
@@ -2525,8 +2559,22 @@ def cmd_check(cfg, video, long_mode=False, cut_mode=False,
         out = _cli_output.Output(json_mode=True)
     _json = out is not None and out.json_mode
     try:
-        result = check_lib.run_checks(expand(video), long_mode=long_mode,
-                                      cut_mode=cut_mode)
+        # --no-cache الصريح يغلب تفعيل quick الضمني للكاش
+        # في lib.check — عبر متغير تعطيل الكاش نفسه مؤقتًا.
+        _old_no_cache = os.environ.get("QISAS_NO_CHECK_CACHE")
+        if not use_cache:
+            os.environ["QISAS_NO_CHECK_CACHE"] = "1"
+        try:
+            result = check_lib.run_checks(
+                expand(video), long_mode=long_mode,
+                cut_mode=cut_mode, use_cache=use_cache,
+                quick=quick, progress=True, json_mode=_json)
+        finally:
+            if not use_cache:
+                if _old_no_cache is None:
+                    os.environ.pop("QISAS_NO_CHECK_CACHE", None)
+                else:
+                    os.environ["QISAS_NO_CHECK_CACHE"] = _old_no_cache
     except check_lib.CheckError as e:
         if _json:
             return _emit_err(out, "تعذر فحص الفيديو: %s" % e,
@@ -2603,14 +2651,18 @@ def cmd_check(cfg, video, long_mode=False, cut_mode=False,
             print("تحذير: تعذرت بوابة بنية الكابشن (%s)" % e)
     # عيّنة سلوكية (جولة v0.1.37 — مقترح tinker رقم 6): 3 لقطات
     # + معاينة 3 ثوانٍ في runs/samples/<اسم الفيديو>/ — للمراجعة
-    # البصرية السريعة بلا فتح الفيديو كاملًا. لا تؤثر في النتيجة.
-    # في وضع --json تُتخطى كاملةً ليبقى المخرج JSON خالصًا.
-    if not _json:
+    # البصرية السريعة بلا فتح الفيديو كاملًا. تحسينات UX
+    # 2026-12-14: لا تُستخرج إلا بـ--samples صراحة وبعد طباعة
+    # الحكم (الفحص الافتراضي قراءة فقط)؛ وفي --json تُتخطى.
+    def _samples_after_verdict():
+        if not samples or _json:
+            return
         try:
             _samples_dir = os.path.join(
                 expand(cfg["paths"]["runs_dir"]), "samples",
                 os.path.splitext(os.path.basename(expand(video)))[0])
-            _sample = check_lib.sample_video(expand(video), _samples_dir)
+            _sample = check_lib.sample_video(expand(video),
+                                             _samples_dir)
             print("عيّنة سلوكية: %s" % _samples_dir)
             for _frame in _sample["frames"]:
                 print("  لقطة: %s" % _frame)
@@ -2638,6 +2690,8 @@ def cmd_check(cfg, video, long_mode=False, cut_mode=False,
                "video": expand(video),
                "passed": _ok,
                "checks": result.get("checks", []),
+               "cached": bool(result.get("cached")),
+               "quick": bool(result.get("quick")),
                "avatar_aspect": result.get("avatar_aspect"),
                "manifest": {"status": manifest_status,
                             "issues": list(manifest_issues)},
@@ -2662,6 +2716,7 @@ def cmd_check(cfg, video, long_mode=False, cut_mode=False,
         out.result(doc)
         return 1
     print(check_lib.format_report(result))
+    _samples_after_verdict()
     if captions_dir:
         try:
             ass_result = ass_shaping_lib.audit_ass_dir(captions_dir)
@@ -3963,6 +4018,14 @@ def cmd_dilemma_votes(args, out):
     return 0
 
 
+def _make_progress(label, total=None, json_mode=False):
+    """مؤشر تقدم stderr فقط (lib.progress) — صامت في --json
+    والأنابيب والبيئة المعطّلة، فلا يلوّث stdout أبدًا."""
+    from lib import progress as _progress
+    return _progress.make_progress(total=total, label=label,
+                                   json_mode=json_mode)
+
+
 def cmd_doctor(cfg, fix=False, accounts_flag=False, llm_flag=False,
                lang="ar", as_json=False):
     """فحص بيئة studio (تقرير PASS/FAIL صادق).
@@ -3983,6 +4046,8 @@ def cmd_doctor(cfg, fix=False, accounts_flag=False, llm_flag=False,
     lib/doctor.py يبقى عربيًا — خارج الحزمة.)
     """
     here = os.path.dirname(os.path.abspath(__file__))
+    _bar = _make_progress("فحص البيئة", total=3, json_mode=as_json)
+    _bar.step("الفحوصات الأساسية")
     if as_json:
         from lib import cli_output as _cli_output
         out = _cli_output.Output(json_mode=True)
@@ -4000,6 +4065,7 @@ def cmd_doctor(cfg, fix=False, accounts_flag=False, llm_flag=False,
         if fix:
             report["fixed"] = fixed_names
             report["unfixed"] = unfixed_names
+        _bar.done()
         out.result(report)
         return 0 if report["ok"] else doctor.DOCTOR_FAIL_EXIT
     if fix:
@@ -4014,22 +4080,30 @@ def cmd_doctor(cfg, fix=False, accounts_flag=False, llm_flag=False,
         checks = doctor.run_checks(cfg)
     # فحص الترخيص (جولة v0.1.43): حالة التجربة/الرخصة — يرفع
     # عدّاد doctor الكلي إلى 36 (35 في run_checks + هذا الفحص).
+    _bar.step("فحص الترخيص")
     checks = checks + [license_lib.doctor_check()]
     text, errors, warnings = doctor.format_report(checks)
+    _bar.done()
     print(text)
     if accounts_flag:
+        _bar = _make_progress("فحص الحسابات", total=1)
+        _bar.step("الحسابات")
         from lib import accounts as accounts_lib
         acc = accounts_lib.run_account_checks(cfg)
         acc_text, acc_errors, acc_warnings = doctor.format_report(acc)
         print(i18n_lib.t("doctor_accounts_section", lang, len(acc)))
+        _bar.done()
         print(acc_text)
         errors += acc_errors
         warnings += acc_warnings
     if llm_flag:
+        _bar = _make_progress("فحص سلسلة LLM", total=1)
+        _bar.step("سلسلة LLM")
         llm_checks = doctor.run_llm_checks(cfg)
         llm_text, llm_errors, llm_warnings = doctor.format_report(
             llm_checks)
         print(i18n_lib.t("doctor_llm_section", lang, len(llm_checks)))
+        _bar.done()
         print(llm_text)
         errors += llm_errors
         warnings += llm_warnings
@@ -4100,13 +4174,42 @@ def cmd_check_job(job_id, wait_seconds=45, out=None):
         out, job_id=job_id, wait_seconds=wait_seconds)
 
 
-def cmd_show_latest(kind=None, out=None):
-    """show-latest: اعرض أحدث مخرج (اختياريًا بنوع محدد)."""
-    return _run_internal_tool(
-        "show-latest",
-        lambda r: ("أحدث مخرج: %s" % _tool_result_text(r)
-                   if r else "لا مخرجات بعد"),
-        out, kind=kind)
+def cmd_show_latest(kind=None, out=None, cfg=None):
+    """show-latest: اعرض أحدث مخرج بمسار ملفه file_path.
+
+    المصدر الأول سجل التوليد (job_registry عبر الأداة
+    الداخلية)؛ وإن لم يحمل نتيجة بمسار، رجوع أخير لمسح
+    القرص (lib.state_unify.latest_output_file) داخل runs
+    وvideos — فلا يخرج «لا مخرجات» وملف حقيقي موجود."""
+    from lib import concat_mcp
+    result = None
+    try:
+        result = concat_mcp.call_tool("show-latest", kind=kind)
+    except concat_mcp.ConcatError:
+        result = None
+    if not (isinstance(result, dict) and result.get("file_path")) \
+            and cfg is not None and kind in (None, "video", "image"):
+        from lib import state_unify
+        runs_dir = expand((cfg.get("paths") or {}).get("runs_dir")
+                          or os.path.join(STUDIO_DIR, "runs"))
+        found = state_unify.latest_output_file(runs_dir, kind=kind)
+        if found:
+            result = found
+    if isinstance(result, dict) and result.get("file_path"):
+        doc = {"ok": True, "tool": "show-latest",
+               "file_path": result["file_path"],
+               "result": _json_safe(result)}
+        return _emit_ok(out, doc,
+                        human="أحدث مخرج: %s" % result["file_path"])
+    if result:
+        doc = {"ok": True, "tool": "show-latest",
+               "result": _json_safe(result)}
+        return _emit_ok(out, doc,
+                        human="أحدث مخرج: %s"
+                        % _tool_result_text(result))
+    return _emit_ok(out, {"ok": True, "tool": "show-latest",
+                          "file_path": None, "result": None},
+                    human="لا مخرجات بعد")
 
 
 def cmd_build_storyboard(brief, target_seconds=50, out=None):
@@ -4400,7 +4503,9 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
     # لا يُنشر ولا تُطبع حمولته. --skip-check للتجاوز الصريح فقط.
     if not skip_check:
         try:
-            result = check_lib.run_checks(video)
+            result = check_lib.run_checks(
+                video, use_cache=True, progress=True,
+                json_mode=bool(out is not None and out.json_mode))
         except check_lib.CheckError as e:
             _print_translated("تعذر فحص الجودة قبل النشر", e, "check",
                               lang)
@@ -5783,8 +5888,14 @@ def _queue_path(cfg, queue_file=None):
     return os.path.join(STUDIO_DIR, "runs", "queue.md")
 
 
-def cmd_queue_list(cfg, queue_file=None):
-    """اعرض قصص الطابور في الانتظار (قراءة فقط)."""
+def cmd_queue_list(cfg, queue_file=None, limit=None):
+    """اعرض قصص الطابور في الانتظار (قراءة فقط).
+
+    أول queue.DEFAULT_LIST_LIMIT قصة افتراضيًا وأولها
+    «التالي» مع حالة المنصات؛ limit=0 يعرض الكل، وحد
+    سالب/غير صالح خروج 2 برسالة عربية."""
+    if limit is None:
+        limit = queue_lib.DEFAULT_LIST_LIMIT
     queue_path = _queue_path(cfg, queue_file)
     if not os.path.isfile(queue_path):
         print("لا ملف طابور بعد (%s) — أنشئه بأول قصة: "
@@ -5803,9 +5914,12 @@ def cmd_queue_list(cfg, queue_file=None):
               "queue add --title \"عنوان\" --text-file <ملف>"
               % queue_path)
         return 0
-    print("قصص في الانتظار (%d) — %s:" % (len(entries), queue_path))
-    for entry in entries:
-        print("  %d. %s" % (entry["number"], entry["title"]))
+    try:
+        print(queue_lib.format_queue_list(
+            entries, limit=limit, queue_path=queue_path))
+    except queue_lib.QueueError as e:
+        print("حد عرض غير صالح: %s" % e)
+        return 2
     return 0
 
 
@@ -5945,6 +6059,8 @@ def cmd_analyze(cfg, page_id=None, channel_id=None, dna=False,
     page_id = page_id or (cfg.get("publish") or {}).get("page_id")
     channel_id = (channel_id
                   or (cfg.get("publish") or {}).get("youtube_channel_id"))
+    _bar = _make_progress("تحليل آخر فيديو", total=3)
+    _bar.step("قراءة فيسبوك")
     _raw_sink = {}
     fb = None
     fb_note = None
@@ -5956,6 +6072,7 @@ def cmd_analyze(cfg, page_id=None, channel_id=None, dna=False,
     else:
         fb, fb_note = analyze.fb_last_video(
             fb_bin, page_id, raw_sink=_raw_sink)
+    _bar.step("قراءة يوتيوب")
     yt, yt_note = analyze.yt_latest_video(channel_id, raw_sink=_raw_sink)
     # لقطة خام قبل حساب أي ملخص (جولة v0.1.37 — البند 11):
     # الاستجابتان الخام حرفيًا + بصمة + طابع زمني.
@@ -5995,8 +6112,7 @@ def cmd_analyze(cfg, page_id=None, channel_id=None, dna=False,
     print("-- ما يُحسَّن في الفيديو التالي --")
     # توصيل فهرس الفيديوهات (جولة v0.1.48): يُمرَّر صراحةً إلى
     # suggest() مرة واحدة ويُعاد استخدام نتيجته في الطباعة
-    # وملف JSON؛ وبلا qdrant-client أو Ollama يرجع None
-    # فيُحذف سطر «أقرب فيديو سابق» بصمت (fail-open).
+    _bar.step("اقتراحات التحسين")
     from lib import story_index as story_index_lib
     _index = story_index_lib.get_default_index()
     try:
@@ -6017,6 +6133,7 @@ def cmd_analyze(cfg, page_id=None, channel_id=None, dna=False,
                    "youtube": yt, "youtube_note": yt_note,
                    "suggestions": _suggestions},
                   f, ensure_ascii=False, indent=2)
+    _bar.done()
     print("حُفظ التحليل في: %s" % out_path)
     print("حُفظت اللقطة الخام في: %s" % _snapshot_path)
     return 0 if (fb is not None or yt is not None) else 1
@@ -6712,6 +6829,19 @@ def cmd_scene_plan(cfg, story=None, clips=5, queue_file=None,
     finally:
         if eff_template_lang is not None:
             story_templates_lib.set_template_lang("ar")
+    # موجّهات حقيقية لا حشو (تحسينات UX): الحشو «مشهد N من
+    # قصة…» يُستبدل بجمل قصة غير مستخدمة من نصها/ملاحظتها،
+    # وما لا جملة له علامة نقص صريحة قبل أي إنفاق — نفس
+    # مسار daily لا مسار مباشر يمرّر الحشو متنكرًا.
+    _story_for_prompts = dict(target)
+    _text_path = scene_plan_lib.story_text_path(cfg, target)
+    if _text_path:
+        try:
+            with open(_text_path, encoding="utf-8") as _f:
+                _story_for_prompts["text"] = _f.read()
+        except OSError:
+            pass
+    plan = daily.real_scene_prompts(plan, _story_for_prompts)
     print(scene_plan_lib.format_plan(plan))
     out_path = scene_plan_lib.save_plan(
         plan, expand(cfg["paths"]["runs_dir"]))
@@ -9358,10 +9488,7 @@ def cmd_routines(cfg, args, out):
         entries = _schedule_watch.read_ledger(
             runs_dir, routine=args.routine, state=args.state,
             limit=args.limit)
-        lines = ["%s — %s — %s — %s (×%s)"
-                 % (e.get("ts", "")[:19], e.get("routine"),
-                    e.get("state"), e.get("reason"),
-                    e.get("count") or 1)
+        lines = [_schedule_watch.format_ledger_entry(e)
                  for e in entries] or ["لا وقوعات مسجلة بعد"]
         out.result({"entries": entries, "count": len(entries)},
                    human_lines=lines)
@@ -9370,12 +9497,9 @@ def cmd_routines(cfg, args, out):
         runs_dir, routine=args.routine, state="missed",
         limit=args.limit)
     collapsed = sum(int(e.get("count") or 1) for e in entries)
-    lines = ["الوقوعات الفائتة: %d صفًا (%d وقوعًا منهارًا)"
-             % (len(entries), collapsed)]
+    lines = [_schedule_watch.format_missed_summary(entries)]
     for e in entries:
-        lines.append("%s — %s — %s (×%s)"
-                     % (e.get("ts", "")[:19], e.get("routine"),
-                        e.get("reason"), e.get("count") or 1))
+        lines.append(_schedule_watch.format_missed_entry(e))
     out.result({"entries": entries, "count": len(entries),
                 "collapsed": collapsed},
                human_lines=lines)
@@ -9917,7 +10041,7 @@ def cmd_brief(cfg, args, out):
     runs_dir = _runs_dir_of(cfg)
     if getattr(args, "brief_cmd", None) in (None, "show"):
         state = _daily_brief.load_state(runs_dir)
-        brief = _daily_brief.build_brief()
+        brief = _daily_brief.build_brief_from_runs(runs_dir)
         text = _daily_brief.render_brief(brief)
         lines = text.split("\n")
         lines.append("")
@@ -11110,9 +11234,8 @@ def cmd_perf_memory(args, out):
             return 0
         if action == "suggest":
             report = _pm.suggest(records)
-            lines = report["suggestions"] or [report.get(
-                "note", "لا اقتراح")]
-            out.result(report, human_lines=lines)
+            out.result(report, human_lines=_pm.format_suggest(
+                report).splitlines())
             return 0
         if action == "schedule":
             report = _pm.schedule(records)
@@ -11129,6 +11252,17 @@ def cmd_perf_memory(args, out):
     return 2
 
 
+def cmd_today(cfg, out):
+    """today — لوحة اليوم: حكم وفعل تالٍ وقصة تالية وعوائق.
+
+    قراءة فقط بلا شبكة (lib.today): كل ما يُعرف محليًا من
+    الطابور والإعداد ولقطات الأرقام وذاكرة الأداء، وما لا
+    يُعرف محليًا يُسمّى «غير معروف» لا يُخترع."""
+    from lib import today as _today
+    report, text = _today.run_today(cfg)
+    return _emit_ok(out, report, human=text)
+
+
 def cmd_metrics_board(args, out):
     """لوحة أرقام موحدة + تحليل يوتيوب قبل الرفع (2026-12-13)."""
     from lib import metrics_board as _mb
@@ -11143,18 +11277,29 @@ def cmd_metrics_board(args, out):
                     result["official_daily_limit"]))
         return _emit_ok(out, result, human=human)
     if args.action == "pre-upload":
+        _bar = _make_progress("تحليل ما قبل الرفع", total=1,
+                              json_mode=out.json_mode)
+        _bar.step("قراءة القناة")
         result = _mb.pre_upload_summary(
             channel=args.channel, ledger_path=ledger, cap=args.cap)
+        _bar.done()
         return _emit_ok(out, result,
                         human=_mb.format_pre_upload(result))
     # show/alert: مقارنة أسبوعية + تسجيل لقطة اليوم في السجل.
-    result = _mb.build_board(
-        channel=args.channel, fb_page_id=args.fb_page,
-        tiktok_dir=(expand(args.tiktok_dir)
-                    if args.tiktok_dir else None),
-        ledger_path=ledger, cap=args.cap,
-        history_path=(expand(args.history) if args.history else None),
-        record_history=True, decline_threshold=args.threshold)
+    _bar = _make_progress("لوحة الأرقام", total=1,
+                          json_mode=out.json_mode)
+    _bar.step("جمع أرقام المنصات")
+    try:
+        result = _mb.build_board(
+            channel=args.channel, fb_page_id=args.fb_page,
+            tiktok_dir=(expand(args.tiktok_dir)
+                        if args.tiktok_dir else None),
+            ledger_path=ledger, cap=args.cap,
+            history_path=(expand(args.history)
+                          if args.history else None),
+            record_history=True, decline_threshold=args.threshold)
+    finally:
+        _bar.done()
     if args.action == "alert":
         return _emit_ok(out, result["decline"],
                         human=_mb.format_decline(result["decline"]))
@@ -11879,15 +12024,23 @@ def main():
     _epilog = ("For Arabic help: python3 studio.py help-ar"
                if _help_lang == "en"
                else "للمساعدة بالعربية: python3 studio.py help-ar")
-    ap = argparse.ArgumentParser(prog="studio",
-                                 description=_desc,
-                                 epilog=_epilog)
+    from lib.argparse_ar import ArabicArgumentParser
+    ap = ArabicArgumentParser(prog="studio",
+                              description=_desc,
+                              epilog=_epilog)
+    # --help الجذري ملخص عربي (بداية + مجموعات) لا جدار
+    # 188 أمرًا؛ الكامل بـhelp-ar --all. وبيئة إنجليزية
+    # (LANG) تبقي مساعدة argparse الإنجليزية بوصفها.
+    if _help_lang != "en":
+        ap.help_summary = help_ar.summary_text()
     # الجولة 8: --version يطبع الإصدار + حالة البعيد من سجل
     # المزامنة المحلي (بلا شبكة)؛ ونصه يُبنى قبل التحليل لأن
     # argparse يطبعه ويخرج فورًا.
+    from lib import version_info as _version_info
     ap.add_argument("--version", action="version",
-                    version="studio %s\n%s"
-                    % (VERSION, remote_status_line()))
+                    version=_version_info.format_version(
+                        VERSION,
+                        _version_info.read_sync_state(SYNC_LOG_PATH)))
     # الجولة v0.1.41: --lang على مستوى التطبيق (قبل الأمر) —
     # ar (الافتراضي دائمًا) أو en؛ وبلاه تُقرأ LANG/LANGUAGE
     # ثم مفتاح lang في config.yaml.
@@ -11911,7 +12064,10 @@ def main():
                          "(بدل السطور البشرية العربية)")
     ap.add_argument("--quiet", action="store_true",
                     help="أسقط سطور التقدّم على stderr")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd", required=True, parser_class=ArabicArgumentParser)
+    sub.add_parser("today", help="لوحة اليوم: القصة التالية "
+                                 "والعوائق والفعل التالي "
+                                 "(قراءة فقط، بلا شبكة)")
     sub.add_parser("status", help="فحص حالة الطبقات الثلاث")
     sub.add_parser("version",
                    help="اطبع إصدار studio وحالة البعيد (بلا شبكة)")
@@ -11921,7 +12077,10 @@ def main():
                        help="مساعدة عربية — كل أمر ووظيفته ومثال "
                             "عليه؛ ومع اسم أمر مساعدته وحده")
     p.add_argument("command", nargs="?", default=None,
-                   help="اسم أمر واحد (مثال: daily) — بلاه الكل")
+                   help="اسم أمر واحد (مثال: daily) — بلاه ملخص")
+    p.add_argument("--all", action="store_true",
+                   help="المساعدة الكاملة لكل الأوامر (بلاه ملخص "
+                        "المجموعات)")
     p = sub.add_parser("doctor", help="فحص بيئة studio (PASS/FAIL صادق)")
     p.add_argument("--fix", action="store_true",
                    help="أنشئ config.yaml من المثال إن غاب")
@@ -11944,7 +12103,7 @@ def main():
     p = sub.add_parser("voice-roster",
                        help="قائمة الأصوات: تحقق من ملف roster "
                             "(قراءة فقط)")
-    vr = p.add_subparsers(dest="voice_roster_cmd", required=True)
+    vr = p.add_subparsers(dest="voice_roster_cmd", required=True, parser_class=ArabicArgumentParser)
     p_val = vr.add_parser("validate",
                           help="تحقق من ملف قائمة أصوات (PASS/FAIL)")
     p_val.add_argument("--file", required=True,
@@ -11953,7 +12112,7 @@ def main():
                        help="استنساخ صوت: فحص حزمة (مقطع+نص حرفي+"
                             "موافقة) وتخطيط نص وكشف صيغة — محلي "
                             "قراءة فقط، بلا توليف")
-    vc = p.add_subparsers(dest="voice_clone_cmd", required=True)
+    vc = p.add_subparsers(dest="voice_clone_cmd", required=True, parser_class=ArabicArgumentParser)
     p_pack = vc.add_parser("pack-check",
                            help="فحص حزمة صوت ref.wav+prompt.txt+"
                                 "consent.txt")
@@ -11971,7 +12130,7 @@ def main():
                        help="أنماط خادم نماذج محلي: تقدير ذاكرة وترتيب "
                             "ملاءمة وفحص قدرات/طلبات/أخطاء/اكتشاف/"
                             "إعداد/تخزين — محلي قراءة فقط بلا خادم")
-    la = p.add_subparsers(dest="local_ai_cmd", required=True)
+    la = p.add_subparsers(dest="local_ai_cmd", required=True, parser_class=ArabicArgumentParser)
     p_est = la.add_parser("estimate", help="تقدير ذاكرة نموذج وحكم ملاءمة")
     p_est.add_argument("--params-b", type=float, required=True,
                        help="المعلمات بالمليار")
@@ -12071,7 +12230,7 @@ def main():
                        help="أنماط توليد موسيقى محلي: بطاقة نموذج "
                             "وملاءمة عتاد وبوابة ترخيص/مبلغ وخطة "
                             "خلفية وفحص حزمة — قراءة فقط بلا تنزيل")
-    mg = p.add_subparsers(dest="music_gen_cmd", required=True)
+    mg = p.add_subparsers(dest="music_gen_cmd", required=True, parser_class=ArabicArgumentParser)
     mg.add_parser("card", help="بطاقة النموذج الممسوح وإعداداته")
     p_mg = mg.add_parser("fit", help="حكم ملاءمة عتاد لكل إعداد")
     p_mg.add_argument("--ram-gb", type=float, default=None)
@@ -12099,7 +12258,7 @@ def main():
     p = sub.add_parser("transcript-edit",
                        help="تحرير بحذف كلمات من تفريغ موقوت: خطة "
                             "قص قابلة للتراجع بلا رندر — قراءة فقط")
-    te_ = p.add_subparsers(dest="transcript_edit_cmd", required=True)
+    te_ = p.add_subparsers(dest="transcript_edit_cmd", required=True, parser_class=ArabicArgumentParser)
     te_.add_parser("card", help="بطاقة الموقع الممسوح وحكمه")
     p_te = te_.add_parser("plan", help="خطة قص من تفريغ كلمات موقوت")
     p_te.add_argument("--file", required=True,
@@ -12114,7 +12273,7 @@ def main():
                             "فحص وبحث/استبدال وإعادة توقيت وتقسيم "
                             "ودمج وكلمة-بكلمة وتحويل — بلا كتابة "
                             "إلا --out لملف جديد، والأصل لا يُمس")
-    ce_ = p.add_subparsers(dest="caption_edit_cmd", required=True)
+    ce_ = p.add_subparsers(dest="caption_edit_cmd", required=True, parser_class=ArabicArgumentParser)
     for _name, _help in (
             ("check", "فحص ثوابت العبارات (ترتيب/تداخل/مدة)"),
             ("replace", "بحث واستبدال في نصوص العبارات"),
@@ -12160,7 +12319,7 @@ def main():
                        help="تفكيك فيديو لقطة بلقطة: بطاقة طبقات "
                             "مشاهَد/مستنتَج وحكم إنتاج بالأدلة وخطة "
                             "إعادة صنع ضمن سقف Veo — قراءة فقط")
-    vb = p.add_subparsers(dest="video_breakdown_cmd", required=True)
+    vb = p.add_subparsers(dest="video_breakdown_cmd", required=True, parser_class=ArabicArgumentParser)
     p_vb = vb.add_parser("card", help="بطاقة تفكيك من ملف فيديو")
     p_vb.add_argument("--video", required=True)
     p_vb.add_argument("--evidence", default=None,
@@ -12180,7 +12339,7 @@ def main():
                        help="دفتر تغطية/تكافؤ محسوب من أجزاء بحالات "
                             "وفحص مسمّى ومستبعد عمدًا بقرار، وقياس "
                             "أداء بوسيط عينات خام — قراءة فقط")
-    pl_ = p.add_subparsers(dest="parity_ledger_cmd", required=True)
+    pl_ = p.add_subparsers(dest="parity_ledger_cmd", required=True, parser_class=ArabicArgumentParser)
     pl_.add_parser("card", help="بطاقة المشروع الممسوح وحكمه")
     p_pl = pl_.add_parser("check", help="تغطية محسوبة من دفتر JSON")
     p_pl.add_argument("--file", required=True,
@@ -12194,7 +12353,7 @@ def main():
                        help="أسطول وكلاء متوازيين: خطة مساحات معزولة "
                             "وملاحظات مراجعة وحدود استخدام ومحفزات "
                             "وبحث قفز ونقل سياق — محلي قراءة فقط")
-    fl = p.add_subparsers(dest="fleet_cmd", required=True)
+    fl = p.add_subparsers(dest="fleet_cmd", required=True, parser_class=ArabicArgumentParser)
     p_fl = fl.add_parser("plan", help="خطة مساحات وطبقات توازٍ وتعارض")
     p_fl.add_argument("--file", required=True,
                       help="JSON: قائمة مهام أو {tasks:[...]}")
@@ -12220,7 +12379,7 @@ def main():
                        help="توجيه حالات تحليل ساكن: سيناريو وبوابة "
                             "نطاق وسلسلة أدلة وفهرس أدوات — محلي "
                             "قراءة فقط، أنماط الهجوم مرفوضة")
-    cr = p.add_subparsers(dest="case_router_cmd", required=True)
+    cr = p.add_subparsers(dest="case_router_cmd", required=True, parser_class=ArabicArgumentParser)
     p_cr = cr.add_parser("route", help="وصف مهمة ← سيناريو ساكن")
     p_cr.add_argument("--hint", required=True, help="وصف المهمة/الملف")
     p_cr = cr.add_parser("scope-check", help="بوابة تفويض/ملكية/شبكة")
@@ -12240,7 +12399,7 @@ def main():
     p = sub.add_parser("prompt-bank",
                        help="بنك برومبتات أصلي مصنّف: بحث وملء "
                             "متغيرات وفحص بنك خارجي — محلي قراءة فقط")
-    pb = p.add_subparsers(dest="prompt_bank_cmd", required=True)
+    pb = p.add_subparsers(dest="prompt_bank_cmd", required=True, parser_class=ArabicArgumentParser)
     p_pb = pb.add_parser("list", help="كل القوالب أو فئة منها")
     p_pb.add_argument("--category", default="", help="اسم الفئة")
     p_pb.add_argument("--fav", action="store_true",
@@ -12280,7 +12439,7 @@ def main():
                        help="إعادة تدوير أفضل فيديوهاتنا مسودات "
                             "مراجعة وفحص تشابه قبل النشر ضد "
                             "منشوراتنا فقط — لا نشر تلقائي")
-    rc = p.add_subparsers(dest="recycle_cmd", required=True)
+    rc = p.add_subparsers(dest="recycle_cmd", required=True, parser_class=ArabicArgumentParser)
     p_rc = rc.add_parser(
         "drafts",
         help="مسودات اقتباس+مدونة+لغز من الأعلى مشاهدات")
@@ -12311,7 +12470,7 @@ def main():
         "growth-kit",
         help="مقترحات قصص من تعليقات الجمهور، مصغرات A/B "
              "مربوطة بالأداء، وتتبع سلاسل عبر المنصات")
-    gc = p.add_subparsers(dest="growth_cmd", required=True)
+    gc = p.add_subparsers(dest="growth_cmd", required=True, parser_class=ArabicArgumentParser)
     p_g = gc.add_parser(
         "proposals",
         help="مقترحات قصص مرقمة من أسئلة/طلبات تعليقات حقيقية")
@@ -12410,6 +12569,16 @@ def main():
                    help="تعطيل بوابة بنية الكابشن (فحص الخط "
                         "الزمني لملف .ass/.srt شقيق) — تعطيل "
                         "صريح باختيارك يمرّ معلنًا في التقرير")
+    p.add_argument("--quick", action="store_true",
+                   help="فحص سريع: الفحوصات الست الأساسية كاملة "
+                        "مع تخطي الاستشاري المكلف (إيقاع/جودة "
+                        "صوت/تشابه) — الحكم PASS/FAIL صادق")
+    p.add_argument("--no-cache", action="store_true",
+                   help="عطّل كاش نتيجة الفحص (الافتراضي مفعَّل: "
+                        "ملف لم يتغير يرجع فورًا من الكاش)")
+    p.add_argument("--samples", action="store_true",
+                   help="استخرج عيّنة سلوكية (3 لقطات + معاينة "
+                        "3ث) بعد الحكم — بلاها الفحص قراءة فقط")
     p.add_argument("--aspect-policy",
                    choices=["native", "crop", "pad", "rotate"],
                    default="native",
@@ -13327,12 +13496,17 @@ def main():
                    help="ملف سرد wav — ملف أداء الصوت يُلحق بتقرير "
                         "DNA (مع --dna فقط؛ وبلا --dna يُتجاهل)")
     p = sub.add_parser("queue", help="إدارة طابور القصص")
-    qp = p.add_subparsers(dest="queue_cmd", required=True)
+    qp = p.add_subparsers(dest="queue_cmd", required=True, parser_class=ArabicArgumentParser)
     ql = qp.add_parser("list", help="عرض قصص الطابور في الانتظار "
                                     "(قراءة فقط)")
     ql.add_argument("--queue-file",
                     help="ملف طابور بديل (الافتراضي من config.yaml "
                          "أو runs/queue.md)")
+    ql.add_argument("--limit", type=int,
+                    default=queue_lib.DEFAULT_LIST_LIMIT,
+                    help="عدد القصص المعروضة (الافتراضي %d، "
+                         "و0 = الكل)"
+                         % queue_lib.DEFAULT_LIST_LIMIT)
     qa = qp.add_parser("add", help="إضافة قصة جديدة إلى الطابور")
     qa.add_argument("--title", required=True, help="عنوان القصة")
     qa.add_argument("--text-file", required=True,
@@ -13389,7 +13563,7 @@ def main():
                    help="تنفيذ كل طلبات العملاء الجديدة (client-orders)")
     p = sub.add_parser("orders",
                        help="إدارة طلبات العملاء (تأكيد دفع/عرض)")
-    op = p.add_subparsers(dest="orders_cmd", required=True)
+    op = p.add_subparsers(dest="orders_cmd", required=True, parser_class=ArabicArgumentParser)
     oc = op.add_parser("confirm",
                        help="تأكيد دفع طلب بعد التحقق من التحويل يدويًا")
     oc.add_argument("order_id", help="رقم الطلب (مثال QS-123456)")
@@ -13639,7 +13813,7 @@ def main():
     p = sub.add_parser("jobs",
                        help="سجل المهام الدائم — اعرض مهام الدفعات "
                             "والتشغيلات المسجلة")
-    jp = p.add_subparsers(dest="jobs_cmd", required=True)
+    jp = p.add_subparsers(dest="jobs_cmd", required=True, parser_class=ArabicArgumentParser)
     jl = jp.add_parser("list", help="اعرض المهام (الأحدث أولًا)")
     jl.add_argument("--status", default=None,
                     choices=["running", "done", "failed", "skipped",
@@ -13711,7 +13885,7 @@ def main():
                         "التحديث بتوقيت القاهرة الآن")
     # أوامر الموجة ب (جولة v0.1.63): أغلفة رقيقة فوق وحدات الموجة أ.
     p = sub.add_parser("approval", help="مستويات الموافقة: عرض أو ضبط")
-    _sp = p.add_subparsers(dest="approval_cmd", required=True)
+    _sp = p.add_subparsers(dest="approval_cmd", required=True, parser_class=ArabicArgumentParser)
     _sp.add_parser("show", help="اعرض مستوى الموافقة والوضع والمنح")
     p = _sp.add_parser("set", help="اضبط مستوى الموافقة أو الوضع")
     p.add_argument("--level",
@@ -13741,7 +13915,7 @@ def main():
     p = _sp.add_parser(
         "parked",
         help="صندوق الأسئلة غير المراقبة: list|resolve")
-    _pp = p.add_subparsers(dest="parked_cmd")
+    _pp = p.add_subparsers(dest="parked_cmd", parser_class=ArabicArgumentParser)
     _pp.add_parser("list", help="اعرض الأسئلة المركونة")
     p = _pp.add_parser("resolve", help="حلّ سؤالًا مركونًا")
     p.add_argument("item_id", help="معرّف البند (ask-0001)")
@@ -13751,7 +13925,7 @@ def main():
                    help="سياق الحل الحالي؛ اختلافه عن سياق الركن "
                         "يُبطل البند (stale)")
     p = sub.add_parser("team", help="ملف الفريق الإعلاني: تطبيق/تصدير/فحص")
-    _sp = p.add_subparsers(dest="team_cmd", required=True)
+    _sp = p.add_subparsers(dest="team_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("apply", help="اطبع الخطة ثم طبّق ملف فريق")
     p.add_argument("file", help="ملف team.yaml")
     p.add_argument("--dry-run", action="store_true",
@@ -13763,7 +13937,7 @@ def main():
     p.add_argument("file", help="ملف team.yaml")
     _sp.add_parser("export", help="صدّر الحالة المحفوظة للفريق")
     p = sub.add_parser("routines", help="سجل وقوعات الروتينات")
-    _sp = p.add_subparsers(dest="routines_cmd", required=True)
+    _sp = p.add_subparsers(dest="routines_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("ledger", help="اعرض سطور سجل الوقوعات")
     p.add_argument("--routine", help="فلترة باسم روتين")
     p.add_argument("--state",
@@ -13777,7 +13951,7 @@ def main():
     p.add_argument("--limit", type=int, default=50,
                    help="أقصى سطور (الافتراضي: 50)")
     p = sub.add_parser("check-back", help="متابعة مؤجلة لمرة واحدة")
-    _sp = p.add_subparsers(dest="check_back_cmd", required=True)
+    _sp = p.add_subparsers(dest="check_back_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("add", help="أضف check-back معلَّقًا")
     p.add_argument("--run-id", required=True, help="معرّف التشغيل")
     p.add_argument("--worker", required=True, help="اسم العامل")
@@ -13794,9 +13968,9 @@ def main():
     p = _sp.add_parser("cancel", help="ألغِ check-back معلَّقًا")
     p.add_argument("--id", required=True, help="معرّف check-back")
     p = sub.add_parser("usage", help="حدود الاستخدام")
-    _sp = p.add_subparsers(dest="usage_cmd", required=True)
+    _sp = p.add_subparsers(dest="usage_cmd", required=True, parser_class=ArabicArgumentParser)
     _p = _sp.add_parser("caps", help="حدود الاستخدام: عرض أو ضبط")
-    _sp2 = _p.add_subparsers(dest="caps_cmd", required=True)
+    _sp2 = _p.add_subparsers(dest="caps_cmd", required=True, parser_class=ArabicArgumentParser)
     _sp2.add_parser("show", help="اعرض الحدود والمجاميع الجارية")
     p = _sp2.add_parser("set", help="اضبط حدًا أو أكثر (0 يمسح الحد)")
     p.add_argument("--daily-usd", type=float, help="حد الدولار اليومي")
@@ -13806,11 +13980,11 @@ def main():
     p.add_argument("--stops", choices=["unattended", "everything"],
                    help="ما يوقفه الحد: unattended أو everything")
     p = sub.add_parser("models", help="محركات النماذج: قائمة أو صحة")
-    _sp = p.add_subparsers(dest="models_cmd", required=True)
+    _sp = p.add_subparsers(dest="models_cmd", required=True, parser_class=ArabicArgumentParser)
     _sp.add_parser("list", help="اسرد المحركات المسجلة")
     _sp.add_parser("health", help="اعرض صحة كل محرك")
     p = sub.add_parser("round-pack", help="حزم الجولات: تصدير/استيراد/مراجعة")
-    _sp = p.add_subparsers(dest="pack_cmd", required=True)
+    _sp = p.add_subparsers(dest="pack_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("export", help="صدّر حزمة جولة إلى ملف .md واحد")
     p.add_argument("--dir", required=True, help="مجلد ملفات الحزمة")
     p.add_argument("--file", action="append", default=[], dest="files",
@@ -13830,7 +14004,7 @@ def main():
     p = _sp.add_parser("review", help="راجع حزمة بلا كتابة")
     p.add_argument("--pack", required=True, help="ملف الحزمة .md")
     p = sub.add_parser("handoffs", help="تسليمات المنسّق")
-    _sp = p.add_subparsers(dest="handoffs_cmd", required=True)
+    _sp = p.add_subparsers(dest="handoffs_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("list", help="اسرد التسليمات وحالاتها")
     p.add_argument("--state",
                    choices=["source", "queued", "running", "waiting",
@@ -13839,7 +14013,7 @@ def main():
     p.add_argument("--limit", type=int, default=20,
                    help="أقصى تسليمات (الافتراضي: 20)")
     p = sub.add_parser("keys", help="المفاتيح: كتابة فقط (ع12)")
-    _sp = p.add_subparsers(dest="keys_cmd", required=True)
+    _sp = p.add_subparsers(dest="keys_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("set", help="احفظ مفتاحًا بعد اختبار واحد")
     p.add_argument("--name", required=True, help="اسم المفتاح")
     p.add_argument("--provider", help="المزوّد (يُخمَّن من الصيغة إن غاب)")
@@ -13872,7 +14046,7 @@ def main():
     p.add_argument("verb", help="الفعل (قراءة أو تعديل)")
     p.add_argument("--target", help="هدف صريح (إلزامي لأفعال التعديل)")
     p = sub.add_parser("inspect", help="قراءات محدودة: مهام أو تشغيلات")
-    _sp = p.add_subparsers(dest="inspect_cmd", required=True)
+    _sp = p.add_subparsers(dest="inspect_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("jobs", help="اسرد مهام سجل التشغيل")
     p.add_argument("--status",
                    choices=["running", "done", "failed", "skipped",
@@ -13921,14 +14095,14 @@ def main():
                    help="أقصى أحداث (الافتراضي: 200)")
     p = sub.add_parser("brief", help="الموجز اليومي: عرض أو رفض صف "
                                      "(بلا فعل فرعي = show)")
-    _sp = p.add_subparsers(dest="brief_cmd", required=False)
+    _sp = p.add_subparsers(dest="brief_cmd", required=False, parser_class=ArabicArgumentParser)
     _sp.add_parser("show", help="اعرض حالة الموجز")
     p = _sp.add_parser("dismiss", help="ارفض صفًا من الموجز (للمالك فقط)")
     p.add_argument("--row-id", required=True, help="معرّف الصف")
     p.add_argument("--owner", required=True, help="مالك الرفض")
     p.add_argument("--thread-owner", required=True, help="مالك الخيط")
     p = sub.add_parser("workers", help="إيقاف العمال: pause/resume/stop")
-    _sp = p.add_subparsers(dest="workers_cmd", required=True)
+    _sp = p.add_subparsers(dest="workers_cmd", required=True, parser_class=ArabicArgumentParser)
     for _verb in ("pause", "resume", "stop"):
         p = _sp.add_parser(_verb, help="عامل: %s" % _verb)
         p.add_argument("--worker", help="اسم العامل")
@@ -13940,21 +14114,21 @@ def main():
     p.add_argument("--force", action="store_true",
                    help="اسمح بمجلد غير فارغ (يحذف فقط ما في manifest)")
     p = sub.add_parser("features", help="مفاتيح المزايا: قائمة أو ضبط")
-    _sp = p.add_subparsers(dest="features_cmd", required=True)
+    _sp = p.add_subparsers(dest="features_cmd", required=True, parser_class=ArabicArgumentParser)
     _sp.add_parser("list", help="اسرد المفاتيح المعروفة وقيمها")
     p = _sp.add_parser("set", help="اضبط مفتاحًا واحدًا (دمج لا استبدال)")
     p.add_argument("--name", required=True, help="اسم المفتاح")
     p.add_argument("--value", required=True,
                    help="القيمة: true/false/عدد/نص")
     p = sub.add_parser("triage", help="فرز تعليقات/رسائل الصفحة")
-    _sp = p.add_subparsers(dest="triage_cmd", required=True)
+    _sp = p.add_subparsers(dest="triage_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("inbox", help="افرز عناصر بريد/تعليقات")
     p.add_argument("--file", help="ملف JSON بقائمة {id, text}")
     p.add_argument("--text", help="نص عنصر واحد للفرز")
     p = sub.add_parser("recipe", help="وصفات خطوات متكررة")
     p.add_argument("--dir", help="مجلد الوصفات "
                                  "(الافتراضي: recipes/ في studio)")
-    _sp = p.add_subparsers(dest="recipe_cmd", required=True)
+    _sp = p.add_subparsers(dest="recipe_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("save", help="احفظ وصفة جديدة")
     p.add_argument("--dir", default=argparse.SUPPRESS,
                    help="مجلد الوصفات (الافتراضي: recipes/ في studio)")
@@ -13974,7 +14148,7 @@ def main():
     p.add_argument("--dir", default=argparse.SUPPRESS,
                    help="مجلد الوصفات (الافتراضي: recipes/ في studio)")
     p = sub.add_parser("webhook", help="مستقبل webhooks (مطفأ افتراضيًا)")
-    _sp = p.add_subparsers(dest="webhook_cmd", required=True)
+    _sp = p.add_subparsers(dest="webhook_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("serve", help="شغّل المستقبل على 127.0.0.1:8800")
     p.add_argument("--host", default="127.0.0.1", help="المضيف")
     p.add_argument("--port", type=int, default=8800, help="المنفذ")
@@ -13987,7 +14161,7 @@ def main():
                        help="موجّه النماذج (القديم): اختبار توجيه "
                             "واحد يرجع الافتراضي — والموجّه الحالي "
                             "الكامل هو model-router")
-    _sp = p.add_subparsers(dest="router_cmd", required=True)
+    _sp = p.add_subparsers(dest="router_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("test", help="اختبار توجيه واحد (يرجع الافتراضي)")
     p.add_argument("--task", default="اختبار توجيه", help="المهمة")
     p.add_argument("--request", default="", help="الطلب")
@@ -14001,7 +14175,7 @@ def main():
                                   "الحي (الأوامر/الأعلام/رموز الخروج)")
     p = sub.add_parser("registry", help="سجل الإضافات: خلفيات/مزودون/"
                                         "قوالب (قائمة/عرض/صحة)")
-    _sp = p.add_subparsers(dest="registry_cmd", required=True)
+    _sp = p.add_subparsers(dest="registry_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("list", help="اسرد الإضافات (كل الأصناف أو صنف "
                                     "واحد)")
     p.add_argument("--kind", choices=["backends", "providers", "templates"],
@@ -14026,7 +14200,7 @@ def main():
     p.add_argument("--parts", type=int, default=1,
                    help="عدد الأجزاء (الافتراضي: 1)")
     p = sub.add_parser("templates", help="قوالب القصص: قائمة/عرض/مخطط")
-    _sp = p.add_subparsers(dest="templates_cmd", required=True)
+    _sp = p.add_subparsers(dest="templates_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("list", help="اسرد قوالب القصص")
     p.add_argument("--lang", default=argparse.SUPPRESS,
                    choices=["ar", "en"], help="لغة القوالب")
@@ -14054,9 +14228,10 @@ def main():
     # أوامر جولة CLI-Anything (المرحلة 6): مجموعات الأوامر
     # وعقد الاختبار وملف القدرات — اكتشاف عبر المخطط الحي.
     p = sub.add_parser("groups", help="مجموعات الأوامر الثماني "
-                                      "تغطي الـ182 كلها (اكتشاف "
-                                      "عبر المخطط)")
-    _sp = p.add_subparsers(dest="groups_cmd", required=True)
+                                      "تغطي الـ188 كلها (اكتشاف "
+                                      "عبر المخطط، والتجريبي "
+                                      "معلَّم)")
+    _sp = p.add_subparsers(dest="groups_cmd", required=True, parser_class=ArabicArgumentParser)
     _sp.add_parser("list", help="اسرد المجموعات الثماني وأوامرها "
                                 "الحاضرة في المخطط")
     p = _sp.add_parser("show", help="اعرض أوامر مجموعة واحدة")
@@ -14071,7 +14246,7 @@ def main():
                    help="مهلة فحص doctor بالثواني (الافتراضي: 120)")
     p = sub.add_parser("capabilities", help="ملف القدرات: حدود "
                                             "التشغيل الهشّة وحالتها")
-    _sp = p.add_subparsers(dest="capabilities_cmd", required=True)
+    _sp = p.add_subparsers(dest="capabilities_cmd", required=True, parser_class=ArabicArgumentParser)
     _sp.add_parser("list", help="اسرد كل القدرات")
     p = _sp.add_parser("show", help="اعرض قدرة واحدة")
     p.add_argument("capability", help="معرّف القدرة")
@@ -14107,7 +14282,7 @@ def main():
     p.add_argument("--file", default="round-state.json",
                    help="ملف حالة الجولة JSON — قبل الأمر الفرعي "
                         "(الافتراضي: round-state.json)")
-    _sp = p.add_subparsers(dest="round_state_cmd", required=True)
+    _sp = p.add_subparsers(dest="round_state_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("init", help="أنشئ ملف حالة جولة جديدة")
     p.add_argument("--round", required=True, help="اسم الجولة")
     p.add_argument("--tasks", default=None,
@@ -14144,7 +14319,7 @@ def main():
     p = sub.add_parser("publish-guard",
                        help="حارس النشر: فحص قبل النشر / تحقق "
                             "بعد النشر / ناظر مواعيد")
-    _sp = p.add_subparsers(dest="publish_guard_cmd", required=True)
+    _sp = p.add_subparsers(dest="publish_guard_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("check", help="افحص أصلًا قبل النشر")
     p.add_argument("--runs-dir", default=None,
                    help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
@@ -14261,7 +14436,7 @@ def main():
     p = sub.add_parser("model-router",
                        help="موجّه النماذج (الحالي): توليد واحد + "
                             "ميزانيات + مراجعة ثانية + bakeoff")
-    _sp = p.add_subparsers(dest="model_router_cmd", required=True)
+    _sp = p.add_subparsers(dest="model_router_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("generate", help="ولّد نصًا عبر generate()")
     p.add_argument("--prompt", required=True, help="نص الطلب")
     p.add_argument("--task", required=True,
@@ -14363,7 +14538,7 @@ def main():
     p = sub.add_parser("notify-outbox",
                        help="صندوق صادر الإشعارات: معلقة/ميتة/"
                             "إعادة تسليم/إضافة")
-    _sp = p.add_subparsers(dest="outbox_cmd", required=True)
+    _sp = p.add_subparsers(dest="outbox_cmd", required=True, parser_class=ArabicArgumentParser)
     for _name, _help in (("list", "الإشعارات المعلقة"),
                          ("dead", "الرسائل الميتة للمراجعة"),
                          ("retry", "سلّم المستحق الآن")):
@@ -14443,7 +14618,7 @@ def main():
                             "وsuggest لاقتراحات هوك/مدة "
                             "بعينة كافية، وschedule لاقتراح "
                             "مواعيد — الحالية تبقى بلا دليل")
-    pf = p.add_subparsers(dest="perf_cmd", required=True)
+    pf = p.add_subparsers(dest="perf_cmd", required=True, parser_class=ArabicArgumentParser)
     p_pf = pf.add_parser("simulate", help="محاكاة نشر بسيناريو")
     p_pf.add_argument("--platform",
                       choices=["facebook", "youtube", "tiktok"],
@@ -14745,7 +14920,7 @@ def main():
                        help="اكتشاف أدوات مضغوط: أسماء كل الأوامر، "
                             "أو تفصيل أمر واحد، أو تعليمات "
                             "الأوامر الأساسية فقط")
-    _sp = p.add_subparsers(dest="tools_cmd", required=True)
+    _sp = p.add_subparsers(dest="tools_cmd", required=True, parser_class=ArabicArgumentParser)
     _sp.add_parser("list", help="أسماء كل الأدوات بلا تفاصيل")
     _p = _sp.add_parser("describe", help="التفصيل الكامل لأداة واحدة")
     _p.add_argument("name", help="اسم الأمر (مثل doctor أو "
@@ -14755,7 +14930,7 @@ def main():
     p = sub.add_parser("puppet",
                        help="دمية ستيكمان ثنائية الأبعاد: الأوضاع "
                             "أو ريندر إطارات PNG مع QA")
-    _sp = p.add_subparsers(dest="puppet_cmd", required=True)
+    _sp = p.add_subparsers(dest="puppet_cmd", required=True, parser_class=ArabicArgumentParser)
     _sp.add_parser("poses", help="الأوضاع الخمسة المؤلَّفة")
     _p = _sp.add_parser("render",
                         help="ريندر إطارات عبر الأوضاع الخمسة "
@@ -14771,7 +14946,7 @@ def main():
                             "doctor ثم validate ثم preview ثم "
                             "approve ثم render — تغيير العينة أو "
                             "الإعدادات يُبطل الموافقة")
-    _sp = p.add_subparsers(dest="gate_cmd", required=True)
+    _sp = p.add_subparsers(dest="gate_cmd", required=True, parser_class=ArabicArgumentParser)
     for _name, _help in (("status", "الحالة الحالية والموافقة"),
                          ("reset", "حذف الحالة والبدء من doctor")):
         _p = _sp.add_parser(_name, help=_help)
@@ -14813,7 +14988,7 @@ def main():
     p = sub.add_parser("ops",
                        help="أدوات التشغيل: حالة / قرارات معلقة / "
                             "تذكير قبل الموعد")
-    _sp = p.add_subparsers(dest="ops_cmd", required=True)
+    _sp = p.add_subparsers(dest="ops_cmd", required=True, parser_class=ArabicArgumentParser)
     p = _sp.add_parser("status",
                        help="لخّص الجدول والمخزون والمعلّق")
     p.add_argument("--runs-dir", default=None,
@@ -14825,7 +15000,7 @@ def main():
     p.add_argument("--status", default=None,
                    choices=["pending", "resolved"],
                    help="تصفية السرد (الافتراضي: المعلقة فقط)")
-    _psp = p.add_subparsers(dest="pending_cmd")
+    _psp = p.add_subparsers(dest="pending_cmd", parser_class=ArabicArgumentParser)
     p = _psp.add_parser("add", help="أضف قرارًا معلقًا")
     p.add_argument("--runs-dir", default=None,
                    help="مجلد runs (الافتراضي: runs/ في الاستوديو)")
@@ -14862,9 +15037,29 @@ def main():
                    help="عنوان الفيديو (للفحص)")
     # أمر غير معروف (تدقيق مستخدم جديد 2026-12-11): argparse يطبع
     # جدار 152 اختيارًا بلا اقتراح؛ رسالة عربية بأقرب الأوامر أولًا.
-    from lib import errors as _errors_lib
-    _unknown = _errors_lib.unknown_command_message(
-        sys.argv[1:], list(sub.choices))
+    # lib.errors (44KB) يُستورد فقط عند أمر غير معروف فعلًا —
+    # الفحص الرخيص هنا يطابق مسح unknown_command_message
+    # (أول رمز غير راية؛ --lang تستهلك قيمة) فلا يتغير سلوك،
+    # لكن version/--help لا يدفعان ثمن الاستيراد (بند UX 7).
+    _unknown = None
+    _tokens = sys.argv[1:]
+    _i = 0
+    while _i < len(_tokens):
+        _tok = _tokens[_i]
+        if _tok in ("-h", "--help", "--version"):
+            _i = len(_tokens)
+            break
+        if _tok == "--lang":
+            _i += 2
+            continue
+        if _tok.startswith("-"):
+            _i += 1
+            continue
+        break
+    if _i < len(_tokens) and _tokens[_i] not in sub.choices:
+        from lib import errors as _errors_lib
+        _unknown = _errors_lib.unknown_command_message(
+            sys.argv[1:], list(sub.choices))
     if _unknown:
         print(_unknown, file=sys.stderr)
         return 2
@@ -14962,6 +15157,8 @@ def main():
                 hint="مرّر --story و--project و--out (أو --demo)",
                 code=2)
 
+    if args.cmd == "today":
+        return cmd_today(cfg, _out)
     if args.cmd == "doctor":
         return cmd_doctor(cfg, fix=args.fix, accounts_flag=args.accounts,
                           llm_flag=args.llm, lang=lang,
@@ -15278,18 +15475,20 @@ def main():
         from lib import command_groups as _groups
         from lib import command_schema
         schema = command_schema.export_schema(ap, VERSION)
+        detailed = _groups.list_groups_detailed(schema)
         if args.groups_cmd == "list":
-            groups = _groups.list_groups(schema)
-            lines = ["%s: %s" % (name, ", ".join(cmds) or "—")
-                     for name, cmds in groups.items()]
-            _out.result({"groups": groups}, human_lines=lines)
+            lines = ["%s: %s" % (
+                name, ", ".join(c["display"] for c in cmds) or "—")
+                for name, cmds in detailed.items()]
+            _out.result({"groups": detailed}, human_lines=lines)
             return 0
         if args.groups_cmd == "show":
-            cmds = _groups.commands_in_group(args.group, schema)
+            cmds = detailed.get(args.group) or []
             _out.result({"group": args.group, "commands": cmds},
-                        human_lines=["%s: %s" % (args.group,
-                                                 ", ".join(cmds)
-                                                 or "—")])
+                        human_lines=["%s: %s" % (
+                            args.group,
+                            ", ".join(c["display"] for c in cmds)
+                            or "—")])
             return 0
         return 2
     if args.cmd == "contract":
@@ -15372,6 +15571,9 @@ def main():
                              avatar_image=args.avatar_image,
                              aspect_policy=args.aspect_policy,
                              caption_qc=not args.no_caption_qc,
+                             quick=args.quick,
+                             use_cache=not args.no_cache,
+                             samples=args.samples,
                              out=_out)
     if args.cmd == "narration-gate":
         return cmd_narration_gate(args.wav, fail_on=args.fail_on)
@@ -15727,7 +15929,7 @@ def main():
         return cmd_check_job(args.job_id,
                              wait_seconds=args.wait_seconds, out=_out)
     if args.cmd == "show-latest":
-        return cmd_show_latest(kind=args.kind, out=_out)
+        return cmd_show_latest(kind=args.kind, out=_out, cfg=cfg)
     if args.cmd == "build-storyboard":
         return cmd_build_storyboard(args.brief,
                                     target_seconds=args.target_seconds,
@@ -15982,7 +16184,8 @@ def main():
             print("فشل سرد الفيديو الطويل: %s" % e)
             return 1
     if args.cmd == "help-ar":
-        if help_ar.print_help(getattr(args, "command", None)):
+        if help_ar.print_help(getattr(args, "command", None),
+                              full=getattr(args, "all", False)):
             return 0
         import difflib
         known = sorted({c.split()[0] for c, _d, _e
@@ -15997,7 +16200,8 @@ def main():
         return 2
     if args.cmd == "queue":
         if args.queue_cmd == "list":
-            return cmd_queue_list(cfg, queue_file=args.queue_file)
+            return cmd_queue_list(cfg, queue_file=args.queue_file,
+                                  limit=args.limit)
         if args.queue_cmd == "add":
             return cmd_queue_add(cfg, args.title, args.text_file,
                                  parts=args.parts, note=args.note,

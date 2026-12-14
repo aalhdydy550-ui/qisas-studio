@@ -46,6 +46,23 @@ ALWAYS_TESTS = (
     "tests.test_help_ar",
 )
 
+# خريطة صريحة مكتبة←اختباراتها (تحسينات UX 2026-12-14):
+# مكتبات جديدة اختباراتها لا تحمل اسمها دائمًا (argparse_ar/
+# version_info/status_ar داخل test_ux_six) — الربط الصريح
+# يضمن تشغيلها عند تغيّر مكتبتها حتى لو تغيّر الاستيراد،
+# ويُدمج مع الاكتشاف التلقائي في map_tests لا يستبدله.
+LIB_TEST_MAP = {
+    "today": ("tests.test_today_2026_12",),
+    "argparse_ar": ("tests.test_ux_six_2026_12",),
+    "version_info": ("tests.test_ux_six_2026_12",
+                     "tests.test_version_help_round8"),
+    "status_ar": ("tests.test_ux_six_2026_12",),
+    "state_unify": ("tests.test_state_unify",
+                    "tests.test_ux_defects_bcd_2026_12"),
+    "progress": ("tests.test_progress",),
+    "check_cache": ("tests.test_check_cache",),
+}
+
 # ما لا يُعدّ تغييرًا قابلًا للدفع أبدًا.
 _SKIP_DIRS = {"__pycache__", ".git", "runs", "backups"}
 _SKIP_FILES = {"config.yaml"}
@@ -140,7 +157,8 @@ def map_tests(root, changed_files):
             continue
         if rel.startswith("lib" + os.sep) and rel.endswith(".py"):
             stem = os.path.basename(rel)[:-3]
-            linked = _tests_importing(root, stem)
+            linked = list(LIB_TEST_MAP.get(stem, ()))
+            linked.extend(_tests_importing(root, stem))
             tests_dir = os.path.join(root, "tests")
             if os.path.isdir(tests_dir):
                 for name in os.listdir(tests_dir):

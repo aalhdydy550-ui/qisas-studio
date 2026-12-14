@@ -8,6 +8,8 @@
 تبقى بالإنجليزية كما هي في كل الأدوات.
 """
 COMMANDS = [
+    ("today", "لوحة اليوم في أمر واحد (قراءة فقط، بلا شبكة): حكم أول وفعل تالٍ واحد، القصة التالية في الطابور وحالتها، عوائق Veo وفيسبوك المعروفة محليًا (وما لا يُعرف محليًا يُسمّى كذلك)، دلتا الأرقام من آخر لقطتين، وتوصية ذاكرة الأداء — و--json العالمي وثيقة واحدة",
+     "python3 studio.py today"),
     ("status", "فحص حالة الطبقات الثلاث (OmniRoute وOpenMontage وConcat) — سطر حكم أول «جاهز/ينقصك كذا»، و--json العالمي وثيقة JSON واحدة",
      "python3 studio.py status"),
     ("doctor", "فحص بيئة studio كاملة (40 فحصًا: 36 أساسية + 4 فحوص مضيف — وتظهر كلها في المخرج البشري وفي --json) — PASS/FAIL صادق لكل فحص — ومع --accounts فحوصات الحسابات (فيسبوك/يوتيوب/Veo/TikTok/Instagram) في قسم منفصل، ومع --llm فحوصات سلسلة LLM (بوابة OmniRoute + مساعد Gemini + توفر Ollama المحلي) في قسم منفصل؛ وتوكن يوتيوب بقي له يومان أو أقل = خطأ يطلب إعادة الموافقة فورًا عبر youtube-reauth",
@@ -84,8 +86,8 @@ COMMANDS = [
      "python3 studio.py run-queue --dry-run"),
     ("queue", "إدارة ملف الطابور: add لإضافة قصة جديدة بسطر واحد، وimport لاستيراد قصة طويلة مقسَّمة لأجزاء، وvalidate للتحقق من بنية الطابور (قراءة فقط)، وpublish-status وpublish-summary وpending لحالات النشر على المنصات (pending بلا --platform = كل المنصات)",
      "python3 studio.py queue validate"),
-    ("queue list", "عرض قصص الطابور في الانتظار (قراءة فقط) — بلا ملف بعد يرشدك لإنشائه بأول قصة عبر queue add، والمسار الافتراضي runs/queue.md إن فرغ الإعداد",
-     "python3 studio.py queue list"),
+    ("queue list", "عرض قصص الطابور في الانتظار (قراءة فقط) — أول 10 افتراضيًا وأولها معلَّم «التالي» مع حالة كل منصة، و--limit N لعدد آخر و--limit 0 للكل؛ بلا ملف بعد يرشدك لإنشائه بأول قصة عبر queue add، والمسار الافتراضي runs/queue.md إن فرغ الإعداد",
+     "python3 studio.py queue list --limit 0"),
     ("queue add", "إضافة قصة جديدة إلى ملف الطابور بسطر واحد (ينشئ الملف ومجلداته عند أول قصة إن غاب)",
      "python3 studio.py queue add --title \"قصة جديدة\" --text-file story.txt --parts 1"),
     ("queue validate", "تحقق بنية الطابور (قراءة فقط): سطور انتظار سليمة، بلا أرقام أو عناوين مكررة، بلا مواعيد Unix مكررة، وبلا ملفات mp4 مفقودة مشار إليها — طابور معطوب يوقف daily وbatch قبل أي تخطيط؛ ويُفحص تلقائيًا ضمن doctor",
@@ -150,7 +152,7 @@ COMMANDS = [
      "python3 studio.py publish --video ~/workspace/videos/out.mp4 --title \"العنوان\" --schedule \"2026-11-23 19:00\" --dry-run"),
     ("publish --preflight", "فحص ما قبل النشر على يوتيوب: صلاحية التوكن أولًا ثم إنشاء جلسة رفع قابلة للاستئناف بلا إرسال أي بايت من الفيديو وبلا نشر — فإن نجح يطبع «المسار يعمل من الـVM»، وإن فشل بخطأ SSL (بروكسي الـVM) يطبع رسالة الرفع اليدوي من YouTube Studio",
      "python3 studio.py publish --video ~/workspace/videos/out.mp4 --title \"العنوان\" --preflight"),
-    ("version", "إصدار studio الحالي + حالة البعيد من سجل المزامنة المحلي (بلا شبكة إجبارية — «غير معروفة» إن غاب السجل)؛ و--json العالمي وثيقة JSON واحدة",
+    ("version", "إصدار studio الحالي + حالة التحديث بجملة بسيطة (آخر نسخة محفوظة على GitHub وخطوة التحقق من تحديث أحدث)؛ و--json العالمي وثيقة JSON واحدة",
      "python3 studio.py version"),
     ("tiktok-auth", "إعداد نشر TikTok: يطبع الخطوات اليدوية الدقيقة (تطبيق مطوّر + موافقة Content Posting API) ويحفظ أي توكن يُعطى في ملف 600",
      "python3 studio.py tiktok-auth"),
@@ -160,7 +162,7 @@ COMMANDS = [
      "python3 studio.py tiktok-status"),
     ("instagram-auth", "إعداد نشر Instagram: يطبع الخطوات اليدوية الدقيقة (حساب Business/Creator مربوط بصفحة فيسبوك + Graph API) ويحفظ أي توكن يُعطى في ملف 600",
      "python3 studio.py instagram-auth"),
-    ("check", "فحص جودة فيديو قبل النشر (المدة والصمت والصوت والمقاس والشعار والنص والمنطقة الآمنة) — PASS/FAIL؛ وإن فشل الصمت فالإصلاح بأمر fix-audio؛ ومع --captions <مجلد ASS> يدقّق أيضًا تشكيل الكابشن العربي (حروف متصلة، RTL صحيح، بلا U+FFFD، والتفاف الكلمات الطويلة)؛ ومع بيان مصدر (<فيديو>.manifest.json) يضيف تأكيدات تغطية المشاهد وحدودها الآمنة (حد داخل كلمة منطوقة = فشل) وصوت كل عبارة، ويطبع حالة البيان؛ وكل فحص يستخرج عيّنة سلوكية (3 لقطات + معاينة 3ث في runs/samples/<الفيديو>/) بلا أثر على النجاح/الفشل؛ ومع --avatar-image <صورة> يقارن نسبة أبعاد الفيديو بنسبة صورة الأفاتار (تحذير فقط، بلا أثر في كود الخروج — و--aspect-policy native/crop/pad/rotate)",
+    ("check", "فحص جودة فيديو قبل النشر (المدة والصمت والصوت والمقاس والشعار والنص والمنطقة الآمنة) — PASS/FAIL؛ وإن فشل الصمت فالإصلاح بأمر fix-audio؛ ومع --captions <مجلد ASS> يدقّق أيضًا تشكيل الكابشن العربي (حروف متصلة، RTL صحيح، بلا U+FFFD، والتفاف الكلمات الطويلة)؛ ومع بيان مصدر (<فيديو>.manifest.json) يضيف تأكيدات تغطية المشاهد وحدودها الآمنة (حد داخل كلمة منطوقة = فشل) وصوت كل عبارة، ويطبع حالة البيان؛ والعيّنة السلوكية (3 لقطات + معاينة 3ث في runs/samples/<الفيديو>/) لا تُستخرج إلا بـ--samples صراحة وبعد الحكم، بلا أثر على النجاح/الفشل؛ ومع --quick الفحوصات الأساسية الست كاملة مع تخطي الاستشاري المكلف (إيقاع/جودة صوت/تشابه)؛ ونتيجة الفحص تُحفظ في كاش بصمة خارج المستودع فيرجع الفحص الثاني لملف لم يتغير فورًا، و--no-cache يعطّل الكاش؛ ومع --avatar-image <صورة> يقارن نسبة أبعاد الفيديو بنسبة صورة الأفاتار (تحذير فقط، بلا أثر في كود الخروج — و--aspect-policy native/crop/pad/rotate)",
      "python3 studio.py check --video ~/workspace/videos/out.mp4"),
     ("fix-audio", "إصلاح فجوات الصمت في فيديو تلقائيًا (وصفة عائشة ج2: مزج صوت المشاهد الأصلي مكبَّرًا ليستقر ~-28 ديسيبل + ضجيج وردي خافت 0.05 تحت السرد) — المدة والنص والإيقاع بلا تغيير؛ ويُستدعى تلقائيًا في assemble عند فشل فحص الصمت؛ ومع --denoise إزالة ضجيج (afftdn) بعده، ومع --loudnorm تطبيع جهارة إلى -16 LUFS بعدهما",
      "python3 studio.py fix-audio --video ~/workspace/videos/out.mp4"),
@@ -268,7 +270,7 @@ COMMANDS = [
      "python3 studio.py approval breaker status"),
     ("team", "ملف الفريق الإعلاني: team apply يطبع الخطة ثم يطبّق ملف team.yaml (مع --dry-run للخطة فقط)، وteam check يفحص هل سيتغيّر شيء (خروج 6 إن نعم)، وteam export يصدّر الحالة المحفوظة للفريق",
      "python3 studio.py team export"),
-    ("routines", "سجل وقوعات الروتينات: routines ledger يعرض سطور السجل، وroutines missed يلخّص الوقوعات الفائتة",
+    ("routines", "سجل مواعيد الروتينات: routines ledger يعرض سطور السجل بحالة وسبب مفهومين، وroutines missed يلخّص المواعيد الفائتة بلغة بسيطة («لا شيء» إن لم يفت موعد)",
      "python3 studio.py routines ledger"),
     ("check-back", "متابعة مؤجلة لمرة واحدة: check-back add يضيف متابعة معلَّقة (مع --run-id و--worker و--in-minutes)، وlist يسردها، وcancel يلغيها",
      "python3 studio.py check-back list"),
@@ -332,7 +334,7 @@ COMMANDS = [
      "python3 studio.py templates list"),
     ("skillgen", "ولّد مرجع أوامر SKILL.md من المخطط الحي (skillgen --write) أو افحص انحرافه بلا كتابة (skillgen --check — خروج 1 عند انحراف)",
      "python3 studio.py skillgen --check"),
-    ("groups", "مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ185 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)",
+    ("groups", "مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ188 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)، والأوامر التجريبية معلَّمة «(تجريبي)» في العرض وفي JSON",
      "python3 studio.py groups list"),
     ("contract", "عقد اختبار مكشوف: مخطط + مجموعة تقييم + انحراف توثيق + doctor — بلا المجموعة الكاملة (مهلة فحص doctor الافتراضية 120 ثانية)",
      "python3 studio.py contract"),
@@ -368,7 +370,7 @@ COMMANDS = [
      "python3 studio.py code-graph"),
     ("ops", "أدوات التشغيل: ops status يلخّص الجدول والمخزون والمعلّق، وops pending للقرارات المعلقة (سرد/إضافة/حلّ)، وops remind يذكّر قبل موعد بقائمة فحص المشاهد",
      "python3 studio.py ops status"),
-    ("help-ar", "هذه المساعدة بالعربية — كل أمر ووظيفته ومثال عليه؛ ومع اسم أمر (help-ar daily) مساعدة ذلك الأمر وحده",
+    ("help-ar", "هذه المساعدة بالعربية — افتراضيًا ملخص (أوامر البداية + المجموعات الثماني)، ومع --all كل أمر ووظيفته ومثال عليه، ومع اسم أمر (help-ar daily) مساعدة ذلك الأمر وحده",
      "python3 studio.py help-ar daily"),
     ("caption-qc", "بوابة بنية الكابشن: فحص خط زمني لملف ASS/SRT (تغطية/فجوات/ذيل/عبارات صفرية) قبل الحرق — فشلها يحجب، و--disable تعطيل معلن، و--quarantine يحجر المرفوض؛ وتعمل تلقائيًا داخل check وpublish عند وجود ملف شقيق",
      "python3 studio.py caption-qc --file caps.ass --duration 55"),
@@ -431,8 +433,9 @@ def help_text():
              "شيئًا (لا إنتاج ولا نشر ولا كتابة ملفات)؛ والتنفيذ "
              "الحقيقي فقط مع --execute.",
              ""]
+    from lib import command_groups
     for cmd, desc, example in COMMANDS:
-        lines.append("  %s" % cmd)
+        lines.append("  %s" % command_groups.display_name(cmd))
         lines.append("    %s" % desc)
         lines.append("    مثال: %s" % example)
         lines.append("")
@@ -465,26 +468,82 @@ def help_text():
 
 def command_help(command):
     """نص مساعدة أمر واحد (وكل صيغه الفرعية الموثقة)، أو None
-    إن لم يوجد — فلا يضطر المستخدم لقراءة 182 أمرًا لسؤال واحد."""
+    إن لم يوجد — فلا يضطر المستخدم لقراءة 188 أمرًا لسؤال واحد."""
     command = (command or "").strip()
     hits = [(cmd, desc, example) for cmd, desc, example in COMMANDS
             if cmd == command or cmd.startswith(command + " ")]
     if not hits:
         return None
-    lines = ["مساعدة «%s»:" % command, ""]
+    from lib import command_groups
+    lines = ["مساعدة «%s»:" % command_groups.display_name(command),
+             ""]
     for cmd, desc, example in hits:
-        lines.append("  %s" % cmd)
+        lines.append("  %s" % command_groups.display_name(cmd))
         lines.append("    %s" % desc)
         lines.append("    مثال: %s" % example)
         lines.append("")
     return "\n".join(lines)
 
 
-def print_help(command=None):
-    """اطبع المساعدة العربية كاملة، أو مساعدة أمر واحد.
-    يرجع True إن وُجد الأمر (أو بلا أمر)، وFalse إن لم يوجد."""
+# أسماء المجموعات الثماني بالعربية (مفاتيح lib.command_groups).
+GROUP_LABELS_AR = {
+    "video": "إنتاج الفيديو",
+    "audio": "الصوت والسرد",
+    "publish": "النشر والمنصات",
+    "growth": "النمو والأداء",
+    "ai": "الذكاء والنماذج المحلية",
+    "reliability": "الموثوقية والصيانة",
+    "team": "الفريق والتنسيق",
+    "meta": "الإعداد والاكتشاف",
+}
+
+STARTER_COMMANDS = [
+    ("today", "لوحة اليوم: القصة التالية والعوائق والفعل التالي"),
+    ("run --demo", "أول فيديو تجريبي حقيقي في ~دقيقة، بلا مفاتيح"),
+    ("daily --dry-run", "خطة اليوم كاملة بلا تنفيذ"),
+    ("status", "هل كل الطبقات جاهزة؟"),
+    ("doctor", "فحص البيئة كاملة PASS/FAIL"),
+    ("queue add", "أضف قصة جديدة إلى الطابور"),
+    ("help-ar <أمر>", "مساعدة أمر واحد بمثال (مثال: help-ar daily)"),
+]
+
+
+def summary_text():
+    """ملخص المساعدة الافتراضي: أوامر البداية + المجموعات
+    الثماني بعدد أوامرها وأشهرها — لا جدار الأوامر الكامل.
+
+    الكامل يبقى بـhelp_text() ويُطلب صراحة (help-ar --all).
+    يصلح أيضًا نصًا لـ--help الجذري عبر
+    lib.argparse_ar.ArabicArgumentParser.help_summary.
+    """
+    from lib import command_groups
+    lines = ["أوامر studio — المساعدة بالعربية (ملخص)",
+             "",
+             "== ابدأ من هنا =="]
+    for cmd, desc in STARTER_COMMANDS:
+        lines.append("  python3 studio.py %s — %s" % (cmd, desc))
+    lines += ["", "== المجموعات الثماني =="]
+    for group, members in command_groups.GROUPS.items():
+        label = GROUP_LABELS_AR.get(group, group)
+        shown = "، ".join(command_groups.display_name(m)
+                           for m in members[:8])
+        if len(members) > 8:
+            shown += " …"
+        lines.append("  • %s (%d أمرًا): %s"
+                     % (label, len(members), shown))
+    lines += ["",
+              "المساعدة الكاملة لكل الأوامر: "
+              "python3 studio.py help-ar --all",
+              "مساعدة أمر واحد: python3 studio.py help-ar <الأمر>"]
+    return "\n".join(lines) + "\n"
+
+
+def print_help(command=None, full=False):
+    """اطبع ملخص المساعدة افتراضيًا، أو الكاملة بـfull=True،
+    أو مساعدة أمر واحد. يرجع True إن وُجد الأمر (أو بلا
+    أمر)، وFalse إن لم يوجد."""
     if not command:
-        print(help_text(), end="")
+        print(help_text() if full else summary_text(), end="")
         return True
     text = command_help(command)
     if text is None:

@@ -247,9 +247,10 @@ class ToolLoop:
         call_id = _require_text(call_id, "معرّف الاستدعاء")
         self._check_not_stale(batch, batch_id, call_id)
         if batch["status"] != _STATUS_PENDING:
+            from lib import state_unify as _su
             raise ToolLoopError(
                 "الدفعة «%s» مغلقة (حالتها: %s) — لا تسجيل فيها"
-                % (batch_id, batch["status"]))
+                % (batch_id, _su.status_label(batch["status"])))
         if call_id in batch["calls"]:
             raise DuplicateCall(batch_id, call_id)
         for other_id, other in self._batches.items():
@@ -363,9 +364,10 @@ class ToolLoop:
         batch = self._get_batch(batch_id)
         self._check_not_stale(batch, batch_id, None)
         if batch["status"] in (_STATUS_MERGED, _STATUS_CANCELLED):
+            from lib import state_unify as _su
             raise ToolLoopError(
                 "الدفعة «%s» مغلقة (حالتها: %s) — لا إلغاء"
-                % (batch_id, batch["status"]))
+                % (batch_id, _su.status_label(batch["status"])))
         cancelled = list(batch["calls"].keys())
         batch["status"] = _STATUS_CANCELLED
         self._history.update(cancelled)

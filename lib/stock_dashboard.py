@@ -863,7 +863,7 @@ def validate_coverage(assets):
         if status not in ("ready", "published"):
             raise StockDashboardError(
                 "أصل بلا حالة صالحة في دفتر التغطية: %s "
-                "(الحالة: %r — يجب أن تكون ready أو published)"
+                "(الحالة: %r — يجب أن تكون جاهزًا ready أو منشورًا published)"
                 % (asset_id, status))
         if status == "published" and not asset.get("published_where"):
             raise StockDashboardError(

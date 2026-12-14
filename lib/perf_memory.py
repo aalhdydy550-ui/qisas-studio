@@ -33,6 +33,38 @@ MIN_SUGGEST_SAMPLE = 8
 MIN_SCHEDULE_SAMPLE = 12
 MIN_BUCKET = 3
 
+# عتبات الثقة (عيب تجربة 2026-12-14): توصية من عينة بالكاد
+# فوق الحد الأدنى كانت تُقرأ حكمًا. دون هذه العتبات تُعلَّم
+# التوصية «ثقة منخفضة» صراحةً وتُقدَّم إشارةً للتجربة بحذر
+# لا حكمًا — في suggest وschedule معًا.
+LOW_CONFIDENCE_SUGGEST_SAMPLE = 20
+LOW_CONFIDENCE_SCHEDULE_SAMPLE = 24
+LOW_CONFIDENCE_BUCKET = 5
+
+CONFIDENCE_LABELS_AR = {"low": "ثقة منخفضة",
+                        "medium": "ثقة متوسطة",
+                        "high": "ثقة عالية"}
+
+
+def confidence_for(sample, bucket_n, low_sample):
+    """درجة ثقة توصية من حجم العينة الكلية وشريحة الفائز.
+
+    low: عينة كلية < low_sample أو شريحة <5؛ high: عينة
+    ≥2× low_sample وشريحة ≥10؛ وما بينهما medium.
+    """
+    if sample < low_sample or bucket_n < LOW_CONFIDENCE_BUCKET:
+        return "low"
+    if sample >= 2 * low_sample and bucket_n >= 10:
+        return "high"
+    return "medium"
+
+
+def _confidence_note(confidence, sample):
+    if confidence != "low":
+        return ""
+    return ("⚠ ثقة منخفضة: عينة %s صغيرة — إشارة للتجربة "
+            "بحذر، لا حكم يُعتمد" % records_label(sample))
+
 
 class PerfMemoryError(ValueError):
     """خطأ عربي واضح في سجل الأداء."""
@@ -159,13 +191,42 @@ def _duration_bucket(rec):
         "مدة 50-60ث" if d <= 60 else "مدة >60ث")
 
 
+def records_label(n):
+    """«N سجل» بصيغة عربية سليمة: 1 سجل واحد، 2 سجلان،
+    3–10 سجلات، 11+ سجلًا."""
+    if n == 1:
+        return "سجل واحد"
+    if n == 2:
+        return "سجلان"
+    if 3 <= n <= 10:
+        return "%d سجلات" % n
+    return "%d سجلًا" % n
+
+
+def _unit(records):
+    """وحدة مقارنة الوسيط: مشاهدة/يوم إن قيس العمر لكل
+    السجلات، وإلا مشاهدات خام — تُسمّى دائمًا (UX 2026-12-14:
+    رقم بلا وحدة لا يُقرأ)."""
+    if records and all(_rate(r)[1] for r in records):
+        return "مشاهدة/يوم"
+    return "مشاهدة (خام، غير مُطبَّعة بالعمر)"
+
+
 def suggest(records):
-    """اقتراحات هوك/مدة من بيانات السجل — أو لا اقتراح."""
+    """اقتراحات هوك/مدة من بيانات السجل — أو لا اقتراح.
+
+    كل توصية تحمل وحدتها (مشاهدة/يوم أو مشاهدة خام) وحجم
+    عينة كل شريحة والعينة الكلية — رقم بلا وحدة أو عينة
+    لا يصلح قرارًا.
+    """
     n = len(records)
-    base = {"sample": n, "suggestions": []}
+    base = {"sample": n, "suggestions": [], "unit": _unit(records),
+            "confidence": None, "confidence_label_ar": ""}
     if n < MIN_SUGGEST_SAMPLE:
-        base["note"] = ("عينة %d أقل من %d — لا اقتراح بلا "
-                        "بيانات كافية" % (n, MIN_SUGGEST_SAMPLE))
+        base["note"] = ("عينة %s أقل من %d — لا اقتراح بلا "
+                        "بيانات كافية (وحدة المقارنة عند توفرها: %s)"
+                        % (records_label(n), MIN_SUGGEST_SAMPLE,
+                           base["unit"]))
         return base
     normalized = all(_rate(r)[1] for r in records)
     base["normalized_by_age"] = normalized
@@ -185,25 +246,69 @@ def suggest(records):
         worst = min(eligible.items(), key=lambda kv: kv[1]["median"])
         if worst[1]["median"] > 0 and (
                 best[1]["median"] >= worst[1]["median"] * 1.30):
+            conf = confidence_for(
+                n, min(best[1]["n"], worst[1]["n"]),
+                LOW_CONFIDENCE_SUGGEST_SAMPLE)
+            # أضعف ثقة بين التوصيات هي ثقة التقرير كله.
+            order = {"low": 0, "medium": 1, "high": 2}
+            if (base["confidence"] is None
+                    or order[conf] < order[base["confidence"]]):
+                base["confidence"] = conf
+                base["confidence_label_ar"] = \
+                    CONFIDENCE_LABELS_AR[conf]
+            prefix = ("⚠ ثقة منخفضة (عينة صغيرة) — إشارة لا "
+                      "حكم: " if conf == "low" else "")
+            tail = ("جرّب بحذر ولا تعتمده حكمًا حتى تكبر العينة"
+                    if conf == "low" else "جرّب الأفضل")
             base["suggestions"].append(
-                "%s: «%s» وسيطه %.1f (عينة %d) مقابل «%s» "
-                "%.1f (عينة %d) — فارق ≥30%%، جرّب الأفضل"
-                % (label, best[0], best[1]["median"], best[1]["n"],
-                   worst[0], worst[1]["median"], worst[1]["n"]))
+                "%s%s: «%s» وسيطه %.1f %s (عينة %s) مقابل "
+                "«%s» %.1f %s (عينة %s) — من عينة كلية "
+                "%s، فارق ≥30%%، %s"
+                % (prefix, label, best[0], best[1]["median"],
+                   base["unit"],
+                   records_label(best[1]["n"]), worst[0],
+                   worst[1]["median"], base["unit"],
+                   records_label(worst[1]["n"]), records_label(n),
+                   tail))
+    if base["suggestions"]:
+        note = _confidence_note(base["confidence"], n)
+        if note:
+            base["confidence_note"] = note
     if not base["suggestions"]:
-        base["note"] = ("لا فارق ≥30% بين شرائح بعينة كافية "
-                        "— الصيغة الحالية تبقى")
+        base["note"] = ("لا فارق ≥30%% بين شرائح بعينة كافية "
+                        "(عينة كلية %s، الوحدة: %s) "
+                        "— الصيغة الحالية تبقى"
+                        % (records_label(n), base["unit"]))
     return base
+
+
+def format_suggest(report):
+    """نص عربي لتقرير suggest: سطر عينة/وحدة أولًا ثم التوصيات."""
+    lines = ["ذاكرة الأداء: عينة %s، وحدة المقارنة %s"
+             % (records_label(report.get("sample", 0)),
+                report.get("unit", "?"))]
+    if report.get("warning"):
+        lines.append("تحذير: %s" % report["warning"])
+    if report.get("confidence_note"):
+        lines.append(report["confidence_note"])
+    lines.extend(report.get("suggestions") or [])
+    if report.get("note"):
+        lines.append(report["note"])
+    return "\n".join(lines)
 
 
 def schedule(records, current_slots=CURRENT_SLOTS):
     """اقتراح مواعيد من شرائح الساعة — الحالية تبقى افتراضيًا."""
     n = len(records)
     out = {"sample": n, "current_slots": list(current_slots),
-           "keep_current": True, "suggested_hours": []}
+           "keep_current": True, "suggested_hours": [],
+           "unit": _unit(records),
+           "confidence": None, "confidence_label_ar": ""}
     if n < MIN_SCHEDULE_SAMPLE:
-        out["note"] = ("عينة %d أقل من %d — المواعيد الحالية "
-                       "تبقى بلا تغيير" % (n, MIN_SCHEDULE_SAMPLE))
+        out["note"] = ("عينة %s أقل من %d — المواعيد الحالية "
+                       "تبقى بلا تغيير (وحدة المقارنة عند توفرها: %s)"
+                       % (records_label(n), MIN_SCHEDULE_SAMPLE,
+                          out["unit"]))
         return out
     groups = _buckets(
         records,
@@ -216,15 +321,32 @@ def schedule(records, current_slots=CURRENT_SLOTS):
         if (stats["n"] >= MIN_BUCKET and overall > 0
                 and stats["median"] >= overall * 1.40
                 and hour not in current_slots):
+            conf = confidence_for(
+                n, stats["n"], LOW_CONFIDENCE_SCHEDULE_SAMPLE)
             out["suggested_hours"].append(
                 {"hour": hour, "n": stats["n"],
-                 "median": stats["median"]})
+                 "median": stats["median"], "confidence": conf,
+                 "confidence_label_ar": CONFIDENCE_LABELS_AR[conf]})
     if out["suggested_hours"]:
         out["keep_current"] = False
-        out["note"] = ("ساعات مرشحة بفارق ≥40% عن الوسيط "
-                       "العام — اقتراح فقط، تغيير الكرونات "
-                       "قرار منفصل")
+        order = {"low": 0, "medium": 1, "high": 2}
+        weakest = min(out["suggested_hours"],
+                      key=lambda c: order[c["confidence"]])
+        out["confidence"] = weakest["confidence"]
+        out["confidence_label_ar"] = weakest["confidence_label_ar"]
+        note = _confidence_note(out["confidence"], n)
+        if note:
+            out["confidence_note"] = note
+        out["note"] = ("ساعات مرشحة بفارق ≥40%% عن الوسيط العام "
+                       "%.1f %s (عينة كلية %s، %s) — اقتراح فقط "
+                       "لا حكم، تغيير الكرونات قرار منفصل"
+                       % (out["overall_median"], out["unit"],
+                          records_label(n),
+                          out["confidence_label_ar"]))
     else:
-        out["note"] = ("لا ساعة بعينة كافية تتفوق ≥40% — "
-                       "المواعيد الحالية تبقى")
+        out["note"] = ("لا ساعة بعينة كافية تتفوق ≥40%% على "
+                       "الوسيط العام %.1f %s (عينة كلية %s) "
+                       "— المواعيد الحالية تبقى"
+                       % (out["overall_median"], out["unit"],
+                          records_label(n)))
     return out

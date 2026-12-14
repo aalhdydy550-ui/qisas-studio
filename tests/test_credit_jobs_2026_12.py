@@ -427,15 +427,23 @@ class TestFlowDbAndJobs(unittest.TestCase):
             first = job_registry.start_job(
                 "video", {"prompt": "أ", "duration_seconds": 8},
                 runs_dir=td)
+            # show_latest يشترط ملفًا موجودًا فعلًا على القرص
+            # (توحيد الحالة) — فالملفات حقيقية داخل td.
+            video_path = os.path.join(td, "a.mp4")
+            with open(video_path, "wb") as f:
+                f.write(b"x")
             job_registry.update_generation(
                 td, first, status="succeeded",
-                file_path="/tmp/a.mp4")
+                file_path=video_path)
             second = job_registry.start_job(
                 "image", {"prompt": "ب", "duration_seconds": None},
                 runs_dir=td)
+            image_path = os.path.join(td, "b.jpg")
+            with open(image_path, "wb") as f:
+                f.write(b"x")
             job_registry.update_generation(
                 td, second, status="succeeded",
-                file_path="/tmp/b.jpg")
+                file_path=image_path)
             latest = job_registry.show_latest(runs_dir=td)
             self.assertEqual(latest["job_id"], second)
             latest_video = job_registry.show_latest(
@@ -444,7 +452,7 @@ class TestFlowDbAndJobs(unittest.TestCase):
             latest_image = job_registry.show_latest(
                 "image", runs_dir=td)
             self.assertEqual(latest_image["job_id"], second)
-            self.assertEqual(latest_image["file_path"], "/tmp/b.jpg")
+            self.assertEqual(latest_image["file_path"], image_path)
 
     def test_empty_status_is_terminal(self):
         with tempfile.TemporaryDirectory() as td:

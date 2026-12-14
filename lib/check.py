@@ -45,6 +45,13 @@
 
 يُستخدم أيضًا كفحص مسبق افتراضي في `studio.py publish`
 (مع --skip-check للتجاوز).
+
+إضافة (تحسينات UX — بندا 2 و3): مؤشر تقدم على stderr
+(`lib.progress`، يُعطَّل مع --json/غير الطرفية/البيئة)
+وكاش نتيجة ببصمة ملف خارج المستودع (`lib.check_cache`)
+ووضع سريع `quick=True` يتخطى الفحوصات الاستشارية
+المكلفة (الإيقاع وجودة الصوت والتشابه) مع إبقاء
+الفحوصات الستة الأساسية كاملة — انظر `run_checks`.
 """
 import json
 import os
@@ -273,10 +280,16 @@ def detect_silences(path, noise_db=SILENCE_NOISE_DB,
     يرجع قائمة (بداية، نهاية، مدة) لكل صمت ≥ min_seconds عند
     عتبة noise_db. صمت بلا نهاية مسجلة يُغلق عند مدة الفيديو.
     """
-    proc = _run(["ffmpeg", "-v", "info", "-i", path, "-af",
+    # -vn: بلا فك ترميز الفيديو أصلًا (قياس 2026-12-14 على
+    # فيديو حقيقي 57ث: 5.6ث ← 0.17ث بنفس النتيجة حرفيًا).
+    proc = _run(["ffmpeg", "-v", "info", "-i", path, "-vn", "-af",
                  "silencedetect=noise=%ddB:d=%s" % (noise_db, min_seconds),
                  "-f", "null", "-"], timeout=600)
-    out = proc.stderr or ""
+    return _parse_silences(proc.stderr or "")
+
+
+def _parse_silences(out):
+    """حلّل مخرجات silencedetect: [(بداية، نهاية، مدة)]."""
     starts = [float(m) for m in
               re.findall(r"silence_start: ([0-9.]+)", out)]
     ends = [(float(a), float(b)) for a, b in
@@ -297,9 +310,13 @@ def audio_levels(path):
 
     يرجع (None, None) إن تعذرت القراءة (بلا صوت أصلًا).
     """
-    proc = _run(["ffmpeg", "-v", "info", "-i", path, "-af",
+    proc = _run(["ffmpeg", "-v", "info", "-i", path, "-vn", "-af",
                  "volumedetect", "-f", "null", "-"], timeout=600)
-    out = proc.stderr or ""
+    return _parse_levels(proc.stderr or "")
+
+
+def _parse_levels(out):
+    """حلّل مخرجات volumedetect: (متوسط، أقصى) أو (None, None)."""
     mean = re.search(r"mean_volume: (-?[0-9.]+|-inf) dB", out)
     maxv = re.search(r"max_volume: (-?[0-9.]+|-inf) dB", out)
     if not mean or not maxv:
@@ -311,6 +328,21 @@ def audio_levels(path):
     return _db(mean.group(1)), _db(maxv.group(1))
 
 
+def _silences_and_levels(path):
+    """الصمت ومستوى الصوت في تمريرة ffmpeg واحدة (-vn).
+
+    نفس نتيجتي `detect_silences` + `audio_levels` تمامًا
+    بنصف التمريرات (تحسينات UX — بند 3). بلا مسار صوتي
+    يرجع ([], (None, None)) كما تفعل الدالتان منفصلتين.
+    """
+    proc = _run(["ffmpeg", "-v", "info", "-i", path, "-vn", "-af",
+                 "silencedetect=noise=%ddB:d=%s,volumedetect"
+                 % (SILENCE_NOISE_DB, SILENCE_MIN_SECONDS),
+                 "-f", "null", "-"], timeout=600)
+    out = proc.stderr or ""
+    return _parse_silences(out), _parse_levels(out)
+
+
 def extract_frame(path, seconds, out_path):
     """استخرج إطارًا واحدًا عند ثانية معينة كصورة PNG."""
     proc = _run(["ffmpeg", "-v", "error", "-ss", str(seconds),
@@ -320,14 +352,25 @@ def extract_frame(path, seconds, out_path):
         raise CheckError("تعذر استخراج إطار عند %.1f ثانية" % seconds)
 
 
-def sample_video(path, out_dir):
+def sample_video(path, out_dir, allow_write=False):
     """عيّنة سلوكية من فيديو (جولة v0.1.37 — مقترح tinker رقم 6).
 
     يستخرج 3 لقطات (25% و50% و75% من المدة) + معاينة 3 ثوانٍ
     تبدأ عند 25% من المدة، في `out_dir` (المقصود:
     runs/samples/<اسم الفيديو>/). يرجع قاموسًا بالمسارات.
     يرفع CheckError عند أي فشل — المتصل يقرر إن كان تحذيرًا.
+
+    قراءة فقط افتراضيًا (أمر المستخدم 2026-12-14 «اصلح»):
+    الفحص لا يكتب عينات قبل الحكم ولا بعده من تلقاء نفسه —
+    بلا `allow_write=True` صريحة (راية --samples عند المنسّق،
+    وبعد طباعة الحكم) ترفع الدالة CheckError قبل إنشاء أي
+    مجلد أو ملف.
     """
+    if not allow_write:
+        raise CheckError(
+            "كتابة العينات معطّلة افتراضيًا — الفحص قراءة فقط؛ "
+            "مرّر allow_write=True صراحةً (راية --samples) "
+            "وبعد الحكم لاستخراج العينة")
     path = os.path.abspath(os.path.expanduser(path))
     info = probe(path)
     duration = info["duration"]
@@ -1091,7 +1134,8 @@ def qa_safe_area(video_path, duration, width, height, ass_path=None):
 
 def run_checks(path, long_mode=False, cut_mode=False, ass_path=None,
                story_text=None, caption_text=None, title=None,
-               similarity_corpus=None):
+               similarity_corpus=None, quick=False, use_cache=False,
+               cache_dir=None, progress=None, json_mode=False):
     """شغّل كل فحوصات الجودة على فيديو. يرجع تقريرًا قاموسيًا.
 
     {"path", "long", "duration", "width", "height",
@@ -1113,10 +1157,97 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None,
     لا تؤثر في "passed" أبدًا.
     الإيقاع معلومة تحذيرية خارج قائمة "checks" أيضًا —
     لا يؤثر في "passed" أبدًا (جولة v0.1.69 — عيب H1).
+
+    تحسينات UX (بندا 2 و3 + «اصلح»):
+    - قراءة فقط افتراضيًا: بلا كاش لا يكتب الفحص أي ملف
+      (الإطارات في مجلد مؤقت يُحذف) ولا يستخرج عينات أبدًا
+      — العينة طلب صريح منفصل (`sample_video` بـ
+      allow_write=True) بعد الحكم.
+    - `progress`: مؤشر `lib.progress.Progress` جاهز، أو
+      True لبنائه هنا (يحترم `json_mode` والبيئة والطرفية)،
+      أو None/False للصمت. سطوره على stderr فقط.
+    - `use_cache=True`: نتيجة محفوظة ببصمة الملف
+      (`lib.check_cache`، مجلد خارج المستودع؛ `cache_dir`
+      لتجاوزه) تُستعاد بلا مسح إن لم يتغير الفيديو ولا
+      ASS المرافق ولا الخيارات، وتُحفَظ النتيجة الجديدة
+      بعد المسح. الافتراضي معطَّل حتى لا يتغير سلوك أي
+      متصل قائم — المنسّق يفعّله في check/publish.
+    - `quick=True`: الفحوصات الستة الأساسية كاملة (حكم
+      PASS/FAIL صادق) مع تخطي الاستشاري المكلف — الإيقاع
+      وجودة الصوت والتشابه ترجع ok=None بعلامة "skipped"
+      — وتفعيل الكاش ضمنًا. النتيجة تحمل "quick"/"cached".
     """
     # مسار مطلق: ملف اسمه يبدأ بشرطة (-test.mp4) كان يُفسَّر
     # كخيار من ffprobe/ffmpeg فيفشل الفحص (اختراق 2026-11-22).
     path = os.path.abspath(os.path.expanduser(path))
+    bar = _resolve_progress(progress, json_mode, quick)
+    # كاش البصمة: إصابة = نتيجة كاملة بلا أي مسح. بصمة
+    # متعذرة (ملف غائب) تسقط للمسح الذي يرفع CheckError
+    # العربية المعتادة — الكاش لا يخفي خطأ أبدًا.
+    cache_fp = None
+    if use_cache or quick:
+        cache_fp = _cache_fingerprint(
+            path, ass_path, long_mode, cut_mode, quick,
+            title, story_text, caption_text, similarity_corpus)
+        if cache_fp is not None:
+            from lib import check_cache as _cache
+            hit = _cache.get(cache_fp, explicit_dir=cache_dir)
+            if hit is not None:
+                hit = dict(hit)
+                hit["path"] = path
+                hit["cached"] = True
+                hit["quick"] = bool(quick)
+                bar.step("نتيجة من كاش الفحص — الملف لم يتغير")
+                bar.done()
+                return hit
+    try:
+        result = _run_checks_scan(
+            path, long_mode, cut_mode, ass_path, story_text,
+            caption_text, title, similarity_corpus, quick, bar)
+    except BaseException:
+        bar.clear()
+        raise
+    bar.done()
+    if cache_fp is not None:
+        from lib import check_cache as _cache
+        _cache.put(cache_fp, result, explicit_dir=cache_dir)
+    return result
+
+
+def _resolve_progress(progress, json_mode, quick):
+    """مؤشر جاهز كما هو، True يبنيه، وNone/False صامت."""
+    from lib import progress as progress_lib
+    if progress is True:
+        return progress_lib.make_progress(
+            total=5 if quick else 8, label="فحص الجودة",
+            json_mode=json_mode)
+    if progress:
+        return progress
+    return progress_lib.Progress(enabled=False)
+
+
+def _cache_fingerprint(path, ass_path, long_mode, cut_mode, quick,
+                       title, story_text, caption_text,
+                       similarity_corpus):
+    """بصمة طلب الفحص أو None عند تعذرها (الكاش زينة سرعة)."""
+    try:
+        from lib import check_cache as _cache
+        return _cache.fingerprint(
+            path, ass_path=ass_path or _discover_ass(path),
+            options={"long_mode": long_mode,
+                     "cut_mode": cut_mode, "quick": quick,
+                     "title": title, "story_text": story_text,
+                     "caption_text": caption_text,
+                     "similarity_corpus": similarity_corpus})
+    except Exception:
+        return None
+
+
+def _run_checks_scan(path, long_mode, cut_mode, ass_path,
+                     story_text, caption_text, title,
+                     similarity_corpus, quick, bar):
+    """المسح الفعلي خلف run_checks (كاش/تقدم في الغلاف)."""
+    bar.step("قراءة بيانات الفيديو")
     info = probe(path)
     duration = info["duration"]
     width, height = info["width"], info["height"]
@@ -1127,19 +1258,19 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None,
     ok, detail = eval_duration(duration, long_mode, cut_mode)
     checks.append(_check_result("المدة", ok, detail))
 
-    silences = detect_silences(path)
+    bar.step("فحص الصمت ومستوى الصوت")
+    silences, (mean_db, max_db) = _silences_and_levels(path)
+    if not info["has_audio"]:
+        mean_db, max_db = None, None
     ok, detail = eval_silences(silences, duration, long_mode)
     checks.append(_check_result("الصمت عند الفواصل", ok, detail))
-
-    mean_db, max_db = (None, None)
-    if info["has_audio"]:
-        mean_db, max_db = audio_levels(path)
     ok, detail = eval_audio(info["has_audio"], mean_db, max_db)
     checks.append(_check_result("الصوت", ok, detail))
 
     ok, detail = eval_size(width, height, long_mode)
     checks.append(_check_result("المقاس", ok, detail))
 
+    bar.step("فحص شعار الصفحة")
     with tempfile.TemporaryDirectory() as td:
         gold_counts = []
         for t in (min(3.0, duration * 0.25), duration * 0.5):
@@ -1150,12 +1281,14 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None,
     ok, detail = eval_logo(gold_counts)
     checks.append(_check_result("شعار الصفحة", ok, detail))
 
+    bar.step("فحص النص والمنطقة الآمنة")
     ok, detail = qa_safe_area(path, duration, width, height,
                               ass_path=ass_path)
     checks.append(_check_result(QA_NAME, ok, detail))
 
     # مقروئية الكابشن (جولة v0.1.55): تحذير + تقرير فقط — خارج
     # قائمة الفحوصات، فلا تؤثر في "passed" أو كود الخروج أبدًا.
+    bar.step("مقروئية الكابشن")
     readability = check_caption_readability(path, ass_path=ass_path)
 
     # الإيقاع (جولة v0.1.69 — عيب H1): تحذير + تقرير فقط — خارج
@@ -1164,6 +1297,25 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None,
     # على تراث ح1: 0.87 قطعة/10ث) — معلومة للمشاهدة لا بوابة.
     # تعذّر القياس يرجع {"ok": None, ...} لا استثناء — بنفس
     # اتفاق مقروئية الكابشن عند تعذّر الفحص.
+    if quick:
+        pacing = {"ok": None, "skipped": True,
+                  "detail": "تخطي في الوضع السريع (--quick) — "
+                            "شغّل الفحص الكامل لقياس الإيقاع",
+                  "cuts_per_10s": None, "max_gap": None,
+                  "static_periods": []}
+    else:
+        bar.step("قياس إيقاع الفيديو")
+        pacing = _measure_pacing(path)
+    audio_qc, similarity = _scan_extras(
+        path, duration, quick, bar, title, story_text,
+        caption_text, similarity_corpus)
+    return _scan_result(path, long_mode, duration, width, height,
+                        checks, readability, pacing, audio_qc,
+                        similarity, quick)
+
+
+def _measure_pacing(path):
+    """ملخص الإيقاع التحذيري (تعذّر القياس ok=None لا استثناء)."""
     try:
         pacing_ok, pacing_detail, pacing_info = check_pacing(path)
         pacing = {"ok": pacing_ok, "detail": pacing_detail}
@@ -1173,6 +1325,19 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None,
                   "detail": "تعذّر قياس الإيقاع (%s)" % e,
                   "cuts_per_10s": None, "max_gap": None,
                   "static_periods": []}
+    return pacing
+
+
+def _scan_extras(path, duration, quick, bar, title, story_text,
+                 caption_text, similarity_corpus):
+    """جودة الصوت + التشابه (استشاريان — يُتخطيان في quick)."""
+    if quick:
+        skipped = "تخطي في الوضع السريع (--quick)"
+        return ({"ok": None, "level": "skipped", "skipped": True,
+                 "checks": [], "detail": skipped},
+                {"ok": None, "level": "skipped", "skipped": True,
+                 "score": None, "best": None, "detail": skipped})
+    bar.step("جودة الصوت")
 
     # جودة الصوت (2026-12-13): جهارة المزيج النهائي وقمته
     # والقصّ والصمت الطويل عبر lib.audio_qc. التحذير و«غير
@@ -1191,6 +1356,7 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None,
     # lib.similarity_guard — تحذير فقط خارج "passed" (قد
     # تكون إعادة مقصودة بقرار)، ولا فحص لمحتوى الغير.
     # بلا نص مرشح يُعلَّم «غير مفحوص» صراحة لا سلامة مدّعاة.
+    bar.step("فحص التشابه")
     candidate = "\n".join(
         t for t in (title, story_text, caption_text) if t)
     if candidate.strip():
@@ -1209,7 +1375,12 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None,
                       "detail": "لا نص قصة/كابشن مرشح لفحص "
                                 "التشابه — مرّر story_text/"
                                 "caption_text"}
+    return audio_qc, similarity
 
+
+def _scan_result(path, long_mode, duration, width, height, checks,
+                 readability, pacing, audio_qc, similarity, quick):
+    """تجميع قاموس نتيجة المسح (شكل run_checks الموثق)."""
     return {"path": os.path.abspath(path),
             "long": long_mode,
             "duration": round(duration, 1),
@@ -1221,7 +1392,9 @@ def run_checks(path, long_mode=False, cut_mode=False, ass_path=None,
             "caption_readability": readability,
             "pacing": pacing,
             "audio_qc": audio_qc,
-            "similarity": similarity}
+            "similarity": similarity,
+            "quick": bool(quick),
+            "cached": False}
 
 
 def format_report(result):
@@ -1260,6 +1433,14 @@ def format_report(result):
         lines.append("إيقاع الفيديو:")
         lines.append("  %s" % pacing.get("detail", ""))
         lines.append("")
+    if result.get("cached"):
+        lines.append("ملحوظة: نتيجة من كاش الفحص — بصمة الملف "
+                     "مطابقة فلم يُعَد المسح (--no-cache لإعادة "
+                     "المسح الكامل).")
+    if result.get("quick"):
+        lines.append("ملحوظة: وضع سريع (--quick) — الفحوصات "
+                     "الأساسية كاملة، والاستشارية (الإيقاع/جودة "
+                     "الصوت/التشابه) متخطاة.")
     failed = [c["name"] for c in result["checks"] if not c["ok"]]
     if not failed:
         lines.append("النتيجة: كل الفحوصات ناجحة — الفيديو جاهز للنشر")

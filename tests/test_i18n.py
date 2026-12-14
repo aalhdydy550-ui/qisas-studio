@@ -624,7 +624,12 @@ class TestCliHelp(unittest.TestCase):
                 capture_output=True, text=True, timeout=120,
                 env={**os.environ, "LANG": "C"})
             self.assertEqual(proc.returncode, 0, args)
-            self.assertIn("usage:", proc.stdout.lower(), args)
+            # تسمية الاستخدام عربية دائمًا (ArabicArgumentParser)
+            # و--help الجذري ملخص عربي — المهم الرايات موجودة.
+            self.assertTrue(
+                "usage:" in proc.stdout.lower()
+                or "الاستخدام:" in proc.stdout
+                or "help-ar --all" in proc.stdout, args)
         proc = subprocess.run(
             [sys.executable, studio_py, "--lang", "en",
              "scene-plan", "--help"],

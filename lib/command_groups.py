@@ -6,7 +6,7 @@
 
 دوال نقية فوق قاموس مخطط من ``lib.command_schema.export_schema`` —
 بلا استيراد ``studio.py``: المجموعات الثماني تغطي الأوامر
-الـ187 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
+الـ188 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
 عليا موجودة فعلًا في
 المخطط، وتُكتشف عبره — أي أن ``list_groups`` و``commands_in_group``
 ترجعان فقط الأوامر الحاضرة في المخطط المعطى، فمخطط أقدم (أو
@@ -34,13 +34,55 @@ GROUPS = {
     'growth': ['seo-check', 'title-lint', 'hook-score', 'viral-rank', 'retention-read', 'channel-audit', 'trend-scout', 'keyword-analyze', 'keyword-generate', 'content-optimize', 'micro-niche', 'page-analyze', 'fresh-keywords', 'topical-authority', 'topic-brief', 'hook-title', 'analyze', 'analyze-ref', 'tiktok-check', 'ab', 'ab-results', 'ideas', 'rank-ideas', 'review-draft', 'script-check', 'trend-radar', 'trend-watch', 'yt-research', 'perf-memory', 'metrics-board', 'growth-kit', 'recycle', 'prompt-bank', 'dilemma-votes'],
     # الذكاء والنماذج المحلية (11 أمرًا)
     'ai': ['llm-status', 'local-ai', 'music-gen', 'model-router', 'switch-model', 'keys', 'router', 'agent-ui', 'mcp-kit', 'flow-graph', 'teach'],
-    # الموثوقية/SRE والحوكمة (37 أمرًا)
-    'reliability': ['doctor', 'status', 'reliability-report', 'failure-classify', 'incident-probe', 'runbook-check', 'failure-drill', 'sentinel', 'balance', 'usage', 'models', 'logs', 'jobs', 'routines', 'check-back', 'update', 'restore', 'backup', 'export', 'protect', 'debug-config', 'id-mask', 'dep-audit', 'workflow-check', 'stage-gate', 'governance', 'boundary', 'routine-guard', 'run-policy', 'code-graph', 'ops', 'tools-compact', 'read-log', 'search-log', 'stock-dashboard', 'release-guard', 'parity-ledger'],
+    # الموثوقية/SRE والحوكمة (38 أمرًا)
+    'reliability': ['today', 'doctor', 'status', 'reliability-report', 'failure-classify', 'incident-probe', 'runbook-check', 'failure-drill', 'sentinel', 'balance', 'usage', 'models', 'logs', 'jobs', 'routines', 'check-back', 'update', 'restore', 'backup', 'export', 'protect', 'debug-config', 'id-mask', 'dep-audit', 'workflow-check', 'stage-gate', 'governance', 'boundary', 'routine-guard', 'run-policy', 'code-graph', 'ops', 'tools-compact', 'read-log', 'search-log', 'stock-dashboard', 'release-guard', 'parity-ledger'],
     # الفريق/التنسيق (23 أمرًا)
     'team': ['team', 'approval', 'orders', 'client-run', 'process-queue', 'handoffs', 'brief', 'workers', 'send-work', 'wait-job', 'interrupt-job', 'wait', 'events', 'inspect', 'control', 'recipe', 'triage', 'round-pack', 'fleet', 'case-router', 'webhook', 'round-state', 'board'],
     # الميتا والاكتشاف والإعداد (14 أمرًا)
     'meta': ['version', 'license', 'help-ar', 'init', 'setup', 'schema', 'registry', 'templates', 'skillgen', 'groups', 'contract', 'capabilities', 'features', 'settings'],
 }
+
+
+# أوامر تجريبية (عيب تجربة 2026-12-14): أوامر ضعيفة/استكشافية
+# كانت تظهر في groups/help كأنها ناضجة مثل أوامر خط الإنتاج.
+# العلامة هنا مصدر واحد: أي عرض (groups list/show، help-ar)
+# يقرأها من هنا ويُلحق «(تجريبي)» بالاسم — لا قائمة ثانية
+# تتقادم في ملف العرض. الأسماء أوامر عليا حقيقية في GROUPS.
+EXPERIMENTAL = frozenset({
+    "run-policy", "flow-graph", "agent-ui", "mcp-kit",
+    "boundary", "routine-guard",
+})
+
+EXPERIMENTAL_LABEL_AR = "تجريبي"
+
+
+def is_experimental(command):
+    """هل أمر (اسم علوي أو مسار كامل) معلَّم تجريبيًا؟"""
+    if not isinstance(command, str):
+        return False
+    words = command.strip().split()
+    return bool(words) and words[0] in EXPERIMENTAL
+
+
+def experimental_commands(schema):
+    """الأوامر التجريبية الحاضرة في المخطط، مرتبة أبجديًا.
+
+    الاكتشاف عبر المخطط مثل المجموعات: أمر تجريبي غائب عن
+    مخطط أقدم لا يظهر. مخطط غير قاموس يرفع TypeError.
+    """
+    present = _top_level_names(schema)
+    return sorted(EXPERIMENTAL & present)
+
+
+def display_name(command):
+    """اسم أمر للعرض: «run-policy (تجريبي)» أو الاسم كما هو.
+
+    نقطة التوصيل الوحيدة للعروض: groups/help يمرّران كل اسم
+    هنا بدل طباعته خامًا، فتظهر العلامة أينما عُرض الأمر.
+    """
+    if is_experimental(command):
+        return "%s (%s)" % (command.strip(), EXPERIMENTAL_LABEL_AR)
+    return command
 
 
 def _top_level_names(schema):
@@ -85,6 +127,20 @@ def group_of(command, schema):
         if name in members:
             return group
     return None
+
+
+def list_groups_detailed(schema):
+    """``{المجموعة: [{name, experimental, display}]}``.
+
+    نسخة العرض من list_groups: كل أمر مع علامته التجريبية
+    واسمه المعروض — لتوصيل groups (JSON وبشري) وhelp-ar
+    دون إعادة اشتقاق العلامة في ملف العرض.
+    """
+    return {group: [{"name": cmd,
+                     "experimental": is_experimental(cmd),
+                     "display": display_name(cmd)}
+                    for cmd in members]
+            for group, members in list_groups(schema).items()}
 
 
 def commands_in_group(group, schema):

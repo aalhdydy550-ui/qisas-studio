@@ -633,10 +633,20 @@ class TestWaveCCommandsContract(unittest.TestCase):
             self.assertEqual(len(doc["groups"]), 8)
             for members in doc["groups"].values():
                 self.assertTrue(members)
-            self.assertIn("run", doc["groups"]["video"])
-            self.assertIn("seo-check", doc["groups"]["growth"])
-            self.assertIn("doctor", doc["groups"]["reliability"])
-            self.assertIn("team", doc["groups"]["team"])
+            # كل عضو {name, experimental, display} — التجريبي
+            # معلَّم في JSON كما في العرض البشري.
+            def names(group):
+                return [c["name"] for c in doc["groups"][group]]
+            self.assertIn("run", names("video"))
+            self.assertIn("seo-check", names("growth"))
+            self.assertIn("doctor", names("reliability"))
+            self.assertIn("today", names("reliability"))
+            self.assertIn("team", names("team"))
+            exp = {c["name"]: c for c in doc["groups"]["reliability"]}
+            self.assertTrue(exp["run-policy"]["experimental"])
+            self.assertEqual(exp["run-policy"]["display"],
+                             "run-policy (تجريبي)")
+            self.assertFalse(exp["doctor"]["experimental"])
 
     def test_groups_show_json(self):
         with tempfile.TemporaryDirectory() as td:
@@ -647,7 +657,10 @@ class TestWaveCCommandsContract(unittest.TestCase):
             doc = _one_doc(out)
             self.assertTrue(doc["ok"])
             self.assertEqual(doc["group"], "growth")
-            self.assertIn("seo-check", doc["commands"])
+            self.assertIn("seo-check",
+                          [c["name"] for c in doc["commands"]])
+            self.assertTrue(all("experimental" in c
+                                for c in doc["commands"]))
 
     def test_groups_list_human(self):
         with tempfile.TemporaryDirectory() as td:

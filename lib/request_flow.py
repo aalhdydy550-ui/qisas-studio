@@ -646,7 +646,8 @@ def _print_plan(print_fn, result):
     print_fn("المشروع: %s"
              % (result["project"] or "بلا مشروع بعد"))
     print_fn("المخرج: %s" % (result["out_path"] or "—"))
-    print_fn("الحالة: %s" % result["status"])
+    from lib import state_unify as _su
+    print_fn("الحالة: %s" % _su.status_label(result["status"]))
 
 
 def request_to_run(cfg, text, chat_fn, out_path, run_fn=None,

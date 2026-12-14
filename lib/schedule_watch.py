@@ -824,3 +824,100 @@ def watch_slot(post_id, story, read_fn, comment_fn, execute=False,
             # نتيجة التنفيذ نفسها.
             pass
     return res
+
+
+# --- عرض مفهوم لوقوعات الروتينات (routines missed/ledger) ---
+# الصياغة القديمة في studio.py: «الوقوعات الفائتة: 0 صفًا
+# (0 وقوعًا منهارًا)» — لغة سجل داخلية لا يفهمها قارئ.
+# «المنهار» يعني: مواعيد فائتة متكررة للروتين نفسه دُمجت في
+# سطر سجل واحد بعدّاد count. المنسّق يوصّل cmd_routines هنا.
+
+REASON_AR = {
+    "previous_active": "الجولة السابقة كانت ما تزال تعمل",
+    "cap_reached": "بلغ حد التشغيل المسموح",
+    "no_new_data": "لا بيانات جديدة",
+    "check_failed": "فشل الفحص",
+    "missed_window": "فات موعده ولم يعمل",
+    "busy_wait": "انتظر لأن جولة أخرى كانت تعمل",
+    "completed": "اكتمل",
+    "failed": "فشل",
+    "manual_skip": "تُخطّي يدويًا",
+}
+
+STATE_AR = {
+    "ran": "عمل",
+    "failed": "فشل",
+    "missed": "فات موعده",
+    "skipped": "تُخطّي",
+    "queued": "في الانتظار",
+    "running": "يعمل الآن",
+}
+
+
+def _times_ar(count):
+    """«مرة/مرتين/N مرات/N مرة» بصياغة عربية سليمة."""
+    if count == 1:
+        return "مرة واحدة"
+    if count == 2:
+        return "مرتين"
+    if 3 <= count <= 10:
+        return "%d مرات" % count
+    return "%d مرة" % count
+
+
+def _entry_count(entry):
+    try:
+        return max(1, int(entry.get("count") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def format_missed_summary(entries):
+    """سطر ملخص المواعيد الفائتة بلغة يفهمها القارئ.
+
+    صفر فائت = خبر جيد صريح، لا «0 صفًا (0 وقوعًا منهارًا)».
+    وعند الدمج يُشرح لماذا عدد الأسطر أقل من عدد المواعيد.
+    """
+    entries = list(entries or [])
+    total = sum(_entry_count(e) for e in entries)
+    if total == 0:
+        return ("المواعيد الفائتة: لا شيء ✅ — "
+                "لم يفت أي روتين موعده")
+    text = "المواعيد الفائتة: فات موعد %s" % _times_ar(total)
+    if len(entries) < total:
+        text += (" (مجمّعة في %d سطرًا في السجل، لأن المواعيد "
+                 "المتكررة للروتين نفسه تُدمج في سطر واحد)"
+                 % len(entries))
+    return text
+
+
+def format_missed_entry(entry):
+    """سطر موعد فائت واحد: الروتين + متى + لماذا + التكرار."""
+    entry = entry or {}
+    reason = REASON_AR.get(entry.get("reason"),
+                           entry.get("reason") or "سبب غير مسجل")
+    text = "• %s — %s — %s" % (
+        entry.get("routine") or "روتين بلا اسم",
+        str(entry.get("ts") or "")[:19] or "وقت غير مسجل",
+        reason)
+    count = _entry_count(entry)
+    if count > 1:
+        text += " (تكرر %s)" % _times_ar(count)
+    return text
+
+
+def format_ledger_entry(entry):
+    """سطر سجل وقوع واحد بحالة وسبب مترجمين (routines ledger)."""
+    entry = entry or {}
+    state = STATE_AR.get(entry.get("state"),
+                         entry.get("state") or "حالة غير مسجلة")
+    reason = REASON_AR.get(entry.get("reason"),
+                           entry.get("reason") or "")
+    text = "%s — %s — %s" % (
+        str(entry.get("ts") or "")[:19], entry.get("routine"), state)
+    if reason:
+        text += " — %s" % reason
+    count = _entry_count(entry)
+    if count > 1:
+        text += " (تكرر %s)" % _times_ar(count)
+    return text

@@ -13,6 +13,9 @@ import datetime
 import glob
 import json
 import os
+from zoneinfo import ZoneInfo
+
+CAIRO = ZoneInfo("Africa/Cairo")
 
 _OK_STATUSES = ("ok", "passed", "done", "success")
 
@@ -26,7 +29,14 @@ RETENTION_DAYS = 180
 # حالات سجلات التشغيل run-*.json (جولة v0.1.41 — بند 6):
 # crashed هي حالة التشغيل المنقطع (ريستارت VM) القابل للاستئناف.
 _RECORD_STATUSES = {"running": "جارٍ", "crashed": "تعطّل",
-                    "done": "ناجح", "failed": "فشل"}
+                    "done": "ناجح", "failed": "فشل",
+                    "pending": "معلّق", "queued": "في الطابور",
+                    "cancelled": "ملغى", "skipped": "متخطى"}
+
+
+def _unknown_status(raw):
+    """حالة مجهولة للعرض: عربية مع الخام تشخيصًا — لا خام وحده."""
+    return "غير معروفة (%s)" % raw if raw else "؟"
 
 
 def _parse_run_record(path):
@@ -35,7 +45,8 @@ def _parse_run_record(path):
         d = json.load(f)
     if not isinstance(d, dict):
         return None
-    status = _RECORD_STATUSES.get(d.get("status"), d.get("status") or "؟")
+    status = _RECORD_STATUSES.get(
+        d.get("status"), _unknown_status(d.get("status")))
     settings = d.get("settings") or {}
     title = (settings.get("story") or d.get("command")
              or d.get("run_id") or "؟")
@@ -47,12 +58,19 @@ def _parse_run_record(path):
     elif d.get("error"):
         detail = str(d.get("error"))[:120]
     started = d.get("started_at") or ""
+    outputs = d.get("outputs") or []
+    if isinstance(outputs, str):
+        outputs = [outputs]
     return {"date": (started[:16].replace("T", " ") if started else "؟"),
             "date_key": started[:10] if started else "",
             "kind": "تشغيل",
             "title": title,
             "status": status, "detail": detail,
-            "run_id": d.get("run_id") or ""}
+            "run_id": d.get("run_id") or "",
+            "started_at": started,
+            "raw_status": d.get("status") or "",
+            "outputs": [str(o) for o in outputs if o],
+            "pid": d.get("pid"), "boot_id": d.get("boot_id")}
 
 
 def _status_from_steps(steps):
@@ -80,8 +98,14 @@ def _parse_run_log(path):
     started = d.get("started") or ""
     status = d.get("status")
     if isinstance(status, str):
-        status = {"ok": "ناجح", "failed": "فشل",
-                  "error": "فشل"}.get(status.lower(), status)
+        status = {"ok": "ناجح", "done": "ناجح",
+                  "passed": "ناجح", "success": "ناجح",
+                  "failed": "فشل", "error": "فشل",
+                  "running": "جارٍ",
+                  "pending": "معلّق", "queued": "في الطابور",
+                  "cancelled": "ملغى", "skipped": "متخطى",
+                  "crashed": "تعطّل"}.get(
+                      status.lower(), _unknown_status(status))
     else:
         status = None
     if status is None:
@@ -95,11 +119,19 @@ def _parse_run_log(path):
             detail = str(d.get("error"))[:120]
     elif d.get("cost_usd") is not None:
         detail = "تكلفة $%s" % d.get("cost_usd")
+    run_dir = os.path.dirname(path)
+    outputs = sorted(
+        os.path.join(run_dir, name) for name in
+        (os.listdir(run_dir) if os.path.isdir(run_dir) else [])
+        if name.lower().endswith((".mp4", ".mov", ".mkv",
+                                  ".webm")))
     return {"date": (started[:16].replace("T", " ") if started else "؟"),
             "date_key": started[:10] if started else "",
             "kind": "إنتاج",
             "title": d.get("story") or d.get("run") or "؟",
-            "status": status, "detail": detail}
+            "status": status, "detail": detail,
+            "run_id": d.get("run") or "",
+            "started_at": started, "outputs": outputs}
 
 
 def _parse_analyze(path):
@@ -132,10 +164,131 @@ def clip_text(text, limit=CLIP_LIMIT):
     return text[:limit], True
 
 
-def collect_runs(runs_dir, today_only=False, limit=20, today=None):
+def _mark_stale(entries, now=None):
+    """علّم «جارٍ» العالقة في مداخل logs (بند UX 4).
+
+    مهلة واحدة مصدرها lib.state_unify.STALE_RUNNING_SECONDS؛
+    التعليم في العرض فقط (status يبقى «جارٍ» وstale=True
+    والتفصيل يشرح) — لا كتابة فوق أي سجل عند القراءة.
+    """
+    from lib import state_unify
+    for entry in entries:
+        started = entry.get("started_at") or entry.get("date")
+        if state_unify.is_stale_running(
+                entry.get("status"), started, now=now):
+            entry["stale"] = True
+            note = state_unify.stale_note(started, now=now)
+            entry["detail"] = (note if not entry.get("detail")
+                               else "%s — %s"
+                               % (entry["detail"], note))
+        else:
+            entry.setdefault("stale", False)
+    return entries
+
+
+_JOB_STATUS_AR = {"running": "جارٍ", "done": "ناجح",
+                  "failed": "فشل", "skipped": "متخطى",
+                  "reused": "ناجح", "cancelled": "ملغى",
+                  "pending": "معلّق", "queued": "في الطابور"}
+
+
+def _job_entries(runs_dir, existing, now=None):
+    """مداخل logs من jobs.jsonl غير الممثلة أصلًا في existing.
+
+    توحيد مصادر الحالة (بند UX 4): مهمة سُجّلت في jobs.jsonl
+    بلا run-log/run-record (batch/schedule) يجب أن تظهر في
+    logs كما تظهر تشغيلات logs في jobs. إزالة التكرار:
+    job_id يطابق run_id، أو مخرج يحمل run_id، أو نفس الدقيقة
+    ونفس العنوان/القصة.
+    """
+    from lib import job_registry
+    try:
+        jobs = job_registry.list_jobs(
+            runs_dir, include_synthesized=False, now=now)
+    except Exception:
+        return []
+    run_ids = {e.get("run_id") for e in existing if e.get("run_id")}
+    minute_title = {(e.get("date") or "")[:16] + "|" +
+                    str(e.get("title") or "") for e in existing}
+    entries = []
+    for job in jobs:
+        outputs = [str(o) for o in (job.get("outputs") or []) if o]
+        if job.get("job_id") in run_ids:
+            continue
+        if any(rid and rid in out for rid in run_ids
+               for out in outputs):
+            continue
+        started = str(job.get("started_at") or "")
+        title = job.get("title") or job.get("story") or "؟"
+        if started[:16].replace("T", " ") + "|" + str(title) \
+                in minute_title:
+            continue
+        detail = ""
+        if job.get("stale"):
+            detail = job.get("stale_note") or "عالقة"
+        elif job.get("error"):
+            detail = str(job["error"])[:120]
+        elif outputs:
+            detail = outputs[0]
+        entries.append({
+            "date": started[:16].replace("T", " ") if started
+                    else "؟",
+            "date_key": started[:10] if started else "",
+            "kind": "مهمة",
+            "title": title,
+            "status": _JOB_STATUS_AR.get(
+                job.get("status"),
+                _unknown_status(job.get("status"))),
+            "detail": detail,
+            "run_id": job.get("job_id") or "",
+            "started_at": started,
+            "outputs": outputs,
+            "stale": bool(job.get("stale")),
+            "source": "jobs",
+        })
+    return entries
+
+
+def _dedupe_entries(entries):
+    """تشغيل واحد = مدخل واحد (بند UX 4).
+
+    نفس التشغيل يكتب run-record وrun-log بنفس run_id (وبوقتين
+    بصيغتين: سجل بتوقيت القاهرة وrun-log بلا منطقة) فكان
+    يظهر مرتين في logs وjobs. يُبقى سجل التشغيل (فيه
+    المخرجات والحالة الختامية) وتُدمج مخرجات الآخر فيه.
+    """
+    rank = {"تشغيل": 0, "إنتاج": 1, "مهمة": 2, "تحليل": 3}
+    by_id = {}
+    kept = []
+    for entry in entries:
+        run_id = entry.get("run_id") or ""
+        if not run_id or run_id not in by_id:
+            if run_id:
+                by_id[run_id] = entry
+            kept.append(entry)
+            continue
+        first = by_id[run_id]
+        winner, loser = (entry, first) if rank.get(
+            entry.get("kind"), 9) < rank.get(
+            first.get("kind"), 9) else (first, entry)
+        for output in loser.get("outputs") or []:
+            if output not in (winner.get("outputs") or []):
+                winner.setdefault("outputs", []).append(output)
+        if winner is entry:
+            kept[kept.index(first)] = entry
+            by_id[run_id] = entry
+    return kept
+
+
+def collect_runs(runs_dir, today_only=False, limit=20, today=None,
+                 include_jobs=True, now=None):
     """اجمع التشغيلات (الأحدث أولًا). today_only يقصرها على اليوم.
 
     الحد يُقصّ عند 200 (بند 30) — فلا تُقرأ قائمة بلا سقف.
+    «اليوم» بتوقيت القاهرة لا توقيت الجهاز (الـVM على UTC،
+    فبين منتصف الليل و02:00 قاهرة كان logs يعرض أمس على أنه
+    اليوم). include_jobs يدمج مهام jobs.jsonl غير الممثلة
+    (توحيد الحالة — بند UX 4)؛ و«جارٍ» العالقة تُعلَّم.
     """
     if limit is not None and limit > READ_LIMIT:
         limit = READ_LIMIT
@@ -161,9 +314,14 @@ def collect_runs(runs_dir, today_only=False, limit=20, today=None):
             continue
         if e:
             entries.append(e)
+    if include_jobs:
+        entries.extend(_job_entries(runs_dir, entries, now=now))
+    entries = _dedupe_entries(entries)
+    _mark_stale(entries, now=now)
     entries.sort(key=lambda e: e["date"], reverse=True)
     if today_only:
-        day = (today or datetime.date.today()).isoformat()
+        day = (today or datetime.datetime.now(tz=CAIRO).date()
+               ).isoformat()
         entries = [e for e in entries if e["date_key"] == day]
     return entries[:limit] if limit else entries
 
@@ -223,6 +381,8 @@ def format_runs(entries):
     for e in entries:
         line = "%s — %s «%s» — %s" % (e["date"], e["kind"],
                                       e["title"], e["status"])
+        if e.get("stale"):
+            line += " ⚠ عالقة"
         if e["detail"]:
             line += " (%s)" % e["detail"]
         lines.append(line)

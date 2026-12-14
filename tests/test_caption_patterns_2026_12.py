@@ -34,7 +34,7 @@ from lib import story_templates
 
 
 class TestSyncFields(unittest.TestCase):
-    """النمط 1: atWord/impactWord/عنصر قائمة لا يُنطق → WARNING."""
+    """النمط 1: atWord/impactWord/عنصر قائمة لا يُنطق → تحذير عربي."""
 
     def test_diacritized_spoken_word_matches(self):
         # عربية مشكّلة أولًا: «الحَقُّ» المنطوقة تطابق «الحق».
@@ -56,7 +56,8 @@ class TestSyncFields(unittest.TestCase):
             [(w["field"], w["value"]) for w in warnings],
             [("impactWord", "الظلم"), ("list", "الغائب")])
         err = buf.getvalue()
-        self.assertIn("WARNING", err)
+        self.assertIn("تحذير:", err)
+        self.assertNotIn("WARNING", err)
         self.assertIn("impactWord", err)
         self.assertIn("الظلم", err)
         self.assertIn("المشهد 1", err)

@@ -6,7 +6,15 @@
 
 صفحة مولّدة تلقائيًا من `lib/help_ar.py` — لا تعدّلها يدويًا؛ أعد توليدها بـ `python3 scripts/gen_commands_ar.py --write`.
 
-الإدخالات: 202 (أوامر علوية وأوامر فرعية موثقة).
+الإدخالات: 203 (أوامر علوية وأوامر فرعية موثقة).
+
+## `today`
+
+لوحة اليوم في أمر واحد (قراءة فقط، بلا شبكة): حكم أول وفعل تالٍ واحد، القصة التالية في الطابور وحالتها، عوائق Veo وفيسبوك المعروفة محليًا (وما لا يُعرف محليًا يُسمّى كذلك)، دلتا الأرقام من آخر لقطتين، وتوصية ذاكرة الأداء — و--json العالمي وثيقة واحدة
+
+```sh
+python3 studio.py today
+```
 
 ## `status`
 
@@ -314,10 +322,10 @@ python3 studio.py queue validate
 
 ## `queue list`
 
-عرض قصص الطابور في الانتظار (قراءة فقط) — بلا ملف بعد يرشدك لإنشائه بأول قصة عبر queue add، والمسار الافتراضي runs/queue.md إن فرغ الإعداد
+عرض قصص الطابور في الانتظار (قراءة فقط) — أول 10 افتراضيًا وأولها معلَّم «التالي» مع حالة كل منصة، و--limit N لعدد آخر و--limit 0 للكل؛ بلا ملف بعد يرشدك لإنشائه بأول قصة عبر queue add، والمسار الافتراضي runs/queue.md إن فرغ الإعداد
 
 ```sh
-python3 studio.py queue list
+python3 studio.py queue list --limit 0
 ```
 
 ## `queue add`
@@ -578,7 +586,7 @@ python3 studio.py publish --video ~/workspace/videos/out.mp4 --title "العنو
 
 ## `version`
 
-إصدار studio الحالي + حالة البعيد من سجل المزامنة المحلي (بلا شبكة إجبارية — «غير معروفة» إن غاب السجل)؛ و--json العالمي وثيقة JSON واحدة
+إصدار studio الحالي + حالة التحديث بجملة بسيطة (آخر نسخة محفوظة على GitHub وخطوة التحقق من تحديث أحدث)؛ و--json العالمي وثيقة JSON واحدة
 
 ```sh
 python3 studio.py version
@@ -618,7 +626,7 @@ python3 studio.py instagram-auth
 
 ## `check`
 
-فحص جودة فيديو قبل النشر (المدة والصمت والصوت والمقاس والشعار والنص والمنطقة الآمنة) — PASS/FAIL؛ وإن فشل الصمت فالإصلاح بأمر fix-audio؛ ومع --captions <مجلد ASS> يدقّق أيضًا تشكيل الكابشن العربي (حروف متصلة، RTL صحيح، بلا U+FFFD، والتفاف الكلمات الطويلة)؛ ومع بيان مصدر (<فيديو>.manifest.json) يضيف تأكيدات تغطية المشاهد وحدودها الآمنة (حد داخل كلمة منطوقة = فشل) وصوت كل عبارة، ويطبع حالة البيان؛ وكل فحص يستخرج عيّنة سلوكية (3 لقطات + معاينة 3ث في runs/samples/<الفيديو>/) بلا أثر على النجاح/الفشل؛ ومع --avatar-image <صورة> يقارن نسبة أبعاد الفيديو بنسبة صورة الأفاتار (تحذير فقط، بلا أثر في كود الخروج — و--aspect-policy native/crop/pad/rotate)
+فحص جودة فيديو قبل النشر (المدة والصمت والصوت والمقاس والشعار والنص والمنطقة الآمنة) — PASS/FAIL؛ وإن فشل الصمت فالإصلاح بأمر fix-audio؛ ومع --captions <مجلد ASS> يدقّق أيضًا تشكيل الكابشن العربي (حروف متصلة، RTL صحيح، بلا U+FFFD، والتفاف الكلمات الطويلة)؛ ومع بيان مصدر (<فيديو>.manifest.json) يضيف تأكيدات تغطية المشاهد وحدودها الآمنة (حد داخل كلمة منطوقة = فشل) وصوت كل عبارة، ويطبع حالة البيان؛ والعيّنة السلوكية (3 لقطات + معاينة 3ث في runs/samples/<الفيديو>/) لا تُستخرج إلا بـ--samples صراحة وبعد الحكم، بلا أثر على النجاح/الفشل؛ ومع --quick الفحوصات الأساسية الست كاملة مع تخطي الاستشاري المكلف (إيقاع/جودة صوت/تشابه)؛ ونتيجة الفحص تُحفظ في كاش بصمة خارج المستودع فيرجع الفحص الثاني لملف لم يتغير فورًا، و--no-cache يعطّل الكاش؛ ومع --avatar-image <صورة> يقارن نسبة أبعاد الفيديو بنسبة صورة الأفاتار (تحذير فقط، بلا أثر في كود الخروج — و--aspect-policy native/crop/pad/rotate)
 
 ```sh
 python3 studio.py check --video ~/workspace/videos/out.mp4
@@ -1050,7 +1058,7 @@ python3 studio.py team export
 
 ## `routines`
 
-سجل وقوعات الروتينات: routines ledger يعرض سطور السجل، وroutines missed يلخّص الوقوعات الفائتة
+سجل مواعيد الروتينات: routines ledger يعرض سطور السجل بحالة وسبب مفهومين، وroutines missed يلخّص المواعيد الفائتة بلغة بسيطة («لا شيء» إن لم يفت موعد)
 
 ```sh
 python3 studio.py routines ledger
@@ -1306,7 +1314,7 @@ python3 studio.py skillgen --check
 
 ## `groups`
 
-مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ185 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)
+مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ188 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)، والأوامر التجريبية معلَّمة «(تجريبي)» في العرض وفي JSON
 
 ```sh
 python3 studio.py groups list
@@ -1450,7 +1458,7 @@ python3 studio.py ops status
 
 ## `help-ar`
 
-هذه المساعدة بالعربية — كل أمر ووظيفته ومثال عليه؛ ومع اسم أمر (help-ar daily) مساعدة ذلك الأمر وحده
+هذه المساعدة بالعربية — افتراضيًا ملخص (أوامر البداية + المجموعات الثماني)، ومع --all كل أمر ووظيفته ومثال عليه، ومع اسم أمر (help-ar daily) مساعدة ذلك الأمر وحده
 
 ```sh
 python3 studio.py help-ar daily
@@ -1512,7 +1520,7 @@ python3 studio.py metrics-board pre-upload
 python3 studio.py board list --state doing
 ```
 
-## `run-policy`
+## `run-policy (تجريبي)`
 
 سياسات تشغيل غير مراقب: attendance فصل الموافقة عن الإجابة بقاعدة ثابتة مسجلة، exit-code عقد مستقر، retry تصنيف عابر/دائم بانتظار متصاعد، trust-check جذور موثوقة، url-check قائمة سماح مضيفين دقيقة، spill حد نتيجة أداة مع سكب الكامل، autonomy سلّم استقلالية مكتسبة، turn-summary
 
@@ -1528,7 +1536,7 @@ python3 studio.py run-policy attendance --kind approval --attendance auto
 python3 studio.py governance policy-check --file rules.json --tool publish --subjects bot=ناشر,role=محرر
 ```
 
-## `flow-graph`
+## `flow-graph (تجريبي)`
 
 رسم حالة تصريحي محلي: validate فحص تجميع (مدخل/أهداف/مخفّضات)، run تشغيل بخطوات فائقة وقنوات بمخفّضات دمج وحواف شرطية وتفريع send فوق قائمة، resume استئناف مقاطعة بشرية بقيمة، history نقاط حفظ الخيط، fork سفر زمني بتفرّع من خطوة — بلا شبكة وبلا تنفيذ أوامر
 
@@ -1536,7 +1544,7 @@ python3 studio.py governance policy-check --file rules.json --tool publish --sub
 python3 studio.py flow-graph run --spec graph.json --thread t1 --input '{"items":[1,2]}'
 ```
 
-## `agent-ui`
+## `agent-ui (تجريبي)`
 
 أنماط واجهة وكيلة: events فحص تدفق أحداث وكيل-مستخدم وإعادة بناء الحالة، diff/apply دلتا حالة مشتركة، spec تحقق واجهة توليدية ضد كتالوج مكونات مسجلة فقط، context سياق قابل للقراءة بصلاحية زمنية، trajectories اقتراحات مهارات من مسارات ناجحة متكررة بأدلة لمراجعة بشرية، suggestions رقائق من الحالة والإجراءات المتاحة، protocol فحص تدفق AG-UI الرسمي (31 نوعًا بالمعرفات ونتائج success/interrupt/cancelled ونموذج معالجة المجهول/المشوّه)، patch دلتا RFC 6902 ذرية، run-input تحقق مدخل التشغيل، resume-check تغطية المقاطعات، capabilities إعلان قدرات، version تفاوض إصدار، usage محاسبة رموز، messages مصالحة لقطة رسائل، downgrade تخفيض بلا اختراع معنى، sse إطارات نقل
 
@@ -1544,7 +1552,7 @@ python3 studio.py flow-graph run --spec graph.json --thread t1 --input '{"items"
 python3 studio.py agent-ui events --file run-events.jsonl
 ```
 
-## `mcp-kit`
+## `mcp-kit (تجريبي)`
 
 أنماط MCP محلية: discover بيان اكتشاف server/discover بتلميحات أدوات (قراءة/تدمير/تكرار/عالم مفتوح)، resource-match قوالب موارد URI بمتغيرات، prompt قوالب بوسائط معلنة فقط، elicitation-check مخطط استنباط مقيد بلا أسرار أبدًا، paginate ترقيم بمؤشر معتم، structured-check محتوى مهيكل ضد مخطط خرج، list-diff فرق قوائم لإشعار list_changed
 
@@ -1552,7 +1560,7 @@ python3 studio.py agent-ui events --file run-events.jsonl
 python3 studio.py mcp-kit discover
 ```
 
-## `boundary`
+## `boundary (تجريبي)`
 
 سياسة حدود بسياق كامل: check قرار forbid قبل permit فشل مغلق مع قاعدة الرفض مسماة، what-if محاكاة قواعد مرشحة على حالات قبل اعتمادها، endpoint-check فحص نقطة نهاية وكيل (خاص مرفوض إلا بقائمة سماح دقيقة وعنوان اعتماد سحابة مرفوض دائمًا)، classify تصنيف أداة والمجهولة كتابة
 
@@ -1560,7 +1568,7 @@ python3 studio.py mcp-kit discover
 python3 studio.py boundary check --file rules.json --context tool=publish,initiator=routine
 ```
 
-## `routine-guard`
+## `routine-guard (تجريبي)`
 
 حارس روتينات مجدولة: add/list/record/enable/disable — أرضية فاصل 15 دقيقة وسقف 20 روتينًا مفعّلًا و10 إخفاقات متتالية تطفئ الروتين حتى إعادة تفعيل بشرية
 

@@ -115,10 +115,23 @@ class TestBoard(unittest.TestCase):
         self.assertEqual(board["tiktok"]["followers"], 12)
         self.assertEqual(board["tiktok"]["likes"], 76)
         text = mb.format_board(board)
+        # سطر الحكم أولًا (UX 2026-12-14) وحقول فيسبوك عربية.
+        self.assertTrue(text.startswith("الحكم: 3 من 3 منصات"))
+        self.assertIn("مشاهدات فيسبوك (7 أيام) 7,396", text)
         self.assertIn("لوحة الأرقام الموحدة", text)
-        self.assertIn("follower_count: 262", text)
+        self.assertIn("عدد المتابعين: 262", text)
+        self.assertNotIn("follower_count", text)
         self.assertIn("7,396", text)
         self.assertIn("12 متابع", text)
+
+    def test_verdict_none_available_and_unknown_field_kept(self):
+        board = {"youtube": {"available": False},
+                 "facebook": {"available": False},
+                 "tiktok": {"available": False}}
+        self.assertIn("لا أرقام اليوم", mb.verdict_line(board))
+        self.assertEqual(mb.fb_field_label("views"), "المشاهدات")
+        self.assertEqual(mb.fb_field_label("mystery_field"),
+                         "mystery_field")
 
     def test_unavailable_sections_named_not_invented(self):
         def runner(argv):

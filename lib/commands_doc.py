@@ -33,8 +33,9 @@ def render_commands_md(commands=None):
              "",
              "الإدخالات: %d (أوامر علوية وأوامر فرعية موثقة)."
              % len(commands), ""]
+    from lib import command_groups
     for cmd, desc, example in commands:
-        lines.append("## `%s`" % cmd)
+        lines.append("## `%s`" % command_groups.display_name(cmd))
         lines.append("")
         lines.append(desc)
         lines.append("")

@@ -525,7 +525,7 @@ class TestHermesSchemaAndHelp(_MainMixin):
             self.assertEqual(rc, 0)
             doc = json.loads(out)
             names = [c["name"] for c in doc["commands"]]
-            self.assertEqual(len(names), 187)
+            self.assertEqual(len(names), 188)
             self.assertEqual(len(names), len(set(names)))
             for want in ("clip-rank", "round-state",
                          "caption-templates"):
@@ -541,13 +541,13 @@ class TestHermesSchemaAndHelp(_MainMixin):
             cfg = _cfg(td)
             buf = io.StringIO()
             with mock.patch.object(
-                    sys, "argv", ["studio.py", "--help"]), \
+                    sys, "argv",
+                    ["studio.py", "help-ar", "--all"]), \
                     mock.patch.object(studio, "load_config",
                                       return_value=cfg), \
                     redirect_stdout(buf):
-                with self.assertRaises(SystemExit) as ctx:
-                    studio.main()
-            self.assertEqual(ctx.exception.code, 0)
+                rc = studio.main()
+            self.assertEqual(rc, 0)
             out = buf.getvalue()
             for want in ("clip-rank", "round-state",
                          "caption-templates"):

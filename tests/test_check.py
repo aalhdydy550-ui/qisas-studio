@@ -300,7 +300,8 @@ class TestSampleVideo(unittest.TestCase):
             video = os.path.join(td, "v.mp4")
             _make_video(video, duration=12)
             out_dir = os.path.join(td, "samples", "v")
-            sample = check_lib.sample_video(video, out_dir)
+            sample = check_lib.sample_video(video, out_dir,
+                                        allow_write=True)
             self.assertEqual(len(sample["frames"]), 3)
             for frame in sample["frames"]:
                 self.assertTrue(os.path.isfile(frame), frame)
@@ -314,7 +315,8 @@ class TestSampleVideo(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(check_lib.CheckError):
                 check_lib.sample_video(os.path.join(td, "nope.mp4"),
-                                       os.path.join(td, "out"))
+                                       os.path.join(td, "out"),
+                                       allow_write=True)
 
 
 

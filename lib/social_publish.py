@@ -1142,12 +1142,12 @@ def _wait_ig_container_ready(media_id, token, timeout=IG_READY_TIMEOUT,
             return True
         if code == "ERROR":
             raise SocialPublishError(
-                "معالجة حاوية Instagram فشلت (status_code=ERROR): %s"
+                "معالجة حاوية Instagram فشلت (رمز الحالة: خطأ): %s"
                 % str(resp)[:200])
         if time.time() >= deadline:
             raise SocialPublishError(
                 "انتهت مهلة انتظار جاهزية حاوية Instagram (%d ثانية) "
-                "— الحالة الأخيرة: %s" % (timeout, code))
+                "— الحالة الأخيرة: %s" % (timeout, code or "غير معروفة"))
         time.sleep(poll_seconds)
 
 

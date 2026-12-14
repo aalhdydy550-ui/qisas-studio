@@ -316,10 +316,11 @@ def canary_check(golden_path=None, reader=None, verify_reader=None):
                      "reported": {"state": "published"}},
                     facebook_reader=fb_reader)
     if result.get("status") != "verified":
+        from lib import state_unify as _su
         return {"ok": False, "golden_path": path,
                 "reason": "الكناري فشل: التحقق من الملف الذهبي "
-                          "رجع %s — %s"
-                          % (result.get("status"),
+                          "رجع بحالة %s — %s"
+                          % (_su.status_label(result.get("status")),
                              result.get("reason") or "بلا تفاصيل")}
     return {"ok": True, "golden_path": path,
             "bytes": len(text.encode("utf-8")), "chars": len(text),

@@ -163,8 +163,12 @@ class TestCommandsDoc(unittest.TestCase):
 
     def test_doc_covers_every_entry(self):
         rendered = commands_doc.render_commands_md()
+        from lib import command_groups
         for cmd, _desc, example in help_ar.COMMANDS:
-            self.assertIn("## `%s`" % cmd, rendered)
+            # العنوان باسم العرض: التجريبي معلَّم «(تجريبي)».
+            self.assertIn("## `%s`"
+                          % command_groups.display_name(cmd),
+                          rendered)
             self.assertIn(example, rendered)
 
 

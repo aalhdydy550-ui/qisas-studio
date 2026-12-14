@@ -363,6 +363,87 @@ def publish_summary(entries):
     return summary
 
 
+# --- عرض الطابور بحد افتراضي (تحسينات UX 2026-12-14) ---
+# `queue list` كان يطبع الطابور كله (67 قصة حيًا) بلا علامة
+# على التالية وبلا حالة منصات. الآن: افتراضي 10، و0 = الكل،
+# وأول عنصر «التالي»، وحالة كل منصة بالعربية إن توفرت.
+
+DEFAULT_LIST_LIMIT = 10
+PLATFORM_LABELS_AR = {"facebook": "فيسبوك", "youtube": "يوتيوب",
+                      "tiktok": "تيك توك", "instagram": "إنستغرام"}
+STATUS_LABELS_AR = {"pending": "معلق", "published": "منشور",
+                    "failed": "فاشل", "skipped": "متخطى"}
+
+
+def list_entries(entries, limit=DEFAULT_LIST_LIMIT):
+    """اقطع قائمة الانتظار لحد العرض — دالة نقية قراءة فقط.
+
+    limit: عدد معروض (الافتراضي 10)؛ 0 أو None = الكل؛
+    سالب أو غير عددي يرفع QueueError. يرجع {entries (المعروضة،
+    أولها يحمل is_next=True), total, shown, hidden, limit}.
+    """
+    entries = list(entries or [])
+    if limit is None:
+        limit = 0
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise QueueError("حد العرض يجب أن يكون عددًا صحيحًا "
+                         "(0 = الكل) — وصل: %s" % (limit,))
+    if limit < 0:
+        raise QueueError("حد العرض لا يكون سالبًا (0 = الكل) — "
+                         "وصل: %d" % limit)
+    shown = entries if limit == 0 else entries[:limit]
+    shown = [dict(e, is_next=(i == 0))
+             for i, e in enumerate(shown)]
+    return {"entries": shown, "total": len(entries),
+            "shown": len(shown),
+            "hidden": len(entries) - len(shown), "limit": limit}
+
+
+def _publish_label(entry):
+    """حالة منصات عنصر بالعربية — أو '' إن لا حالات متوفرة.
+
+    الكل معلق يُختصر «لم يُنشر على أي منصة بعد» بدل أربعة
+    «معلق»؛ وأي حالة أخرى تُسمّى لكل منصة.
+    """
+    publish = entry.get("publish")
+    if not isinstance(publish, dict) or not publish:
+        return ""
+    statuses = {p: publish.get(p, DEFAULT_PUBLISH_STATUS)
+                for p in PUBLISH_PLATFORMS}
+    if all(s == DEFAULT_PUBLISH_STATUS for s in statuses.values()):
+        return "لم يُنشر على أي منصة بعد"
+    return "، ".join(
+        "%s: %s" % (PLATFORM_LABELS_AR[p],
+                    STATUS_LABELS_AR.get(statuses[p], statuses[p]))
+        for p in PUBLISH_PLATFORMS)
+
+
+def format_queue_list(entries, limit=DEFAULT_LIST_LIMIT,
+                      queue_path=None):
+    """نص `queue list`: حد افتراضي 10، «التالي» أولًا، حالة
+    كل منصة، وسطر بما خُفي وكيف يُعرض الكل (--limit 0)."""
+    page = list_entries(entries, limit=limit)
+    if not page["total"]:
+        return "الطابور فارغ — لا قصص في الانتظار."
+    where = " — %s" % queue_path if queue_path else ""
+    if page["hidden"]:
+        lines = ["قصص في الانتظار (عرض %d من %d)%s:"
+                 % (page["shown"], page["total"], where)]
+    else:
+        lines = ["قصص في الانتظار (%d)%s:" % (page["total"], where)]
+    for entry in page["entries"]:
+        mark = "▶ التالي: " if entry.get("is_next") else "  "
+        label = _publish_label(entry)
+        lines.append("%s%d. %s%s"
+                     % (mark, entry.get("number"),
+                        entry.get("title", ""),
+                        " [%s]" % label if label else ""))
+    if page["hidden"]:
+        lines.append("… و%d قصة أخرى مخفية — اعرض الكل بـ "
+                     "`queue list --limit 0`" % page["hidden"])
+    return "\n".join(lines)
+
+
 def _resolve_story_index(story_index, embed_fn):
     """حلّ فهرس التشابه لخطاف add_story — أو None إن لم يوجد.
 

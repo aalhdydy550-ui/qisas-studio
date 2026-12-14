@@ -208,7 +208,7 @@ def list_decisions(runs_dir=None, status=None):
     """
     if status is not None and status not in ("pending", "resolved"):
         raise PendingTrackerError(
-            "حالة غير صالحة: %s (المسموح: pending/resolved)"
+            "حالة غير صالحة: %s (المسموح: معلّق pending أو محسوم resolved)"
             % status)
     tracker = load_tracker(runs_dir)
     items = [dict(item) for item in tracker["items"]]

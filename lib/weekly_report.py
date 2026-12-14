@@ -77,15 +77,21 @@ def format_perf(records):
     lines = ["ذاكرة الأداء: عينة %d فيديو" % sug["sample"]]
     if sug.get("warning"):
         lines.append("⚠ " + sug["warning"])
+    if sug.get("confidence_note"):
+        lines.append(sug["confidence_note"])
     for item in sug["suggestions"]:
         lines.append("- " + item)
     if sug.get("note"):
         lines.append(sug["note"])
+    if sch.get("confidence_note"):
+        lines.append(sch["confidence_note"])
     if sch["suggested_hours"]:
         for cand in sch["suggested_hours"]:
             lines.append("- موعد مرشح: الساعة %d (عينة %d، "
-                         "وسيط %.1f) — اقتراح فقط"
-                         % (cand["hour"], cand["n"], cand["median"]))
+                         "وسيط %.1f، %s) — اقتراح فقط لا حكم"
+                         % (cand["hour"], cand["n"], cand["median"],
+                            cand.get("confidence_label_ar")
+                            or "ثقة غير مقاسة"))
     elif sch.get("note"):
         lines.append(sch["note"])
     return "\n".join(lines)

@@ -33,6 +33,7 @@ __all__ = [
     "today_cairo",
     "now_cairo_iso",
     "build_brief",
+    "build_brief_from_runs",
     "is_empty",
     "render_brief",
     "make_server_card",
@@ -303,3 +304,99 @@ def pause_brief(brief):
     """يوقف موجزًا (لا يحذفه) — الموجزات الأخرى متوقفة لا محذوفة."""
     brief["status"] = "paused"
     return brief
+
+def build_brief_from_runs(runs_dir, date=None, now=None):
+    """موجز مبني من مصادر الحالة الموحدة — لا فارغًا أبدًا
+    في يوم فيه نشاط (بند UX 4).
+
+    كان `brief show` يبني build_brief() بلا أي مدخلات فخرج
+    فارغًا حتى في أيام النشر. هنا:
+    - your_day: تشغيلات/تحليلات اليوم (logs الموحد، شاملًا
+      مهام jobs.jsonl)؛ وإن لم يبدأ اليوم بعد (فجرًا) تُعرض
+      أحدث أيام النشاط موسومة بتاريخها بدل الفراغ.
+    - needs_you: «جارٍ» العالقة بعد المهلة + الفاشلة/
+      المتعطلة الحديثة (آخر 3 أيام) — ما يحتاج قرار مالك.
+    - routines: وقوعات سجل الروتينات لليوم المعروض.
+    - important_emails: بلا مصدر محلي — تبقى فارغة صراحة.
+    قراءة فقط؛ التسليم/الحالة كما هما (deliver_brief).
+    """
+    from lib import job_registry, runlog
+    day = date or today_cairo()
+    entries = runlog.collect_runs(runs_dir, today_only=False,
+                                  limit=200, now=now)
+    shown_day = day
+    day_entries = [e for e in entries
+                   if e.get("date_key") == day]
+    if not day_entries and entries:
+        shown_day = entries[0].get("date_key") or day
+        day_entries = [e for e in entries
+                       if e.get("date_key") == shown_day]
+    your_day = []
+    for entry in day_entries[:12]:
+        detail = entry.get("detail") or ""
+        if shown_day != day:
+            detail = ("آخر نشاط %s%s" % (
+                shown_day, (" — " + detail) if detail else ""))
+        your_day.append({
+            "id": "day-%s-%s" % (shown_day,
+                                 entry.get("run_id")
+                                 or entry.get("title")),
+            "title": "%s «%s» — %s" % (
+                entry.get("kind"), entry.get("title"),
+                entry.get("status")),
+            "detail": detail,
+            "source": "logs",
+        })
+    needs_you = []
+    for entry in entries:
+        if entry.get("stale"):
+            needs_you.append({
+                "id": "stale-%s" % (entry.get("run_id")
+                                    or entry.get("title")),
+                "title": "تشغيل عالق «%s»" % entry.get("title"),
+                "detail": entry.get("detail") or "",
+                "source": "logs",
+            })
+        elif entry.get("status") in ("فشل", "تعطّل") and \
+                entry.get("date_key", "") >= _days_ago(day, 3):
+            needs_you.append({
+                "id": "failed-%s" % (entry.get("run_id")
+                                     or entry.get("title")),
+                "title": "%s فاشل «%s»" % (entry.get("kind"),
+                                           entry.get("title")),
+                "detail": entry.get("detail") or "",
+                "source": "logs",
+            })
+        if len(needs_you) >= 8:
+            break
+    routines = []
+    try:
+        ledger = job_registry.read_routine_ledger(runs_dir)
+    except Exception:
+        ledger = []
+    for record in ledger:
+        if str(record.get("ts") or "")[:10] != shown_day:
+            continue
+        routines.append({
+            "id": "routine-%s-%s" % (record.get("routine"),
+                                     record.get("ts")),
+            "title": "%s — %s" % (record.get("routine"),
+                                  record.get("state")),
+            "detail": str(record.get("reason") or ""),
+            "source": "routines.ledger",
+        })
+    brief = build_brief(date=day, needs_you=needs_you,
+                        your_day=your_day, routines=routines[:12])
+    brief["shown_day"] = shown_day
+    return brief
+
+
+def _days_ago(day, days):
+    """تاريخ قبل `days` من يوم ISO — للمقارنة النصية."""
+    from datetime import date as _date, timedelta
+    try:
+        base = _date.fromisoformat(day)
+    except ValueError:
+        return day
+    return (base - timedelta(days=days)).isoformat()
+

@@ -135,6 +135,32 @@ class TestPerfMemory(unittest.TestCase):
         self.assertTrue(report["suggestions"])
         self.assertIn("عينة 4", report["suggestions"][0])
 
+    def test_suggest_units_and_sample_sizes(self):
+        # وحدة + حجم عينة كل شريحة والكلية (UX 2026-12-14).
+        records = ([_rec(day=d, views=1000,
+                         hook="صدمة واحدة قصيرة")
+                    for d in range(1, 5)]
+                   + [_rec(day=d, views=100,
+                           hook=" ".join(["كلمة"] * 15))
+                      for d in range(5, 9)])
+        report = pm.suggest(records)
+        self.assertEqual(report["unit"], "مشاهدة/يوم")
+        self.assertIn("مشاهدة/يوم", report["suggestions"][0])
+        self.assertIn("عينة 4 سجلات", report["suggestions"][0])
+        self.assertIn("عينة كلية 8 سجلات",
+                      report["suggestions"][0])
+        text = pm.format_suggest(report)
+        self.assertTrue(text.startswith(
+            "ذاكرة الأداء: عينة 8 سجلات، وحدة المقارنة مشاهدة/يوم"))
+
+    def test_suggest_raw_unit_without_measured_at(self):
+        records = [_rec(day=d, views=100) for d in range(1, 9)]
+        for rec in records:
+            del rec["measured_at"]
+        report = pm.suggest(records)
+        self.assertIn("خام", report["unit"])
+        self.assertIn("الوحدة:", report["note"])
+
     def test_schedule_keeps_current_without_evidence(self):
         records = [_rec(day=d, hour=20, views=100)
                    for d in range(1, 13)]

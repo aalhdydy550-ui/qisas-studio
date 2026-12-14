@@ -149,9 +149,72 @@ def quota_status(cap=DEFAULT_DAILY_QUOTA_CAP, path=None, now=None):
 
 # --- تحليل يوتيوب قبل الرفع --------------------------------------
 
-def summarize_channel(channel):
+# حد العمر الأدنى لعرض معدل مشاهدات/يوم (عيب تجربة 2026-12-14):
+# فيديو عمره دقائق كان يظهر «100.0/يوم» لأن المعدل يُستقرأ من
+# أرضية عمر صغيرة — رقم مضلل يُقرأ حكمًا. قبل اكتمال يوم كامل
+# المعدل استقراء لا قياس، فيُعلَّم الفيديو «حديث» ويُحجب المعدل
+# (views_per_day=None) حتى يستقر.
+MIN_RATE_AGE_HOURS = 24.0
+
+
+def video_age_hours(published_at, now=None):
+    """عمر فيديو بالساعات من published_at ISO — أو None إن
+    غاب/فسد التاريخ (عمر مجهول لا يُخترع)."""
+    text = str(published_at or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return max(0.0, (moment - dt).total_seconds() / 3600.0)
+
+
+def _rate_fields(video, now=None):
+    """حقول معدل فيديو: views_per_day محجوبًا للحديث/المجهول.
+
+    يرجع {views_per_day, fresh, age_hours, rate_note}: حديث
+    (عمره < MIN_RATE_AGE_HOURS) أو عمره مجهول ⇒ المعدل None
+    وملاحظة عربية تشرح الحجب — لا رقم مستقرأ مضلل أبدًا.
+    """
+    age = video_age_hours(video.get("published_at"), now)
+    if age is None:
+        return {"views_per_day": None, "fresh": False,
+                "age_hours": None,
+                "rate_note": "عمر الفيديو غير معروف — المعدل/يوم "
+                             "لا يُعرض بلا تاريخ نشر"}
+    if age < MIN_RATE_AGE_HOURS:
+        return {"views_per_day": None, "fresh": True,
+                "age_hours": round(age, 1),
+                "rate_note": "حديث (عمره %.1f ساعة) — المعدل/يوم "
+                             "غير مستقر بعد، يُعرض بعد %d ساعة"
+                             % (age, int(MIN_RATE_AGE_HOURS))}
+    return {"views_per_day": video.get("views_per_day"),
+            "fresh": False, "age_hours": round(age, 1),
+            "rate_note": ""}
+
+
+def rate_label(entry):
+    """نص معدل فيديو للعرض: «N/يوم» أو تعليم الحديث/المجهول."""
+    if entry.get("views_per_day") is not None:
+        return "%s/يوم" % entry["views_per_day"]
+    if entry.get("fresh"):
+        return "حديث — المعدل/يوم غير مستقر بعد"
+    return entry.get("rate_note") or "المعدل/يوم غير متاح"
+
+
+def summarize_channel(channel, now=None):
     """ملخص قناة من نتيجة yt_official.channel: أحدث فيديو
-    ومعدله، وسيط المشاهدات، والشواذ (≥2× الوسيط)."""
+    ومعدله، وسيط المشاهدات، والشواذ (≥2× الوسيط).
+
+    معدل الفيديو الحديث (<24 ساعة) محجوب ومعلَّم «حديث»
+    (انظر MIN_RATE_AGE_HOURS) — في الأحدث والشواذ معًا.
+    """
     videos = channel.get("latest_videos") or []
     views = [v.get("views") or 0 for v in videos]
     median = statistics.median(views) if views else None
@@ -160,26 +223,30 @@ def summarize_channel(channel):
         for v in videos:
             mult = (v.get("views") or 0) / median
             if mult >= 2:
-                outliers.append({
+                entry = {
                     "title": v.get("title") or "",
                     "views": v.get("views") or 0,
-                    "views_per_day": v.get("views_per_day"),
                     "multiplier": round(mult, 2),
-                    "url": v.get("url") or ""})
+                    "url": v.get("url") or ""}
+                entry.update(_rate_fields(v, now))
+                outliers.append(entry)
         outliers.sort(key=lambda o: -o["multiplier"])
     latest = videos[0] if videos else None
+    latest_entry = None
+    if latest:
+        latest_entry = {
+            "title": latest.get("title") or "",
+            "views": latest.get("views") or 0,
+            "published_at": latest.get("published_at") or "",
+            "url": latest.get("url") or ""}
+        latest_entry.update(_rate_fields(latest, now))
     return {
         "title": channel.get("title") or "",
         "handle": channel.get("handle") or "",
         "subscribers": channel.get("subscribers"),
         "video_count": channel.get("video_count"),
         "total_views": channel.get("total_views"),
-        "latest_video": ({
-            "title": latest.get("title") or "",
-            "views": latest.get("views") or 0,
-            "views_per_day": latest.get("views_per_day"),
-            "published_at": latest.get("published_at") or "",
-            "url": latest.get("url") or ""} if latest else None),
+        "latest_video": latest_entry,
         "median_views_latest": median,
         "outliers": outliers[:3],
         "quota_units": channel.get("quota_units"),
@@ -226,7 +293,7 @@ def pre_upload_summary(channel=None, client=None,
                 "reason": "غير متاح: %s" % e, "quota": status}
     units = int(result.get("quota_units") or CHANNEL_COST)
     ledger_record(units, "pre-upload-channel", ledger_path, now)
-    summary = summarize_channel(result)
+    summary = summarize_channel(result, now=now)
     summary.update({"available": True, "source": "youtube",
                     "quota": quota_status(cap, ledger_path, now)})
     return summary
@@ -240,16 +307,18 @@ def format_pre_upload(summary):
                 summary.get("subscribers"), summary.get("video_count"))]
     latest = summary.get("latest_video")
     if latest:
-        lines.append("- أحدث فيديو: %s | %s مشاهدة | %s/يوم"
+        # الحديث يُعلَّم ولا يُعرض له معدل مستقرأ مضلل.
+        lines.append("- أحدث فيديو: %s | %s مشاهدة | %s"
                      % (latest["title"], latest["views"],
-                        latest["views_per_day"]))
+                        rate_label(latest)))
     if summary.get("median_views_latest") is not None:
         lines.append("- وسيط مشاهدات الأحدث: %s"
                      % summary["median_views_latest"])
     for o in summary.get("outliers") or []:
-        lines.append("- شاذ ×%s: %s (%s مشاهدة، %s/يوم)"
+        lines.append("- فيديو طفرة (أعلى بكثير من المعتاد) ×%s: "
+                         "%s (%s مشاهدة، %s)"
                      % (o["multiplier"], o["title"], o["views"],
-                        o["views_per_day"]))
+                        rate_label(o)))
     q = summary.get("quota") or {}
     lines.append("- حصة اليوم: %s/%s وحدة (سقف الاستوديو)"
                  % (q.get("used_today"), q.get("studio_cap")))
@@ -305,6 +374,36 @@ def facebook_section(page_id=None, runner=None,
             "insights": payload}
 
 
+# أسماء حقول رؤى فيسبوك بالعربية (تحسينات UX 2026-12-14):
+# الحقل الخام (follower_count…) لا يعني شيئًا للقارئ — يُعرض
+# الاسم العربي، والحقل غير المعروف يبقى باسمه الخام صراحةً
+# بدل ترجمة مخترعة.
+FB_FIELD_LABELS_AR = {
+    "follower_count": "عدد المتابعين",
+    "followers": "المتابعون",
+    "new_followers": "متابعون جدد",
+    "views": "المشاهدات",
+    "unique_viewers": "مشاهدون فريدون",
+    "engagement_including_clicks": "التفاعل شامل النقرات",
+    "engagement": "التفاعل",
+    "reach": "الوصول",
+    "impressions": "مرات الظهور",
+    "page_views": "مشاهدات الصفحة",
+    "reactions": "التفاعلات",
+    "comments": "التعليقات",
+    "shares": "المشاركات",
+    "clicks": "النقرات",
+    "watch_time": "وقت المشاهدة",
+    "minutes_viewed": "دقائق المشاهدة",
+    "earnings": "الأرباح",
+}
+
+
+def fb_field_label(field):
+    """الاسم العربي لحقل رؤى فيسبوك — أو الخام إن لم يُعرف."""
+    return FB_FIELD_LABELS_AR.get(str(field or ""), str(field or "?"))
+
+
 def _fb_lines(section):
     if not section.get("available"):
         return ["فيسبوك: %s" % section.get("reason", "غير متاح")]
@@ -324,12 +423,13 @@ def _fb_lines(section):
                 value = metric.get("value")
             if value is None:
                 value = "غير متاح (%s)" % metric.get("availability", "?")
-            lines.append("- %s: %s" % (metric.get("field", "?"), value))
+            lines.append("- %s: %s"
+                         % (fb_field_label(metric.get("field")), value))
             shown += 1
     if not shown:  # شكل آخر: أرقام مباشرة في القاموس
         for key, value in insights.items():
             if isinstance(value, (int, float)) and shown < 12:
-                lines.append("- %s: %s" % (key, value))
+                lines.append("- %s: %s" % (fb_field_label(key), value))
                 shown += 1
     if not shown:
         lines.append("- غير متاح: لا مقاييس في مخرجات facebook-cli")
@@ -425,8 +525,65 @@ def build_board(channel=None, fb_page_id=None,
     return board
 
 
+def _count_label(n, one, two, few, many):
+    """«N اسم» بصيغة عربية: 1/2/3–10/11+."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return "%s %s" % (n, many)
+    if n == 1:
+        return "%s واحد" % one
+    if n == 2:
+        return two
+    if 3 <= n <= 10:
+        return "%s %s" % (_fmt_num(n), few)
+    return "%s %s" % (_fmt_num(n), many)
+
+
+def verdict_line(board):
+    """سطر الحكم الأول للوحة (تحسينات UX 2026-12-14).
+
+    حكم واحد قبل التفاصيل: تنبيه التراجع إن وُجد، وإلا كم
+    منصة متاحة وأهم أرقامها (مشاهدات فيسبوك 7 أيام، مشتركو
+    يوتيوب، متابعو تيك توك) — من اللوحة نفسها فقط، بلا رقم
+    مخترع: الغائب لا يُذكر.
+    """
+    decline = board.get("decline") or {}
+    alerts = decline.get("alerts") or []
+    if alerts:
+        return "الحكم: ⚠ %s" % alerts[0]
+    sections = [board.get(k) or {}
+                for k in ("youtube", "facebook", "tiktok")]
+    available = sum(1 for s in sections if s.get("available"))
+    if not available:
+        return ("الحكم: لا أرقام اليوم — المنصات الثلاث بلا "
+                "بيانات، والأسباب أسفل.")
+    bits = []
+    fb_views = extract_views(board).get("facebook_views_7d")
+    if fb_views is not None:
+        bits.append("مشاهدات فيسبوك (7 أيام) %s" % _fmt_num(fb_views))
+    yt = board.get("youtube") or {}
+    if yt.get("available") and yt.get("subscribers") is not None:
+        bits.append("يوتيوب %s" % _count_label(
+            yt["subscribers"], "مشترك", "مشتركان", "مشتركين",
+            "مشتركًا"))
+    tt = board.get("tiktok") or {}
+    if tt.get("available") and tt.get("followers") is not None:
+        bits.append("تيك توك %s" % _count_label(
+            tt["followers"], "متابع", "متابعان", "متابعين",
+            "متابعًا"))
+    head = "الحكم: %d من 3 منصات متاحة" % available
+    if bits:
+        head += " — " + "، ".join(bits)
+    if decline.get("has_basis"):
+        head += "؛ لا تراجع أسبوعي فوق الحد."
+    return head + "."
+
+
 def format_board(board):
-    lines = ["لوحة الأرقام الموحدة — %s"
+    # سطر الحكم أولًا (UX): القارئ يعرف الخلاصة قبل التفاصيل.
+    lines = [verdict_line(board),
+             "لوحة الأرقام الموحدة — %s"
              % str(board.get("generated_at", ""))[:10], ""]
     lines.append(format_pre_upload(board.get("youtube") or {}))
     lines.append("")

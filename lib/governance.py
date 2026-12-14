@@ -133,8 +133,10 @@ class AccessRequests:
         for req in data["requests"]:
             if req["id"] == req_id:
                 if req["status"] != "pending":
-                    raise GovernanceError("الطلب %s محسوم أصلًا (%s)"
-                                          % (req_id, req["status"]))
+                    from lib import state_unify as _su
+                    raise GovernanceError(
+                        "الطلب %s محسوم أصلًا (حالته: %s)"
+                        % (req_id, _su.status_label(req["status"])))
                 stamp = int(now if now is not None else time.time())
                 req["status"] = "approved" if approve else "denied"
                 req["decided_by"] = decided_by

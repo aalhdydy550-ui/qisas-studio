@@ -127,6 +127,64 @@ def decide_path(slot, balance_units):
                            % (balance_units, VEO_MIN_BALANCE))
 
 
+_FILLER_PROMPT_RE = re.compile(r"^مشهد \d+ من قصة «.+»$")
+_NOTE_META_RE = re.compile(
+    r"(النص:\s*queue/\S+|[تي]حتاج\s+(?:\d+\s+أجزاء|جز[أء](?:ين|ان))"
+    r"|منشور واحد|https?://\S+)")
+
+
+def _story_sentences(story):
+    """جمل حقيقية من القصة: نصها إن حُمل في story["text"]،
+    وإلا ملاحظة الطابور بعد نزع بياناتها الوصفية (مسار النص،
+    عدد الأجزاء، الروابط). جملة قصيرة/بلا عربية لا تُحسب."""
+    raw = (story or {}).get("text") or (story or {}).get("note") or ""
+    raw = _NOTE_META_RE.sub(" ", raw)
+    sentences = []
+    for part in re.split(r"[.!؟\n]+", raw):
+        part = part.strip(" -—–،,()")
+        if len(part) >= 15 and re.search(r"[\u0600-\u06FF]", part):
+            sentences.append(part)
+    return sentences
+
+
+def real_scene_prompts(scene_plan, story):
+    """اجعل موجّهات مشاهد Veo حقيقية من القصة أو صريحة النقص.
+
+    lib.scene_plan يملأ المشاهد بلا جمل نص بحشو «مشهد N من
+    قصة «العنوان»» — موجّه لا يصلح للتوليد ويبدو جاهزًا.
+    هنا: الحشو يُستبدل بجمل قصة غير مستخدمة بعد (من نص
+    القصة/ملاحظتها)، وما لم يجد جملة يصبح علامة نقص صريحة
+    «لا يوجد نص… اكتب موجّهه قبل أي إنفاق» مع
+    scene["prompt_missing"]=True وعدّاد plan["missing_prompts"]
+    — فلا يمر حشو إلى Flow متنكرًا في صورة موجّه جاهز.
+    يعدّل الخطة في مكانها ويرجعها.
+    """
+    if not scene_plan:
+        return scene_plan
+    title = ((story or {}).get("title")
+             or scene_plan.get("story_title") or "").strip()
+    used = {s.get("prompt") for s in scene_plan.get("scenes") or []}
+    spare = [s for s in _story_sentences(story) if s not in used]
+    missing = 0
+    for scene in scene_plan.get("scenes") or []:
+        if not _FILLER_PROMPT_RE.match(scene.get("prompt") or ""):
+            continue
+        if spare:
+            scene["prompt"] = spare.pop(0)[:200]
+            scene.pop("prompt_missing", None)
+        else:
+            missing += 1
+            scene["prompt_missing"] = True
+            scene["prompt"] = (
+                "⚠️ لا يوجد نص قصة لهذا المشهد بعد — اكتب موجّهه "
+                "من نص «%s» قبل أي إنفاق في Flow (أضف ملف النص "
+                "إلى الطابور: النص: queue/<file>.txt)" % title)
+    scene_plan["missing_prompts"] = missing
+    if missing:
+        scene_plan["draft_prompts"] = True
+    return scene_plan
+
+
 def dilemma_line(question=""):
     """سطر المعضلة الثنائي المعتمد — أول سطر الكابشن وأول
     تعليق حرفيًا: «اكتب 1 أو 2» دائمًا، والسؤال المخصص يُلحق
@@ -194,6 +252,9 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
             scene_plan = scene_plan_lib.build_scene_plan(cfg, story)
         except scene_plan_lib.CapError as e:
             raise DailyError(str(e))
+        # موجّهات حقيقية من القصة أو علامة نقص صريحة — لا حشو
+        # «مشهد N من قصة…» يصل إلى Flow كأنه جاهز.
+        scene_plan = real_scene_prompts(scene_plan, story)
     title = story["title"]
     caption_text = (moral or "").strip()
     dilemma = dilemma_line(question)
@@ -300,6 +361,12 @@ def format_plan(plan):
     if plan.get("scene_plan"):
         lines.append("-- خطة مشاهد Veo (قبل أي إنفاق) --")
         lines.append(scene_plan_lib.format_plan(plan["scene_plan"]))
+        missing = plan["scene_plan"].get("missing_prompts") or 0
+        if missing:
+            lines.append(
+                "تنبيه: %d مشهد بلا موجّه حقيقي من نص القصة — "
+                "اكتب موجّهاته قبل أي إنفاق في Flow، فالخطة "
+                "ليست جاهزة للتوليد كما هي." % missing)
     return "\n".join(lines)
 
 

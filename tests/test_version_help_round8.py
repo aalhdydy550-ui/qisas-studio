@@ -21,7 +21,7 @@ from contextlib import redirect_stdout
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import studio
-from lib import help_ar
+from lib import help_ar, version_info
 
 STUDIO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -51,10 +51,14 @@ class TestVersionCommand(unittest.TestCase):
             ]
             with open(log, "w", encoding="utf-8") as f:
                 json.dump(entries, f)
-            line = studio.remote_status_line(sync_log=log)
+            state = version_info.read_sync_state(log)
+            line = version_info.format_version(studio.VERSION, state)
         self.assertIn("qisas-studio", line)
         self.assertIn("aaaaaaaa", line)
-        self.assertIn("2 إدخالًا", line)
+        self.assertIn("update --dry-run", line)
+        doc = version_info.version_dict(studio.VERSION, state)
+        self.assertTrue(doc["update"]["known"])
+        self.assertEqual(doc["update"]["commit"], "aaaaaaaa")
 
     def test_remote_status_skips_fake_test_entries(self):
         # إدخال وهمي dddd… في نهاية السجل (من تشغيل الاختبارات)
@@ -72,15 +76,19 @@ class TestVersionCommand(unittest.TestCase):
             ]
             with open(log, "w", encoding="utf-8") as f:
                 json.dump(entries, f)
-            line = studio.remote_status_line(sync_log=log)
+            state = version_info.read_sync_state(log)
+            line = version_info.format_version(studio.VERSION, state)
         self.assertIn("9990257a", line)
         self.assertNotIn("dddddddd", line)
-        self.assertIn("1 إدخالًا", line)
 
     def test_remote_status_unknown_without_log(self):
-        line = studio.remote_status_line(
-            sync_log="/tmp/no-such-sync-log-xyz.json")
+        state = version_info.read_sync_state(
+            "/tmp/no-such-sync-log-xyz.json")
+        self.assertIsNone(state)
+        line = version_info.format_version(studio.VERSION, state)
         self.assertIn("غير معروفة", line)
+        # remote_status_line حُذفت — العرض كله في version_info.
+        self.assertFalse(hasattr(studio, "remote_status_line"))
 
     def test_cli_version_subcommand(self):
         proc = subprocess.run(

@@ -473,7 +473,9 @@ class TestCliHelpWiring(unittest.TestCase):
                 [sys.executable, studio_py, *args],
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(proc.returncode, 0, args)
-            self.assertIn("usage:", proc.stdout.lower(), args)
+            # تسمية الاستخدام عربية (ArabicArgumentParser).
+            self.assertTrue("usage:" in proc.stdout.lower()
+                            or "الاستخدام:" in proc.stdout, args)
 
 
 if __name__ == "__main__":

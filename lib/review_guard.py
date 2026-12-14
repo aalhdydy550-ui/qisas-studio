@@ -278,7 +278,7 @@ def resolve_parked(item_id, resolution, context=None, directory=None):
     """
     if resolution not in ("approved", "denied"):
         raise ReviewGuardError(
-            "الحل يجب أن يكون approved أو denied")
+            "الحل يجب أن يكون معتمدًا (approved) أو مرفوضًا (denied)")
     path = _parked_path(directory)
     data = _load(path, {"items": []})
     items = data.get("items") if isinstance(
@@ -287,9 +287,10 @@ def resolve_parked(item_id, resolution, context=None, directory=None):
         if item.get("id") != item_id:
             continue
         if item.get("status") != "parked":
+            from lib import state_unify as _su
             raise ReviewGuardError(
-                "البند %s ليس مركونًا (حالته %s)"
-                % (item_id, item.get("status")))
+                "البند %s ليس مركونًا (حالته: %s)"
+                % (item_id, _su.status_label(item.get("status"))))
         if context is not None and context_fingerprint(context) != \
                 item.get("context_fingerprint"):
             item["status"] = "stale"
@@ -297,7 +298,7 @@ def resolve_parked(item_id, resolution, context=None, directory=None):
             item["resolution"] = "stale-context"
             _atomic_write(path, {"items": items})
             raise ReviewGuardError(
-                "السياق تغيّر منذ الركن — البند %s أُبطل (stale) "
+                "السياق تغيّر منذ الركن — البند %s أُبطل (قديم) "
                 "ولا يُحلّ على سياق جديد" % item_id)
         item["status"] = "resolved"
         item["resolution"] = resolution

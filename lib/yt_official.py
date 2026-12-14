@@ -274,10 +274,19 @@ class YtOfficial:
 
 
 def format_videos(videos, heading=""):
+    """أسطر فيديوهات للعرض — معدل الحديث محجوب.
+
+    نفس قاعدة lib.metrics_board (MIN_RATE_AGE_HOURS=24):
+    فيديو عمره أقل من 24 ساعة أو مجهول العمر لا يُعرض له
+    معدل/يوم مستقرأ مضلل، بل تعليم «حديث»/سبب الحجب.
+    """
+    from lib import metrics_board as _mb
     lines = [heading] if heading else []
     for v in videos:
+        entry = dict(v)
+        entry.update(_mb._rate_fields(v))
         lines.append(
-            "- %s | %s | %s مشاهدة | %s/يوم | %s"
+            "- %s | %s | %s مشاهدة | %s | %s"
             % (v["title"], v["channel"], v["views"],
-               v["views_per_day"], v["url"]))
+               _mb.rate_label(entry), v["url"]))
     return "\n".join(lines) or "لا نتائج."

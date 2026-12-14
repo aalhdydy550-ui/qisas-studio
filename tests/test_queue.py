@@ -179,5 +179,52 @@ class TestQueuePathDefault(unittest.TestCase):
             self.assertTrue(os.path.isfile(qpath))
 
 
+class TestQueueListLimit(unittest.TestCase):
+    """queue list --limit (UX 2026-12-14 بند 6): افتراضي 10،
+    0 = الكل، علامة «التالي»، حالة كل منصة بالعربية."""
+
+    def _entries(self, n=15):
+        return [{"number": i + 1, "title": "قصة %d" % (i + 1),
+                 "note": "", "publish":
+                 queue_lib.default_publish_statuses()}
+                for i in range(n)]
+
+    def test_default_limit_10_with_next_mark_and_hidden(self):
+        text = queue_lib.format_queue_list(self._entries())
+        self.assertIn("عرض 10 من 15", text)
+        self.assertIn("▶ التالي: 1. قصة 1", text)
+        self.assertIn("لم يُنشر على أي منصة بعد", text)
+        self.assertIn("و5 قصة أخرى مخفية", text)
+        self.assertIn("--limit 0", text)
+        self.assertNotIn("قصة 11", text)
+
+    def test_limit_zero_shows_all(self):
+        page = queue_lib.list_entries(self._entries(), limit=0)
+        self.assertEqual(page["shown"], 15)
+        self.assertEqual(page["hidden"], 0)
+        self.assertTrue(page["entries"][0]["is_next"])
+        text = queue_lib.format_queue_list(self._entries(), limit=0)
+        self.assertIn("قصة 15", text)
+        self.assertNotIn("مخفية", text)
+
+    def test_platform_statuses_arabic(self):
+        entries = self._entries(2)
+        entries[0]["publish"]["tiktok"] = "published"
+        entries[0]["publish"]["facebook"] = "failed"
+        text = queue_lib.format_queue_list(entries)
+        self.assertIn("فيسبوك: فاشل", text)
+        self.assertIn("تيك توك: منشور", text)
+        self.assertIn("يوتيوب: معلق", text)
+
+    def test_bad_limit_rejected(self):
+        with self.assertRaises(queue_lib.QueueError):
+            queue_lib.list_entries(self._entries(), limit=-1)
+        with self.assertRaises(queue_lib.QueueError):
+            queue_lib.list_entries(self._entries(), limit=True)
+
+    def test_empty_queue(self):
+        self.assertIn("فارغ", queue_lib.format_queue_list([]))
+
+
 if __name__ == "__main__":
     unittest.main()

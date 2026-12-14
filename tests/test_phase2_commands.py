@@ -145,7 +145,11 @@ class TestLogsCmd(unittest.TestCase):
     def _setup(self, td):
         # التواريخ نسبية لليوم الحقيقي: كان الاختبار مثبّتًا على
         # 2026-11-22 ففشل في أي يوم آخر (اليوم = anza، أمس = hamati).
-        today = datetime.date.today()
+        # «اليوم» في logs بتوقيت القاهرة (بند UX 4) لا توقيت
+        # الجهاز (UTC) — وإلا فشل الاختبار فجرًا بتوقيت القاهرة.
+        from zoneinfo import ZoneInfo
+        today = datetime.datetime.now(
+            tz=ZoneInfo("Africa/Cairo")).date()
         yesterday = today - datetime.timedelta(days=1)
         runs = Path(td) / "runs"
         anza_day = today.strftime("%Y%m%d")

@@ -226,23 +226,42 @@ def update_job(runs_dir, job_id, status=None, outputs=None,
 
 
 def get_job(runs_dir, job_id):
-    """اجلب مهمة بالمعرّف؛ None إن غابت."""
+    """اجلب مهمة بالمعرّف؛ None إن غابت.
+
+    توحيد الحالة (بند UX 4): معرّف مهمة مولَّفة من سجل
+    التشغيلات (كما يعرضها list_jobs) يُجلب أيضًا، فلا يعرض
+    `jobs list` معرّفًا يرفضه `jobs show`.
+    """
     path = registry_path(runs_dir)
     jobs = _read_all_locked(path)
     for job in jobs:
+        if job.get("job_id") == job_id:
+            from lib import state_unify
+            return state_unify.annotate_job_stale(dict(job))
+    from lib import state_unify
+    for job in state_unify.synthesized_jobs(runs_dir):
         if job.get("job_id") == job_id:
             return job
     return None
 
 
 def list_jobs(runs_dir, status=None, story=None, date=None,
-              kind=None, limit=None, source=None):
+              kind=None, limit=None, source=None,
+              include_synthesized=True, now=None):
     """قائمة المهام (الأحدث أولًا).
 
     status: فلترة بالحالة؛ kind: فلترة بالنوع؛ story: فلترة
     بالقصة — يطابق رقم/عنوان القصة (مطابقة جزئية على حقلي
     story وtitle)؛ date: فلترة بتاريخ البدء YYYY-MM-DD؛
     limit: أقصى عدد (بلا حد إن غاب).
+
+    توحيد الحالة (بند UX 4): المسار اليومي لا يسجّل في
+    jobs.jsonl (register_job من batch/schedule فقط) فكان
+    `jobs` فارغًا و`logs` مليئًا. افتراضيًا تُدمج مهام
+    مولَّفة من سجل التشغيلات (lib.state_unify، موسومة
+    synthesized) غير الممثلة أصلًا، و«running» العالقة بعد
+    المهلة تُعلَّم stale. include_synthesized=False للقراءة
+    الخام من jobs.jsonl وحده (مستهلكون داخليون كدمج logs).
     """
     if status is not None and status not in JOB_STATUSES:
         raise JobRegistryError(
@@ -254,6 +273,25 @@ def list_jobs(runs_dir, status=None, story=None, date=None,
             % (kind, "/".join(JOB_KINDS)))
     path = registry_path(runs_dir)
     jobs = _read_all_locked(path)
+    from lib import state_unify
+    for job in jobs:
+        state_unify.annotate_job_stale(job, now=now)
+    if include_synthesized:
+        known_ids = {j.get("job_id") for j in jobs}
+        known_minute_title = {
+            str(j.get("started_at") or "")[:16] + "|" +
+            str(j.get("title") or j.get("story") or "")
+            for j in jobs}
+        for synth in state_unify.synthesized_jobs(
+                runs_dir, now=now):
+            if synth.get("job_id") in known_ids:
+                continue
+            key = (str(synth.get("started_at") or "")[:16]
+                   .replace(" ", "T") + "|" +
+                   str(synth.get("title") or ""))
+            if key in known_minute_title:
+                continue
+            jobs.append(synth)
     if status is not None:
         jobs = [j for j in jobs if j.get("status") == status]
     if kind is not None:
@@ -946,10 +984,16 @@ def format_jobs(jobs):
             line += " — %s" % job["job_id"]
         if job.get("reused"):
             line += " (أُعيد استخدامه)"
+        if job.get("stale"):
+            line += " ⚠ عالقة"
+        if job.get("synthesized"):
+            line += " (من سجل التشغيلات)"
         outputs = job.get("outputs") or []
         if outputs:
             line += " — %s" % outputs[0]
-        if job.get("error"):
+        if job.get("stale") and job.get("stale_note"):
+            line += " (%s)" % job["stale_note"]
+        elif job.get("error"):
             line += " (%s)" % str(job["error"])[:120]
         lines.append(line)
     return "\n".join(lines)
@@ -1256,9 +1300,12 @@ def update_generation(runs_dir, job_id, **fields):
         raise JobRegistryError(
             "حقول توليد غير صالحة: %s" % ", ".join(sorted(unknown)))
     if "status" in fields and fields["status"] not in GENERATION_STATUSES:
+        from lib import state_unify as _su
         raise JobRegistryError(
             "حالة التوليد غير صالحة: %s (المسموح: %s)"
-            % (fields["status"], "/".join(GENERATION_STATUSES)))
+            % (fields["status"],
+               "، ".join("%s (%s)" % (_su.status_label(s), s)
+                          for s in GENERATION_STATUSES)))
     if "kind" in fields:
         fields["kind"] = normalize_generation_kind(fields["kind"])
     ensure_flow_db(runs_dir)
@@ -1621,18 +1668,48 @@ def _check_job_dict(record, timed_out, reloads):
             "reload_attempts": reloads}
 
 
-def show_latest(kind=None, runs_dir=None):
-    """أحدث مخرج محفوظ (أحدث succeeded بمسار ملف) — أو None.
+def show_latest(kind=None, runs_dir=None, extra_dirs=None):
+    """أحدث مخرج محفوظ — أو None إن لم يوجد أي مخرج فعلًا.
 
-    kind: "image" أو "video" أو None (أي نوع). يرجع سجل
-    التوليد كاملًا (وفيه file_path) أو None إن لم يوجد
-    مخرج ناجح محفوظ بعد.
+    kind: "image" أو "video" أو None (أي نوع). توحيد الحالة
+    (بند UX 4): كان يقرأ جدول generations وحده فقال «لا
+    مخرجات بعد» رغم مئات الفيديوهات. السلسلة الآن:
+    1) أحدث generation ناجحة ملفها موجود فعلًا على القرص؛
+    2) أحدث مخرج مهمة في jobs.jsonl/سجل التشغيلات موجود؛
+    3) أحدث ملف وسائط على القرص (runs + مجلد videos الشقيق
+       + extra_dirs) عبر lib.state_unify.latest_output_file.
+    يرجع قاموسًا فيه file_path/kind/status/source.
     """
     runs_dir = runs_dir or _default_runs_dir()
     if kind is not None:
         kind = normalize_generation_kind(kind)
     for record in list_generations(runs_dir, status="succeeded",
                                    kind=kind, limit=20):
-        if record.get("file_path"):
+        file_path = record.get("file_path")
+        if file_path and os.path.isfile(
+                os.path.expanduser(str(file_path))):
+            record = dict(record)
+            record.setdefault("source", "flow.db")
             return record
-    return None
+    # مخرجات المهام (مسجلة + مولَّفة من logs) الأحدث أولًا.
+    from lib import state_unify
+    exts = state_unify.MEDIA_EXTS.get(kind) if kind else (
+        state_unify.VIDEO_EXTS + state_unify.IMAGE_EXTS)
+    for job in list_jobs(runs_dir, limit=50):
+        for output in job.get("outputs") or []:
+            path = os.path.expanduser(str(output))
+            if path.lower().endswith(exts) \
+                    and os.path.isfile(path):
+                one_kind = kind or (
+                    "video" if path.lower().endswith(
+                        state_unify.VIDEO_EXTS) else "image")
+                return {"job_id": job.get("job_id"),
+                        "kind": one_kind,
+                        "status": "succeeded",
+                        "file_path": path,
+                        "source": job.get("source") or "jobs",
+                        "created_at": job.get("started_at"),
+                        "synthesized": bool(
+                            job.get("synthesized"))}
+    return state_unify.latest_output_file(
+        runs_dir, kind=kind, extra_dirs=extra_dirs)
