@@ -9,8 +9,8 @@
 
 - جولة واحدة فقط: استدعاء توليد واحد للمراجع، بلا جولات إصلاح
   ولا إعادة محاولة داخل هذه الوحدة.
-- المراجع هو **المزود الآخر**: المكتوب بـGemini يراجعه Ernie
-  والعكس (والمكتوب بـLite يراجعه Ernie). تمرير مراجع يساوي
+- المراجع هو **المزود الآخر**: المكتوب بـGemini يراجعه Nemotron
+  والعكس (والمكتوب بـLite يراجعه Nemotron). تمرير مراجع يساوي
   الكاتب خطأ عربي — المراجعة الذاتية ليست مراجعة.
 - الحكم واحد من ثلاثة فقط: `اقبل` / `ارفض بدليل` / `أجّل` —
   والدليل مربوط دائمًا عند الرفض؛ فإن جاء رفض بلا دليل
@@ -36,9 +36,9 @@ __all__ = ["OTHER_PROVIDER", "VERDICTS", "SecondReviewError",
 
 # المراجع هو المزود الآخر — الخريطة الوحيدة هنا.
 OTHER_PROVIDER = {
-    "gemini": "ernie",
-    "ernie": "gemini",
-    "gemini-lite": "ernie",
+    "gemini": "nemotron",
+    "nemotron": "gemini",
+    "gemini-lite": "nemotron",
 }
 
 VERDICTS = ("اقبل", "ارفض بدليل", "أجّل")
@@ -108,7 +108,7 @@ def review_once(text, writer, reviewer=None, generate_fn=None,
                 task="second-review"):
     """راجع فصلًا في جولة واحدة بالمراجع (المزود الآخر).
 
-    text: نص الفصل؛ writer: مزود الكاتب (`gemini`/`ernie`/
+    text: نص الفصل؛ writer: مزود الكاتب (`gemini`/`nemotron`/
     `gemini-lite`)؛ reviewer: مزود المراجع (None = المزود
     الآخر تلقائيًا؛ وتمرير مراجع يساوي الكاتب خطأ).
     generate_fn: دالة توليد محقونة للاختبارات (افتراضيًا
@@ -127,7 +127,7 @@ def review_once(text, writer, reviewer=None, generate_fn=None,
     reviewer = reviewer if reviewer is not None \
         else OTHER_PROVIDER[writer]
     if reviewer not in OTHER_PROVIDER and reviewer not in (
-            "gemini", "ernie", "gemini-lite"):
+            "gemini", "nemotron", "gemini-lite"):
         raise ValueError("مزود مراجع غير معروف: %s" % reviewer)
     if reviewer == writer:
         raise SecondReviewError(

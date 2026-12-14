@@ -84,7 +84,7 @@ class TestWiringSchema(_MainMixin):
             self.assertEqual(rc, 0)
             doc = json.loads(out)
             names = [c["name"] for c in doc["commands"]]
-            self.assertEqual(len(names), 188)
+            self.assertEqual(len(names), 189)
             self.assertEqual(len(names), len(set(names)))
             for want in ("release-guard", "workflow-check",
                          "dep-audit", "arabic-text", "subscribe-cta"):
@@ -301,7 +301,7 @@ class TestModelRouterUsageUnlimited(_MainMixin):
             "gemini": {"model": "gemini-3-flash-preview",
                        "calls_today": 0, "remaining": None,
                        "daily_limit": None},
-            "ernie": {"model": "baidu/ernie-5.5-flash-preview:free",
+            "nemotron": {"model": "nvidia/nemotron-3-ultra-550b-a55b:free",
                       "calls_today": 3, "remaining": 47,
                       "daily_limit": 50},
         }

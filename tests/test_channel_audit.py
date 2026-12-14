@@ -364,13 +364,13 @@ class TestChannelAuditCmd(unittest.TestCase):
         studio_dir = os.path.dirname(
             os.path.dirname(os.path.abspath(__file__)))
         proc = subprocess.run(
-            [sys.executable, "studio.py", "--help"],
+            [sys.executable, "studio.py", "help-ar", "--all"],
             cwd=studio_dir, capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0)
         self.assertIn("channel-audit", proc.stdout)
 
     def test_help_ar_lists_channel_audit(self):
-        argv = ["studio.py", "help-ar"]
+        argv = ["studio.py", "help-ar", "--all"]
         with mock.patch.object(sys, "argv", argv):
             rc, out = _capture(studio.main)
         self.assertEqual(rc, 0)

@@ -8,11 +8,11 @@ installed on the same machine into one pipeline for short moral-story
 videos (Facebook + YouTube Shorts). It contains no code from any of
 the three tools and does not modify them.
 
-## Current status (v0.2.0)
+## Current status (v0.2.1)
 
-- Version: **0.2.0**
-- Commands: 188 top-level commands
-- Automated tests: **6515/6515 green**
+- Version: **0.2.1**
+- Commands: 189 top-level commands
+- Automated tests: **6722/6722 green**
 - Doctor: **40/40** checks passing
 
 ## Recent rounds

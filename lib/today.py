@@ -14,8 +14,10 @@ perf-memory. الشاشة تجيب أربعة أسئلة بسطر حكم أول 
 2. العوائق المعروفة محليًا: رصيد Veo غير مسجل/قديم/تجديده
    مضى، صفحة فيسبوك غير مضبوطة أو facebook-cli غائبة، نص
    قصة مُشار إليه ومفقود. دخول فيسبوك نفسه لا يُكشف من
-   ملفات محلية — يُسمّى «غير معروف محليًا» صراحةً بدل
-   ادعاء فحص لم يحدث.
+   ملفات محلية — تُعرض آخر إشارة محلية مسجلة عنه (نجاح أو
+   فشل من سجل لقطات metrics-board وذاكرة الأداء، بتاريخها)
+   بصياغة لا تدّعي الحالة الحالية، وإن لم توجد إشارة يُسمّى
+   «غير معروف محليًا» صراحةً بدل ادعاء فحص لم يحدث.
 3. دلتا الأرقام من سجل لقطات metrics-board (آخر لقطتين)
    وخلاصة perf-memory (حجم العينة وأقوى توصية إن وُجدت).
 4. الفعل التالي الواحد — أعلى عائق أولوية، وإلا إنتاج
@@ -193,12 +195,64 @@ def veo_blockers(cfg, now=None):
     return out
 
 
-def facebook_blockers(cfg, fb_binary=None):
+def facebook_signal(history, perf_records):
+    """آخر إشارة محلية مسجلة عن فيسبوك — أو None.
+
+    من مصدرين يقرأهما `today` أصلًا، بلا شبكة وبلا ادعاء
+    حالة حالية:
+    - نجاح: لقطة metrics-board فيها رقم فيسبوك (قراءة
+      فيسبوك أنتجت رقمًا يومها)، أو سجل أداء لمنشور فيسبوك
+      (قياسه أو نشره مسجل محليًا).
+    - فشل: لقطة metrics-board مسجلة بلا رقم فيسبوك — قراءة
+      فيسبوك لم تُسجّل رقمًا في تلك اللقطة (لا يُدّعى أنها
+      فشل دخول؛ السبب غير مسجل في اللقطة).
+    الأحدث تاريخًا يفوز، وعند التعادل يفوز الفشل (الأحوط:
+    يدعو للتحقق الحي). يرجع {kind, date, at, detail}.
+    """
+    successes, failures = [], []
+    for row in history or []:
+        at = str(row.get("ts") or row.get("date") or "")
+        if not at:
+            continue
+        if row.get("facebook_views_7d") is not None:
+            successes.append((at, "قراءة أرقام فيسبوك ناجحة "
+                              "مسجلة في سجل لقطات metrics-board"))
+        elif row.get("date"):
+            failures.append((at, "لقطة أرقام مسجلة بلا رقم "
+                             "فيسبوك في سجل لقطات metrics-board "
+                             "(قراءة فيسبوك لم تُسجّل رقمًا في "
+                             "تلك اللقطة)"))
+    for rec in perf_records or []:
+        if str(rec.get("platform") or "").lower() != "facebook":
+            continue
+        if rec.get("measured_at"):
+            successes.append((str(rec["measured_at"]),
+                              "قياس منشور فيسبوك مسجل في "
+                              "ذاكرة الأداء"))
+        elif rec.get("published_at"):
+            successes.append((str(rec["published_at"]),
+                              "نشر فيسبوك مسجل في ذاكرة الأداء"))
+    best_success = max(successes, default=None)
+    best_failure = max(failures, default=None)
+    if best_failure and (not best_success
+                         or best_failure[0] >= best_success[0]):
+        kind, (at, detail) = "failure", best_failure
+    elif best_success:
+        kind, (at, detail) = "success", best_success
+    else:
+        return None
+    return {"kind": kind, "at": at, "date": at[:10],
+            "detail": detail}
+
+
+def facebook_blockers(cfg, fb_binary=None, signal=None):
     """عوائق فيسبوك القابلة للكشف محليًا + ما لا يُكشف.
 
     يرجع (عوائق، مجهولات): معرّف الصفحة من الإعداد ووجود
     facebook-cli يُفحصان من ملفات؛ أما حالة الدخول نفسها
-    فلا ملف محلي يثبتها — تُسمّى مجهولة بلا ادعاء.
+    فلا ملف محلي يثبتها — تُعرض آخر إشارة محلية مسجلة
+    (signal من facebook_signal) بتاريخها دون ادعاء أنها
+    الحالة الحالية، وبلا إشارة تُسمّى مجهولة صراحةً.
     """
     page_id = str((cfg.get("metrics") or {}).get("facebook_page_id")
                   or (cfg.get("publish") or {}).get("page_id")
@@ -219,10 +273,19 @@ def facebook_blockers(cfg, fb_binary=None):
             "من الاستوديو متوقفان",
             "أكمل ربط facebook-cli ثم أعد `today`"))
     if not blockers:
-        unknowns.append(
-            "دخول فيسبوك لا يُكشف من ملفات محلية (الصفحة "
-            "مضبوطة والأداة موجودة) — تأكيده يحتاج قراءة حية: "
-            "`metrics-board show`")
+        if signal:
+            unknowns.append(
+                "[آخر إشارة محلية] دخول فيسبوك لا يُكشف من "
+                "ملفات محلية — آخر إشارة محلية: %s بتاريخ %s؛ "
+                "لا تثبت الحالة الحالية، وتأكيدها يحتاج قراءة "
+                "حية: `metrics-board show`"
+                % (signal["detail"], signal["date"]))
+        else:
+            unknowns.append(
+                "[غير معروف محليًا] دخول فيسبوك لا يُكشف من "
+                "ملفات محلية (الصفحة مضبوطة والأداة موجودة) "
+                "ولا إشارة محلية مسجلة بعد — تأكيده يحتاج "
+                "قراءة حية: `metrics-board show`")
     return blockers, unknowns
 
 
@@ -281,7 +344,7 @@ def build_today(cfg=None, queue_path=None, now=None,
     التوصيل). fb_binary: مسار facebook-cli بديل للفحص
     المحلي. يرجع {verdict, next_action, next_story,
     queue:{path,total,exists}, blockers, unknowns,
-    metrics_delta, perf, generated_at}.
+    facebook_signal, metrics_delta, perf, generated_at}.
     """
     cfg = load_cfg(cfg)
     now = now or datetime.now(timezone.utc)
@@ -317,13 +380,15 @@ def build_today(cfg=None, queue_path=None, now=None,
             "أعد حفظ نص «%s» أو صحّح إشارته في الطابور"
             % story["title"]))
     blockers.extend(veo_blockers(cfg, now=now))
+    history = metrics_lib.load_history(history_path)
+    loaded = perf_lib.load_records(perf_path)
+    signal = facebook_signal(history, loaded["records"])
     fb_blockers, fb_unknowns = facebook_blockers(
-        cfg, fb_binary=fb_binary)
+        cfg, fb_binary=fb_binary, signal=signal)
     blockers.extend(fb_blockers)
     unknowns.extend(fb_unknowns)
 
-    delta = metrics_delta(metrics_lib.load_history(history_path))
-    loaded = perf_lib.load_records(perf_path)
+    delta = metrics_delta(history)
     perf = perf_summary(loaded["records"], loaded["bad_lines"])
 
     # الفعل التالي الواحد: أول مانع بترتيب الأولوية أعلاه
@@ -366,6 +431,7 @@ def build_today(cfg=None, queue_path=None, now=None,
             "queue": {"path": qpath, "exists": queue_exists,
                       "total": len(entries)},
             "blockers": blockers, "unknowns": unknowns,
+            "facebook_signal": signal,
             "metrics_delta": delta, "perf": perf}
 
 
@@ -420,7 +486,9 @@ def format_today(report):
     else:
         lines.append("- لا عوائق معروفة من الملفات المحلية.")
     for unknown in report.get("unknowns") or []:
-        lines.append("- [غير معروف محليًا] %s" % unknown)
+        # التسمية داخل النص نفسه: [غير معروف محليًا] بلا
+        # إشارة، و[آخر إشارة محلية] عند وجود إشارة مسجلة.
+        lines.append("- %s" % unknown)
     lines.append("")
     lines.append("دلتا الأرقام (محليًا، بلا شبكة):")
     lines.extend(_delta_lines(report.get("metrics_delta") or {}))

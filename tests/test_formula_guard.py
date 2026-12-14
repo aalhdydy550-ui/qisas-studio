@@ -345,7 +345,7 @@ class TestAssembleNoMusic(unittest.TestCase):
         self.assertEqual(rc, 2,
                          "assemble --music لم يُرفض بالخروج 2 "
                          "(rc=%s)" % rc)
-        self.assertIn("unrecognized arguments", err)
+        self.assertIn("وسيط غير معروف", err)
         self.assertIn("--music", err)
 
     def test_assemble_help_has_no_music_flag(self):

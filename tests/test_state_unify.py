@@ -143,6 +143,8 @@ class TestShowLatest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             runs = Path(td) / "studio" / "runs"
             runs.mkdir(parents=True)
+            (Path(td) / "studio" / "studio.py").write_text(
+                "# علامة جذر الاستوديو\n", encoding="utf-8")
             videos = Path(td) / "videos"
             videos.mkdir()
             video = videos / "story.mp4"

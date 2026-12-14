@@ -107,14 +107,14 @@ def _parse_judgement(reply):
 
 
 def bakeoff(task, with_layer, without_layer,
-            judge_provider="ernie", generate_fn=None, state=None,
+            judge_provider="nemotron", generate_fn=None, state=None,
             drivers=None, now=None):
     """قارن مهمة بطبقة تحقق وبدونها بحكم أعمى.
 
     task: اسم المهمة؛ with_layer/without_layer: ناتج (نص)
     أو دالة (مهمة ← نص) أو قائمة من أيهما — ويجب أن
     يتساوى طول القائمتين. judge_provider: مزود الحكم
-    الأعمى (افتراضيًا Ernie — المزود الآخر مقابل كاتب
+    الأعمى (افتراضيًا Nemotron — المزود الآخر مقابل كاتب
     Gemini الافتراضي). generate_fn/state/drivers/now:
     تُمرَّر كما هي إلى `generate()`.
 
@@ -127,7 +127,7 @@ def bakeoff(task, with_layer, without_layer,
     """
     if not isinstance(task, str) or not task.strip():
         raise ValueError("اسم المهمة مطلوب لفحص bakeoff")
-    if judge_provider not in ("gemini", "ernie", "gemini-lite"):
+    if judge_provider not in ("gemini", "nemotron", "gemini-lite"):
         raise ValueError("مزود حكم غير معروف: %s" % judge_provider)
     with_outputs = _normalize_layer(with_layer, task)
     without_outputs = _normalize_layer(without_layer, task)

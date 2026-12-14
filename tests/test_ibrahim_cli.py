@@ -251,7 +251,7 @@ class TestModelRouterCli(_MainMixin):
             self.assertEqual(
                 doc["providers"]["gemini"]["daily_limit"], 20)
             self.assertEqual(
-                doc["providers"]["ernie"]["daily_limit"], 50)
+                doc["providers"]["nemotron"]["daily_limit"], 50)
             self.assertEqual(
                 doc["providers"]["gemini-lite"]["daily_limit"], 500)
 
@@ -271,7 +271,7 @@ class TestModelRouterCli(_MainMixin):
             self.assertEqual(rc, 0)
             self.assertTrue(doc["ok"])
             self.assertEqual(set(doc["providers"]),
-                             {"gemini", "ernie", "gemini-lite"})
+                             {"gemini", "nemotron", "gemini-lite"})
             for entry in doc["providers"].values():
                 self.assertIn("remaining", entry)
                 self.assertIn("daily_limit", entry)
@@ -309,7 +309,7 @@ class TestModelRouterCli(_MainMixin):
                     td, ["studio.py", "--json", "model-router",
                          "generate", "--prompt", "اكتب فصلًا",
                          "--task", "رواية",
-                         "--provider", "ernie"])
+                         "--provider", "nemotron"])
             self.assertEqual(rc, 0)
             self.assertEqual(doc["text"], "نص مولّد وهمي")
             self.assertEqual(doc["task"], "رواية")
@@ -317,12 +317,12 @@ class TestModelRouterCli(_MainMixin):
             self.assertEqual(gen_fn.call_args[0][0], "اكتب فصلًا")
             self.assertEqual(gen_fn.call_args[0][1], "رواية")
             self.assertEqual(
-                gen_fn.call_args[1]["provider"], "ernie")
+                gen_fn.call_args[1]["provider"], "nemotron")
 
     def test_review_mocked(self):
         with tempfile.TemporaryDirectory() as td:
             result = {"verdict": "اقبل", "evidence": "",
-                      "writer": "gemini", "reviewer": "ernie",
+                      "writer": "gemini", "reviewer": "nemotron",
                       "rounds": 1, "usage": {}}
             with mock.patch("lib.second_review.review_once",
                             return_value=result):
@@ -332,7 +332,7 @@ class TestModelRouterCli(_MainMixin):
                          "--writer", "gemini"])
             self.assertEqual(rc, 0)
             self.assertEqual(doc["verdict"], "اقبل")
-            self.assertEqual(doc["reviewer"], "ernie")
+            self.assertEqual(doc["reviewer"], "nemotron")
 
     def test_review_same_writer_reviewer_rejected(self):
         with tempfile.TemporaryDirectory() as td:
@@ -352,7 +352,7 @@ class TestModelRouterCli(_MainMixin):
                       "decision": "لا دلالة إحصائية",
                       "significance_note": "العينة أصغر من أن تبلغ "
                                            "الدلالة.",
-                      "blind": True, "judge_provider": "ernie",
+                      "blind": True, "judge_provider": "nemotron",
                       "verdicts": []}
             with mock.patch("lib.bakeoff.bakeoff",
                             return_value=result):
@@ -651,7 +651,7 @@ class TestIbrahimSchemaAndHelp(_MainMixin):
             self.assertEqual(rc, 0)
             doc = json.loads(out)
             names = [c["name"] for c in doc["commands"]]
-            self.assertEqual(len(names), 188)
+            self.assertEqual(len(names), 189)
             self.assertEqual(len(names), len(set(names)))
             for want in ("publish-guard", "model-router",
                          "stock-dashboard", "comment-triage",

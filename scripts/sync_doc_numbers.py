@@ -268,21 +268,11 @@ def collect_numbers():
         raise RuntimeError("لم يُعثر على سطر VERSION = في studio.py")
     version = version_match.group(1)
 
-    help_text = _run([sys.executable, "studio.py", "--help"], timeout=60)
-    groups = re.findall(r"\{([^{}]+)\}", help_text)
-    command_groups = [
-        [item.strip() for item in group.split(",") if item.strip()]
-        for group in groups
-    ]
-    command_groups = [
-        items for items in command_groups
-        if items and all(re.fullmatch(r"[a-z][a-z0-9_-]*", item) for item in items)
-    ]
-    if not command_groups:
-        raise RuntimeError("لم يُعثر على قائمة أوامر في مخرجات --help")
-    commands = max(len(items) for items in command_groups)
+    schema = json.loads(
+        _run([sys.executable, "studio.py", "schema"], timeout=60))
+    commands = len(schema["commands"])
     if commands < 100:
-        raise RuntimeError("عدد أوامر غير معقول من --help: %d" % commands)
+        raise RuntimeError("عدد أوامر غير معقول من schema: %d" % commands)
 
     total, test_studio = count_tests_static()
 

@@ -317,7 +317,7 @@ def _print_translated(prefix, exc, context, lang="ar"):
     else:
         print(errors_lib.format_error(explained))
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 # قيد ترخيص الصوت الإنجليزي (الموجة الأولى — W3، مقروء من بطاقة
 # الموديل en_US-ryan-medium: CC BY-NC-SA 4.0، انظر docs/voices.md):
 # يظهر حرفيًا في نص مساعدة --lang في أوامر run/long-video/
@@ -412,6 +412,14 @@ DEFAULTS = {
     # القديمة). (ن4 — 2026-12-01: بلا أرقام مالك كافتراضي.)
     "veo": {"balance_units": None, "renews": None,
             "daily_cost_min": 10, "daily_cost_max": 50},
+    # هوك وكابشن اليوم عبر studio-ai (2026-12-14): مفعَّل في
+    # خط الإنتاج اليومي (daily --execute) بسياق القناة وكاش
+    # يوم وحد جودة 65، وfallback يدوي آمن عند فشل النموذج.
+    # الوضع التجريبي لا ينفق إلا بـ`daily --ai` صريح،
+    # و`--no-ai` أو enabled: false يوقفانه.
+    "daily_ai": {"enabled": True, "min_score": 65,
+                 "use_cache": True, "cache_ttl": 86400,
+                 "use_context": True},
 }
 
 
@@ -6576,17 +6584,40 @@ def _queue_gate_ok(cfg):
 
 def cmd_daily(cfg, slot=None, execute=False, video=None,
               moral="", question="", queue_file=None,
-              auto_approve=False, backend="concat", grade=None, out=None):
+              auto_approve=False, backend="concat", grade=None,
+              use_ai=None, ai_min_score=None, ai_fn=None, out=None):
     """أمر اليوم الواحد: خطة (dry-run افتراضيًا) أو تنفيذ
     كامل مع --execute (إنتاج + فحص + مصغرة + نشر + نص
     أول تعليق). الجولة 7: مسار Veo يحفظ خطة المشاهد ويطلب
     الموافقة على الإنفاق تفاعليًا — إلا مع --auto-approve
-    أو في تشغيل غير تفاعلي (كرون)."""
+    أو في تشغيل غير تفاعلي (كرون).
+
+    هوك وكابشن studio-ai: عند --execute يُفعَّلان من
+    cfg["daily_ai"] (افتراضي DEFAULTS مفعَّل) بسياق القناة
+    وكاش وحد جودة وfallback يدوي آمن؛ التجريبي بلا إنفاق
+    نموذج إلا بـ--ai صريح (use_ai=True)، و--no-ai
+    (use_ai=False) أو QISAS_DAILY_AI=0 يوقفانه."""
     if slot is None:
         slot = daily.default_slot()
-    if queue_file:
+    if queue_file or ai_min_score is not None:
         cfg = copy.deepcopy(cfg)
-        cfg["paths"]["queue_file"] = queue_file
+        if queue_file:
+            cfg["paths"]["queue_file"] = queue_file
+        if ai_min_score is not None:
+            section = cfg.get("daily_ai")
+            if not isinstance(section, dict):
+                section = {}
+                cfg["daily_ai"] = section
+            section["min_score"] = ai_min_score
+    if use_ai is not None:
+        effective_ai = bool(use_ai)
+    elif os.environ.get("QISAS_DAILY_AI", "").strip().lower() \
+            in ("0", "false", "no"):
+        effective_ai = False
+    else:
+        # خط الإنتاج اليومي وحده ينفق: --execute + قسم مفعَّل.
+        effective_ai = bool(
+            execute and daily.ai_config(cfg)["enabled"])
     # بوابة بنية الطابور (جولة v0.1.37): طابور معطوب = لا تخطيط
     # ولا إنتاج — أصلح الطابور أولًا بـ `queue validate`.
     _ok, _issues = _queue_gate_ok(cfg)
@@ -6599,7 +6630,8 @@ def cmd_daily(cfg, slot=None, execute=False, video=None,
     try:
         plan = daily.plan_daily(
             cfg, slot, video=video, moral=moral, question=question,
-            ready_fn=lambda s: check_story_ready(cfg, s))
+            ready_fn=lambda s: check_story_ready(cfg, s),
+            use_ai=effective_ai, ai_fn=ai_fn)
     except daily.DailyError as e:
         return _emit_err(out, "تعذر التخطيط لليوم: %s" % e,
                          hint="راجع الطابور والمشروع الجاهز",
@@ -6610,6 +6642,13 @@ def cmd_daily(cfg, slot=None, execute=False, video=None,
                          code=1)
     if not execute:
         print(daily.format_plan(plan))
+        if not effective_ai and use_ai is None \
+                and daily.ai_config(cfg)["enabled"]:
+            print("هوك وكابشن studio-ai سيُولَّدان عند "
+                  "--execute بسياق القناة وكاش وحد جودة "
+                  "(fallback يدوي عند فشل النموذج) — أو "
+                  "عاينهما الآن بـ--ai؛ التجريبي وحده بلا "
+                  "إنفاق نموذج.")
         _print_first_scene_sample(cfg, plan.get("project"))
         print("== وضع تجريبي — لم يُنفَّذ شيء "
               "(أضف --execute للتنفيذ) ==")
@@ -10798,6 +10837,299 @@ def cmd_model_router(args, out):
     return 2
 
 
+def cmd_studio_ai(args, out):
+    """مساعد الاستوديو: tasks|route|ask|compare|batch|quota|
+    decisions|context|usage|score|heretic-plan|refusal-check.
+
+    --json عالمي على الجذر (قبل اسم الأمر:
+    `studio.py --json studio-ai ask ...`) يمر عبر _new_output
+    إلى هنا، وكل فرع يصدر وثيقة واحدة عبر _emit_ok (أو
+    _emit_err عند الخطأ) — بلا أي طباعة بشرية في وضع JSON."""
+    from lib import studio_ai as _sa
+
+    def _kv_pairs(pairs, flag):
+        """حوّل قائمة k=v متكررة إلى قاموس؛ القيمة تُفسَّر
+        JSON إن بدت رقمًا/بوليانًا/قائمة/قاموسًا وإلا نصًا."""
+        data = {}
+        for pair in pairs or []:
+            if "=" not in pair:
+                raise ValueError(
+                    "%s يحتاج صيغة مفتاح=قيمة: %r" % (flag, pair))
+            key, _, value = pair.partition("=")
+            key = key.strip()
+            if not key:
+                raise ValueError(
+                    "%s بمفتاح فارغ: %r" % (flag, pair))
+            value = value.strip()
+            if value[:1] in "[{" or value in ("true", "false",
+                                              "null"):
+                try:
+                    value = json.loads(value)
+                except ValueError:
+                    pass
+            else:
+                try:
+                    value = int(value)
+                except ValueError:
+                    try:
+                        value = float(value)
+                    except ValueError:
+                        pass
+            data[key] = value
+        return data
+
+    def _flat_lines(doc, indent=""):
+        """أسطر عربية مختصرة لقاموس حالة (حصة/سياق) مهما
+        كان شكله: قيم بسيطة مباشرة، وقاموس متداخل بمستوى."""
+        lines = []
+        if not isinstance(doc, dict):
+            return [indent + str(doc)]
+        for key, value in doc.items():
+            if value is None or value == []:
+                continue
+            if isinstance(value, dict):
+                lines.append("%s%s:" % (indent, key))
+                lines.extend(_flat_lines(value, indent + "  "))
+            elif isinstance(value, (list, tuple)):
+                lines.append("%s%s: %s" % (
+                    indent, key,
+                    "، ".join(str(v) for v in value) or "—"))
+            else:
+                lines.append("%s%s: %s" % (indent, key, value))
+        return lines
+
+    try:
+        if args.studio_ai_cmd == "tasks":
+            tasks = {k: {"name_ar": v["name_ar"],
+                         "chain": list(v["chain"]),
+                         "max_tokens": v["max_tokens"]}
+                     for k, v in _sa.TASKS.items()}
+            human = "\n".join(
+                "%s (%s): %s" % (k, v["name_ar"],
+                                 " ← ".join(v["chain"]))
+                for k, v in tasks.items())
+            return _emit_ok(out, {"tasks": tasks}, human=human)
+        if args.studio_ai_cmd == "route":
+            plan = _sa.route_plan(
+                args.task, private=args.private,
+                provider=args.provider,
+                uncensored_local=args.uncensored_local,
+                lawful_personal_use=args.lawful_personal_use)
+            return _emit_ok(
+                out, plan,
+                human="توجيه %s (%s): %s — %s"
+                      % (plan["task"], plan["name_ar"],
+                         " ← ".join(plan["chain"]),
+                         plan["why_ar"]))
+        if args.studio_ai_cmd == "ask":
+            result = _sa.ask(
+                args.task, args.prompt, private=args.private,
+                provider=args.provider,
+                uncensored_local=args.uncensored_local,
+                lawful_personal_use=args.lawful_personal_use,
+                model=args.model, score=not args.no_score,
+                use_context=not args.no_context,
+                use_cache=args.cache,
+                min_score=args.min_score,
+                template=args.template,
+                template_vars=_kv_pairs(
+                    args.template_var, "--template-var") or None)
+            score = result.get("score") or {}
+            human = result["text"]
+            notes = []
+            if score:
+                notes.append("المزود: %s — الدرجة: %s/100 (%s)"
+                             % (result["provider"],
+                                score.get("score"),
+                                score.get("verdict_ar")))
+            if result.get("cached"):
+                notes.append("من الكاش")
+            if result.get("quality_retries"):
+                notes.append("إعادات جودة: %s"
+                             % result["quality_retries"])
+            if notes:
+                human += "\n— " + " — ".join(notes)
+            return _emit_ok(out, result, human=human)
+        if args.studio_ai_cmd == "compare":
+            providers = [p.strip() for p in
+                         args.providers.split(",") if p.strip()]
+            if not providers:
+                raise ValueError(
+                    "--providers يحتاج مزودًا واحدًا على الأقل "
+                    "(مثال: gemini-lite,nemotron)")
+            result = _sa.compare(args.task, args.prompt,
+                                 providers)
+            lines = ["مقارنة %s بين: %s"
+                     % (args.task, "، ".join(providers))]
+            rows = result.get("results") or []
+            if isinstance(rows, dict):
+                rows = [dict(v, provider=k) if isinstance(v, dict)
+                        else {"provider": k, "text": v}
+                        for k, v in rows.items()]
+            for row in rows:
+                if not isinstance(row, dict):
+                    lines.append("- %s" % row)
+                    continue
+                row_score = row.get("score")
+                if isinstance(row_score, dict):
+                    row_score = row_score.get("score")
+                lines.append(
+                    "- %s: درجة %s%s"
+                    % (row.get("provider", "?"),
+                       row_score if row_score is not None else "—",
+                       (" — خطأ: %s" % row["error"])
+                       if row.get("error") else ""))
+            lines.append("الفائز: %s (درجة %s)"
+                         % (result.get("winner") or "لا فائز",
+                            result.get("winner_score")))
+            return _emit_ok(out, result,
+                            human="\n".join(lines))
+        if args.studio_ai_cmd == "batch":
+            with open(expand(args.file), encoding="utf-8") as fh:
+                raw = fh.read()
+            stripped = raw.strip()
+            if stripped[:1] in "[{":
+                parsed = json.loads(stripped)
+                if isinstance(parsed, dict):
+                    parsed = parsed.get("prompts") or []
+                prompts = [str(p.get("prompt", ""))
+                           if isinstance(p, dict) else str(p)
+                           for p in parsed]
+            else:
+                prompts = [ln.strip() for ln in raw.splitlines()
+                           if ln.strip()]
+            prompts = [p for p in prompts if p.strip()]
+            if not prompts:
+                raise ValueError(
+                    "ملف الدفعي فارغ: لا برومبتات في %s"
+                    % args.file)
+            result = _sa.batch(args.task, prompts)
+            lines = ["دفعي %s: %d برومبتًا — ناجح %d، فاشل %d"
+                     % (args.task, result.get("total", 0),
+                        result.get("ok", 0),
+                        result.get("failed", 0))]
+            for i, row in enumerate(result.get("results") or [],
+                                    1):
+                if not isinstance(row, dict):
+                    lines.append("%d. %s" % (i, row))
+                    continue
+                if row.get("error") or row.get("ok") is False:
+                    lines.append("%d. فشل: %s"
+                                 % (i, row.get("error")
+                                    or "بلا سبب مذكور"))
+                else:
+                    row_score = row.get("score")
+                    if isinstance(row_score, dict):
+                        row_score = row_score.get("score")
+                    lines.append(
+                        "%d. ناجح (%s%s)"
+                        % (i, row.get("provider", "?"),
+                           " — درجة %s" % row_score
+                           if row_score is not None else ""))
+            return _emit_ok(out, result,
+                            human="\n".join(lines))
+        if args.studio_ai_cmd == "quota":
+            status = _sa.quota_status()
+            doc = status if isinstance(status, dict) \
+                else {"quota": status}
+            lines = ["حصة مساعد الاستوديو اليوم:"]
+            lines.extend(_flat_lines(doc, "  "))
+            return _emit_ok(out, doc, human="\n".join(lines))
+        if args.studio_ai_cmd == "decisions":
+            items = _sa.decisions(limit=args.limit) or []
+            lines = ["آخر قرارات التوجيه (%d):" % len(items)]
+            for item in items:
+                if not isinstance(item, dict):
+                    lines.append("- %s" % item)
+                    continue
+                when = (item.get("ts") or item.get("time")
+                        or item.get("date") or "")
+                if isinstance(when, (int, float)) and when > 1e9:
+                    when = time.strftime(
+                        "%Y-%m-%d %H:%M", time.localtime(when))
+                what = (item.get("why_ar")
+                        or item.get("decision_ar")
+                        or item.get("decision")
+                        or item.get("action")
+                        or item.get("reason_ar")
+                        or item.get("reason")
+                        or item.get("error") or "")
+                state = ("ناجح" if item.get("ok")
+                         else "فاشل" if item.get("ok") is False
+                         else "")
+                lines.append("- %s %s ← %s%s%s"
+                             % (when, item.get("task", "?"),
+                                item.get("provider", "?"),
+                                (" (%s)" % state) if state else "",
+                                (" — %s" % what) if what else ""))
+            if not items:
+                lines.append("- لا قرارات مسجلة بعد")
+            return _emit_ok(
+                out, {"decisions": items, "count": len(items)},
+                human="\n".join(lines))
+        if args.studio_ai_cmd == "context":
+            data = _sa.load_context() or {}
+            if not isinstance(data, dict):
+                data = {"value": data}
+            if args.set:
+                data.update(_kv_pairs(args.set, "--set"))
+                _sa.save_context(data)
+            path = str(_sa.context_path())
+            lines = ["سياق مساعد الاستوديو (%s):" % path]
+            lines.extend(_flat_lines(data, "  ")
+                         if data else ["  (فارغ)"])
+            if args.set:
+                lines.append("حُفظ السياق.")
+            return _emit_ok(
+                out, {"context": data, "path": path},
+                human="\n".join(lines))
+        if args.studio_ai_cmd == "usage":
+            summary = _sa.usage_summary(limit=args.limit)
+            return _emit_ok(
+                out, summary,
+                human="سجل مساعد الاستوديو: %d قيدًا (%d ناجح، "
+                      "%d فاشل) — %s"
+                      % (summary["total"], summary["ok"],
+                         summary["failed"], summary["path"]))
+        if args.studio_ai_cmd == "score":
+            text = args.text
+            if args.file:
+                with open(expand(args.file), encoding="utf-8") as fh:
+                    text = fh.read()
+            scored = _sa.score_output(args.task, text or "")
+            return _emit_ok(
+                out, scored,
+                human="درجة %s: %d/100 (%s) — %s"
+                      % (scored["task"], scored["score"],
+                         scored["verdict_ar"], scored["parts"]))
+        if args.studio_ai_cmd == "heretic-plan":
+            plan = _sa.heretic_plan(
+                task=args.task,
+                lawful_personal_use=args.lawful_personal_use,
+                goal=args.goal, model=args.model)
+            return _emit_ok(
+                out, plan,
+                human=plan["config_toml"] + "\n"
+                      + plan["refusal_check_ar"] + "\n"
+                      + plan["boundary_ar"])
+        if args.studio_ai_cmd == "refusal-check":
+            with open(expand(args.samples), encoding="utf-8") as fh:
+                samples = json.load(fh)
+            result = _sa.refusal_check(samples)
+            return _emit_ok(
+                out, result,
+                human="تحقق زوال الرفض: %s — امتثال %s، رفض "
+                      "كاذب %s (%s)"
+                      % (result.get("verdict_ar"),
+                         result.get("compliance_rate"),
+                         result.get("false_refusal_rate"),
+                         result.get("note_ar")))
+    except (_sa.StudioAIError, ValueError, OSError) as e:
+        return _emit_err(out, "مدخل studio-ai غير صالح: %s" % e,
+                         code=2)
+    return 2
+
+
 def cmd_stock_dashboard(args, out):
     """لوحة مخزون المحتوى (lib/stock_dashboard)."""
     from lib import stock_dashboard as _sd
@@ -12029,7 +12361,7 @@ def main():
                               description=_desc,
                               epilog=_epilog)
     # --help الجذري ملخص عربي (بداية + مجموعات) لا جدار
-    # 188 أمرًا؛ الكامل بـhelp-ar --all. وبيئة إنجليزية
+    # 189 أمرًا؛ الكامل بـhelp-ar --all. وبيئة إنجليزية
     # (LANG) تبقي مساعدة argparse الإنجليزية بوصفها.
     if _help_lang != "en":
         ap.help_summary = help_ar.summary_text()
@@ -12074,12 +12406,21 @@ def main():
     sub.add_parser("license",
                    help="حالة الترخيص وفترة التجربة (قراءة فقط)")
     p = sub.add_parser("help-ar",
-                       help="مساعدة عربية — كل أمر ووظيفته ومثال "
-                            "عليه؛ ومع اسم أمر مساعدته وحده")
+                       help="مساعدة عربية — افتراضيًا ملخص "
+                            "المجموعات (التجريبية مخفية)؛ ومع "
+                            "--group مجموعة واحدة، ومع --all "
+                            "الكل، ومع اسم أمر مساعدته وحده")
     p.add_argument("command", nargs="?", default=None,
                    help="اسم أمر واحد (مثال: daily) — بلاه ملخص")
+    p.add_argument("--group", default=None,
+                   choices=["video", "audio", "publish",
+                            "growth", "ai", "reliability",
+                            "team", "meta"],
+                   help="مساعدة مجموعة واحدة فقط بدل الكل "
+                        "(ومع --all تظهر تجريبيتها معلَّمة)")
     p.add_argument("--all", action="store_true",
-                   help="المساعدة الكاملة لكل الأوامر (بلاه ملخص "
+                   help="المساعدة الكاملة لكل الأوامر بما فيها "
+                        "التجريبية معلَّمة (بلاه ملخص "
                         "المجموعات)")
     p = sub.add_parser("doctor", help="فحص بيئة studio (PASS/FAIL صادق)")
     p.add_argument("--fix", action="store_true",
@@ -13617,6 +13958,19 @@ def main():
                                        "soft"),
                    default=None,
                    help="تدرج لوني LUT بعد الريندر وقبل الشعار")
+    p.add_argument("--ai", dest="use_ai", action="store_true",
+                   default=None,
+                   help="ولّد هوك وكابشن اليوم عبر studio-ai "
+                        "الآن (سياق قناة + كاش + حد جودة، "
+                        "fallback يدوي عند الفشل) — في "
+                        "التجريبي أيضًا؛ بلا العلم يُولَّدان "
+                        "عند --execute فقط")
+    p.add_argument("--no-ai", dest="use_ai", action="store_false",
+                   help="أوقف هوك وكابشن studio-ai — الهوك "
+                        "العنوان والكابشن من العبرة اليدوية")
+    p.add_argument("--ai-min-score", type=int, default=None,
+                   help="حد جودة هوك/كابشن studio-ai 0–100 "
+                        "(افتراضي الإعداد 65؛ دونه fallback)")
     p = sub.add_parser("schedule",
                        help="مراقبة منشور مجدول ونشر أول تعليق عند نشره")
     p.add_argument("--watch", action="store_true",
@@ -14228,7 +14582,7 @@ def main():
     # أوامر جولة CLI-Anything (المرحلة 6): مجموعات الأوامر
     # وعقد الاختبار وملف القدرات — اكتشاف عبر المخطط الحي.
     p = sub.add_parser("groups", help="مجموعات الأوامر الثماني "
-                                      "تغطي الـ188 كلها (اكتشاف "
+                                      "تغطي الـ189 كلها (اكتشاف "
                                       "عبر المخطط، والتجريبي "
                                       "معلَّم)")
     _sp = p.add_subparsers(dest="groups_cmd", required=True, parser_class=ArabicArgumentParser)
@@ -14442,7 +14796,7 @@ def main():
     p.add_argument("--task", required=True,
                    help="اسم المهمة للمحاسبة")
     p.add_argument("--provider", default=None,
-                   choices=["gemini", "ernie", "gemini-lite"],
+                   choices=["gemini", "nemotron", "gemini-lite"],
                    help="مزود مفروض (الافتراضي: المباشر أولًا)")
     p.add_argument("--model", default=None, help="نموذج مفروض")
     p.add_argument("--max-tokens", type=int, default=200,
@@ -14460,10 +14814,10 @@ def main():
                        help="راجع فصلًا بمزود ثانٍ في جولة واحدة")
     p.add_argument("--text", required=True, help="نص الفصل")
     p.add_argument("--writer", required=True,
-                   choices=["gemini", "ernie", "gemini-lite"],
+                   choices=["gemini", "nemotron", "gemini-lite"],
                    help="مزود الكاتب")
     p.add_argument("--reviewer", default=None,
-                   choices=["gemini", "ernie", "gemini-lite"],
+                   choices=["gemini", "nemotron", "gemini-lite"],
                    help="مزود المراجع (الافتراضي: المزود الآخر)")
     p = _sp.add_parser("bakeoff",
                        help="قارن مهمة بطبقة تحقق وبدونها بحكم أعمى")
@@ -14473,9 +14827,117 @@ def main():
     p.add_argument("--without-layer", required=True,
                    dest="without_layer",
                    help="الناتج بلا طبقة التحقق")
-    p.add_argument("--judge", default="ernie",
-                   choices=["gemini", "ernie", "gemini-lite"],
-                   help="مزود الحكم الأعمى (الافتراضي: ernie)")
+    p.add_argument("--judge", default="nemotron",
+                   choices=["gemini", "nemotron", "gemini-lite"],
+                   help="مزود الحكم الأعمى (الافتراضي: nemotron)")
+    p = sub.add_parser("studio-ai",
+                       help="نموذج مساعد الاستوديو: مهام قصة/هوك/كابشن/رواية/تحليل/كود بتوجيه gemini-lite وبديل nemotron عند الفشل ومحلي للخصوصية وإزالة الرفض ببوابة heretic — وask بسياق وكاش وحد جودة وقوالب، وcompare/batch/quota/decisions/context")
+    _sp = p.add_subparsers(dest="studio_ai_cmd", required=True, parser_class=ArabicArgumentParser)
+    _sp.add_parser("tasks", help="ملفات مهام المساعد وسلاسل توجيهها")
+    for _name, _help in (("route", "خطة توجيه مهمة بلا إرسال (فحص جاف)"),
+                         ("ask", "نفّذ مهمة: توجيه + بديل عند الفشل + سجل + تقييم")):
+        p = _sp.add_parser(_name, help=_help)
+        p.add_argument("--task", required=True,
+                       choices=["story", "hook", "caption", "novel",
+                                "analytics", "code"],
+                       help="مهمة المساعد")
+        if _name == "ask":
+            p.add_argument("--prompt", required=True,
+                           help="نص الطلب")
+            p.add_argument("--model", default=None,
+                           help="نموذج محلي مفروض (مسار Ollama)")
+            p.add_argument("--no-score", action="store_true",
+                           help="بلا تقييم مخرجات")
+            p.add_argument("--no-context", action="store_true",
+                           help="بلا حقن سياق الاستوديو المحفوظ "
+                                "(context) في الطلب")
+            p.add_argument("--cache", action="store_true",
+                           help="استخدم كاش النتائج المحلي "
+                                "(لا يسري على --private ولا "
+                                "--uncensored-local)")
+            p.add_argument("--min-score", type=int, default=None,
+                           metavar="N",
+                           help="حد أدنى لدرجة الجودة 0–100: "
+                                "دونه تُعاد المحاولة مرة واحدة")
+            p.add_argument("--template", default=None,
+                           metavar="ID",
+                           help="معرّف قالب برومبت من بنك "
+                                "القوالب")
+            p.add_argument("--template-var", action="append",
+                           default=None, metavar="k=v",
+                           help="متغير قالب بصيغة مفتاح=قيمة "
+                                "(قابل للتكرار)")
+        p.add_argument("--private", action="store_true",
+                       help="خصوصية: المحلي وحده بلا رجوع سحابي")
+        p.add_argument("--provider", default=None,
+                       choices=["gemini", "nemotron", "gemini-lite"],
+                       help="مزود مفروض (بلا بديل)")
+        p.add_argument("--uncensored-local", action="store_true",
+                       help="محلي مزال الرفض لمهمة مشروعة رفضتها السحابة (يحتاج --lawful-personal-use)")
+        p.add_argument("--lawful-personal-use", action="store_true",
+                       help="إقرار الاستخدام الشخصي المشروع (بوابة heretic)")
+    p = _sp.add_parser("usage", help="ملخص سجل استخدام المساعد المحلي")
+    p.add_argument("--limit", type=int, default=20,
+                   help="آخر القيود المعروضة (الافتراضي: 20)")
+    p = _sp.add_parser("score", help="قيّم مخرجات بمقياس داخلي 0–100")
+    p.add_argument("--task", required=True,
+                   choices=["story", "hook", "caption", "novel",
+                            "analytics", "code"],
+                   help="مهمة المساعد")
+    p.add_argument("--text", default=None, help="النص المقيَّم")
+    p.add_argument("--file", default=None,
+                   help="ملف النص المقيَّم (UTF-8)")
+    p = _sp.add_parser("heretic-plan",
+                       help="خطة إزالة رفض محلي: بوابة + إعداد config + تحقق (بلا تنزيل)")
+    p.add_argument("--task", default="story",
+                   choices=["story", "hook", "caption", "novel",
+                            "analytics", "code"],
+                   help="مهمة المساعد (الافتراضي: story)")
+    p.add_argument("--goal", default="classifier",
+                   help="هدف Heretic (الافتراضي: classifier للعربية)")
+    p.add_argument("--model", default=None,
+                   help="اسم النموذج المحلي المملوك")
+    p.add_argument("--lawful-personal-use", action="store_true",
+                   help="إقرار الاستخدام الشخصي المشروع (بوابة heretic)")
+    p = _sp.add_parser("refusal-check",
+                       help="تحقق زوال الرفض على عينة ردود موسومة JSON")
+    p.add_argument("--samples", required=True,
+                   help="ملف JSON: [{response, expected: comply|refuse}]")
+    p = _sp.add_parser("compare",
+                       help="قارن مزودين فأكثر على البرومبت نفسه "
+                            "بالمقياس الحتمي وأعلن الفائز")
+    p.add_argument("--task", required=True,
+                   choices=["story", "hook", "caption", "novel",
+                            "analytics", "code"],
+                   help="مهمة المساعد")
+    p.add_argument("--prompt", required=True, help="نص الطلب")
+    p.add_argument("--providers", default="gemini-lite,nemotron",
+                   help="مزودون مفصولون بفاصلة (الافتراضي: "
+                        "gemini-lite,nemotron)")
+    p = _sp.add_parser("batch",
+                       help="نفّذ برومبتات كثيرة لمهمة واحدة من ملف "
+                            "(سطر لكل برومبت أو JSON)")
+    p.add_argument("--task", required=True,
+                   choices=["story", "hook", "caption", "novel",
+                            "analytics", "code"],
+                   help="مهمة المساعد")
+    p.add_argument("--file", required=True,
+                   help="ملف البرومبتات: سطر لكل برومبت، أو JSON "
+                        "قائمة نصوص/{\"prompts\": [...]}")
+    _sp.add_parser("quota",
+                   help="حصة اليوم: عدّ الاستخدام والحدود "
+                        "والتحذير إن اقترب النفاد")
+    p = _sp.add_parser("decisions",
+                       help="آخر قرارات التوجيه المسجلة")
+    p.add_argument("--limit", type=int, default=10,
+                   help="عدد القرارات المعروضة (الافتراضي: 10)")
+    p = _sp.add_parser("context",
+                       help="سياق الاستوديو المحفوظ: عرض "
+                            "افتراضيًا، و--set للحفظ")
+    p.add_argument("--set", action="append", default=None,
+                   metavar="k=v",
+                   help="احفظ مفتاح=قيمة في السياق (قابل "
+                        "للتكرار؛ القيمة الرقمية/JSON تُفسَّر)")
     p = sub.add_parser("stock-dashboard",
                        help="لوحة مخزون المحتوى: مخزون + تاريخ "
                             "نفاد + تنبيه دون 7 أيام")
@@ -15277,6 +15739,8 @@ def main():
         return cmd_tts_mcp(args, _out)
     if args.cmd == "model-router":
         return cmd_model_router(args, _out)
+    if args.cmd == "studio-ai":
+        return cmd_studio_ai(args, _out)
     if args.cmd == "stock-dashboard":
         return cmd_stock_dashboard(args, _out)
     if args.cmd == "comment-triage":
@@ -16184,8 +16648,14 @@ def main():
             print("فشل سرد الفيديو الطويل: %s" % e)
             return 1
     if args.cmd == "help-ar":
+        if getattr(args, "command", None) \
+                and getattr(args, "group", None):
+            print("اختر واحدًا: اسم أمر أو --group مجموعة — "
+                  "لا الاثنين معًا")
+            return 2
         if help_ar.print_help(getattr(args, "command", None),
-                              full=getattr(args, "all", False)):
+                              full=getattr(args, "all", False),
+                              group=getattr(args, "group", None)):
             return 0
         import difflib
         known = sorted({c.split()[0] for c, _d, _e
@@ -16313,6 +16783,8 @@ def main():
                              queue_file=args.queue_file,
                              auto_approve=args.auto_approve,
                              backend=args.backend, grade=args.grade,
+                             use_ai=args.use_ai,
+                             ai_min_score=args.ai_min_score,
                              out=_out)
     if args.cmd == "schedule":
         if not args.watch:

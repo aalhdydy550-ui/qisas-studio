@@ -28,7 +28,7 @@
 - gemini-3.5-flash-lite: ~500 طلبًا/يوم (إعادة الضبط
   ~10:00 بتوقيت القاهرة — افتراض موثّق: الخطة لم تحدد
   وقت إعادة ضبط Lite صراحةً، وهو على حساب Gemini نفسه).
-- Ernie عبر OpenRouter: ‏50 طلبًا/يوم (إعادة الضبط
+- Nemotron عبر OpenRouter: ‏50 طلبًا/يوم (إعادة الضبط
   ~02:00 بتوقيت القاهرة).
 
 معرّف نموذج Lite يؤخذ من ثابت `omniroute_client`
@@ -39,7 +39,7 @@
 فلا ينكسر التوجيه إن تغيّر معرّف Lite في الشجرة.
 
 قاعدة التوجيه (مباشر أولًا): Gemini المباشر أولًا
-دائمًا؛ والبديل (Ernie، ثم Lite) فقط عند فشل حقيقي
+دائمًا؛ والبديل (Nemotron، ثم Lite) فقط عند فشل حقيقي
 موثّق (5xx/عطل مزود أو غياب المحرك حسب فحص الصحة)
 مع تسجيل السبب؛ وعدم القفز الاستباقي للبديل لأنه
 يستهلك حصته المجانية.
@@ -122,7 +122,7 @@ Gemini/OpenRouter). فلا موضع استدعاء داخل الشجرة
 جولة FCC (v0.1.67) — أنماط مسح free-claude-code §6.13، من الصفر:
 - قائمة رجوع مرتبة `FALLBACK_CHAIN` بمدخلات {provider,
   effort, key_ref} — ‏effort‏ مسجَّل لا مفروض (Lite ‏low‏
-  لأنه يكتب مسودات قصيرة؛ Gemini/Ernie ‏standard‏)؛ و‏key_ref‏
+  لأنه يكتب مسودات قصيرة؛ Gemini/Nemotron ‏standard‏)؛ و‏key_ref‏
   «provider:1» تدقيق فقط (مفتاح واحد لكل مزود — بلا مفتاح
   ثانٍ وبلا تدوير)؛ و‏ROUTE_ORDER‏ يُشتق منها (توافق رجعي).
 - تصنيف أعطال قانوني عام `classify_failure()` — نوع الخطأ
@@ -139,32 +139,50 @@ Gemini/OpenRouter). فلا موضع استدعاء داخل الشجرة
 - تجاوزات نموذج لكل طبقة `WRITING_TIERS` + ‏`generate_for_tier()`‏.
 قاعدة الإيقاف الملزم عند 429 لكل مزود لا تُضعف بأي شكل:
 لا تجاوز لمزود آخر عند 429، ولا تبديل مفاتيح للالتفاف.
+
+تخفيض المعلمات (دمج `call_with_downgrade` من
+`lib/route_fallback.py` — 2026-12-14): داخل `generate()`
+نفسها، عند رفض المزود صراحةً معلمة `temperature`
+(نموذج لا يدعمها) تُعاد المحاولة مرة واحدة عند المزود
+والنموذج نفسيهما بلا `temperature`، وتُحفظ القدرة
+المتعلمة في ذاكرة (مزود، نموذج) فتُحذف من البداية في
+الاستدعاءات التالية. حدود الأمان: لا يُخفَّض إلا
+`temperature` — ‏`max_tokens` حارس تكلفة/حصة لا يُحذف
+تلقائيًا أبدًا، و`system` دلالة الطلب لا تُحذف؛ ولا
+يُفعَّل التخفيض إلا برفض معلمة صريح في نص الخطأ، فأخطاء
+الحصة (429) والمصادقة والرصيد والانقطاع تمر كما كانت
+بلا إعادة محاولة؛ ولا مزود جديد ولا خطوة مدفوعة —
+إعادة واحدة عند المزود نفسه. التعطيل الكامل:
+`QISAS_NO_PARAM_DOWNGRADE=1`.
 """
+import os
 import time
 
 from lib import llm_state
 from lib import model_driver
+from lib import route_fallback
 
 __all__ = [
     "ModelRouterError", "QuotaError", "BudgetExhaustedError",
-    "ROUTE_ORDER", "FALLBACK_CHAIN", "WRITING_TIERS", "ERNIE_MODEL",
+    "ROUTE_ORDER", "FALLBACK_CHAIN", "WRITING_TIERS", "NEMOTRON_MODEL",
     "ROUTED_NOVEL_CALL_SITES", "UNROUTED_CALL_SITES",
     "provider_budgets", "choose", "generate", "plan_budget",
     "usage_summary", "call_log", "clear_call_log",
     "outcome_stats", "should_stop",
     "classify_failure", "admit", "admission_ledger",
     "continue_text", "generate_for_tier",
+    "clear_capability_cache",
 ]
 
 # ─── قائمة الرجوع المرتبة (جولة FCC — النمط 1) ───
 # كل مدخل {provider, effort, key_ref}: ‏effort‏ مسجَّل لا
 # مفروض — Lite ‏low‏ (مسودات قصيرة ~800–950 كلمة) وGemini/
-# Ernie ‏standard‏؛ و‏key_ref‏ «provider:1» تدقيق فقط:
+# Nemotron ‏standard‏؛ و‏key_ref‏ «provider:1» تدقيق فقط:
 # مفتاح واحد لكل مزود (بلا مفتاح ثانٍ وبلا تدوير — والتبديل
 # بين مفاتيح للالتفاف محظور كالتبديل بين مزودات عند 429).
 FALLBACK_CHAIN = (
     {"provider": "gemini", "effort": "standard", "key_ref": "gemini:1"},
-    {"provider": "ernie", "effort": "standard", "key_ref": "ernie:1"},
+    {"provider": "nemotron", "effort": "standard", "key_ref": "nemotron:1"},
     {"provider": "gemini-lite", "effort": "low",
      "key_ref": "gemini-lite:1"},
 )
@@ -181,9 +199,11 @@ WRITING_TIERS = {
     "review": "gemini",
 }
 
-# معرّف نموذج Ernie عبر OpenRouter (من سجل الجولة: يعمل
-# ويكتب عربية أدبية سليمة؛ بلا ذكر له في الشجرة حتى الآن).
-ERNIE_MODEL = "baidu/ernie-5.5-flash-preview:free"
+# معرّف نموذج Nemotron المجاني عبر OpenRouter — بديل
+# ernie الذي مات مجانيًا (صار مدفوعًا فقط) واستُبدل
+# 2026-12-14 بعد تحقق حي: قصة عربية 7/10 في الاختبار
+# الموحد وهوك عربي سليم في ~7 ثوانٍ، بتكلفة صفر.
+NEMOTRON_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 
 # ─── مواضع الاستدعاء (تدقيق T0 §2) ───
 # قائمة مواضع خط الروايات الموجّهة — فارغة: خط الروايات
@@ -228,7 +248,7 @@ _CODE_TO_KIND = {
 # أسماء محركات سجل model_driver لكل مزود في الترتيب.
 _DRIVER_NAMES = {
     "gemini": "gemini",
-    "ernie": "openrouter-free",
+    "nemotron": "openrouter-free",
     "gemini-lite": "gemini-flash-lite",
 }
 
@@ -282,8 +302,8 @@ def provider_budgets():
             "daily_calls": 20,
             "reset_at": "~10:00 بتوقيت القاهرة",
         },
-        "ernie": {
-            "model": ERNIE_MODEL,
+        "nemotron": {
+            "model": NEMOTRON_MODEL,
             "driver": "openrouter-free",
             "daily_calls": 50,
             "reset_at": "~02:00 بتوقيت القاهرة",
@@ -311,6 +331,102 @@ def call_log():
 def clear_call_log():
     """أفرغ سجل الاستدعاءات (للاختبارات)."""
     del _CALL_LOG[:]
+
+
+# ─── تخفيض المعلمات عند رفضها (call_with_downgrade) ───
+# ذاكرة قدرات العملية: (مزود، نموذج) ← معلمات ثبت رفضها
+# ونجح الطلب بعد حذفها. في الذاكرة فقط — لا تُكتب على
+# القرص، فإعادة التشغيل تعيد التعلم من رفض صريح جديد.
+_CAPABILITY_CACHE = route_fallback.CapabilityCache()
+
+# علامات رفض معلمة صريح — لا يكفي ذكر temperature وحده.
+_PARAM_REJECTION_MARKERS = (
+    "unsupported", "not supported", "does not support",
+    "unknown parameter", "invalid parameter",
+    "unrecognized", "unexpected keyword",
+    "unexpected parameter", "غير مدعوم", "لا يدعم",
+    "معلمة غير",
+)
+
+
+def clear_capability_cache():
+    """أفرغ ذاكرة قدرات تخفيض المعلمات (للاختبارات)."""
+    global _CAPABILITY_CACHE
+    _CAPABILITY_CACHE = route_fallback.CapabilityCache()
+
+
+def _is_param_rejection(exc):
+    """هل الخطأ رفض صريح لمعلمة `temperature`؟
+
+    يشترط ذكر المعلمة وعلامة رفض في نص الخطأ معًا، ويستبعد
+    أخطاء الحصة/المصادقة/الرصيد/الاشتراك مهما ذكرت — فلا
+    إعادة محاولة عند 429 أو خطأ إعداد أبدًا.
+    """
+    if _classify(exc) in _QUOTA_CODES + _STOP_CODES:
+        return False
+    text = "%s %s" % (exc, getattr(exc, "detail", "") or "")
+    low = text.lower()
+    if "temperature" not in low:
+        return False
+    return any(marker in low
+               for marker in _PARAM_REJECTION_MARKERS)
+
+
+class _OriginalSendError(Exception):
+    """غلاف يحمل خطأ الإرسال الأصلي عبر `call_with_downgrade`.
+
+    الدالة تعامل `ValueError` من دالة الإرسال كإشارة رفض
+    معلمة؛ فأي خطأ آخر — حتى لو كان `ValueError` من
+    المحرك نفسه — يُغلَّف هنا كي لا يُقنَّع كرفض معلمة
+    ولا تُبتلع رسالته، ثم يُفك الغلاف في الخارج ويُرفع
+    الأصلي كما هو لمنطق التصنيف/التجاوز القائم.
+    """
+
+    def __init__(self, original):
+        super().__init__(str(original))
+        self.original = original
+
+
+def _send_with_downgrade(driver, prompt, provider_key, model_id,
+                         system, max_tokens, temperature, timeout):
+    """أرسل عبر المحرك مع تخفيض `temperature` عند رفضها.
+
+    يرجع (نص الرد، قائمة المعلمات المحذوفة). الحذف يعني
+    تمرير `temperature=None` للمحرك — وطبقة المحركات
+    (`lib/omniroute_client.py`) تحذف المعلمة من الطلب
+    فعليًا عند None بدل إعادة الافتراضي. بلا temperature
+    أصلًا أو مع `QISAS_NO_PARAM_DOWNGRADE=1` إرسال مباشر
+    واحد كما كان قبل الدمج.
+    """
+    if (temperature is None
+            or os.environ.get("QISAS_NO_PARAM_DOWNGRADE") == "1"):
+        return driver.send(
+            prompt, model=model_id, system=system,
+            max_tokens=max_tokens, temperature=temperature,
+            timeout=timeout), []
+
+    def send(params):
+        try:
+            text = driver.send(
+                prompt, model=model_id, system=system,
+                max_tokens=max_tokens,
+                temperature=params.get("temperature"),
+                timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 — يُفرَّق أدناه
+            if "temperature" in params and _is_param_rejection(exc):
+                # إشارة رفض المعلمة التي يفهمها سلّم التخفيض.
+                raise ValueError(
+                    "رفض المزود معلمة temperature: %s" % exc)
+            raise _OriginalSendError(exc)
+        return True, text
+
+    try:
+        return route_fallback.call_with_downgrade(
+            send, {"temperature": temperature},
+            [("temperature",)], cache=_CAPABILITY_CACHE,
+            endpoint=provider_key, model=model_id)
+    except _OriginalSendError as wrapped:
+        raise wrapped.original
 
 
 def _estimate_tokens(prompt, text):
@@ -746,7 +862,11 @@ def generate(prompt, task, provider=None, model=None, system=None,
     ترتيب المحاولات تكيفي بمعدل النجاح الحديث (نمط 4.2).
     ترجع نص الرد. عند 429 تتوقف بخطأ عربي يذكر وقت إعادة
     الضبط بلا مزود ثانٍ؛ وعند 5xx/عطل مزود موثّق يُجرَّب
-    التالي في الترتيب المصرَّح مع تسجيل السبب.
+    التالي في الترتيب المصرَّح مع تسجيل السبب. وعند رفض
+    المزود صراحةً معلمة `temperature` تُعاد المحاولة مرة
+    عند المزود نفسه بلا المعلمة (`call_with_downgrade` —
+    انظر ترويسة الوحدة؛ التعطيل بـ
+    `QISAS_NO_PARAM_DOWNGRADE=1`).
     """
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("البرومبت فارغ — التوليد يحتاج نص طلب")
@@ -805,11 +925,14 @@ def generate(prompt, task, provider=None, model=None, system=None,
                     "المزود %s غير متاح: %s" % (key, reason))
                 continue
             driver = _get_driver(key, drivers)
+            dropped_params = []
             try:
-                text = driver.send(
-                    prompt, model=model_id, system=system,
-                    max_tokens=max_tokens, temperature=temperature,
-                    timeout=timeout)
+                # تخفيض معلمات عند رفض صريح (temperature فقط)
+                # — عند المزود نفسه، وبلا مساس بقواعد 429/الإيقاف
+                # أدناه: الأخطاء غير رفض المعلمة تصل كما كانت.
+                text, dropped_params = _send_with_downgrade(
+                    driver, prompt, key, model_id, system,
+                    max_tokens, temperature, timeout)
             except Exception as exc:  # noqa: BLE001 — يُصنَّف ويُسجَّل
                 code = _classify(exc)
                 _record(state, model_id, False,
@@ -868,6 +991,13 @@ def generate(prompt, task, provider=None, model=None, system=None,
             success_reason = ("استئناف بعد انقطاع" if continuation
                               else ("تجاوز موثّق بعد فشل سابق"
                                     if entered_failover else None))
+            if dropped_params:
+                downgrade_note = (
+                    "تخفيض معلمات موثّق (حُذفت: %s)"
+                    % ", ".join(dropped_params))
+                success_reason = (
+                    "%s؛ %s" % (success_reason, downgrade_note)
+                    if success_reason else downgrade_note)
             _log_attempt(task, key, model_id, True, tokens=tokens,
                          tokens_estimated=True,
                          reason=success_reason,

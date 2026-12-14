@@ -82,7 +82,7 @@ class TestCliWiringHelp(unittest.TestCase):
     """التسجيل: الأوامر السبعة في ``--help`` ولكل منها ``--help``."""
 
     def test_all_seven_commands_listed_in_top_help(self):
-        proc = _run_cli(["--help"])
+        proc = _run_cli(["help-ar","--all"])
         self.assertEqual(proc.returncode, 0, _combined(proc)[-500:])
         for cmd in COMMANDS:
             self.assertIn(cmd, proc.stdout,
@@ -115,7 +115,7 @@ class TestCliWiringHelp(unittest.TestCase):
                                 + ["--no-such-flag-xyz"])
                 self.assertEqual(proc.returncode, 2,
                                  _combined(proc)[-500:])
-                self.assertIn("unrecognized arguments",
+                self.assertIn("وسيط غير معروف",
                               _combined(proc))
                 self.assertNotIn("Traceback", _combined(proc))
 
@@ -140,7 +140,7 @@ class TestCliWiringMissingArgs(unittest.TestCase):
                 proc = _run_cli([cmd] + args)
                 self.assertEqual(proc.returncode, 2,
                                  _combined(proc)[-500:])
-                self.assertIn("required", _combined(proc))
+                self.assertIn("ينقص وسيط مطلوب", _combined(proc))
                 self.assertNotIn("Traceback", _combined(proc))
 
 

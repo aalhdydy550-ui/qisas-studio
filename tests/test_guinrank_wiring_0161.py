@@ -338,14 +338,14 @@ class TestGuinrankDispatch0161(unittest.TestCase):
         studio_dir = os.path.dirname(
             os.path.dirname(os.path.abspath(__file__)))
         proc = subprocess.run(
-            [sys.executable, "studio.py", "--help"],
+            [sys.executable, "studio.py", "help-ar", "--all"],
             cwd=studio_dir, capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0)
         for cmd in SEVEN_COMMANDS:
             self.assertIn(cmd, proc.stdout)
 
     def test_help_ar_lists_seven_commands(self):
-        rc, out = _run_main(["studio.py", "help-ar"])
+        rc, out = _run_main(["studio.py", "help-ar", "--all"])
         self.assertEqual(rc, 0)
         for cmd in SEVEN_COMMANDS:
             self.assertIn(cmd, out)

@@ -641,12 +641,16 @@ def chat_ollama(prompt, model=OLLAMA_DEFAULT_MODEL,
     if system:
         messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": prompt})
+    # temperature=None يعني حذف المعلمة من الطلب (تخفيض
+    # معلمات model_router عند رفض النموذج لها) لا افتراضيًا.
+    options = {"num_predict": max_tokens}
+    if temperature is not None:
+        options["temperature"] = temperature
     body = json.dumps({
         "model": model,
         "messages": messages,
         "stream": False,
-        "options": {"temperature": temperature,
-                    "num_predict": max_tokens},
+        "options": options,
     }).encode("utf-8")
     req = urllib.request.Request(
         base_url + "/api/chat",
@@ -1025,11 +1029,16 @@ def _clean_cli_output(text):
 
 def chat_cli(model, prompt, system=None, max_tokens=200, temperature=0.7,
              timeout=180):
-    """استدعاء واحد عبر `omniroute chat`. يرجع نص الرد."""
+    """استدعاء واحد عبر `omniroute chat`. يرجع نص الرد.
+
+    temperature=None يحذف علم `--temperature` من الأمر
+    (تخفيض معلمات model_router عند رفض النموذج لها).
+    """
     cmd = ["omniroute", "chat", "-m", model,
-           "--max-tokens", str(max_tokens),
-           "--temperature", str(temperature),
-           "--no-history"]
+           "--max-tokens", str(max_tokens)]
+    if temperature is not None:
+        cmd += ["--temperature", str(temperature)]
+    cmd.append("--no-history")
     if system:
         cmd += ["-s", system]
     cmd.append(prompt)
@@ -1060,12 +1069,16 @@ def chat_http(base_url, model, prompt, system=None, max_tokens=200,
     if system:
         messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": prompt})
-    body = json.dumps({
+    payload = {
         "model": model,
         "messages": messages,
         "max_tokens": max_tokens,
-        "temperature": temperature,
-    }).encode("utf-8")
+    }
+    # temperature=None يحذف المعلمة من الجسم (تخفيض معلمات
+    # model_router عند رفض النموذج لها) لا يرسل null.
+    if temperature is not None:
+        payload["temperature"] = temperature
+    body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         base_url.rstrip("/") + "/v1/chat/completions",
         data=body,

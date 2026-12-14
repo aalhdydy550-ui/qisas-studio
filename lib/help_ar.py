@@ -126,7 +126,7 @@ COMMANDS = [
      "python3 studio.py check-job --job-id <id>"),
     ("show-latest", "اعرض أحدث مخرج توليد (اختياريًا بنوع محدد عبر --kind) — قراءة فقط",
      "python3 studio.py show-latest --kind video"),
-    ("daily", "أمر اليوم الواحد: إنتاج + فحص + مصغرة + نشر المنصتين + نص أول تعليق — افتراضيًا وضع تجريبي، والتنفيذ فقط مع --execute؛ ومسار Veo يطبع خطة المشاهد ويحفظها ويتوقف للموافقة (أو --auto-approve)، والكرون يمضي داخل السقف بلا توقف؛ وعند التنفيذ الفعلي يُخصم إنفاق Veo تلقائيًا من الرصيد المسجَّل بعد الموافقة على الخطة أو عند نشر فيديو Veo جاهز (لا خصم في التجريبي)؛ ومع --backend openreel التجميع عبر الوضع التلقائي لـOpenReel، ومع --grade PRESET تدرج لوني؛ الكابشن وأول تعليق يبدآن بسؤال المعضلة «اكتب 1 أو 2» بلا بوابة متابعة، والموعد بلا --slot حسب وقت اليوم، وتنبيه سقف Veo Lite 50/يوم وقدم الرصيد في الخطة الصباحية؛ وفي التجريبي تُطبع بعد الخطة عيّنة المشهد الأول (الكابشن الأول + أول جملة سرد + مدة المقطع + سرعة atempo) — بلا أي إنفاق",
+    ("daily", "أمر اليوم الواحد: إنتاج + فحص + مصغرة + نشر المنصتين + نص أول تعليق — افتراضيًا وضع تجريبي، والتنفيذ فقط مع --execute؛ ومسار Veo يطبع خطة المشاهد ويحفظها ويتوقف للموافقة (أو --auto-approve)، والكرون يمضي داخل السقف بلا توقف؛ وعند التنفيذ الفعلي يُخصم إنفاق Veo تلقائيًا من الرصيد المسجَّل بعد الموافقة على الخطة أو عند نشر فيديو Veo جاهز (لا خصم في التجريبي)؛ ومع --backend openreel التجميع عبر الوضع التلقائي لـOpenReel، ومع --grade PRESET تدرج لوني؛ الكابشن وأول تعليق يبدآن بسؤال المعضلة «اكتب 1 أو 2» بلا بوابة متابعة، والموعد بلا --slot حسب وقت اليوم، وتنبيه سقف Veo Lite 50/يوم وقدم الرصيد في الخطة الصباحية؛ وهوك وكابشن اليوم عبر studio-ai عند --execute (سياق قناة + كاش + حد جودة --ai-min-score افتراضيه 65 + fallback يدوي آمن عند فشل النموذج، والهوك على المصغرة) — التجريبي بلا إنفاق نموذج إلا بـ--ai للمعاينة، و--no-ai يوقفهما؛ وفي التجريبي تُطبع بعد الخطة عيّنة المشهد الأول (الكابشن الأول + أول جملة سرد + مدة المقطع + سرعة atempo) — بلا أي إنفاق",
      "python3 studio.py daily --slot evening --dry-run"),
     ("schedule", "مراقبة منشور مجدول ونشر أول تعليق عليه (العبرة + سؤال محيّر + موعد الجزء التالي) فور نشره — الوضع الوحيد حاليًا هو --watch؛ افتراضيًا وضع تجريبي يطبع الخطة والنص بلا قراءة وبلا تعليق، والتنفيذ فقط مع --execute",
      "python3 studio.py schedule --watch --post-id <POST_ID> --story anza --moral \"الظلم مهما طال ليله، الحق بيظهر.\" --question \"لو كنت مكانه، كنت عملت إيه؟\""),
@@ -334,7 +334,7 @@ COMMANDS = [
      "python3 studio.py templates list"),
     ("skillgen", "ولّد مرجع أوامر SKILL.md من المخطط الحي (skillgen --write) أو افحص انحرافه بلا كتابة (skillgen --check — خروج 1 عند انحراف)",
      "python3 studio.py skillgen --check"),
-    ("groups", "مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ188 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)، والأوامر التجريبية معلَّمة «(تجريبي)» في العرض وفي JSON",
+    ("groups", "مجموعات الأوامر الثماني (فيديو/صوت/نشر/نمو/ذكاء/موثوقية/فريق/ميتا) تغطي الأوامر الـ189 كلها — groups list يسردها وأوامرها الحاضرة في المخطط، وgroups show يعرض أوامر مجموعة واحدة (اكتشاف عبر المخطط)، والأوامر التجريبية معلَّمة «(تجريبي)» في العرض وفي JSON",
      "python3 studio.py groups list"),
     ("contract", "عقد اختبار مكشوف: مخطط + مجموعة تقييم + انحراف توثيق + doctor — بلا المجموعة الكاملة (مهلة فحص doctor الافتراضية 120 ثانية)",
      "python3 studio.py contract"),
@@ -358,8 +358,15 @@ COMMANDS = [
      "python3 studio.py dep-audit"),
     ("arabic-text", "محرك النص العربي: تطبيع وعزل BiDi واقتطاع آمن وفحص RTL — --normalize للطبع بعد التطبيع، و--isolate لعزل المقاطع اللاتينية، و--truncate للاقتطاع على حدود الغرافيم (افتراضي 100 حرف)، و--check لفحص قواعد RTL",
      "python3 studio.py arabic-text --check \"قصة النجار الأمين\""),
-    ("model-router", "موجّه النماذج (الحالي): model-router generate يولّد نصًا عبر generate()، وbudget مخطط الميزانية قبل التنفيذ، وusage ملخص استخدام اليوم لكل مزود، وreview يراجع فصلًا بمزود ثانٍ في جولة واحدة، وbakeoff يقارن مهمة بطبقة تحقق وبدونها بحكم أعمى",
+    ("model-router", "موجّه النماذج (الحالي): model-router generate يولّد نصًا عبر generate() — وعند رفض النموذج معلمة temperature صراحةً يعيد المحاولة مرة عند المزود نفسه بلا المعلمة ويتعلمها (تخفيض معلمات؛ التعطيل QISAS_NO_PARAM_DOWNGRADE=1، ولا إعادة عند 429) — وbudget مخطط الميزانية قبل التنفيذ، وusage ملخص استخدام اليوم لكل مزود، وreview يراجع فصلًا بمزود ثانٍ في جولة واحدة، وbakeoff يقارن مهمة بطبقة تحقق وبدونها بحكم أعمى",
      "python3 studio.py model-router usage"),
+    ("studio-ai", "نموذج مساعد الاستوديو: studio-ai ask ينفّذ مهمة (story قصة/hook هوك/caption كابشن/novel رواية/analytics تحليل أرقام/code كود) بتوجيه gemini-lite أساسيًا وnemotron بديلًا مجانيًا عند فشل موثّق فقط (عند 429 توقف بلا تبديل مزود)، و--private للمحلي وحده بلا رجوع سحابي، و--uncensored-local لمهمة مشروعة رفضتها السحابة عبر محلي مزال الرفض ببوابة heretic --lawful-personal-use (شخصي مشروع فقط، بلا تنزيل تلقائي)؛ وask يقبل --no-context لتعطيل حقن السياق المحفوظ و--cache لكاش النتائج (لا للخاص/مزال الرفض) و--min-score N حد جودة يعيد المحاولة مرة دونه و--template ID مع --template-var k=v متكررًا؛ وcompare يقارن مزودين (--providers a,b) بالمقياس الحتمي ويعلن الفائز ودرجته، وbatch ينفّذ برومبتات ملف (أسطر أو JSON) بعدّادات ناجح/فاشل، وquota حصة اليوم وحدودها وتحذيرها، وdecisions آخر قرارات التوجيه (--limit)، وcontext يعرض السياق المحفوظ و--set k=v يحفظه؛ وtasks/route خطط بلا إرسال، وusage سجل الاستخدام المحلي، وscore تقييم مخرجات 0–100، وheretic-plan إعداد config، وrefusal-check تحقق زوال الرفض؛ و--json العالمي قبل الأمر وثيقة واحدة لكل فرع",
+     "python3 studio.py studio-ai ask --task hook --prompt \"هوك لقصة نجار أمين\""),
+    ("studio-ai compare", "مقارنة مزودين فأكثر على البرومبت نفسه بالمقياس الحتمي وإعلان الفائز ودرجته", "python3 studio.py studio-ai compare --task hook --prompt \"...\""),
+    ("studio-ai batch", "تنفيذ برومبتات كثيرة لمهمة واحدة من ملف (سطر لكل برومبت أو JSON) بعدّادات ناجح/فاشل", "python3 studio.py studio-ai batch --task hook --file prompts.txt"),
+    ("studio-ai quota", "حصة اليوم: عدّ الاستخدام والحدود والتحذير إن اقترب النفاد", "python3 studio.py studio-ai quota"),
+    ("studio-ai decisions", "آخر قرارات التوجيه المسجلة", "python3 studio.py studio-ai decisions --limit 10"),
+    ("studio-ai context", "سياق الاستوديو المحفوظ: عرض افتراضيًا، و--set k=v للحفظ", "python3 studio.py studio-ai context"),
     ("stock-dashboard", "لوحة مخزون المحتوى: مخزون الروايات والفيديوهات والمقالات + تاريخ نفاد + تنبيه دون 7 أيام — ومع --providers قسم المزودين (استخدام النماذج + بطاقات الصحة)",
      "python3 studio.py stock-dashboard --providers"),
     ("comment-triage", "فرز التعليقات: جلب + تصنيف + ملف مراجعة صباحي — من منشور فيسبوك (--post-id) أو فيديو يوتيوب (--video-id)",
@@ -370,8 +377,8 @@ COMMANDS = [
      "python3 studio.py code-graph"),
     ("ops", "أدوات التشغيل: ops status يلخّص الجدول والمخزون والمعلّق، وops pending للقرارات المعلقة (سرد/إضافة/حلّ)، وops remind يذكّر قبل موعد بقائمة فحص المشاهد",
      "python3 studio.py ops status"),
-    ("help-ar", "هذه المساعدة بالعربية — افتراضيًا ملخص (أوامر البداية + المجموعات الثماني)، ومع --all كل أمر ووظيفته ومثال عليه، ومع اسم أمر (help-ar daily) مساعدة ذلك الأمر وحده",
-     "python3 studio.py help-ar daily"),
+    ("help-ar", "هذه المساعدة بالعربية — افتراضيًا ملخص (أوامر البداية + المجموعات الثماني، والأوامر التجريبية الستة مخفية)، ومع --group <مجموعة> مساعدة مجموعة واحدة فقط (video/audio/publish/growth/ai/reliability/team/meta)، ومع --all كل أمر ووظيفته ومثال عليه بما فيه التجريبي معلَّمًا، ومع اسم أمر (help-ar daily) مساعدة ذلك الأمر وحده",
+     "python3 studio.py help-ar --group video"),
     ("caption-qc", "بوابة بنية الكابشن: فحص خط زمني لملف ASS/SRT (تغطية/فجوات/ذيل/عبارات صفرية) قبل الحرق — فشلها يحجب، و--disable تعطيل معلن، و--quarantine يحجر المرفوض؛ وتعمل تلقائيًا داخل check وpublish عند وجود ملف شقيق",
      "python3 studio.py caption-qc --file caps.ass --duration 55"),
     ("notify-outbox", "صندوق صادر الإشعارات: list للمعلقة وdead للميتة وretry لتسليم المستحق بإعادة تصاعدية وenqueue لإضافة — إشعار فشل تسليمه لا يضيع",
@@ -468,7 +475,7 @@ def help_text():
 
 def command_help(command):
     """نص مساعدة أمر واحد (وكل صيغه الفرعية الموثقة)، أو None
-    إن لم يوجد — فلا يضطر المستخدم لقراءة 188 أمرًا لسؤال واحد."""
+    إن لم يوجد — فلا يضطر المستخدم لقراءة 189 أمرًا لسؤال واحد."""
     command = (command or "").strip()
     hits = [(cmd, desc, example) for cmd, desc, example in COMMANDS
             if cmd == command or cmd.startswith(command + " ")]
@@ -512,7 +519,11 @@ def summary_text():
     """ملخص المساعدة الافتراضي: أوامر البداية + المجموعات
     الثماني بعدد أوامرها وأشهرها — لا جدار الأوامر الكامل.
 
-    الكامل يبقى بـhelp_text() ويُطلب صراحة (help-ar --all).
+    الأوامر التجريبية الستة مخفية من هذا الملخص (لا تُحسب
+    في أعداد المجموعات ولا تظهر أسماؤها)؛ وتظهر معلَّمة
+    «(تجريبي)» عند طلب الكامل (help-ar --all) وتبقى تعمل.
+    الكامل يبقى بـhelp_text() ويُطلب صراحة، ومجموعة واحدة
+    بـgroup_help_text() (help-ar --group <اسم>).
     يصلح أيضًا نصًا لـ--help الجذري عبر
     lib.argparse_ar.ArabicArgumentParser.help_summary.
     """
@@ -525,23 +536,77 @@ def summary_text():
     lines += ["", "== المجموعات الثماني =="]
     for group, members in command_groups.GROUPS.items():
         label = GROUP_LABELS_AR.get(group, group)
-        shown = "، ".join(command_groups.display_name(m)
-                           for m in members[:8])
-        if len(members) > 8:
+        visible = [m for m in members
+                   if not command_groups.is_experimental(m)]
+        shown = "، ".join(visible[:8])
+        if len(visible) > 8:
             shown += " …"
-        lines.append("  • %s (%d أمرًا): %s"
-                     % (label, len(members), shown))
+        lines.append("  • %s (%s) (%d أمرًا): %s"
+                     % (label, group, len(visible), shown))
     lines += ["",
-              "المساعدة الكاملة لكل الأوامر: "
-              "python3 studio.py help-ar --all",
+              "مساعدة مجموعة واحدة: "
+              "python3 studio.py help-ar --group <المجموعة> "
+              "(video/audio/publish/growth/ai/reliability/"
+              "team/meta)",
+              "المساعدة الكاملة لكل الأوامر (بما فيها %d أوامر "
+              "تجريبية مخفية من هذا الملخص): "
+              "python3 studio.py help-ar --all"
+              % len(command_groups.EXPERIMENTAL),
               "مساعدة أمر واحد: python3 studio.py help-ar <الأمر>"]
     return "\n".join(lines) + "\n"
 
 
-def print_help(command=None, full=False):
+def group_help_text(group, include_experimental=False):
+    """مساعدة مجموعة واحدة فقط، أو None لمجموعة مجهولة.
+
+    بديل تصفية عن جدار ``--all``: إدخالات ``COMMANDS`` التي
+    أمرها العلوي في مجموعة ``group`` وحدها (وظيفة + مثال
+    لكل إدخال). التجريبية مخفية افتراضيًا مثل الملخص؛
+    ``include_experimental=True`` (‏--group مع --all) يظهرها
+    معلَّمة «(تجريبي)».
+    """
+    from lib import command_groups
+    if not isinstance(group, str) \
+            or group not in command_groups.GROUPS:
+        return None
+    members = set(command_groups.GROUPS[group])
+    hits = [(cmd, desc, example) for cmd, desc, example in COMMANDS
+            if cmd.split()[0] in members
+            and (include_experimental
+                 or not command_groups.is_experimental(cmd))]
+    label = GROUP_LABELS_AR.get(group, group)
+    lines = ["مساعدة مجموعة «%s» (%s) — %d إدخالًا:"
+             % (label, group, len(hits)),
+             ""]
+    for cmd, desc, example in hits:
+        lines.append("  %s" % command_groups.display_name(cmd))
+        lines.append("    %s" % desc)
+        lines.append("    مثال: %s" % example)
+        lines.append("")
+    hidden = [m for m in command_groups.GROUPS[group]
+              if command_groups.is_experimental(m)]
+    if hidden and not include_experimental:
+        lines.append("(%d أوامر تجريبية في هذه المجموعة مخفية "
+                     "هنا؛ لعرضها معلَّمة: python3 studio.py "
+                     "help-ar --group %s --all)"
+                     % (len(hidden), group))
+    lines.append("للمساعدة الكاملة لكل المجموعات: "
+                 "python3 studio.py help-ar --all")
+    return "\n".join(lines) + "\n"
+
+
+def print_help(command=None, full=False, group=None):
     """اطبع ملخص المساعدة افتراضيًا، أو الكاملة بـfull=True،
-    أو مساعدة أمر واحد. يرجع True إن وُجد الأمر (أو بلا
-    أمر)، وFalse إن لم يوجد."""
+    أو مساعدة مجموعة واحدة بـgroup (ومع full تظهر تجريبيتها
+    معلَّمة)، أو مساعدة أمر واحد. يرجع True إن وُجد المطلوب
+    (أو بلا طلب)، وFalse إن لم يوجد."""
+    if group:
+        text = group_help_text(group,
+                               include_experimental=full)
+        if text is None:
+            return False
+        print(text, end="")
+        return True
     if not command:
         print(help_text() if full else summary_text(), end="")
         return True

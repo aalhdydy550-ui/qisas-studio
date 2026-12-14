@@ -55,7 +55,7 @@ class TestBlindJudgement(unittest.TestCase):
                             ["ناتج NO-LAYER"], generate_fn=judge,
                             now=NOW)
         self.assertEqual(len(judge.calls), 1)
-        self.assertEqual(judge.calls[0]["provider"], "ernie")
+        self.assertEqual(judge.calls[0]["provider"], "nemotron")
         prompt = judge.calls[0]["prompt"]
         self.assertIn("الناتج أ:", prompt)
         self.assertIn("الناتج ب:", prompt)

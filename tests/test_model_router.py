@@ -69,13 +69,13 @@ class _FakeDriver(md.Driver):
                 "detail": "محرك وهمي غير متاح"}
 
 
-def _drivers(gemini=None, ernie=None, lite=None):
+def _drivers(gemini=None, nemotron=None, lite=None):
     return {
         "gemini": gemini if gemini is not None
                   else _FakeDriver("gemini", "رد Gemini"),
-        "openrouter-free": ernie if ernie is not None
+        "openrouter-free": nemotron if nemotron is not None
                            else _FakeDriver("openrouter-free",
-                                            "رد Ernie"),
+                                            "رد Nemotron"),
         "gemini-flash-lite": lite if lite is not None
                              else _FakeDriver("gemini-flash-lite",
                                               "رد Lite"),
@@ -132,14 +132,14 @@ class TestDirectFirst(unittest.TestCase):
         drivers = _drivers()
         state = state_lib.default_state()
         text = mr.generate("اكتب فصلًا", "فصل-رواية",
-                           provider="ernie", state=state,
+                           provider="nemotron", state=state,
                            drivers=drivers, now=NOW)
-        self.assertEqual(text, "رد Ernie")
+        self.assertEqual(text, "رد Nemotron")
         self.assertEqual(drivers["gemini"].calls, [])
         self.assertEqual(len(drivers["openrouter-free"].calls), 1)
         self.assertEqual(
             drivers["openrouter-free"].calls[0]["model"],
-            mr.ERNIE_MODEL)
+            mr.NEMOTRON_MODEL)
 
     def test_unknown_provider_rejected(self):
         with self.assertRaises(ValueError):
@@ -169,7 +169,7 @@ class TestFailover(unittest.TestCase):
         state = state_lib.default_state()
         text = mr.generate("اكتب فصلًا", "فصل-رواية",
                            state=state, drivers=drivers, now=NOW)
-        self.assertEqual(text, "رد Ernie")
+        self.assertEqual(text, "رد Nemotron")
         self.assertEqual(len(failing.calls), 1)
         self.assertEqual(len(drivers["openrouter-free"].calls), 1)
         attempts = [e for e in mr.call_log()
@@ -179,7 +179,7 @@ class TestFailover(unittest.TestCase):
         self.assertFalse(attempts[0]["ok"])
         self.assertEqual(attempts[0]["error_code"],
                          "upstream_outage")
-        self.assertEqual(attempts[1]["provider"], "ernie")
+        self.assertEqual(attempts[1]["provider"], "nemotron")
         self.assertTrue(attempts[1]["ok"])
         self.assertIn("تجاوز", attempts[1]["reason"] or "")
 
@@ -190,16 +190,16 @@ class TestFailover(unittest.TestCase):
         state = state_lib.default_state()
         text = mr.generate("اكتب فصلًا", "فصل-رواية",
                            state=state, drivers=drivers, now=NOW)
-        self.assertEqual(text, "رد Ernie")
+        self.assertEqual(text, "رد Nemotron")
 
     def test_failover_reaches_lite_last(self):
         failing_gemini = _FakeDriver(
             "gemini", fail=md.ProviderError("upstream_outage"))
-        failing_ernie = _FakeDriver(
+        failing_nemotron = _FakeDriver(
             "openrouter-free",
             fail=md.ProviderError("upstream_outage"))
         drivers = _drivers(gemini=failing_gemini,
-                           ernie=failing_ernie)
+                           nemotron=failing_nemotron)
         state = state_lib.default_state()
         text = mr.generate("اكتب فصلًا", "فصل-رواية",
                            state=state, drivers=drivers, now=NOW)
@@ -208,7 +208,7 @@ class TestFailover(unittest.TestCase):
                     if e["kind"] == "attempt"]
         self.assertEqual(
             [a["provider"] for a in attempts],
-            ["gemini", "ernie", "gemini-lite"])
+            ["gemini", "nemotron", "gemini-lite"])
 
     def test_stop_codes_do_not_failover(self):
         failing = _FakeDriver(
@@ -226,7 +226,7 @@ class TestFailover(unittest.TestCase):
         drivers = _drivers(
             gemini=_FakeDriver(
                 "gemini", fail=md.ProviderError("upstream_outage")),
-            ernie=_FakeDriver(
+            nemotron=_FakeDriver(
                 "openrouter-free",
                 fail=md.ProviderError("upstream_outage")),
             lite=_FakeDriver(
@@ -330,7 +330,7 @@ class TestBudget(unittest.TestCase):
         self.assertEqual(gemini["used_today"], 0)
         self.assertEqual(gemini["remaining"], 20)
         self.assertTrue(gemini["can_run"])
-        self.assertEqual(plan["providers"]["ernie"]["daily_limit"],
+        self.assertEqual(plan["providers"]["nemotron"]["daily_limit"],
                          50)
         self.assertEqual(
             plan["providers"]["gemini-lite"]["daily_limit"], 500)
@@ -362,17 +362,28 @@ class TestBudget(unittest.TestCase):
     def test_single_declared_budget_table(self):
         budgets = mr.provider_budgets()
         self.assertEqual(set(budgets),
-                         {"gemini", "ernie", "gemini-lite"})
+                         {"gemini", "nemotron", "gemini-lite"})
         self.assertEqual(budgets["gemini"]["daily_calls"], 20)
-        self.assertEqual(budgets["ernie"]["daily_calls"], 50)
+        self.assertEqual(budgets["nemotron"]["daily_calls"], 50)
         self.assertEqual(budgets["gemini-lite"]["daily_calls"], 500)
         self.assertEqual(budgets["gemini"]["model"],
                          oc.GEMINI_DEFAULT_MODEL)
         self.assertEqual(budgets["gemini-lite"]["model"],
                          oc.GEMINI_LITE_DEFAULT_MODEL)
-        self.assertEqual(budgets["ernie"]["model"], mr.ERNIE_MODEL)
+        self.assertEqual(budgets["nemotron"]["model"], mr.NEMOTRON_MODEL)
         self.assertIn("10:00", budgets["gemini"]["reset_at"])
-        self.assertIn("02:00", budgets["ernie"]["reset_at"])
+        self.assertIn("02:00", budgets["nemotron"]["reset_at"])
+
+    def test_free_fallback_is_live_nemotron_not_dead_ernie(self):
+        # ernie مات مجانيًا (مدفوع فقط) — البديل المجاني
+        # nemotron-3-ultra:free متحقق حيًا 2026-12-14.
+        self.assertEqual(
+            mr.NEMOTRON_MODEL,
+            "nvidia/nemotron-3-ultra-550b-a55b:free")
+        self.assertTrue(mr.NEMOTRON_MODEL.endswith(":free"))
+        providers = [e["provider"] for e in mr.FALLBACK_CHAIN]
+        self.assertIn("nemotron", providers)
+        self.assertNotIn("ernie", providers)
 
 
 class TestAccountingAndHealth(unittest.TestCase):
@@ -391,18 +402,18 @@ class TestAccountingAndHealth(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
         for entry in attempts:
             self.assertEqual(entry["task"], "فصل-رواية")
-            self.assertIn(entry["provider"], ("gemini", "ernie"))
+            self.assertIn(entry["provider"], ("gemini", "nemotron"))
             self.assertIsInstance(entry["model"], str)
             self.assertIn("tokens", entry)
         # وعدادات llm_state تطابق السجل.
         self.assertEqual(
             state["daily"]["calls"][oc.GEMINI_DEFAULT_MODEL], 1)
         self.assertEqual(
-            state["daily"]["calls"][mr.ERNIE_MODEL], 1)
+            state["daily"]["calls"][mr.NEMOTRON_MODEL], 1)
         self.assertEqual(
             state["daily"]["failures"][oc.GEMINI_DEFAULT_MODEL], 1)
         self.assertEqual(
-            state["daily"]["successes"][mr.ERNIE_MODEL], 1)
+            state["daily"]["successes"][mr.NEMOTRON_MODEL], 1)
 
     def test_selection_uses_health(self):
         unhealthy = _FakeDriver("gemini", healthy=False)
@@ -410,7 +421,7 @@ class TestAccountingAndHealth(unittest.TestCase):
         state = state_lib.default_state()
         text = mr.generate("اكتب فصلًا", "فصل-رواية",
                            state=state, drivers=drivers, now=NOW)
-        self.assertEqual(text, "رد Ernie")
+        self.assertEqual(text, "رد Nemotron")
         self.assertGreater(unhealthy.health_calls, 0)
         self.assertEqual(unhealthy.calls, [])
         skips = [e for e in mr.call_log() if e["kind"] == "skip"]
@@ -482,23 +493,23 @@ class TestAdaptiveRouting(unittest.TestCase):
         self.assertEqual(choice["provider"], "gemini")
 
     def test_higher_recent_success_ranked_first(self):
-        _seed_log([("gemini", False), ("ernie", True)])
+        _seed_log([("gemini", False), ("nemotron", True)])
         stats = mr.outcome_stats()
         self.assertEqual(stats["gemini"]["success_rate"], 0.0)
-        self.assertEqual(stats["ernie"]["success_rate"], 1.0)
+        self.assertEqual(stats["nemotron"]["success_rate"], 1.0)
         self.assertIsNone(stats["gemini-lite"]["success_rate"])
         self.assertEqual(mr._adaptive_order(),
-                         ("ernie", "gemini-lite", "gemini"))
+                         ("nemotron", "gemini-lite", "gemini"))
         choice = mr.choose("فصل-رواية",
                            state=state_lib.default_state(),
                            drivers=_drivers(), now=NOW)
-        self.assertEqual(choice["provider"], "ernie")
+        self.assertEqual(choice["provider"], "nemotron")
         # والتوليد نفسه يبدأ بالأعلى نجاحًا — ترتيب فقط.
         drivers = _drivers()
         text = mr.generate("اكتب فصلًا", "فصل-رواية",
                            state=state_lib.default_state(),
                            drivers=drivers, now=NOW)
-        self.assertEqual(text, "رد Ernie")
+        self.assertEqual(text, "رد Nemotron")
         self.assertEqual(drivers["gemini"].calls, [])
         self.assertEqual(len(drivers["openrouter-free"].calls), 1)
 
@@ -526,25 +537,25 @@ class TestAdaptiveRouting(unittest.TestCase):
             mr.outcome_stats(provider="غير-موجود")
 
     def test_failover_after_5xx_follows_adaptive_order(self):
-        _seed_log([("gemini", False), ("ernie", True)])
+        _seed_log([("gemini", False), ("nemotron", True)])
         failing = _FakeDriver(
             "gemini", fail=md.ProviderError("upstream_outage"))
         drivers = _drivers(gemini=failing)
         state = state_lib.default_state()
         text = mr.generate("اكتب فصلًا", "فصل-رواية",
                            state=state, drivers=drivers, now=NOW)
-        self.assertEqual(text, "رد Ernie")
+        self.assertEqual(text, "رد Nemotron")
         self.assertEqual(failing.calls, [])
 
     def test_429_on_preferred_provider_stops_without_second(self):
-        # الترتيب التكيفي يقدّم Ernie، لكن 429 منه توقف المهمة
+        # الترتيب التكيفي يقدّم Nemotron، لكن 429 منه توقف المهمة
         # بلا مزود ثانٍ — القاعدة الملزمة بلا تغيير.
-        _seed_log([("gemini", False), ("ernie", True)])
+        _seed_log([("gemini", False), ("nemotron", True)])
         failing = _FakeDriver(
             "openrouter-free",
             fail=md.ProviderError("quota_or_region_restriction",
                                   "429 نفدت الحصة"))
-        drivers = _drivers(ernie=failing)
+        drivers = _drivers(nemotron=failing)
         state = state_lib.default_state()
         with self.assertRaises(mr.QuotaError) as ctx:
             mr.generate("اكتب فصلًا", "فصل-رواية",
@@ -601,11 +612,11 @@ class TestZeroBudget(unittest.TestCase):
         self.assertIsNone(summary["gemini"]["daily_limit"])
 
     def test_zero_budget_on_fallback_does_not_block_direct(self):
-        _patch_zero_budgets(self, "ernie")
+        _patch_zero_budgets(self, "nemotron")
         plan = mr.plan_budget("فصل-رواية", 3,
                               state=state_lib.default_state(), now=NOW)
-        self.assertIsNone(plan["providers"]["ernie"]["remaining"])
-        self.assertTrue(plan["providers"]["ernie"]["can_run"])
+        self.assertIsNone(plan["providers"]["nemotron"]["remaining"])
+        self.assertTrue(plan["providers"]["nemotron"]["can_run"])
         self.assertEqual(plan["providers"]["gemini"]["remaining"], 20)
 
     def test_zero_budget_does_not_trip_stop_guard(self):
@@ -679,7 +690,7 @@ class TestShouldStop(unittest.TestCase):
         self.assertIn("تكرار", reason)
 
     def test_repeated_action_needs_same_action(self):
-        _seed_log([("gemini", True)] * 2 + [("ernie", True)])
+        _seed_log([("gemini", True)] * 2 + [("nemotron", True)])
         stop, _reason, _cause = mr.should_stop(
             task="فصل-رواية", state=state_lib.default_state(), now=NOW,
             action="فصل-رواية:gemini")
@@ -768,10 +779,10 @@ class TestFallbackChain(unittest.TestCase):
     def test_chain_entries_have_provider_effort_key_ref(self):
         self.assertEqual(
             [e["provider"] for e in mr.FALLBACK_CHAIN],
-            ["gemini", "ernie", "gemini-lite"])
+            ["gemini", "nemotron", "gemini-lite"])
         self.assertEqual(
             {e["provider"]: e["effort"] for e in mr.FALLBACK_CHAIN},
-            {"gemini": "standard", "ernie": "standard",
+            {"gemini": "standard", "nemotron": "standard",
              "gemini-lite": "low"})
         for entry in mr.FALLBACK_CHAIN:
             self.assertEqual(entry["key_ref"],
@@ -809,7 +820,7 @@ class TestFallbackChain(unittest.TestCase):
         attempts = [e for e in mr.call_log()
                     if e["kind"] == "attempt"]
         self.assertEqual(attempts[0]["effort"], "standard")
-        self.assertEqual(attempts[0]["key_ref"], "ernie:1")
+        self.assertEqual(attempts[0]["key_ref"], "nemotron:1")
 
     def test_plan_budget_shows_effort_and_key_ref(self):
         plan = mr.plan_budget("فصل-رواية", 1,
@@ -914,7 +925,7 @@ class TestAdmitAndLedger(unittest.TestCase):
                                    state=state, now=NOW)
         self.assertFalse(allowed)
         self.assertIn("gemini-lite", reason)
-        allowed, reason = mr.admit("review", "ernie",
+        allowed, reason = mr.admit("review", "nemotron",
                                    state=state, now=NOW)
         self.assertFalse(allowed)
         self.assertIn("gemini", reason)
@@ -949,7 +960,7 @@ class TestAdmitAndLedger(unittest.TestCase):
         self.assertIn("تهدئة", reason)
 
     def test_admission_ledger_counts_attempts_and_skips(self):
-        _seed_log([("gemini", True), ("ernie", False)])
+        _seed_log([("gemini", True), ("nemotron", False)])
         mr._log_attempt("فصل-رواية", "gemini",
                         mr.provider_budgets()["gemini"]["model"],
                         False, kind="skip", reason="تخطي صحة")
@@ -959,7 +970,7 @@ class TestAdmitAndLedger(unittest.TestCase):
         self.assertEqual(ledger["rejected_reasons"], ["تخطي صحة"])
         self.assertEqual(ledger["by_provider"]["gemini"],
                          {"accepted": 1, "rejected": 1})
-        self.assertEqual(ledger["by_provider"]["ernie"],
+        self.assertEqual(ledger["by_provider"]["nemotron"],
                          {"accepted": 1, "rejected": 0})
 
     def test_admission_ledger_empty_log(self):
@@ -986,9 +997,9 @@ class TestUsageTokensEstimated(unittest.TestCase):
         self.assertEqual(summary["gemini"]["tokens_estimated_today"],
                          expected)
         self.assertTrue(summary["gemini"]["tokens_estimated"])
-        self.assertEqual(summary["ernie"]["tokens_estimated_today"],
+        self.assertEqual(summary["nemotron"]["tokens_estimated_today"],
                          0)
-        self.assertTrue(summary["ernie"]["tokens_estimated"])
+        self.assertTrue(summary["nemotron"]["tokens_estimated"])
 
     def test_usage_summary_tokens_zero_before_any_call(self):
         summary = mr.usage_summary(
@@ -1036,9 +1047,9 @@ class TestContinueText(unittest.TestCase):
         drivers = _drivers()
         state = state_lib.default_state()
         text = mr.continue_text("اكتب فصلًا", "نص متوقف",
-                                "فصل-رواية", provider="ernie",
+                                "فصل-رواية", provider="nemotron",
                                 state=state, drivers=drivers, now=NOW)
-        self.assertEqual(text, "رد Ernie")
+        self.assertEqual(text, "رد Nemotron")
         self.assertEqual(drivers["gemini"].calls, [])
 
     def test_continue_unknown_provider_rejected(self):

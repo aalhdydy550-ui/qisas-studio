@@ -26,6 +26,19 @@
 - بطاقات الاقتباس لا تُلحق بأي فيديو أبدًا (القاعدة الدائمة).
 - نص أول تعليق يُجهَّز ويُطبع ويُحفظ فقط — نشره يحتاج
   المتصفح (بطاقة موافقة)، فالأمر لا يدّعي نشره.
+- هوك وكابشن اليوم عبر ``studio-ai`` (2026-12-14): مهمتا
+  ``hook`` و``caption`` بسياق القناة وكاش ردود وحد جودة
+  (``min_score`` — إعادة إصلاح عند نفس المزود داخل
+  ``studio_ai.ask``). كل قطعة مستقلة بfallback آمن: فشل
+  النموذج/الحصة/الرفض أو درجة دون الحد ← الهوك يرجع لعنوان
+  القصة والكابشن للعبرة اليدوية، والخطة تمضي بلا كسر وبلا
+  ادعاء توليد. عند خطأ حصة (429/ميزانية) لا تُرسَل القطعة
+  الثانية أصلًا (قاعدة 429 الملزمة). التفعيل: ``use_ai``
+  صريح، أو ``cfg["daily_ai"]["enabled"]`` (افتراضي
+  ``studio.DEFAULTS`` مفعَّل فيصل خط الإنتاج اليومي؛
+  إعداد يدوي بلا القسم = مطفأ فلا شبكة في الاختبارات).
+  الوضع التجريبي في CLI لا ينفق افتراضيًا — ``--ai``
+  للمعاينة الحية و``--no-ai`` للإيقاف الصريح.
 """
 import json
 import os
@@ -197,6 +210,194 @@ def dilemma_line(question=""):
     return "اكتب 1 أو 2: %s 👇" % q
 
 
+# ─── هوك وكابشن اليوم عبر studio-ai ───
+# حد الجودة الافتراضي: «جيد» في سلم studio_ai.score_output
+# (≥65) — دونه تُرفض القطعة ويرجع fallbackها اليدوي.
+AI_MIN_SCORE = 65
+AI_CACHE_TTL = 86400  # يوم — إعادة تشغيل اليوم نفسه من الكاش
+
+
+def ai_config(cfg):
+    """إعداد daily_ai من cfg بقيم آمنة مهما كان شكله.
+
+    enabled لا تُفعَّل إلا بـTrue صريح (قسم غائب/نوع خاطئ =
+    مطفأ)؛ min_score يُحصر 0–100؛ use_cache/use_context
+    مفعّلان إلا بـFalse صريح؛ context قاموس أو None (حينها
+    سياق القناة المحلي في studio_ai)."""
+    raw = cfg.get("daily_ai") if isinstance(cfg, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    try:
+        min_score = int(raw.get("min_score", AI_MIN_SCORE))
+    except (TypeError, ValueError):
+        min_score = AI_MIN_SCORE
+    try:
+        cache_ttl = int(raw.get("cache_ttl", AI_CACHE_TTL))
+    except (TypeError, ValueError):
+        cache_ttl = AI_CACHE_TTL
+    return {
+        "enabled": raw.get("enabled") is True,
+        "min_score": max(0, min(100, min_score)),
+        "use_cache": raw.get("use_cache") is not False,
+        "cache_ttl": max(0, cache_ttl),
+        "use_context": raw.get("use_context") is not False,
+        "context": (raw.get("context")
+                    if isinstance(raw.get("context"), dict)
+                    else None),
+    }
+
+
+def _ai_prompt(task, story, slot, moral, question, parts):
+    """برومبت حتمي لقصة اليوم — نفس المدخلات = نفس مفتاح
+    الكاش، فإعادة تشغيل اليوم لا تنفق ثانية."""
+    title = (story or {}).get("title") or ""
+    note = ((story or {}).get("note") or "").strip()
+    lines = ["قصة اليوم (%s) لقناة «قصص وعبر»: «%s»."
+             % ("صباح" if slot == "morning" else "مساء", title)]
+    if note:
+        lines.append("ملاحظة الطابور: %s" % note[:400])
+    if moral:
+        lines.append("العبرة: %s" % moral)
+    if question:
+        lines.append("سؤال المعضلة: %s" % question)
+    if parts and parts > 1:
+        lines.append("القصة %d أجزاء — هذا الجزء الأول." % parts)
+    if task == "hook":
+        lines.append(
+            "اكتب هوكًا واحدًا فقط في سطر أو سطرين (90 حرفًا "
+            "كحد أقصى) يوقف التمرير من أول ثانية ويصلح نصًا "
+            "على المصغرة، بسؤال مشوّق، بلا مبالغة كاذبة وبلا "
+            "هاشتاجات وبلا علامات اقتباس حوله. أعطِ نص الهوك "
+            "فقط بلا أي مقدمة مثل «إليك الهوك المقترح».")
+    else:
+        lines.append(
+            "اكتب كابشن منشور فيسبوك: ابدأ بسؤال معضلة "
+            "ثنائي «اكتب 1 أو 2» في أول سطر، ثم سطرين أو "
+            "ثلاثة تشويق للقصة دون حرق نهايتها، بلا بوابة "
+            "متابعة قسرية وبلا هاشتاجات (تُضاف آليًا).")
+    return "\n".join(lines)
+
+
+def _clean_ai_hook(text):
+    """هوك صالح للمصغرة: بلا أسوار/اقتباس، سطران كحد أقصى
+    مدموجين، وسقف 140 حرفًا يقطع عند مسافة."""
+    body = str(text or "").strip().strip("`").strip()
+    body = body.strip("«»\"'").strip()
+    # مقدمة نموذج شائعة («إليك الهوك المقترح: …») لا تصلح
+    # نص مصغرة — تُنزع حتى أول نقطتين إن ذكرت الهوك/إليك.
+    body = re.sub(r"^(?:إليك|هذا|هاك)[^:\n]{0,40}هوك[^:\n]*:\s*",
+                  "", body)
+    body = re.sub(r"^(?:الهوك(?:\s+المقترح)?|هوك)\s*:\s*",
+                  "", body)
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+    hook = " ".join(lines[:2]).strip().strip("«»\"'").strip()
+    if len(hook) > 140:
+        cut = hook[:140]
+        hook = (cut[:cut.rfind(" ")] if " " in cut else cut) + "…"
+    return hook
+
+
+def _clean_ai_caption(text):
+    """جسم كابشن صالح للإلحاق بقالب فيسبوك: سطر المعضلة
+    الأول يُنزع (القالب يضيف صيغته المعتمدة أول سطر فلا
+    تكرار)، وأسطر الهاشتاجات وحدها ودعوة الرسائل المكررة
+    تُنزع (القالب يضيفهما)."""
+    body = str(text or "").strip().strip("`").strip()
+    kept = []
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if not kept and re.search(r"اكتب\s*1\b.*\b2\b", stripped):
+            continue
+        if all(tok.startswith("#") for tok in stripped.split()):
+            continue
+        if "ابعتها في رسائل الصفحة" in stripped:
+            continue
+        kept.append(stripped)
+    return "\n".join(kept).strip()
+
+
+def _is_quota_error(exc):
+    msg = str(exc)
+    return ("429" in msg or "حصة" in msg or "ميزانية" in msg
+            or "quota" in msg.lower() or "budget" in msg.lower())
+
+
+def daily_ai_pieces(cfg, story, slot, moral="", question="",
+                    parts=1, ai_fn=None):
+    """ولّد هوك وكابشن اليوم عبر studio-ai بfallback مستقل.
+
+    يرجع (hook أو None، جسم كابشن أو None، قاموس حالة لكل
+    قطعة). لا يرفع أبدًا بسبب النموذج: أي استثناء/درجة دون
+    الحد/نص فارغ بعد التنظيف = fallback تلك القطعة وحدها
+    مع سبب مسجَّل. خطأ حصة في القطعة الأولى يوقف الثانية
+    (skipped_quota) التزامًا بقاعدة 429. ai_fn قابل للحقن
+    بتوقيع studio_ai.ask(task, prompt, **kw)."""
+    conf = ai_config(cfg)
+    if ai_fn is None:
+        from lib import studio_ai
+        ai_fn = studio_ai.ask
+    pieces = {}
+    texts = {}
+    quota_stopped = False
+    for task in ("hook", "caption"):
+        if quota_stopped:
+            pieces[task] = {
+                "status": "skipped_quota", "provider": None,
+                "score": None, "cached": False,
+                "error": "توقفت بعد خطأ حصة في القطعة الأولى "
+                         "— بلا إرسال ثانٍ (قاعدة 429)"}
+            texts[task] = None
+            continue
+        prompt = _ai_prompt(task, story, slot, moral, question,
+                            parts)
+        try:
+            outcome = ai_fn(
+                task, prompt,
+                use_context=conf["use_context"],
+                context=conf["context"],
+                use_cache=conf["use_cache"],
+                cache_ttl=conf["cache_ttl"],
+                min_score=conf["min_score"])
+        except Exception as exc:  # فشل نموذج لا يكسر اليوم
+            pieces[task] = {
+                "status": "fallback", "provider": None,
+                "score": None, "cached": False,
+                "error": str(exc)[:300]}
+            texts[task] = None
+            if _is_quota_error(exc):
+                quota_stopped = True
+            continue
+        outcome = outcome if isinstance(outcome, dict) else {}
+        score = outcome.get("score")
+        score_value = (score.get("score")
+                       if isinstance(score, dict) else score)
+        clean = (_clean_ai_hook(outcome.get("text"))
+                 if task == "hook"
+                 else _clean_ai_caption(outcome.get("text")))
+        base = {"provider": outcome.get("provider"),
+                "score": score_value,
+                "cached": bool(outcome.get("cached")),
+                "quality_retries": outcome.get(
+                    "quality_retries") or 0}
+        if not clean:
+            pieces[task] = dict(
+                base, status="fallback",
+                error="نص فارغ بعد التنظيف — fallback يدوي")
+            texts[task] = None
+        elif (isinstance(score_value, (int, float))
+              and score_value < conf["min_score"]):
+            pieces[task] = dict(
+                base, status="rejected_low_score",
+                error="درجة %s دون حد الجودة %d — fallback يدوي"
+                      % (score_value, conf["min_score"]))
+            texts[task] = None
+        else:
+            pieces[task] = dict(base, status="ok", error=None)
+            texts[task] = clean
+    return texts["hook"], texts["caption"], pieces
+
+
 def default_slot(now=None):
     """الموعد الافتراضي حسب وقت اليوم: قبل الظهر صباح،
     وبعده مساء — فلا يخطط تشغيل مسائي لموعد الصباح صامتًا."""
@@ -217,12 +418,17 @@ def build_first_comment(title, moral, question, parts):
 
 
 def plan_daily(cfg, slot, video=None, moral="", question="",
-               ready_fn=None):
+               ready_fn=None, use_ai=None, ai_fn=None):
     """خطط ليوم واحد بلا أي تنفيذ: القصة التالية + المسار +
     الكابشن + نص أول تعليق + الحمولات (إن وُجد فيديو جاهز).
     يرجع قاموس الخطة. يرفع DailyError إن لم توجد قصة انتظار،
     أو إن تجاوز الإنفاق المتوقع لمسار Veo السقفَ أو الرصيد
-    (فحص `scene_plan` — بلا أي إنفاق في التخطيط)."""
+    (فحص `scene_plan` — بلا أي إنفاق في التخطيط).
+
+    هوك/كابشن studio-ai: use_ai صريح يغلب، وبلاه يقرر
+    cfg["daily_ai"]["enabled"]، وحقن ai_fn يفعّل وحده.
+    فشل النموذج لا يرفع — fallback يدوي مسجَّل في
+    plan["ai"] وتحذير في plan["warnings"]."""
     if slot not in ("morning", "evening"):
         raise DailyError("الموعد غير صالح: %s (المسموح: morning/evening)"
                          % slot)
@@ -258,11 +464,67 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
     title = story["title"]
     caption_text = (moral or "").strip()
     dilemma = dilemma_line(question)
+    warnings = []
+    # هوك وكابشن اليوم عبر studio-ai (سياق قناة + كاش + حد
+    # جودة) — fallback مستقل لكل قطعة، فلا يكسر فشلُ
+    # النموذج خطةَ اليوم ولا يُدّعى توليد لم يحدث.
+    conf = ai_config(cfg)
+    ai_enabled = (use_ai if use_ai is not None
+                  else (True if ai_fn is not None
+                        else conf["enabled"]))
+    hook = title
+    hook_source = "title"
+    caption_source = "manual"
+    ai_state = {"enabled": bool(ai_enabled),
+                "min_score": conf["min_score"],
+                "use_cache": conf["use_cache"],
+                "use_context": conf["use_context"],
+                "hook": {"status": "disabled"},
+                "caption": {"status": "disabled"}}
+    if ai_enabled:
+        ai_hook, ai_caption, pieces = daily_ai_pieces(
+            cfg, story, slot, moral=caption_text,
+            question=question, parts=parts, ai_fn=ai_fn)
+        ai_state.update(pieces)
+        if ai_hook:
+            hook, hook_source = ai_hook, "studio-ai"
+        else:
+            hook_source = "title-fallback"
+            warnings.append(
+                "هوك studio-ai لم يُستخدم (%s) — الهوك هو "
+                "عنوان القصة" % (pieces["hook"].get("error")
+                                  or pieces["hook"]["status"]))
+        if ai_caption:
+            # جسم AI يدخل قالب فيسبوك نفسه (معضلة أول سطر +
+            # دعوة + هاشتاجات + حد 1024) — تجاوز الحد يرجع
+            # للعبرة اليدوية بدل كسر الخطة.
+            try:
+                publish.build_caption(title, ai_caption,
+                                      dilemma=dilemma)
+            except publish.PublishError as e:
+                ai_state["caption"] = dict(
+                    pieces["caption"], status="fallback",
+                    error="كابشن AI تجاوز حد المنصة (%s) — "
+                          "fallback للعبرة اليدوية" % e)
+                caption_source = "manual-fallback"
+                warnings.append(
+                    "كابشن studio-ai تجاوز حد فيسبوك — "
+                    "استُخدمت العبرة اليدوية")
+            else:
+                caption_text = ai_caption
+                caption_source = "studio-ai"
+        else:
+            caption_source = "manual-fallback"
+            warnings.append(
+                "كابشن studio-ai لم يُستخدم (%s) — الكابشن "
+                "من العبرة اليدوية"
+                % (pieces["caption"].get("error")
+                   or pieces["caption"]["status"]))
     fb_caption = publish.build_caption(title, caption_text,
                                        dilemma=dilemma)
     yt_desc = publish.build_youtube_description(
-        title, caption_text, moral=caption_text, dilemma=dilemma)
-    warnings = []
+        title, caption_text,
+        moral=(moral or "").strip(), dilemma=dilemma)
     if slot == "morning":
         warnings.append(
             "سقف Veo Lite المعتمد: 50 كريدت/يوم (10/كليب، "
@@ -271,8 +533,9 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         from lib import balance as balance_lib
         warnings.extend(balance_lib.balance_age_warnings(
             veo_cfg.get("updated_at")))
+    # أول تعليق يحمل العبرة اليدوية دائمًا — لا جسم كابشن AI.
     first_comment = build_first_comment(
-        title, caption_text, question, parts)
+        title, (moral or "").strip(), question, parts)
     videos_dir = os.path.expanduser(
         (cfg.get("paths") or {}).get("videos_dir") or "~/workspace/videos")
     planned_video = None
@@ -293,6 +556,10 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         "video_ready": bool(planned_video
                             and os.path.isfile(planned_video)),
         "title": title,
+        "hook": hook,
+        "hook_source": hook_source,
+        "caption_source": caption_source,
+        "ai": ai_state,
         "question": question or "",
         "caption": fb_caption,
         "dilemma": dilemma,
@@ -338,6 +605,22 @@ def format_plan(plan):
                  " (جاهز)" if plan["video_ready"] else " (سيُنتَج)")]
     for warning in plan.get("warnings") or []:
         lines.append("تنبيه: %s" % warning)
+    ai_state = plan.get("ai") or {}
+    if plan.get("hook"):
+        lines.append("الهوك (%s): %s" % (
+            plan.get("hook_source") or "title", plan["hook"]))
+    if ai_state.get("enabled"):
+        for task, label in (("hook", "هوك"), ("caption", "كابشن")):
+            piece = ai_state.get(task) or {}
+            detail = piece.get("status") or "?"
+            if piece.get("provider"):
+                detail += " عبر %s" % piece["provider"]
+            if piece.get("score") is not None:
+                detail += " — درجة %s/100 (حد %s)" % (
+                    piece["score"], ai_state.get("min_score"))
+            if piece.get("cached"):
+                detail += " — من الكاش"
+            lines.append("studio-ai %s: %s" % (label, detail))
     lines += ["",
              "-- الكابشن (فيسبوك) --",
              plan["caption"],
@@ -428,6 +711,10 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
               "slot": plan["slot"],
               "story": plan["story"],
               "path": plan["path"],
+              "hook": plan.get("hook") or plan.get("title"),
+              "hook_source": plan.get("hook_source"),
+              "caption_source": plan.get("caption_source"),
+              "ai": plan.get("ai"),
               "steps": {}}
     video = plan["video"]
     # أمان إعادة التشغيل (جولة الأنماط v0.1.68): مفتاح مستقر
@@ -602,9 +889,14 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
         print("   ⚠️ %s" % similarity.get("detail"))
     _advance_post_state(post_store, post_slug, "final")
     print("3) الصورة المصغرة…")
-    thumb = thumbnail_fn(video, plan["title"],
-                         os.path.splitext(video)[0] + "-thumbnail.jpg")
-    result["steps"]["thumbnail"] = {"path": thumb}
+    # المصغرة تحمل هوك اليوم (studio-ai أو fallback العنوان).
+    thumb = thumbnail_fn(
+        video, plan.get("hook") or plan["title"],
+        os.path.splitext(video)[0] + "-thumbnail.jpg")
+    result["steps"]["thumbnail"] = {
+        "path": thumb,
+        "hook": plan.get("hook") or plan["title"],
+        "hook_source": plan.get("hook_source")}
     print("   %s" % thumb)
     print("4) النشر على المنصتين…")
     done_publish = (store.is_done(run_key, "publish")

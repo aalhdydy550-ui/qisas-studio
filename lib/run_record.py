@@ -31,6 +31,14 @@ CAIRO = ZoneInfo("Africa/Cairo")
 # إعادة تشغيلها من manifest.json آمنة (تكتب فوق نفس المخرج).
 PIPELINE_STEPS = ("script", "produce", "assemble")
 
+# مهلة «جارٍ» العالقة (2026-12-14): تشغيل إنتاج (يومي
+# 50–60ث أو طويل 8–12 دقيقة) لا يقترب من ساعتين؛ ما تجاوزها
+# وهو running بلا ختم انتهاء ولا نبضة أحدث (checkpoint/
+# resumed_at) فهو عالق عمليًا. نفس مهلة العرض في
+# lib.state_unify.STALE_RUNNING_SECONDS — تُقرأ منه كسولًا
+# عند الكشف، وهذا الثابت رجوعها عند تعذّر الاستيراد.
+STALE_RUNNING_SECONDS = 2 * 3600
+
 
 def now_cairo_iso():
     """الآن بتوقيت القاهرة بصيغة ISO."""
@@ -154,8 +162,23 @@ def print_settings(settings):
 
 
 def begin_record(runs_dir, command, settings, run_id=None):
-    """أنشئ سجل تشغيل بحالة running؛ ارجع (مسار الملف، run_id)."""
+    """أنشئ سجل تشغيل بحالة running؛ ارجع (مسار الملف، run_id).
+
+    قبل الإنشاء: استرداد تلقائي لأي تشغيل سابق عالق/منقطع
+    (detect_crashed) — كان الكشف مربوطًا ببدء `run` وحده في
+    studio.py، فتشغيل long-video مات مع ريستارت VM مساء
+    2026-12-13 بقي «running» في الموجز رغم أن long-video
+    التالي اكتمل بعده بدقائق، لأن long-video لا يستدعي
+    الكشف. الربط هنا يجعل كل أمر يبدأ سجلًا (run/long-video/
+    demo) يسترد ما قبله، بلا لمس أي معالج أمر. الاسترداد
+    best-effort: فشله لا يمنع بدء التشغيل الجديد أبدًا،
+    وتشغيل جارٍ حديث بعملية حية لا يُمس (انظر detect_crashed).
+    """
     os.makedirs(runs_dir, exist_ok=True)
+    try:
+        detect_crashed(runs_dir)
+    except Exception:
+        pass
     stamp = time.strftime("%Y%m%d-%H%M%S")
     base = "run-%s-%s" % (stamp, command)
     path = os.path.join(runs_dir, base + ".json")
@@ -235,12 +258,15 @@ def save_checkpoint(path, step, inputs=None, outputs=None, note=None):
     return checkpoint
 
 
-def mark_crashed(path, error=None):
+def mark_crashed(path, error=None, reason=None):
     """علّم سجل تشغيل منقطع بحالة crashed (بلا مسح نقطة التفتيش).
 
     تُعلَّم فقط السجلات التي ما زالت running — حالة نهائية
-    (done/failed/crashed) لا تُعاد كتابتها. ترجع السجل المحدَّث
-    أو None إن غاب الملف أو تلف.
+    (done/failed/crashed) لا تُعاد كتابتها. reason رمز سبب
+    آلي (boot-changed/process-gone/stale-timeout/force)
+    يُحفظ في crash_reason مع recovered_at حتى يشرح الموجز/
+    السجل لماذا لم يعد «جارٍ» بدل تعليق صامت. ترجع السجل
+    المحدَّث أو None إن غاب الملف أو تلف.
     """
     record = load_record(path)
     if record is None:
@@ -249,6 +275,9 @@ def mark_crashed(path, error=None):
         return record
     record["status"] = "crashed"
     record["finished_at"] = now_cairo_iso()
+    record["recovered_at"] = record["finished_at"]
+    if reason is not None:
+        record["crash_reason"] = str(reason)
     if error is not None:
         record["error"] = str(error)[:2000]
     _atomic_write_json(path, record)
@@ -269,18 +298,63 @@ def reopen_record(path):
     record["resume_count"] = int(record.get("resume_count") or 0) + 1
     record["finished_at"] = None
     record["error"] = None
+    record.pop("crash_reason", None)
+    record.pop("recovered_at", None)
     _atomic_write_json(path, record)
     return record
 
 
-def detect_crashed(runs_dir, force=False):
-    """اكتشف التشغيلات المنقطعة وعلّمها crashed.
+def _parse_iso(value):
+    """ISO (بمنطقة أو بلاها) ← datetime واعٍ بالقاهرة أو None."""
+    if not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(
+            str(value).strip().replace(" ", "T", 1))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=CAIRO)
+    return moment
 
-    سجل ما زال running مع أن عمليته مستحيلة الحياة يُعلَّم:
-    boot_id مختلف عن الحالي = ريستارت VM، أو PID ميت.
-    بلا force: سجل بلا boot_id ولا PID (قديم، قبل v0.1.41)
-    يُترك كما هو لعدم ثبوت انقطاعه؛ مع force=True كل running
-    يُعلَّم crashed (استخدام يدوي صريح فقط).
+
+def _last_heartbeat(record):
+    """أحدث نبضة حياة في السجل: بدء/استئناف/تحديث/checkpoint."""
+    checkpoint = record.get("checkpoint") or {}
+    moments = [m for m in (
+        _parse_iso(record.get("started_at")),
+        _parse_iso(record.get("resumed_at")),
+        _parse_iso(record.get("updated_at")),
+        _parse_iso(checkpoint.get("saved_at")
+                   if isinstance(checkpoint, dict) else None),
+    ) if m is not None]
+    return max(moments) if moments else None
+
+
+def _stale_threshold(stale_after):
+    """مهلة العالق: الصريحة، وإلا مهلة العرض الموحدة، وإلا الثابت."""
+    if stale_after is not None:
+        return stale_after
+    try:
+        from lib import state_unify
+        return state_unify.STALE_RUNNING_SECONDS
+    except Exception:
+        return STALE_RUNNING_SECONDS
+
+
+def detect_crashed(runs_dir, force=False, now=None,
+                   stale_after=None):
+    """اكتشف التشغيلات المنقطعة/العالقة وعلّمها crashed.
+
+    سجل ما زال running يُعلَّم بأول سبب يثبت، بالترتيب:
+    boot_id مختلف عن الحالي = ريستارت VM (boot-changed)،
+    أو PID ميت (process-gone)، أو تجاوز مهلة العالق منذ
+    آخر نبضة (stale-timeout — شبكة أخيرة: سجل قديم بلا
+    boot/PID، أو PID أُعيد تدويره لعملية غريبة، أو عملية
+    حيّة معلّقة فعلًا؛ وإن أنهى صاحبه عمله لاحقًا كتب
+    finish_record حالته النهائية فوق التعليم). تشغيل حديث
+    بعملية حية ونفس boot وداخل المهلة لا يُمس أبدًا.
+    مع force=True كل running يُعلَّم (يدوي صريح فقط).
     ترجع قائمة (مسار، سجل) للتي عُلّمت.
     """
     crashed = []
@@ -289,6 +363,10 @@ def detect_crashed(runs_dir, force=False):
     except OSError:
         return crashed
     boot = current_boot_id()
+    moment = now or datetime.now(tz=CAIRO)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=CAIRO)
+    threshold = _stale_threshold(stale_after)
     for name in sorted(names):
         if not (name.startswith("run-") and name.endswith(".json")):
             continue
@@ -298,16 +376,32 @@ def detect_crashed(runs_dir, force=False):
             continue
         record_boot = record.get("boot_id")
         record_pid = record.get("pid")
+        heartbeat = _last_heartbeat(record)
+        age = ((moment - heartbeat).total_seconds()
+               if heartbeat is not None else None)
         if force:
             reason = "force"
+            error = "انقطع التشغيل (force) قبل اكتماله"
         elif record_boot and boot and record_boot != boot:
             reason = "boot-changed"
+            error = ("انقطع التشغيل (boot-changed: ريستارت VM) "
+                     "قبل اكتماله — عُلّم متعطلًا تلقائيًا عند "
+                     "بدء تشغيل لاحق؛ أعد التشغيل أو استأنف")
         elif record_pid and not is_process_alive(record_pid):
             reason = "process-gone"
+            error = ("انقطع التشغيل (process-gone: العملية "
+                     "ماتت) قبل اكتماله — عُلّم متعطلًا تلقائيًا "
+                     "عند بدء تشغيل لاحق؛ أعد التشغيل أو استأنف")
+        elif age is not None and age > threshold:
+            reason = "stale-timeout"
+            error = ("عالق منذ %.1f ساعة بلا انتهاء "
+                     "(stale-timeout: تجاوز مهلة %d ساعة) — "
+                     "عُلّم متعطلًا تلقائيًا عند بدء تشغيل لاحق؛ "
+                     "أعد التشغيل أو استأنف"
+                     % (age / 3600.0, threshold // 3600))
         else:
             continue
-        updated = mark_crashed(
-            path, "انقطع التشغيل (%s) قبل اكتماله" % reason)
+        updated = mark_crashed(path, error, reason=reason)
         if updated is not None:
             crashed.append((path, updated))
     return crashed

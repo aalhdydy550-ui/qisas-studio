@@ -577,14 +577,14 @@ class TestScanModelUsage(unittest.TestCase):
                                  calls=3, successes=2, failures=1,
                                  tokens=1200, remaining=17,
                                  daily_limit=20),
-            "ernie": _usage_row(
-                "ernie", "baidu/ernie-5.5-flash-preview:free",
+            "nemotron": _usage_row(
+                "nemotron", "nvidia/nemotron-3-ultra-550b-a55b:free",
                 calls=1, tokens=400, remaining=49, daily_limit=50,
                 reset_at="~02:00 بتوقيت القاهرة"),
         }
         rows = scan_model_usage(usage=usage, now=NOW)
         self.assertEqual([r["provider"] for r in rows],
-                         ["gemini", "ernie"])
+                         ["gemini", "nemotron"])
         for row in rows:
             self.assertTrue(_USAGE_FIELDS <= set(row))
         gemini = rows[0]
@@ -637,7 +637,7 @@ class TestScanModelUsage(unittest.TestCase):
         # على الحالة المحفوظة (قراءة فقط) — بنية فقط.
         rows = scan_model_usage(now=NOW)
         self.assertEqual([r["provider"] for r in rows],
-                         ["gemini", "ernie", "gemini-lite"])
+                         ["gemini", "nemotron", "gemini-lite"])
         for row in rows:
             self.assertTrue(_USAGE_FIELDS <= set(row))
             self.assertIsInstance(row["calls_today"], int)
@@ -665,7 +665,7 @@ class TestScanProviderHealth(unittest.TestCase):
             latencies={"gemini": 12.34, "openrouter-free": 5.0,
                        "gemini-flash-lite": 0.5})
         self.assertEqual([c["provider"] for c in cards],
-                         ["gemini", "ernie", "gemini-lite"])
+                         ["gemini", "nemotron", "gemini-lite"])
         for card in cards:
             self.assertTrue(_HEALTH_FIELDS <= set(card))
         self.assertEqual(cards[0]["driver"], "gemini")
@@ -688,7 +688,7 @@ class TestScanProviderHealth(unittest.TestCase):
     def test_latencies_keyed_by_provider_also_work(self):
         cards = scan_provider_health(
             health_report=self._report(),
-            latencies={"ernie": 7.25})
+            latencies={"nemotron": 7.25})
         self.assertEqual(cards[1]["latency_ms"], 7.25)
         self.assertIsNone(cards[0]["latency_ms"])
 
@@ -696,15 +696,15 @@ class TestScanProviderHealth(unittest.TestCase):
         cards = scan_provider_health(
             health_report={"gemini": {"available": True}})
         self.assertEqual(len(cards), 3)
-        ernie = cards[1]
-        self.assertFalse(ernie["available"])
-        self.assertIsNone(ernie["reason"])
-        self.assertIsNone(ernie["detail"])
-        self.assertIsNone(ernie["latency_ms"])
+        nemotron = cards[1]
+        self.assertFalse(nemotron["available"])
+        self.assertIsNone(nemotron["reason"])
+        self.assertIsNone(nemotron["detail"])
+        self.assertIsNone(nemotron["latency_ms"])
 
     def test_report_keyed_by_provider_falls_back(self):
         cards = scan_provider_health(
-            health_report={"ernie": {"available": False,
+            health_report={"nemotron": {"available": False,
                                      "reason": "missing_cli",
                                      "detail": "بلا محرك"}})
         self.assertFalse(cards[1]["available"])
@@ -715,7 +715,7 @@ class TestScanProviderHealth(unittest.TestCase):
         # الخفيف لكل محرك — بنية وأزمنة فقط (بلا شبكة ثقيلة).
         cards = scan_provider_health()
         self.assertEqual([c["provider"] for c in cards],
-                         ["gemini", "ernie", "gemini-lite"])
+                         ["gemini", "nemotron", "gemini-lite"])
         for card in cards:
             self.assertTrue(_HEALTH_FIELDS <= set(card))
             self.assertIsInstance(card["available"], bool)
@@ -723,7 +723,7 @@ class TestScanProviderHealth(unittest.TestCase):
             self.assertGreaterEqual(card["latency_ms"], 0.0)
         drivers = {c["provider"]: c["driver"] for c in cards}
         self.assertEqual(drivers, {"gemini": "gemini",
-                                   "ernie": "openrouter-free",
+                                   "nemotron": "openrouter-free",
                                    "gemini-lite":
                                        "gemini-flash-lite"})
 
@@ -767,8 +767,8 @@ class TestDashboardProviders(unittest.TestCase):
 
     def test_bare_usage_list_normalizes(self):
         usage = scan_model_usage(
-            usage={"ernie": _usage_row(
-                "ernie", "baidu/ernie-5.5-flash-preview:free",
+            usage={"nemotron": _usage_row(
+                "nemotron", "nvidia/nemotron-3-ultra-550b-a55b:free",
                 calls=2, tokens=800)},
             now=NOW)
         dashboard = build_dashboard({}, today=TODAY,

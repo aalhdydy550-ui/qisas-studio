@@ -50,11 +50,11 @@ class _FakeDriver(md.Driver):
         return {"available": True, "model": "fake-model"}
 
 
-def _drivers(ernie=None, gemini=None, lite=None):
+def _drivers(nemotron=None, gemini=None, lite=None):
     return {
         "gemini": gemini if gemini is not None
                   else _FakeDriver("gemini", "رد Gemini"),
-        "openrouter-free": ernie if ernie is not None
+        "openrouter-free": nemotron if nemotron is not None
                            else _FakeDriver("openrouter-free",
                                             "الحكم: اقبل"),
         "gemini-flash-lite": lite if lite is not None
@@ -117,7 +117,7 @@ class TestVerdicts(unittest.TestCase):
     def test_defer_verdict(self):
         spy = _SpyGenerate("الحكم: أجّل\nالدليل: النص قصير "
                            "جدًا للحكم عليه.")
-        result = sr.review_once(CHAPTER, "ernie",
+        result = sr.review_once(CHAPTER, "nemotron",
                                 generate_fn=spy,
                                 state=state_lib.default_state(),
                                 now=NOW)
@@ -133,20 +133,20 @@ class TestVerdicts(unittest.TestCase):
 
 
 class TestOtherProvider(unittest.TestCase):
-    def test_gemini_written_reviewed_by_ernie(self):
+    def test_gemini_written_reviewed_by_nemotron(self):
         spy = _SpyGenerate()
         result = sr.review_once(CHAPTER, "gemini",
                                 generate_fn=spy,
                                 state=state_lib.default_state(),
                                 now=NOW)
         self.assertEqual(result["writer"], "gemini")
-        self.assertEqual(result["reviewer"], "ernie")
+        self.assertEqual(result["reviewer"], "nemotron")
         self.assertEqual(len(spy.calls), 1)
-        self.assertEqual(spy.calls[0]["provider"], "ernie")
+        self.assertEqual(spy.calls[0]["provider"], "nemotron")
 
-    def test_ernie_written_reviewed_by_gemini(self):
+    def test_nemotron_written_reviewed_by_gemini(self):
         spy = _SpyGenerate()
-        result = sr.review_once(CHAPTER, "ernie",
+        result = sr.review_once(CHAPTER, "nemotron",
                                 generate_fn=spy,
                                 state=state_lib.default_state(),
                                 now=NOW)
@@ -195,12 +195,12 @@ class TestBudgets(unittest.TestCase):
         self.assertEqual(drivers["gemini"].calls, [])
         usage = result["usage"]
         self.assertEqual(usage["gemini"]["calls_today"], 1)
-        self.assertEqual(usage["ernie"]["calls_today"], 1)
-        self.assertEqual(usage["ernie"]["remaining"], 49)
+        self.assertEqual(usage["nemotron"]["calls_today"], 1)
+        self.assertEqual(usage["nemotron"]["remaining"], 49)
 
     def test_exhausted_reviewer_budget_refuses(self):
         state = state_lib.default_state()
-        _exhaust(state, mr.ERNIE_MODEL, 50)
+        _exhaust(state, mr.NEMOTRON_MODEL, 50)
         spy = _SpyGenerate()
         with self.assertRaises(mr.BudgetExhaustedError):
             sr.review_once(CHAPTER, "gemini", generate_fn=spy,
@@ -214,7 +214,7 @@ class TestBudgets(unittest.TestCase):
         spy = _SpyGenerate()
         unlimited = {
             "providers": {
-                "ernie": {"remaining": None, "daily_limit": None,
+                "nemotron": {"remaining": None, "daily_limit": None,
                           "calls_today": 0, "reset_at": "غدًا",
                           "can_run": True},
             },
@@ -233,7 +233,7 @@ class TestBudgets(unittest.TestCase):
             "openrouter-free",
             fail=md.ProviderError("quota_or_region_restriction",
                                   "429 من المزوّد"))
-        drivers = _drivers(ernie=failing)
+        drivers = _drivers(nemotron=failing)
         state = state_lib.default_state()
         with self.assertRaises(mr.QuotaError):
             sr.review_once(CHAPTER, "gemini", state=state,

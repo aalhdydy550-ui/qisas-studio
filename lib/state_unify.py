@@ -236,10 +236,13 @@ def latest_output_file(runs_dir, kind=None, extra_dirs=None):
     # (~/workspace/studio/runs ← ~/workspace/videos).
     studio_root = os.path.dirname(os.path.abspath(
         os.path.expanduser(str(runs_dir))))
-    roots.append((os.path.join(os.path.dirname(studio_root),
-                               "videos"), "videos"))
-    roots.append((os.path.join(studio_root, "videos"),
-                  "videos"))
+    # مجلد videos الشقيق جزء من تخطيط الاستوديو فقط — مجلد
+    # runs مؤقت في اختبار لا يرث فيديوهات المالك الحقيقية.
+    if os.path.isfile(os.path.join(studio_root, "studio.py")):
+        roots.append((os.path.join(os.path.dirname(studio_root),
+                                   "videos"), "videos"))
+        roots.append((os.path.join(studio_root, "videos"),
+                      "videos"))
     for extra in extra_dirs or []:
         roots.append((os.path.expanduser(str(extra)), "extra"))
     best = None

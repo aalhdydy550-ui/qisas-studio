@@ -61,6 +61,13 @@ LIB_TEST_MAP = {
                     "tests.test_ux_defects_bcd_2026_12"),
     "progress": ("tests.test_progress",),
     "check_cache": ("tests.test_check_cache",),
+    "run_record": ("tests.test_long_video_stale_recovery",
+                   "tests.test_run_record",
+                   "tests.test_run_resume"),
+    "concat_mcp": ("tests.test_concat_caption_safe_margin",),
+    "command_groups": ("tests.test_command_groups",),
+    "help_ar": ("tests.test_help_ar",),
+    "daily": ("tests.test_daily", "tests.test_daily_ai"),
 }
 
 # ما لا يُعدّ تغييرًا قابلًا للدفع أبدًا.

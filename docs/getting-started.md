@@ -112,17 +112,19 @@ cp .env.example .env
 ```
 
 **3) Concat** (التجميع — مشروع قابل للتعديل + تصدير الفيديو)،
-الإصدار v0.2.12 (المتحقق مع هذه النسخة من الاستوديو؛ و0.2.13
-موجود كأحدث):
+الإصدار v0.2.14 (النسخة المحلية الحالية منذ 2026-12-14،
+والمتحقق معها تفاوض MCP وأدواته الـ12 المتوقعة؛ انتبه:
+صيغة المشروع تغيّرت لا رجعة فيه في 0.2.13، فانسخ مشاريعك
+القديمة احتياطيًا قبل فتحها بالإصدار الجديد):
 
 ```bash
-curl -L -o Concat-0.2.12-x86_64.AppImage \
-  https://github.com/jub0t/Concat/releases/download/v0.2.12/Concat-0.2.12-x86_64.AppImage
+curl -L -o Concat-0.2.14-x86_64.AppImage \
+  https://github.com/jub0t/Concat/releases/download/v0.2.14/Concat-0.2.14-x86_64.AppImage
 # تحقق من المجموع: يجب أن يكون
-# 73270afafa2c809c9b03cfea89fb2f53af46c0c6e46e164ccce00ec76fff08d0
-sha256sum Concat-0.2.12-x86_64.AppImage
-chmod +x Concat-0.2.12-x86_64.AppImage
-./Concat-0.2.12-x86_64.AppImage --appimage-extract
+# 962a36402351b4d8c2d87f280094ec28628c184ccf36810fefb08138f34e26e8
+sha256sum Concat-0.2.14-x86_64.AppImage
+chmod +x Concat-0.2.14-x86_64.AppImage
+./Concat-0.2.14-x86_64.AppImage --appimage-extract
 # الثنائي بعدها في: squashfs-root/usr/bin/concat
 ```
 
@@ -243,11 +245,11 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py scene-plan --story 4` | خطة مشاهد قبل إنفاق أي رصيد |
 | `python3 studio.py balance --cap 600` | سقف إنفاق Veo |
 
-### اكتشاف الأوامر — خريطة الـ188 أمرًا
-النسخة الحالية: **0.2.0**.
-الاختبارات الآلية الناجحة: **6515**.
+### اكتشاف الأوامر — خريطة الـ189 أمرًا
+النسخة الحالية: **0.2.1**.
+الاختبارات الآلية الناجحة: **6722**.
 
-الأداة فيها 188 أمرًا؛ هذه الثلاثة تكشف خريطتها:
+الأداة فيها 189 أمرًا؛ هذه الثلاثة تكشف خريطتها:
 
 | الأمر | ماذا يفعل |
 |---|---|

@@ -948,7 +948,7 @@ class TestAssembleNoMusic(unittest.TestCase):
         rc, out = _run_main(["studio.py", "assemble", "--run", "x",
                              "--out", "y.mp4", "--music", "z.mp3"])
         self.assertEqual(rc, 2)
-        self.assertIn("unrecognized arguments: --music", out)
+        self.assertIn("وسيط غير معروف: --music", out)
 
 
 class TestRunLangVoice(unittest.TestCase):

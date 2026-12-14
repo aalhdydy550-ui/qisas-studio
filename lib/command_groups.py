@@ -6,7 +6,7 @@
 
 دوال نقية فوق قاموس مخطط من ``lib.command_schema.export_schema`` —
 بلا استيراد ``studio.py``: المجموعات الثماني تغطي الأوامر
-الـ188 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
+الـ189 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
 عليا موجودة فعلًا في
 المخطط، وتُكتشف عبره — أي أن ``list_groups`` و``commands_in_group``
 ترجعان فقط الأوامر الحاضرة في المخطط المعطى، فمخطط أقدم (أو
@@ -32,8 +32,8 @@ GROUPS = {
     'publish': ['youtube-auth', 'youtube-reauth', 'tiktok-auth', 'instagram-auth', 'tiktok-bundle', 'tiktok-long', 'tiktok-status', 'request', 'publish-guard', 'publish-meta', 'comment-triage', 'notify-outbox'],
     # النمو/SEO والأداء (34 أمرًا)
     'growth': ['seo-check', 'title-lint', 'hook-score', 'viral-rank', 'retention-read', 'channel-audit', 'trend-scout', 'keyword-analyze', 'keyword-generate', 'content-optimize', 'micro-niche', 'page-analyze', 'fresh-keywords', 'topical-authority', 'topic-brief', 'hook-title', 'analyze', 'analyze-ref', 'tiktok-check', 'ab', 'ab-results', 'ideas', 'rank-ideas', 'review-draft', 'script-check', 'trend-radar', 'trend-watch', 'yt-research', 'perf-memory', 'metrics-board', 'growth-kit', 'recycle', 'prompt-bank', 'dilemma-votes'],
-    # الذكاء والنماذج المحلية (11 أمرًا)
-    'ai': ['llm-status', 'local-ai', 'music-gen', 'model-router', 'switch-model', 'keys', 'router', 'agent-ui', 'mcp-kit', 'flow-graph', 'teach'],
+    # الذكاء والنماذج المحلية (12 أمرًا)
+    'ai': ['llm-status', 'local-ai', 'music-gen', 'model-router', 'studio-ai', 'switch-model', 'keys', 'router', 'agent-ui', 'mcp-kit', 'flow-graph', 'teach'],
     # الموثوقية/SRE والحوكمة (38 أمرًا)
     'reliability': ['today', 'doctor', 'status', 'reliability-report', 'failure-classify', 'incident-probe', 'runbook-check', 'failure-drill', 'sentinel', 'balance', 'usage', 'models', 'logs', 'jobs', 'routines', 'check-back', 'update', 'restore', 'backup', 'export', 'protect', 'debug-config', 'id-mask', 'dep-audit', 'workflow-check', 'stage-gate', 'governance', 'boundary', 'routine-guard', 'run-policy', 'code-graph', 'ops', 'tools-compact', 'read-log', 'search-log', 'stock-dashboard', 'release-guard', 'parity-ledger'],
     # الفريق/التنسيق (23 أمرًا)
@@ -48,6 +48,11 @@ GROUPS = {
 # العلامة هنا مصدر واحد: أي عرض (groups list/show، help-ar)
 # يقرأها من هنا ويُلحق «(تجريبي)» بالاسم — لا قائمة ثانية
 # تتقادم في ملف العرض. الأسماء أوامر عليا حقيقية في GROUPS.
+# الإخفاء الافتراضي (2026-12-14): عروض المساعدة الافتراضية
+# (--help وhelp-ar بلا --all) تمرّر include_experimental=False
+# فتختفي الستة من الملخص، وتبقى تعمل وتظهر معلَّمة عند طلب
+# الكامل. الافتراضي في دوال هذا الملف يبقى الشمول الكامل
+# (تغطية المجموعات وعقد JSON في groups لا ينقصان).
 EXPERIMENTAL = frozenset({
     "run-policy", "flow-graph", "agent-ui", "mcp-kit",
     "boundary", "routine-guard",
@@ -93,16 +98,27 @@ def _top_level_names(schema):
             if isinstance(entry, dict)}
 
 
-def list_groups(schema):
+def _visible(members, include_experimental):
+    """أعضاء مجموعة للعرض: بلا التجريبية إن لم تُطلب صراحة."""
+    if include_experimental:
+        return list(members)
+    return [cmd for cmd in members if cmd not in EXPERIMENTAL]
+
+
+def list_groups(schema, include_experimental=True):
     """ارجع ``{المجموعة: [الأوامر الحاضرة في المخطط]}``.
 
     كل مجموعة من ``GROUPS`` تظهر دائمًا (ولو بقائمة فارغة إن
     لم يحضر أي أمر من أوامرها في المخطط)؛ والترتيب داخل كل
     قائمة هو ترتيب ``GROUPS``. القوائم نسخ — تعديلها لا يغيّر
-    ``GROUPS``.
+    ``GROUPS``. ``include_experimental=False`` يخفي الأوامر
+    التجريبية الستة (عرض المساعدة الافتراضي) دون مساس
+    بالتغطية الكاملة الافتراضية هنا.
     """
     present = _top_level_names(schema)
-    return {group: [cmd for cmd in members if cmd in present]
+    return {group: [cmd for cmd in _visible(members,
+                                             include_experimental)
+                    if cmd in present]
             for group, members in GROUPS.items()}
 
 
@@ -129,27 +145,33 @@ def group_of(command, schema):
     return None
 
 
-def list_groups_detailed(schema):
+def list_groups_detailed(schema, include_experimental=True):
     """``{المجموعة: [{name, experimental, display}]}``.
 
     نسخة العرض من list_groups: كل أمر مع علامته التجريبية
     واسمه المعروض — لتوصيل groups (JSON وبشري) وhelp-ar
     دون إعادة اشتقاق العلامة في ملف العرض.
+    ``include_experimental=False`` يخفي التجريبية من العرض.
     """
     return {group: [{"name": cmd,
                      "experimental": is_experimental(cmd),
                      "display": display_name(cmd)}
                     for cmd in members]
-            for group, members in list_groups(schema).items()}
+            for group, members in list_groups(
+                schema,
+                include_experimental=include_experimental).items()}
 
 
-def commands_in_group(group, schema):
+def commands_in_group(group, schema, include_experimental=True):
     """ارجع أوامر مجموعة الحاضرة في المخطط، بالترتيب.
 
     المجموعة المجهولة (أو غير النصية) ترجع ``[]`` بلا
     استثناء؛ والقائمة نسخة — تعديلها لا يغيّر ``GROUPS``.
+    ``include_experimental=False`` يخفي التجريبية من العرض.
     """
     if not isinstance(group, str) or group not in GROUPS:
         return []
     present = _top_level_names(schema)
-    return [cmd for cmd in GROUPS[group] if cmd in present]
+    return [cmd for cmd in _visible(GROUPS[group],
+                                     include_experimental)
+            if cmd in present]

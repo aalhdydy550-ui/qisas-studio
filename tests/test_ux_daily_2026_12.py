@@ -4,7 +4,7 @@
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """انحدار عيوب تجربة الاستخدام اليومي (2026-12-13):
 معضلة daily أول سطر، افتراضيات Veo Lite، help-ar لأمر واحد،
-تغطية groups للـ188، افتراضيات طبيعية، --json في
+تغطية groups للـ189، افتراضيات طبيعية، --json في
 version/status، وسطر حكم status."""
 import contextlib
 import datetime
@@ -87,11 +87,11 @@ class TestDiscovery(unittest.TestCase):
         self.assertTrue(rc)
         self.assertIn("daily", out)
 
-    def test_groups_cover_all_188(self):
+    def test_groups_cover_all_189(self):
         flat = [c for members in command_groups.GROUPS.values()
                 for c in members]
-        self.assertEqual(len(flat), 188)
-        self.assertEqual(len(set(flat)), 188)
+        self.assertEqual(len(flat), 189)
+        self.assertEqual(len(set(flat)), 189)
         self.assertEqual(sorted(command_groups.GROUPS),
                          ["ai", "audio", "growth", "meta", "publish",
                           "reliability", "team", "video"])

@@ -143,6 +143,82 @@ class TestToday(unittest.TestCase):
         self.assertEqual(report["blockers"][0]["kind"],
                          "story_text_missing")
 
+    def _write_history(self, rows):
+        with open(self.history, "w", encoding="utf-8") as fh:
+            for row in rows:
+                fh.write(json.dumps(row) + "\n")
+
+    def test_fb_success_signal_shown_with_date_not_current(self):
+        self._write_history([
+            {"date": "2026-12-14",
+             "ts": "2026-12-14T07:44:11+00:00",
+             "facebook_views_7d": 7399.0,
+             "youtube_median_views": 120.0}])
+        report = self._build()
+        signal = report["facebook_signal"]
+        self.assertEqual(signal["kind"], "success")
+        self.assertEqual(signal["date"], "2026-12-14")
+        text = today_lib.format_today(report)
+        self.assertIn("[آخر إشارة محلية]", text)
+        self.assertIn("آخر إشارة محلية: قراءة أرقام فيسبوك "
+                      "ناجحة", text)
+        self.assertIn("بتاريخ 2026-12-14", text)
+        # لا ادعاء حالة حالية، ولا بقاء لتسمية المجهول.
+        self.assertIn("لا تثبت الحالة الحالية", text)
+        self.assertNotIn("[غير معروف محليًا]", text)
+
+    def test_fb_newer_failure_signal_wins_over_older_success(self):
+        self._write_history([
+            {"date": "2026-12-13",
+             "ts": "2026-12-13T19:43:04+00:00",
+             "facebook_views_7d": 7396.0,
+             "youtube_median_views": 59.5},
+            {"date": "2026-12-14",
+             "ts": "2026-12-14T07:44:11+00:00",
+             "facebook_views_7d": None,
+             "youtube_median_views": 120.0}])
+        report = self._build()
+        signal = report["facebook_signal"]
+        self.assertEqual(signal["kind"], "failure")
+        self.assertEqual(signal["date"], "2026-12-14")
+        text = today_lib.format_today(report)
+        self.assertIn("آخر إشارة محلية: لقطة أرقام مسجلة بلا "
+                      "رقم فيسبوك", text)
+        self.assertIn("بتاريخ 2026-12-14", text)
+        self.assertIn("لا تثبت الحالة الحالية", text)
+        # اللقطة لا تسجل سببًا — لا ادعاء فشل دخول.
+        self.assertNotIn("فشل دخول", text)
+
+    def test_fb_perf_success_newer_than_failure_wins(self):
+        self._write_history([
+            {"date": "2026-12-13",
+             "ts": "2026-12-13T19:43:04+00:00",
+             "facebook_views_7d": None,
+             "youtube_median_views": 59.5}])
+        with open(self.perf, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({
+                "platform": "facebook", "title": "قصة",
+                "hook": "خطاف", "source": "facebook-cli:test",
+                "views": 100, "duration_s": 55,
+                "published_at": "2026-12-13T19:19:15+00:00",
+                "measured_at": "2026-12-14T07:43:45+00:00"})
+                + "\n")
+        report = self._build()
+        signal = report["facebook_signal"]
+        self.assertEqual(signal["kind"], "success")
+        self.assertEqual(signal["date"], "2026-12-14")
+        self.assertIn("قياس منشور فيسبوك",
+                      today_lib.format_today(report))
+
+    def test_fb_no_signal_keeps_unknown_locally(self):
+        # لا سجل لقطات ولا ذاكرة أداء (ملفات غير موجودة).
+        report = self._build()
+        self.assertIsNone(report["facebook_signal"])
+        text = today_lib.format_today(report)
+        self.assertIn("[غير معروف محليًا] دخول فيسبوك", text)
+        self.assertIn("ولا إشارة محلية مسجلة بعد", text)
+        self.assertNotIn("آخر إشارة محلية", text)
+
     def test_read_only_no_files_written(self):
         before = sorted(os.listdir(self.tmp.name))
         self._build()

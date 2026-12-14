@@ -219,7 +219,8 @@ CAPTION_STYLE = {
 }
 
 # إزاحة العنوان العمودية في Concat (كسر من ارتفاع الإطار من
-# المنتصف: سالب = أعلى، موجب = أسفل؛ الكابشنات عند +0.35).
+# المنتصف: سالب = أعلى، موجب = أسفل؛ الكابشنات عند +0.35
+# كحد أقصى وتنخفض مع عدد الأسطر — caption_offset_y).
 # قاعدة دائمة 2026-11-22: كل نصوص الشاشة أسفل فقط، ولا نص أعلى
 # أبدًا — فالعنوان يجلس أسفل الشاشة فوق الكابشنات مباشرة.
 # (قبلها: -0.35 ثم -0.26 أعلى الشاشة — إصلاح 2026-11-21 كان
@@ -230,6 +231,152 @@ CAPTION_STYLE = {
 # — فجوة ~36px بلا تداخل؛ و"above" أدناه طبقات لا موضع
 # (الكلمة فوق الفيديو لا تحته) فيبقى True.
 HOOK_OFFSET_Y = 0.12
+
+# هامش سفلي آمن لنصوص Concat (إصلاح 2026-12-14 — فشل
+# check --quick على manqasha-part2-full.mp4: شريط نصي
+# y=1215–1248 من 1280، وباقي الفحوصات ناجحة).
+# السبب الجذري: offsetY في Concat إزاحة **مركز** كتلة النص
+# عن مركز الإطار (كسر من الارتفاع)، وكانت الكابشنات تُرسَل
+# دائمًا بـoffsetY ‏+0.35 مهما كان عدد أسطر العبارة — فالكتلة
+# تتمدد حول مركزها (0.85 من الارتفاع) مع كل سطر إضافي:
+# عبارة 5 أسطر (خط 0.045 من الارتفاع، تباعد أسطر 1.2× =
+# ‏69px عند 1280) حافتها السفلى الاسمية 1088+172=1260،
+# وعبارة 6 أسطر تتجاوز الإطار نفسه. الإصلاح: الإزاحة تُحسب
+# من عدد الأسطر المقدَّر فتُثبَّت الحافة السفلى الاسمية عند
+# 92% من الارتفاع كحد أقصى (هامش 8% — فحص المنطقة الآمنة
+# يطلب 5%، والفارق 3% ‏= 38px عند 1280 يغطي خطأ تقدير
+# سطر كامل: نصف تباعد الأسطر 34.5px)، ولا تتجاوز الإزاحة
+# القديمة +0.35 أبدًا فتبقى العبارات القصيرة (سطران فأقل)
+# في موضعها المعتاد حرفيًا. الصيغة كسرية بالكامل فتصح في
+# أي مقاس إطار، وعدد الأسطر يُقدَّر بقياس PIL بخط الكابشن
+# نفسه (Noto Kufi Arabic) وعرض السطر الأقصى نفسه (maxWidth).
+CAPTION_OFFSET_Y = 0.35
+CAPTION_SAFE_BOTTOM_FRACTION = 0.92
+CAPTION_LINE_PITCH_FRACTION = float(CAPTION_STYLE["fontSize"]) * 1.2
+TITLE_LINE_PITCH_FRACTION = float(TITLE_STYLE["fontSize"]) * 1.2
+# خط قياس عرض الأسطر: Bold أوسع من وزن الكابشن 600 فيبالغ
+# في عدد الأسطر قليلًا (اتجاه آمن: إزاحة أعلى)؛ وSemiBold
+# بديله، وبلاهما تقدير حرفي محافظ (0.62em للحرف).
+_CAPTION_FONT_FILES = (
+    "/usr/share/fonts/truetype/noto/NotoKufiArabic-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoKufiArabic-SemiBold.ttf",
+)
+_FALLBACK_CHAR_EM = 0.62
+
+
+def _measure_font(height, style):
+    """خط PIL بحجم خط النمط (كسر من ارتفاع الإطار) أو None."""
+    try:
+        from PIL import ImageFont
+    except ImportError:
+        return None
+    size = max(8, int(round(float(style["fontSize"]) * height)))
+    for path in _CAPTION_FONT_FILES:
+        if os.path.isfile(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                continue
+    return None
+
+
+def wrap_caption_lines(text, width, height, style=None):
+    """أسطر النص كما يلفّها Concat تقريبًا: لفّ جشع على
+    الكلمات بعرض أقصى maxWidth من عرض الإطار (0.9 افتراضيًا
+    للعنوان بلا maxWidth)، وقياس عرض بخط النمط نفسه.
+    كلمة أطول من السطر تُقسَّم حروفًا. يرجع قائمة أسطر
+    (فارغة لنص فارغ)."""
+    style = CAPTION_STYLE if style is None else style
+    width = int(width) if width else 720
+    height = int(height) if height else 1280
+    max_w = float(style.get("maxWidth", 0.9)) * width
+    font = _measure_font(height, style)
+    font_px = float(style["fontSize"]) * height
+
+    def measure(s):
+        if font is not None:
+            return float(font.getlength(s))
+        return len(s) * _FALLBACK_CHAR_EM * font_px
+
+    lines = []
+    for paragraph in str(text or "").split("\n"):
+        words = paragraph.split()
+        if not words:
+            continue
+        cur = ""
+        for word in words:
+            # كلمة أطول من سطر كامل: قسّمها حروفًا حتى لا
+            # يُقدَّر سطر واحد لنص يفيض فعلًا على أسطر.
+            while measure(word) > max_w and len(word) > 1:
+                cut = max(1, int(len(word) * max_w
+                                 / measure(word)))
+                while cut > 1 and measure(word[:cut]) > max_w:
+                    cut -= 1
+                if cur:
+                    lines.append(cur)
+                    cur = ""
+                lines.append(word[:cut])
+                word = word[cut:]
+            trial = (cur + " " + word).strip()
+            if measure(trial) <= max_w or not cur:
+                cur = trial
+            else:
+                lines.append(cur)
+                cur = word
+        if cur:
+            lines.append(cur)
+    return lines
+
+
+def estimate_caption_lines(text, width, height, style=None):
+    """عدد أسطر النص المقدَّر عند عرضه في Concat (≥1)."""
+    return max(1, len(wrap_caption_lines(text, width, height,
+                                         style)))
+
+
+def caption_offset_y(lines):
+    """offsetY لكتلة كابشن من `lines` سطرًا: الحافة السفلى
+    الاسمية عند 92% من الارتفاع كحد أقصى، ولا أعلى من
+    الإزاحة القديمة +0.35 للكتل القصيرة."""
+    lines = max(1, int(lines))
+    safe = (CAPTION_SAFE_BOTTOM_FRACTION - 0.5
+            - lines * CAPTION_LINE_PITCH_FRACTION / 2.0)
+    return round(min(CAPTION_OFFSET_Y, safe), 4)
+
+
+def caption_offset_y_for_text(text, width, height):
+    """offsetY آمن لعبارة كابشن بعينها في إطار width×height."""
+    return caption_offset_y(
+        estimate_caption_lines(text, width, height))
+
+
+def title_offset_y(title, width, height):
+    """offsetY عنوان الهوك: HOOK_OFFSET_Y للعناوين المعتادة،
+    وينخفض (يرتفع النص) فقط إن دفعت أسطر عنوان طويل حافته
+    السفلى الاسمية تحت حد الأمان 92% — نفس قاعدة الكابشن."""
+    lines = estimate_caption_lines(title, width, height,
+                                   TITLE_STYLE)
+    safe = (CAPTION_SAFE_BOTTOM_FRACTION - 0.5
+            - lines * TITLE_LINE_PITCH_FRACTION / 2.0)
+    return round(min(HOOK_OFFSET_Y, safe), 4)
+
+
+def group_captions_by_offset(caps, width, height):
+    """جمّع عبارات الكابشن حسب offsetY الآمن لعدد أسطر كل
+    عبارة: [(offsetY, [عبارات])] بترتيب أول ظهور للإزاحة،
+    وترتيب العبارات داخل كل مجموعة كما هو — فتُرسَل كل
+    مجموعة بـcaptions_add واحدة بإزاحتها، ولا عبارة تضيع
+    أو تتكرر."""
+    groups = {}
+    order = []
+    for cap in caps:
+        offset = caption_offset_y_for_text(cap.get("text", ""),
+                                           width, height)
+        if offset not in groups:
+            groups[offset] = []
+            order.append(offset)
+        groups[offset].append(cap)
+    return [(offset, groups[offset]) for offset in order]
 
 
 # حركة عنوان الهوك — مُتحقق منها في مشروع feat-test (2026-11-21):
@@ -332,7 +479,11 @@ async def _assemble_async(concat_bin, projects_root, project_name, assets_dir,
                 # قاعدة دائمة 2026-11-22: العنوان أسفل الشاشة فوق
                 # الكابشنات (HOOK_OFFSET_Y) — لا نص أعلى أبدًا.
                 # "above" طبقات لا موضع: الكلمة فوق الفيديو لا تحته.
-                "above": True, "offsetY": HOOK_OFFSET_Y,
+                # الإزاحة تنخفض فقط لعنوان طويل الأسطر حتى لا
+                # تلامس حافته السفلى حد الأمان (title_offset_y).
+                "above": True,
+                "offsetY": title_offset_y(title, video["width"],
+                                          video["height"]),
                 "style": dict(style, content=title)})
             title_clip = m.result(r, "title_add").get("createdId")
             # حركة العنوان المُتحقق منها (TITLE_MOTION) — دخول وخروج ونبض.
@@ -344,9 +495,19 @@ async def _assemble_async(concat_bin, projects_root, project_name, assets_dir,
 
         caps = [{"start": p["start"], "end": p["end"], "text": p["text"]}
                 for p in phrases]
-        r = await m.call("captions_add", {"path": proj_dir, "captions": caps,
-                                          "offsetY": 0.35, "style": CAPTION_STYLE})
-        m.result(r, "captions_add")
+        # إزاحة لكل مجموعة أسطر (إصلاح الهامش السفلي
+        # 2026-12-14): offsetY ثابت +0.35 كان يدفع العبارات
+        # متعددة الأسطر إلى الحافة السفلى لأن الكتلة تتمدد
+        # حول مركزها — انظر CAPTION_SAFE_BOTTOM_FRACTION.
+        groups = group_captions_by_offset(caps, video["width"],
+                                          video["height"])
+        if not groups:
+            groups = [(CAPTION_OFFSET_Y, [])]
+        for offset_y, group_caps in groups:
+            r = await m.call("captions_add", {
+                "path": proj_dir, "captions": group_caps,
+                "offsetY": offset_y, "style": CAPTION_STYLE})
+            m.result(r, "captions_add")
 
         r = await m.call("project_save", {"path": proj_dir})
         m.result(r, "project_save")

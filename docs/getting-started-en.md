@@ -115,17 +115,19 @@ cp .env.example .env
 ```
 
 **3) Concat** (assembly — editable project + video export),
-version v0.2.12 (the one verified with this studio version; v0.2.13
-exists as the latest):
+version v0.2.14 (the current local version since 2026-12-14,
+with MCP negotiation and its 12 expected tools verified;
+note: the project format changed irreversibly in 0.2.13, so
+back up old projects before opening them with the new version):
 
 ```bash
-curl -L -o Concat-0.2.12-x86_64.AppImage \
-  https://github.com/jub0t/Concat/releases/download/v0.2.12/Concat-0.2.12-x86_64.AppImage
+curl -L -o Concat-0.2.14-x86_64.AppImage \
+  https://github.com/jub0t/Concat/releases/download/v0.2.14/Concat-0.2.14-x86_64.AppImage
 # Verify the checksum — it must be
-# 73270afafa2c809c9b03cfea89fb2f53af46c0c6e46e164ccce00ec76fff08d0
-sha256sum Concat-0.2.12-x86_64.AppImage
-chmod +x Concat-0.2.12-x86_64.AppImage
-./Concat-0.2.12-x86_64.AppImage --appimage-extract
+# 962a36402351b4d8c2d87f280094ec28628c184ccf36810fefb08138f34e26e8
+sha256sum Concat-0.2.14-x86_64.AppImage
+chmod +x Concat-0.2.14-x86_64.AppImage
+./Concat-0.2.14-x86_64.AppImage --appimage-extract
 # The binary is then at: squashfs-root/usr/bin/concat
 ```
 
@@ -254,11 +256,11 @@ python3 studio.py batch --count 3 --source openmontage
 | `python3 studio.py scene-plan --story 4` | Scene plan before spending any credits |
 | `python3 studio.py balance --cap 600` | Veo spend cap |
 
-### Discovering commands — a map of the 188 commands
-Current version: **0.2.0**.
-Automated tests green: **6515**.
+### Discovering commands — a map of the 189 commands
+Current version: **0.2.1**.
+Automated tests green: **6722**.
 
-The tool has 188 commands; these three reveal the map:
+The tool has 189 commands; these three reveal the map:
 
 | Command | What it does |
 |---|---|

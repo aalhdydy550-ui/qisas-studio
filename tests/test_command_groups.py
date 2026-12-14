@@ -55,7 +55,7 @@ class TestGroupsDefinition(unittest.TestCase):
                          ["ai", "audio", "growth", "meta", "publish",
                           "reliability", "team", "video"])
         flat = [c for members in GROUPS.values() for c in members]
-        self.assertEqual(len(flat), 188)
+        self.assertEqual(len(flat), 189)
 
     def test_video_group_starts_with_core_commands(self):
         self.assertEqual(GROUPS["video"][:10],
@@ -184,6 +184,51 @@ class TestCommandsInGroup(unittest.TestCase):
         result = commands_in_group("video", self.schema)
         result.append("معدَّل")
         self.assertNotIn("معدَّل", GROUPS["video"])
+
+
+class TestExperimentalHiddenByDefaultView(unittest.TestCase):
+    """إخفاء التجريبية من عرض المساعدة الافتراضي (2026-12-14):
+    التغطية الكاملة تبقى افتراضيًا في دوال المجموعات،
+    وinclude_experimental=False يخفي الستة وحدهم."""
+
+    def setUp(self):
+        self.schema = build_mock_schema()
+
+    def test_full_coverage_unchanged_by_default(self):
+        groups = list_groups(self.schema)
+        flat = [c for members in groups.values() for c in members]
+        self.assertEqual(len(flat), 189)
+        self.assertEqual(len(flat), len(set(flat)))
+        for cmd in command_groups.EXPERIMENTAL:
+            self.assertIn(cmd, flat)
+
+    def test_hidden_view_excludes_only_experimental(self):
+        groups = list_groups(self.schema,
+                             include_experimental=False)
+        flat = [c for members in groups.values() for c in members]
+        self.assertEqual(len(flat), 189 - 6)
+        for cmd in command_groups.EXPERIMENTAL:
+            self.assertNotIn(cmd, flat)
+        # لا أمر آخر نقص: الفرق هو الستة بالضبط.
+        full = {c for members in list_groups(self.schema).values()
+                for c in members}
+        self.assertEqual(full - set(flat),
+                         set(command_groups.EXPERIMENTAL))
+
+    def test_detailed_and_commands_in_group_hidden_view(self):
+        detailed = command_groups.list_groups_detailed(
+            self.schema, include_experimental=False)
+        names = [e["name"] for members in detailed.values()
+                 for e in members]
+        for cmd in command_groups.EXPERIMENTAL:
+            self.assertNotIn(cmd, names)
+        ai = commands_in_group("ai", self.schema,
+                               include_experimental=False)
+        self.assertNotIn("agent-ui", ai)
+        self.assertIn("local-ai", ai)
+        # ومع الشمول تظهر معلَّمة كما قبل.
+        ai_full = commands_in_group("ai", self.schema)
+        self.assertIn("agent-ui", ai_full)
 
 
 if __name__ == "__main__":
