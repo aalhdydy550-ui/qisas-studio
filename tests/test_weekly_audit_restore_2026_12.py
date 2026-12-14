@@ -24,6 +24,43 @@ class TestWeeklyReport(unittest.TestCase):
         self.assertIn("ذاكرة الأداء: عينة 0", text)
         self.assertIn("لا لقطة أسبوعية", text)
 
+    def test_report_loads_perf_records_from_file(self):
+        # انحدار 2026-12-14: load_records يرجع قاموسًا فيه
+        # records/bad_lines — تمرير القاموس كله إلى suggest
+        # كان يفجّر التقرير الأسبوعي بـAttributeError.
+        import json
+        from unittest import mock
+
+        from lib import perf_memory
+        rows = [
+            {"platform": "youtube", "title": "قصة أ",
+             "hook": "هوك قصير", "source": "اختبار",
+             "views": 100, "duration_s": 55,
+             "published_at": "2026-12-10T09:00:00",
+             "measured_at": "2026-12-12T09:00:00"},
+            {"platform": "facebook", "title": "قصة ب",
+             "hook": "هوك آخر أطول قليلًا هنا", "source": "اختبار",
+             "views": 250, "duration_s": None,
+             "published_at": "2026-12-11T20:30:00"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "perf.jsonl")
+            with open(path, "w", encoding="utf-8") as fh:
+                for row in rows:
+                    fh.write(json.dumps(row, ensure_ascii=False)
+                             + "\n")
+                fh.write("سطر فاسد\n")
+            board = {"generated_at": "2026-12-14T00:00:00+00:00",
+                     "youtube": {}, "facebook": {}, "tiktok": {}}
+            with mock.patch.object(perf_memory, "DEFAULT_FILE",
+                                   path):
+                text = weekly_report.build_weekly_report(
+                    board=board, backup_dir="/nonexistent",
+                    now=datetime(2026, 12, 14,
+                                 tzinfo=timezone.utc))
+        self.assertIn("ذاكرة الأداء: عينة 2", text)
+        self.assertIn("سطرًا فاسدًا", text)
+
     def test_backup_status_sha_and_stale(self):
         with tempfile.TemporaryDirectory() as tmp:
             snap = os.path.join(

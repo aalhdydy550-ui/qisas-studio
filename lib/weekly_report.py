@@ -115,7 +115,11 @@ def build_weekly_report(board=None, records=None, backup_dir=None,
     parts.append("")
     if records is None:
         try:
-            records = perf_memory.load_records()
+            loaded = perf_memory.load_records()
+            records = loaded["records"]
+            if loaded.get("bad_lines"):
+                parts.append("ذاكرة الأداء: %d سطرًا فاسدًا في "
+                             "السجل تُخطّي" % loaded["bad_lines"])
         except Exception as exc:
             records = []
             parts.append("ذاكرة الأداء: غير متاحة (%s)" % exc)
