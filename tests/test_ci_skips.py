@@ -184,45 +184,6 @@ class TestCiSkips(unittest.TestCase):
         self.assertNotIn("FAILED", out)
 
 
-def _ci_diagnostic():
-    """تشخيص مؤقت (2026-12-15): في CI فقط، شغّل المجموعة
-    كاملة في عملية فرعية واطبع أسماء الفاشلة كتعليقات
-    ::error:: قابلة للقراءة من API العامة — سجل CI النصي
-    غير متاح بلا مصادقة. يُحذف بعد إصلاح السبب الجذري.
-    العملية الفرعية تحمل QISAS_CI_DIAG_CHILD=1 فلا تتكرر."""
-    if os.environ.get("GITHUB_ACTIONS") != "true":
-        return
-    if os.environ.get("QISAS_CI_DIAG_CHILD"):
-        return
-    env = dict(os.environ)
-    env["QISAS_CI_DIAG_CHILD"] = "1"
-    env["STUDIO_ENV_RESTORED"] = "1"
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-m", "unittest", "discover",
-             "-s", "tests"],
-            cwd=STUDIO_DIR, capture_output=True, text=True,
-            env=env, timeout=2400)
-        out = proc.stdout + proc.stderr
-    except Exception as exc:  # noqa: BLE001
-        print("::error::CI-DIAG subprocess failed: %r" % (exc,),
-              flush=True)
-        return
-    import re
-    fails = re.findall(r"^(?:FAIL|ERROR): (\S+.*)$", out, re.M)
-    print("::error::CI-DIAG rc=%d failures=%d"
-          % (proc.returncode, len(fails)), flush=True)
-    for name in fails[:60]:
-        print("::error::CI-FAIL %s" % name.strip(), flush=True)
-    # أول سطر تأكيد بعد كل كتلة فشل — يختصر السبب
-    for m in re.finditer(
-            r"^(?:FAIL|ERROR): (\S+).*?^"
-            r"((?:AssertionError|Error|Exception)[^\n]*)$",
-            out, re.M | re.S):
-        print("::error::CI-WHY %s :: %s"
-              % (m.group(1), m.group(2)[:300]), flush=True)
-
-
 class TestCiWorkflow(unittest.TestCase):
     def test_ci_installs_ffmpeg(self):
         """انحدار: سير العمل يثبّت ffmpeg (سبب ~50 فشلًا سابقًا)."""
@@ -230,7 +191,6 @@ class TestCiWorkflow(unittest.TestCase):
                             "ci.yml")
         with open(path, encoding="utf-8") as fh:
             content = fh.read()
-        _ci_diagnostic()
         self.assertIn("apt-get install -y ffmpeg", content)
         self.assertIn("python -m unittest discover -s tests", content)
 

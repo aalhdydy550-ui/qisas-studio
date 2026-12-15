@@ -47,11 +47,20 @@ def suggest(name, candidates, cutoff=0.55):
 
 
 def _choices_from(message):
-    """استخرج قائمة الاختيارات من رسالة argparse إن وُجدت."""
+    """استخرج قائمة الاختيارات من رسالة argparse إن وُجدت.
+
+    صيغة الرسالة تختلف بين إصدارات بايثون: مقتبسة
+    «(choose from 'daily', 'queue')» في إصدار، وبلا اقتباس
+    «(choose from daily, queue)» في آخر (CI على أحدث 3.12
+    أسقط الاقتراح كله لاعتماد الاقتباس وحده) — تُقبل الصيغتان.
+    """
     m = re.search(r"\(choose from (.+)\)\s*$", message)
     if not m:
         return []
-    return re.findall(r"'([^']*)'", m.group(1))
+    quoted = re.findall(r"'([^']*)'", m.group(1))
+    if quoted:
+        return quoted
+    return [c.strip() for c in m.group(1).split(",") if c.strip()]
 
 
 def _global_option_example(option, argv):

@@ -77,6 +77,12 @@ class TestArgparseAr(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("هل تقصد «daily»؟", err.getvalue())
         self.assertNotIn("invalid choice", err.getvalue())
+        # انحدار CI (2026-12-15): صيغة choose from بلا اقتباس
+        # في إصدارات بايثون أحدث — الاقتراح لا يسقط معها.
+        text = argparse_ar.translate_error(
+            "argument cmd: invalid choice: 'dailly' "
+            "(choose from daily, queue)")
+        self.assertIn("هل تقصد «daily»؟", text)
 
     def test_help_summary_replaces_wall(self):
         parser = argparse_ar.ArabicArgumentParser(prog="studio")
