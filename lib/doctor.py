@@ -303,8 +303,9 @@ def _writable_dir_check(path, name):
     path = os.path.expanduser(str(path))
     try:
         os.makedirs(path, exist_ok=True)
-        probe = os.path.join(path, ".doctor-write-test")
-        with open(probe, "w") as f:
+        probe = os.path.join(
+            path, ".doctor-write-test-%d" % os.getpid())
+        with open(probe, "w", encoding="utf-8") as f:
             f.write("ok")
         os.remove(probe)
         return {"name": name, "ok": True, "level": "error",

@@ -31,9 +31,11 @@ HTML_HEADER = (
     "<!-- Commercial use requires a separate licence — see "
     "LICENSE-COMMERCIAL-TEMPLATE.md. -->\n")
 
-SKIP_DIRS = {".venv-autoeditor", ".venv-gtts", ".venv-moviepy",
-             ".venv-whisper", ".venv-youtube", "__pycache__",
-             "backups", "runs", ".ruff_cache", ".git", "memory"}
+# مجلدات تشغيل/بيئات متجاهَلة في .gitignore: ملف .md/.txt
+# يولّده التشغيل فيها ليس ملف مشروع ولا يجب أن يُسقط الحارس.
+SKIP_DIRS = {"__pycache__", "backups", "runs", "queue",
+             "whisper-test-results", ".ruff_cache", ".git",
+             "memory"}
 # مستثنى بقرار موثق: قانوني/طرف ثالث/خاص/بيانات
 EXCLUDED = {
     "LICENSE", "LICENSE-COMMERCIAL-TEMPLATE.md",
@@ -63,7 +65,9 @@ class TestLicenseHeaders(unittest.TestCase):
         missing = []
         checked = 0
         for root, dirs, files in os.walk(ROOT):
-            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            dirs[:] = [d for d in dirs
+                       if d not in SKIP_DIRS
+                       and not d.startswith(".venv-")]
             for name in files:
                 path = os.path.join(root, name)
                 rel = os.path.relpath(path, ROOT)

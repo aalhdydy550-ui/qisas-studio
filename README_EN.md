@@ -13,7 +13,7 @@ the three tools and does not modify them.
 - Version: **0.2.1**
 - Commands: 200 top-level commands
 - Automated tests: **6917/6917 green**
-- Doctor: **40/40** checks passing
+- Doctor: **40** checks (pass/warn/fail reported honestly)
 
 ## Recent rounds
 

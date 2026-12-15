@@ -111,6 +111,13 @@ class TestRunChecks(unittest.TestCase):
             "النظام جاهز" in text
             or "الفحوصات الأساسية سليمة" in text, text[-300:])
         self.assertNotIn("[FAIL]", text)
+        # مسبار الكتابة فريد لكل عملية ولا يترك أثرًا (تشغيلا
+        # doctor متوازيان كانا يتسابقان على اسم ثابت واحد).
+        for sub in ("videos", "runs"):
+            leftovers = [name for name in
+                         os.listdir(self.root / sub)
+                         if "doctor-write-test" in name]
+            self.assertEqual(leftovers, [])
 
     def test_missing_piper_model_is_warning(self):
         # جولة v0.1.68: غياب موديل Piper تحذير لا خطأ — لا يمنع

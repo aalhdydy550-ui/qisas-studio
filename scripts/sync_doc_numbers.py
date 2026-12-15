@@ -325,8 +325,9 @@ def rules_for(numbers):
         "- Version: **%s**\n"
         "- Commands: %d top-level commands\n"
         "- Automated tests: **%d/%d green**\n"
-        "- Doctor: **%d/%d** checks passing"
-        % (version, version, commands, total, total, doctor, doctor)
+        "- Doctor: **%d** checks (pass/warn/fail reported "
+        "honestly)"
+        % (version, version, commands, total, total, doctor)
     )
 
     return {
@@ -335,34 +336,43 @@ def rules_for(numbers):
              re.compile(r"\*\*\d+/\d+ automated tests green\*\* \(v[0-9.]+\)"),
              "**%d/%d automated tests green** (v%s)" % (total, total, version)),
             ("عدد الاختبارات الأخضر (الخلاصة)",
-             re.compile(r"\*\*\d+/\d+\*\*"),
-             "**%d/%d**" % (total, total)),
+             re.compile(r"(Full test suite \*\*)\d+/\d+(\*\*)"),
+             lambda m: "%s%d/%d%s" % (m.group(1), total, total,
+                                      m.group(2))),
             ("عدد الأوامر العلوية",
-             re.compile(r"(\d+)(\s+)top-level commands"),
-             lambda m: "%d%stop-level commands" % (commands, m.group(2))),
+             re.compile(r"(has \*\*)\d+(\s+top-level commands)"),
+             lambda m: "%s%d%s" % (m.group(1), commands, m.group(2))),
             ("عدد اختبارات tests/ في بنية المشروع",
              re.compile(r"# \d+ automated tests"),
              "# %d automated tests" % total),
             ("سطر «الأحدث» في سجل التغييرات",
              re.compile(r"latest: \*\*[0-9.]+ \((\d{4}-\d{2}-\d{2})\)\*\*"),
              latest_replacement),
-            ("فحوصات doctor",
-             re.compile(r"(`doctor` )(\d+)/(\d+)"),
-             lambda m: "%s%d/%d" % (m.group(1), doctor, doctor)),
+            ("فحوصات doctor (الجودة)",
+             re.compile(r"(`doctor` runs )\d+( checks)"),
+             lambda m: "%s%d%s" % (m.group(1), doctor, m.group(2))),
+            ("فحوصات doctor (الخلاصة)",
+             re.compile(r"(`doctor` )\d+( checks)"),
+             lambda m: "%s%d%s" % (m.group(1), doctor, m.group(2))),
         ],
         "README-AR.md": [
             ("عدد الاختبارات الآلية الناجحة",
              re.compile(r"\d+ اختبارًا آليًا ناجحًا \(v[0-9.]+\)"),
              "%d اختبارًا آليًا ناجحًا (v%s)" % (total, version)),
+            # أنماط مثبّتة على سياق «الحالي» حرفيًا: النمط العام
+            # (\d+ أمرًا) كان سيعيد كتابة أي رقم تاريخي يطابقه.
             ("عدد الأوامر",
-             re.compile(r"\d+ أمرًا"),
-             "%d أمرًا" % commands),
+             re.compile(r"(الأداة فيها )\d+( أمرًا)"),
+             lambda m: "%s%d%s" % (m.group(1), commands, m.group(2))),
             ("عدد اختبارات test_studio.py",
              re.compile(r"\d+ اختبارًا آليًا \(مكتبة قياسية فقط\)"),
              "%d اختبارًا آليًا (مكتبة قياسية فقط)" % test_studio),
             ("فحوصات doctor",
-             re.compile(r"\d+ فحصًا"),
-             "%d فحصًا" % doctor),
+             re.compile(r"(صار )\d+( فحصًا)"),
+             lambda m: "%s%d%s" % (m.group(1), doctor, m.group(2))),
+            ("إجمالي فحوصات doctor مع المضيف",
+             re.compile(r"(والإجمالي )\d+( مع فحوص المضيف)"),
+             lambda m: "%s%d%s" % (m.group(1), doctor, m.group(2))),
         ],
         "README_EN.md": [
             ("قسم «الحالة الحالية» (يُدرج إن غاب)",
@@ -374,22 +384,27 @@ def rules_for(numbers):
              re.compile(r"(- Version: \*\*)[0-9.]+(\*\*)"),
              lambda m: "%s%s%s" % (m.group(1), version, m.group(2))),
             ("عدد الأوامر العلوية",
-             re.compile(r"(\d+)(\s+)top-level commands"),
-             lambda m: "%d%stop-level commands" % (commands, m.group(2))),
+             re.compile(r"(- Commands: )\d+( top-level commands)"),
+             lambda m: "%s%d%s" % (m.group(1), commands, m.group(2))),
             ("عدد الاختبارات الأخضر",
              re.compile(r"\*\*\d+/\d+ green\*\*"),
              "**%d/%d green**" % (total, total)),
+            # العدد الكلي فقط: المزامنة لا تعرف كم فحصًا نجح
+            # فعلًا (قد توجد تحذيرات) فلا تدّعي نسبة نجاح.
             ("فحوصات doctor",
-             re.compile(r"Doctor: \*\*\d+/\d+\*\* checks passing"),
-             "Doctor: **%d/%d** checks passing" % (doctor, doctor)),
+             re.compile(r"(Doctor: \*\*)\d+(\*\* checks)"),
+             lambda m: "%s%d%s" % (m.group(1), doctor, m.group(2))),
         ],
         "getting-started.md": [
-            ("عدد الأوامر",
-             re.compile(r"\d+ أمرًا"),
-             "%d أمرًا" % commands),
+            ("عدد الأوامر (الخريطة)",
+             re.compile(r"(خريطة الـ)\d+( أمرًا)"),
+             lambda m: "%s%d%s" % (m.group(1), commands, m.group(2))),
+            ("عدد الأوامر (الأداة فيها)",
+             re.compile(r"(الأداة فيها )\d+( أمرًا)"),
+             lambda m: "%s%d%s" % (m.group(1), commands, m.group(2))),
             ("فحوصات doctor",
-             re.compile(r"\d+ فحصًا"),
-             "%d فحصًا" % doctor),
+             re.compile(r"(doctor` \| )\d+( فحصًا للنظام)"),
+             lambda m: "%s%d%s" % (m.group(1), doctor, m.group(2))),
             ("النسخة الحالية (تُدرج إن غابت)",
              re.compile(r"النسخة الحالية: \*\*[0-9.]+\*\*"),
              "النسخة الحالية: **%s**" % version,
@@ -402,12 +417,17 @@ def rules_for(numbers):
              "الاختبارات الآلية الناجحة: **%d**." % total),
         ],
         "getting-started-en.md": [
-            ("عدد الأوامر",
-             re.compile(r"\d+ commands"),
-             "%d commands" % commands),
+            ("عدد الأوامر (الخريطة)",
+             re.compile(r"(map of the )\d+( commands)"),
+             lambda m: "%s%d%s" % (m.group(1), commands, m.group(2))),
+            ("عدد الأوامر (الأداة فيها)",
+             re.compile(r"(has )\d+( commands)"),
+             lambda m: "%s%d%s" % (m.group(1), commands, m.group(2))),
+            # جدول الأوامر: كان خارج المزامنة (القاعدة القديمة
+            # طابقت «checks passing» غير الموجودة في الملف).
             ("فحوصات doctor",
-             re.compile(r"\d+/\d+\*?\*? checks passing"),
-             "%d/%d** checks passing" % (doctor, doctor)),
+             re.compile(r"(doctor` \| )\d+( system checks)"),
+             lambda m: "%s%d%s" % (m.group(1), doctor, m.group(2))),
             ("النسخة الحالية (تُدرج إن غابت)",
              re.compile(r"Current version: \*\*[0-9.]+\*\*"),
              "Current version: **%s**" % version,

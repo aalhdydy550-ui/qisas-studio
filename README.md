@@ -94,8 +94,8 @@ snapshot with restore test.
 
 **Quality and trust**
 - **6917/6917 automated tests green** (v0.2.1) and CI on GitHub.
-  `doctor` runs 40 checks; on the owner's fully set-up VM they pass
-  40/40 — on a fresh machine expect honest FAIL/warn lines naming
+  `doctor` runs 40 checks; on a fresh machine expect honest
+  FAIL/warn lines naming
   each missing tool until `setup.sh` installs it. That is the point:
   no fake green.
 - A provenance manifest (`<video>.manifest.json`) with every video: title,
@@ -520,6 +520,6 @@ See [CHANGELOG.md](CHANGELOG.md) — latest: **0.2.1 (2026-12-14)**.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **6917/6917**; `doctor` 40 checks (40/40 on the
-owner's set-up VM — a fresh machine reports its missing tools). The tool has **200
+Full test suite **6917/6917**; `doctor` 40 checks (a fresh
+machine reports its missing tools instead of passing them). The tool has **200
 top-level commands** (verified with `python3 studio.py --help`).

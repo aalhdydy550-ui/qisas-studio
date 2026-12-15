@@ -42,6 +42,39 @@ class TestDocNumbers(unittest.TestCase):
             "ثم أعد تشغيل الاختبار.\n"
             "مخرجات --check:\n%s\n%s" % (proc.stdout, proc.stderr),
         )
+        # حراسة الأنماط (إصلاح 15 ديسمبر 2026): كل قاعدة مزامنة
+        # يجب أن تطابق موضع «الحالي» في ملفها فعلًا (قاعدة ميتة
+        # تعني رقمًا ينحرف صامتًا)، وألا تطابق أرقامًا تاريخية
+        # (الأنماط العامة القديمة كانت تعيد كتابتها).
+        numbers = {"version": "0.2.1", "commands": 999,
+                   "tests": 8888, "test_studio": 777,
+                   "doctor": 66, "date": "2026-12-14"}
+        paths = {"README.md": "README.md",
+                 "README-AR.md": "README-AR.md",
+                 "README_EN.md": "README_EN.md",
+                 "getting-started.md": "docs/getting-started.md",
+                 "getting-started-en.md":
+                     "docs/getting-started-en.md"}
+        historical = [
+            "كان الاستوديو 178 أمرًا و39 فحصًا في جولة سابقة.",
+            "The tool had 152 top-level commands; "
+            "suite **4997/4997** then.",
+            "Doctor: **39/39** checks passing (historical).",
+        ]
+        for name, rules in sync_doc_numbers.rules_for(
+                numbers).items():
+            with open(os.path.join(ROOT, paths[name]),
+                      encoding="utf-8") as handle:
+                text = handle.read()
+            for rule in rules:
+                self.assertTrue(
+                    rule[1].search(text),
+                    "قاعدة مزامنة ميتة في %s: %s" % (name, rule[0]))
+                for sample in historical:
+                    self.assertIsNone(
+                        rule[1].search(sample),
+                        "قاعدة %s في %s تمس رقمًا تاريخيًا: %s"
+                        % (rule[0], name, sample))
 
 
 class TestStaticTestCounter(unittest.TestCase):

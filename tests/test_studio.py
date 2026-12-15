@@ -1660,8 +1660,21 @@ class TestEnsureEnvironment(unittest.TestCase):
         # إطلاق شيء؛ واختبار مسار الحماية المخصص يمرر [].
         if glob_return is None:
             glob_return = ["~/opt/clamav/db/daily.cvd"]
-        env = {"PATH": "/usr/bin:/bin"}
+        # HOME صريح: بلا HOME يرجع expanduser إلى /root (uid 0)
+        # فتختلف أهداف الروابط المتوقعة عن المحسوبة هنا.
+        env = {"PATH": "/usr/bin:/bin",
+               "HOME": os.path.expanduser("~")}
+        expected_links = {
+            os.path.join("/usr/local/bin", tool):
+                os.path.expanduser(target)
+            for tool, target in studio._EXPECTED_LINKS.items()}
+        expected_links.update({
+            link: os.path.expanduser(target)
+            for link, target in
+            studio._EXPECTED_PATH_LINKS.items()})
         with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch("os.readlink",
+                           side_effect=lambda p: expected_links[p]), \
                 mock.patch("shutil.which",
                            side_effect=(lambda c: "/usr/bin/%s" % c)
                            if which is None else which), \
@@ -1692,7 +1705,13 @@ class TestEnsureEnvironment(unittest.TestCase):
         with mock.patch.object(studio.subprocess, "Popen") as popen:
             run = self._run(
                 isfile=lambda p: p != studio._UNIT_FILE)
-        run.assert_not_called()  # لا استرداد متزامن إطلاقًا
+        # الاسترداد المتزامن الوحيد المسموح: --fast للروابط
+        # (حل دائم 2026-12-15، ~ثانية) — لا setup-env متزامنًا.
+        run.assert_called_once()
+        fast_args = run.call_args[0][0]
+        self.assertEqual(fast_args[0], "/bin/bash")
+        self.assertIn("ensure-env.sh", fast_args[1])
+        self.assertEqual(fast_args[2], "--fast")
         popen.assert_called_once()
         args, kwargs = popen.call_args
         self.assertEqual(args[0][0], "/bin/bash")

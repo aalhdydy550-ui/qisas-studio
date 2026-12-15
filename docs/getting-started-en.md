@@ -73,7 +73,7 @@ python3 studio.py doctor
 
 The essential checks should pass; optional warnings (tools or accounts
 you have not set up yet) do not necessarily block the demo. Do not
-expect a fixed 40/40 score on a fresh install. If an essential check
+expect a fixed perfect score on a fresh install. If an essential check
 fails, read its message — it tells you exactly what is missing and how
 to fix it.
 
