@@ -31,6 +31,18 @@
 #   bash ~/workspace/ensure-env.sh            # فحص كامل + إصلاح
 #   bash ~/workspace/ensure-env.sh --apt-only # أدوات الحماية + قاعدة ClamAV فقط
 #   bash ~/workspace/ensure-env.sh --dry-run  # قراءة فقط: ما الغائب وما الذي كان سيُصلح
+#   bash ~/workspace/ensure-env.sh --fast     # فوري فقط: خدمة+روابط+مسارات ClamAV (بلا خادم/خلفية)
+#
+# (2026-12-15 — حل دائم لمسح البيئة): المسح نفسه لا يمكن منعه على
+# هذه المنصة (ريستارت VM يمسح /usr/local و/etc وحزم apt بالتصميم،
+# والـhome وحده ينجو) — فالحل الدائم استعادة ذاتية فورية عند أول
+# طلب: الروابط ومسارات ClamAV والخدمة تُعاد أولًا في أقل من ثانية
+# (كانت بعد انتظار صحة الخادم حتى 30ث، فمهلة خطاف الشل 20ث تقتل
+# الحارس قبل إعادة الروابط أصلًا)، والخادم يُقلع فورًا إن لم يكن
+# شيء يستمع (بلا انتظار 30ث عبثي)، ووضع --fast لاستدعاء studio.py
+# عند كل أمر، ومجلدات أدوات الـhome على PATH داخل studio.py فلا
+# يعتمد على روابط /usr/local أصلًا. الكرون كل 30 دقيقة شبكة أمان
+# أخيرة فقط، لا خط الاستعادة الأول.
 #
 # --- الحل الدائم (جولة env-permanence-round، 2026-11-29) ---
 # كل ما يحتاجه الاستوديو يعيش الآن في الـhome (الذي ينجو من الريستارت):
@@ -106,10 +118,12 @@ APT_LOCKS=(/var/lib/dpkg/lock /var/lib/dpkg/lock-frontend)
 
 DRY_RUN=0
 APT_ONLY=0
+FAST=0
 for arg in "$@"; do
     case "$arg" in
         --dry-run) DRY_RUN=1 ;;
         --apt-only) APT_ONLY=1 ;;
+        --fast) FAST=1 ;;
     esac
 done
 
@@ -460,64 +474,6 @@ if [ "$unit_missing" -eq 1 ] && [ -f "$UNIT_SRC" ]; then
     fi
 fi
 
-# --- إصلاح سريع متزامن: خادم OmniRoute المتوقف ---
-if [ "$server_down" -eq 1 ]; then
-    # Race-safe (2026-12-01): قد يكون مُقلِع آخر (إصلاح خلفي من
-    # استدعاء سابق، أو setup-env.sh) قد أطلق الخادم قبل ثوانٍ وهو
-    # ما زال يُهيَّأ — الربط يظهر قبل جاهزية HTTP — فانتظر الصحة
-    # حتى 30ث أولًا؛ إطلاق نسخة ثانية حينها عطّل الخادم ~دقيقتين
-    # في محاكاة المسح (إطلاقا الحارس والخلفية معًا).
-    for i in $(seq 1 30); do
-        curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
-        sleep 1
-    done
-    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
-        log "server: صار شغالًا أثناء انتظار الصحة (كان يُقلع من مُقلِع آخر)"
-    elif [ -n "$(omniroute_bind_address)" ]; then
-        log "server: تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد 30ث؛ لا يُطلق ثانٍ"
-    else
-        if omniroute_start_lock_acquire; then
-            # نفس أمر الإقلاع في setup-env.sh خطوة 10: loopback فقط + مفتاح إلزامي.
-            # H2: المتغير الفعّال HOSTNAME (الحزمة تتجاهل OMNIROUTE_SERVER_HOST).
-            # الثنائي في الـhome فينجو من الريستارت: مساره المطلق أولًا، وإلا
-            # فالاسم كما يُحلّ عبر PATH (البحث في PATH يفشل في cron بمساره
-            # المختصر حتى والرابط موجود، فالمسار المطلق هو الأساس).
-            OMNIROUTE_BIN="$HOME_DIR/.npm-global/bin/omniroute"
-            [ -x "$OMNIROUTE_BIN" ] || OMNIROUTE_BIN="omniroute"
-            REQUIRE_API_KEY=true HOSTNAME=127.0.0.1 OMNIROUTE_SERVER_HOST=127.0.0.1 \
-                "$OMNIROUTE_BIN" serve --no-open --daemon --port 20128 >/dev/null 2>&1 || true
-            # H2: انتظر الصحة ثم أكّد الربط الفعلي — إقلاع ناجح على 0.0.0.0 كان
-            # سيُسجَّل «أُعيد التشغيل» بلا أي تحذير. القفل يُحرَّر بعد
-            # تأكيد الربط (لا بعد أمر الإقلاع وحده) لأن الربط قد
-            # يتأخر عن رجوع أمر `serve --daemon`.
-            for i in $(seq 1 30); do
-                curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
-                sleep 1
-            done
-            _bind="$(omniroute_bind_address)"
-            omniroute_start_lock_release
-            if [ "$_bind" = "127.0.0.1" ]; then
-                log "server: أُعيد تشغيل خادم OmniRoute على 127.0.0.1:20128 (الربط مؤكد: $_bind)"
-            elif [ -n "$_bind" ]; then
-                log "server: تحذير — خادم OmniRoute يربط $_bind وليس loopback فقط!"
-            else
-                log "server: أُعيد تشغيل خادم OmniRoute (تعذّر تأكيد الربط — الخادم لا يرد؟)"
-            fi
-        else
-            # مُقلِع آخر يُقلع الآن — انتظر صحته حتى 30ث ولا تُطلق ثانيًا.
-            for i in $(seq 1 30); do
-                curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
-                sleep 1
-            done
-            if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
-                log "server: صار شغالًا (أطلقه مُقلِع آخر أثناء انتظار القفل)"
-            else
-                log "server: تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر 30ث"
-            fi
-        fi
-    fi
-fi
-
 # --- إصلاح سريع متزامن: روابط /usr/local/bin الغائبة أو الخاطئة ---
 # (جولة env-permanence-round، T6): الرابط مجرد `ln -sf` فوري بلا apt
 # وبلا خلفية — يُعاد هنا متزامنًا بعد إصلاح الخدمة والخادم، وتُسجَّل
@@ -581,6 +537,66 @@ for _cp in "${missing_clamav_paths[@]}"; do
     fi
 done
 
+# --- إصلاح سريع متزامن: خادم OmniRoute المتوقف ---
+if [ "$server_down" -eq 1 ] && [ "$FAST" -eq 0 ]; then
+    # Race-safe (2026-12-01) + فورية (2026-12-15): الانتظار 30ث
+    # مبرر فقط إن كان شيء يستمع فعلًا (مُقلِع آخر يُهيِّئ والربط ظهر
+    # قبل جاهزية HTTP — إطلاق ثانٍ عطّل الخادم ~دقيقتين في محاكاة
+    # المسح). أما إن لم يستمع شيء فالانتظار عبثي ويؤخر الإقلاع
+    # 30ث بعد كل ريستارت — فيُقلع فورًا.
+    if [ -n "$(omniroute_bind_address)" ]; then
+        for i in $(seq 1 30); do
+            curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
+            sleep 1
+        done
+    fi
+    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
+        log "server: صار شغالًا أثناء انتظار الصحة (كان يُقلع من مُقلِع آخر)"
+    elif [ -n "$(omniroute_bind_address)" ]; then
+        log "server: تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد 30ث؛ لا يُطلق ثانٍ"
+    else
+        if omniroute_start_lock_acquire; then
+            # نفس أمر الإقلاع في setup-env.sh خطوة 10: loopback فقط + مفتاح إلزامي.
+            # H2: المتغير الفعّال HOSTNAME (الحزمة تتجاهل OMNIROUTE_SERVER_HOST).
+            # الثنائي في الـhome فينجو من الريستارت: مساره المطلق أولًا، وإلا
+            # فالاسم كما يُحلّ عبر PATH (البحث في PATH يفشل في cron بمساره
+            # المختصر حتى والرابط موجود، فالمسار المطلق هو الأساس).
+            OMNIROUTE_BIN="$HOME_DIR/.npm-global/bin/omniroute"
+            [ -x "$OMNIROUTE_BIN" ] || OMNIROUTE_BIN="omniroute"
+            REQUIRE_API_KEY=true HOSTNAME=127.0.0.1 OMNIROUTE_SERVER_HOST=127.0.0.1 \
+                "$OMNIROUTE_BIN" serve --no-open --daemon --port 20128 >/dev/null 2>&1 || true
+            # H2: انتظر الصحة ثم أكّد الربط الفعلي — إقلاع ناجح على 0.0.0.0 كان
+            # سيُسجَّل «أُعيد التشغيل» بلا أي تحذير. القفل يُحرَّر بعد
+            # تأكيد الربط (لا بعد أمر الإقلاع وحده) لأن الربط قد
+            # يتأخر عن رجوع أمر `serve --daemon`.
+            for i in $(seq 1 30); do
+                curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
+                sleep 1
+            done
+            _bind="$(omniroute_bind_address)"
+            omniroute_start_lock_release
+            if [ "$_bind" = "127.0.0.1" ]; then
+                log "server: أُعيد تشغيل خادم OmniRoute على 127.0.0.1:20128 (الربط مؤكد: $_bind)"
+            elif [ -n "$_bind" ]; then
+                log "server: تحذير — خادم OmniRoute يربط $_bind وليس loopback فقط!"
+            else
+                log "server: أُعيد تشغيل خادم OmniRoute (تعذّر تأكيد الربط — الخادم لا يرد؟)"
+            fi
+        else
+            # مُقلِع آخر يُقلع الآن — انتظر صحته حتى 30ث ولا تُطلق ثانيًا.
+            for i in $(seq 1 30); do
+                curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
+                sleep 1
+            done
+            if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
+                log "server: صار شغالًا (أطلقه مُقلِع آخر أثناء انتظار القفل)"
+            else
+                log "server: تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر 30ث"
+            fi
+        fi
+    fi
+fi
+
 # --- تحذيرات متزامنة: سكربت حماية أو أساس سلامة غائب (لا إصلاح تلقائي) ---
 if [ "${#missing_protect_scripts[@]}" -gt 0 ]; then
     log "protect: تحذير — سكربتات حماية غائبة: ${missing_protect_scripts[*]} (لا تُولَّد تلقائيًا)"
@@ -607,7 +623,7 @@ fi
 NEED_MESA=0
 [ "$mesa_missing" -eq 1 ] && NEED_MESA=1
 
-if [ "${#NEED[@]}" -gt 0 ] || [ "$NEED_MESA" -eq 1 ]; then
+if [ "$FAST" -eq 0 ] && { [ "${#NEED[@]}" -gt 0 ] || [ "$NEED_MESA" -eq 1 ]; }; then
     (
         _repair_lockdir="/tmp/ensure-env.lock.d"
         if ! mkdir "$_repair_lockdir" 2>/dev/null; then

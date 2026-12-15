@@ -71,6 +71,7 @@ class _GuardHarness:
                 mock.patch.object(studio.subprocess, "Popen") as popen, \
                 mock.patch.object(studio, "_omniroute_server_up",
                                   return_value=True), \
+                mock.patch.object(studio, "_fast_restore_links"), \
                 mock.patch.object(studio, "_ensure_protection_tools") \
                 as protect, \
                 mock.patch.object(studio, "_ensure_omniroute_server") \

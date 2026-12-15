@@ -900,6 +900,75 @@ def _is_readonly_invocation(args):
 # في حاوية نظيفة JSONَ المخطط (عيب CI #363 على v0.1.69).
 
 
+_EXPECTED_LINKS = {
+    "melt": "~/opt/mlt/bin/melt",
+    "yt-dlp": "~/.local/bin/yt-dlp",
+    "omniroute": "~/.npm-global/bin/omniroute",
+    "ollama": "~/opt/ollama/bin/ollama",
+    "piper": "~/.local/bin/piper",
+    "zstd": "~/.local/bin/zstd",
+    "clamscan": "~/opt/clamav/usr/bin/clamscan",
+}
+_EXPECTED_PATH_LINKS = {
+    "/var/lib/clamav": "~/opt/clamav/db",
+    "/etc/clamav/certs": "~/opt/clamav/etc/clamav/certs",
+}
+
+
+def _fast_restore_links():
+    """استعادة فورية للروابط الممسوحة عند أول طلب (حل دائم 2026-12-15).
+
+    ريستارت VM يمسح روابط /usr/local/bin ومسارات ClamAV وملف
+    الخدمة بالتصميم ولا يمكن منع المسح على هذه المنصة؛ فالحل
+    استعادة ذاتية في أقل من ثانية عند بدء أي أمر — حتى أوامر
+    القراءة فقط التي كانت تتخطى الاسترداد كليًا فتفشل أدواتها.
+    الفحص رخيص (readlink) ولا يُستدعى الحارس إلا عند غياب فعلي،
+    ووضع --fast يعيد الخدمة والروابط والمسارات فقط بلا خادم
+    ولا إصلاح خلفي. best-effort: أي فشل تحذير فقط.
+    """
+    missing = not os.path.isfile(_UNIT_FILE)
+    for tool, target in _EXPECTED_LINKS.items():
+        link = os.path.join("/usr/local/bin", tool)
+        try:
+            if os.readlink(link) != os.path.expanduser(target):
+                # melt قد يشير لنسخة apt بديلًا مقبولًا
+                if not (tool == "melt"
+                        and os.readlink(link) == "/usr/bin/melt"):
+                    missing = True
+                    break
+        except OSError:
+            missing = True
+            break
+    if not missing:
+        for link, target in _EXPECTED_PATH_LINKS.items():
+            try:
+                if os.readlink(link) == os.path.expanduser(target):
+                    continue
+            except OSError:
+                pass
+            # مجلد شهادات حقيقي فيه clamav.crt مقبول بلا رابط
+            if link == "/etc/clamav/certs" and os.path.isfile(
+                    os.path.join(link, "clamav.crt")):
+                continue
+            missing = True
+            break
+    if not missing:
+        return
+    script = _ENSURE_ENV_SCRIPT
+    if not os.path.isfile(script) or not _script_safe_to_run(script):
+        print("تحذير: روابط بيئة ممسوحة ولا حارس آمن لاستعادتها",
+              file=sys.stderr)
+        return
+    _log_auto_script(script, "استعادة فورية للروابط (--fast)")
+    try:
+        subprocess.run(["/bin/bash", script, "--fast"], timeout=30,
+                       stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print("تحذير: فشلت الاستعادة الفورية للروابط (%s)" % e,
+              file=sys.stderr)
+
+
 def _ensure_environment(read_only=False):
     """أصلح البيئة بنفسك قبل حلّ الأدوات (best-effort، بلا فشل).
 
@@ -923,10 +992,18 @@ def _ensure_environment(read_only=False):
     """
     import shutil
     home = os.path.expanduser("~")
+    # مجلدات أدوات الـhome كلها على PATH (حل دائم 2026-12-15):
+    # melt/ollama/clamscan تعيش في ~/opt فتنجو من مسح روابط
+    # /usr/local/bin مع الريستارت — بلا هذا الاعتماد على الرابط
+    # كان أول أمر بعد الريستارت يراها غائبة رغم وجودها منزليًا.
     for d in (os.path.join(home, ".local", "bin"),
-              os.path.join(home, ".npm-global", "bin")):
+              os.path.join(home, ".npm-global", "bin"),
+              os.path.join(home, "opt", "mlt", "bin"),
+              os.path.join(home, "opt", "ollama", "bin"),
+              os.path.join(home, "opt", "clamav", "usr", "bin")):
         if os.path.isdir(d) and d not in os.environ.get("PATH", ""):
             os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+    _fast_restore_links()
     if os.environ.get("STUDIO_ENV_RESTORED") != "1":
         missing = [t for t in _EXPECTED_TOOLS if shutil.which(t) is None]
         # مكتبتا بايثون النظاميتان (PyYAML/Pillow) — حزمتا apt قد تُمسحان

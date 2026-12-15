@@ -863,7 +863,7 @@ class TestPermanentEnvFix20261201(unittest.TestCase):
         على المنفذ أصلًا."""
         src = _read(GUARD)
         block = src[src.index("إصلاح سريع متزامن: خادم OmniRoute المتوقف"):
-                    src.index("إصلاح سريع متزامن: روابط")]
+                    src.index("تحذيرات متزامنة: سكربت حماية")]
         self.assertIn("Race-safe", block)
         self.assertLess(block.index("for i in $(seq 1 30)"),
                         block.index("serve --no-open --daemon"))
@@ -885,7 +885,7 @@ class TestPermanentEnvFix20261201(unittest.TestCase):
         guard = _read(GUARD)
         guard_block = guard[guard.index(
             "إصلاح سريع متزامن: خادم OmniRoute المتوقف"):
-            guard.index("إصلاح سريع متزامن: روابط")]
+            guard.index("تحذيرات متزامنة: سكربت حماية")]
         self.assertLess(guard_block.index("omniroute_start_lock_acquire"),
                         guard_block.index("serve --no-open --daemon"))
         self.assertIn("أثناء انتظار القفل", guard_block)
@@ -1128,6 +1128,47 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
         self.assertIn(
             "WOULD: restore mesa-vulkan to ~/opt/mesa "
             "(background, apt download)", r.stdout)
+
+
+class TestEnvWipePermanentFix(unittest.TestCase):
+    """حل دائم لمسح البيئة (2026-12-15): المسح لا يُمنع على هذه
+    المنصة، فالاستعادة فورية عند أول طلب."""
+
+    def test_links_restored_before_server(self):
+        """الروابط ومسارات ClamAV قبل الخادم: مهلة خطاف الشل (20ث)
+        كانت تقتل الحارس أثناء انتظار صحة الخادم قبل إعادة الروابط."""
+        src = _read(GUARD)
+        self.assertLess(src.index("إصلاح سريع متزامن: روابط"),
+                        src.index("إصلاح سريع متزامن: خادم OmniRoute"))
+        self.assertLess(src.index("إصلاح سريع متزامن: مسارات تشغيل ClamAV"),
+                        src.index("إصلاح سريع متزامن: خادم OmniRoute"))
+
+    def test_server_no_prewait_when_nothing_listening(self):
+        """لا انتظار 30ث إن لم يستمع شيء — الإقلاع فوري بعد الريستارت."""
+        src = _read(GUARD)
+        block = src[src.index("إصلاح سريع متزامن: خادم OmniRoute"):]
+        self.assertIn('if [ -n "$(omniroute_bind_address)" ]; then',
+                      block[:1200])
+
+    def test_fast_mode_skips_server_and_background(self):
+        """--fast: خدمة+روابط+مسارات فقط، بلا خادم ولا إصلاح خلفي."""
+        src = _read(GUARD)
+        self.assertIn("--fast) FAST=1", src)
+        self.assertIn('[ "$server_down" -eq 1 ] && [ "$FAST" -eq 0 ]',
+                      src)
+        self.assertIn('[ "$FAST" -eq 0 ] && { [ "${#NEED[@]}" -gt 0 ]',
+                      src)
+
+    def test_studio_fast_restore_and_home_path(self):
+        """studio.py: استعادة فورية عند كل أمر (حتى القراءة فقط)
+        ومجلدات أدوات الـhome على PATH فلا اعتماد على الروابط."""
+        src = _read(STUDIO_PY)
+        self.assertIn("def _fast_restore_links():", src)
+        self.assertIn('"/bin/bash", script, "--fast"', src)
+        self.assertIn("_fast_restore_links()", src)
+        for d in ('"opt", "mlt", "bin"', '"opt", "ollama", "bin"',
+                  '"opt", "clamav", "usr", "bin"'):
+            self.assertIn(d, src)
 
 
 if __name__ == "__main__":
