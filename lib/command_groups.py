@@ -6,7 +6,7 @@
 
 دوال نقية فوق قاموس مخطط من ``lib.command_schema.export_schema`` —
 بلا استيراد ``studio.py``: المجموعات الثماني تغطي الأوامر
-الـ200 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
+الـ201 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
 عليا موجودة فعلًا في
 المخطط، وتُكتشف عبره — أي أن ``list_groups`` و``commands_in_group``
 ترجعان فقط الأوامر الحاضرة في المخطط المعطى، فمخطط أقدم (أو
@@ -30,8 +30,8 @@ GROUPS = {
     'audio': ['voice-roster', 'voice-clone', 'narration-gate', 'redub', 'fix-audio', 'clean-audio', 'long-narration', 'audiobook', 'tts-serve', 'tts-mcp', 'phoneme-coverage', 'arabic-text'],
     # النشر والمنصات (12 أمرًا)
     'publish': ['youtube-auth', 'youtube-reauth', 'tiktok-auth', 'instagram-auth', 'tiktok-bundle', 'tiktok-long', 'tiktok-status', 'request', 'publish-guard', 'publish-meta', 'comment-triage', 'notify-outbox'],
-    # النمو/SEO والأداء (35 أمرًا)
-    'growth': ['seo-check', 'title-lint', 'hook-score', 'viral-rank', 'retention-read', 'channel-audit', 'trend-scout', 'keyword-analyze', 'keyword-generate', 'content-optimize', 'micro-niche', 'page-analyze', 'fresh-keywords', 'topical-authority', 'topic-brief', 'hook-title', 'analyze', 'analyze-ref', 'tiktok-check', 'ab', 'ab-results', 'ideas', 'rank-ideas', 'review-draft', 'script-check', 'trend-radar', 'trend-watch', 'yt-research', 'perf-memory', 'metrics-board', 'growth-kit', 'recycle', 'prompt-bank', 'dilemma-votes', 'research-kit'],
+    # النمو/SEO والأداء (36 أمرًا)
+    'growth': ['seo-check', 'title-lint', 'hook-score', 'viral-rank', 'retention-read', 'channel-audit', 'trend-scout', 'keyword-analyze', 'keyword-generate', 'content-optimize', 'micro-niche', 'page-analyze', 'fresh-keywords', 'topical-authority', 'topic-brief', 'hook-title', 'analyze', 'analyze-ref', 'tiktok-check', 'ab', 'ab-results', 'ideas', 'rank-ideas', 'review-draft', 'script-check', 'trend-radar', 'trend-watch', 'yt-research', 'perf-memory', 'metrics-board', 'growth-kit', 'recycle', 'prompt-bank', 'dilemma-votes', 'research-kit', 'reach-kit'],
     # الذكاء والنماذج المحلية (12 أمرًا)
     'ai': ['llm-status', 'local-ai', 'music-gen', 'model-router', 'studio-ai', 'token-pool', 'relay-kit', 'switch-model', 'keys', 'router', 'agent-ui', 'mcp-kit', 'flow-graph', 'teach'],
     # الموثوقية/SRE والحوكمة (43 أمرًا)
