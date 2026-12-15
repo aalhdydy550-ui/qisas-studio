@@ -887,6 +887,8 @@
 - `html-frame` — تكوين فيديو تصريحي seekable (أنماط HyperFrames من الصفر): card/components/init/validate/preview/render-plan/add/fidelity — بلا محركهم ولا Studio
   ⚠ يحتاج مراجعة عربية — هذا الوصف مولّد من نص `help` في المخطط الحي، لا من `COMMANDS`؛ راجعه قبل النشر.
   مثال: `python3 studio.py html-frame`
+- `visual-plan` — خطة بصرية وبواباتها قبل الرندر (أنماط explainer/parallax/فيديو بالكود من الصفر): explainer لقطات مربوطة بالسرد واستعارة بصرية وبذرة مشهد وخطّاف 3 ثوانٍ، readcheck مناطق أمان/قراءة، parallax طبقات عمق وهامش أمان محسوب، recompose فحص SSIM/MAE مقابل الأصل، ref-probe مرجع محلي نملكه يغذّي html-frame fidelity، skill-gate تصنيف أمان مهارة خارجية — قراءة فقط بلا توليد مدفوع
+  مثال: `python3 studio.py visual-plan explainer --text "لماذا خبأ المال؟|سافر إلى مدينة بعيدة"`
 - `web-design-kit` — تدقيق تصميم/إمكانية وصول محلي مقاس: audit لHTML/CSS (تباين WCAG محسوب وRTL وخط/لمس وalt وviewport) بنتيجة 0-100 وإصلاح عربي، وcontrast لنسبة لونين، وextract لاستخراج بمحددات احتياطية من HTML جاهز مع احترام robots وشروط الموقع ورفض التخفي والكابتشا وتجاوز الحماية، وrobots لحكم السماح
   مثال: `python3 studio.py web-design-kit contrast --fg "#14532d" --bg "#ffffff"`
 - `persona-video-kit` — ملف شخصية/خبير من مصادر علنية موثقة فقط: init بغرض character/expert_view/inspired ورفض انتحال أو تقليد صوت/أسلوب شخص حي بلا إذن مكتوب، وsource/claim/trait بمصادر ووسم حقيقة/رأي/استنتاج وحد صدق، وplan/shot خطة لقطات 50-60 ثانية باستمرارية مقفلة، وprompts برومبتات سداسية عمودية بوجه ظاهر وبلا نص داخل الصورة، وframe فحص فريمات وقائمة إعادة توليد

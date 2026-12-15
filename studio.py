@@ -878,6 +878,8 @@ def _is_readonly_invocation(args):
         return True  # مسبار/خطة محلية قراءة فقط
     if args.cmd == "html-frame":
         return True  # مواصفة/معاينة/خطة محلية قراءة فقط
+    if args.cmd == "visual-plan":
+        return True  # خطة/بوابات محلية قراءة فقط بلا رندر
     if args.cmd == "research-kit":
         return getattr(args, "action", None) in (
             "plan", "verify", "show", "social-plan")
@@ -12365,6 +12367,17 @@ def cmd_html_frame(args, out):
     return _emit_ok(out, result, human=_hf._human(result))
 
 
+def cmd_visual_plan(args, out):
+    """خطة بصرية وبواباتها قبل الرندر: explainer/readcheck/
+    parallax/recompose/ref-probe/skill-gate — قراءة فقط."""
+    from lib import visual_plan as _vp
+    try:
+        result = _vp.dispatch(args)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=_vp._human(result))
+
+
 def cmd_web_design_kit(args, out):
     """تدقيق تصميم محلي واستخراج ويب مرن من HTML جاهز."""
     from lib import web_design_kit as _wk
@@ -15936,6 +15949,8 @@ def main():
     _reach_kit.register(sub)
     from lib import html_frame as _html_frame
     _html_frame.register(sub)
+    from lib import visual_plan as _visual_plan
+    _visual_plan.register(sub)
     p = sub.add_parser(
         "web-design-kit",
         help="تدقيق تصميم/إمكانية وصول محلي (تباين WCAG محسوب، "
@@ -16585,6 +16600,8 @@ def main():
         return cmd_reach_kit(args, _out)
     if args.cmd == "html-frame":
         return cmd_html_frame(args, _out)
+    if args.cmd == "visual-plan":
+        return cmd_visual_plan(args, _out)
     if args.cmd == "web-design-kit":
         return cmd_web_design_kit(args, _out)
     if args.cmd == "persona-video-kit":
