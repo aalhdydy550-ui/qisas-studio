@@ -90,8 +90,8 @@ class TestDiscovery(unittest.TestCase):
     def test_groups_cover_all_195(self):
         flat = [c for members in command_groups.GROUPS.values()
                 for c in members]
-        self.assertEqual(len(flat), 201)
-        self.assertEqual(len(set(flat)), 201)
+        self.assertEqual(len(flat), 202)
+        self.assertEqual(len(set(flat)), 202)
         self.assertEqual(sorted(command_groups.GROUPS),
                          ["ai", "audio", "growth", "meta", "publish",
                           "reliability", "team", "video"])

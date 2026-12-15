@@ -11,8 +11,8 @@ the three tools and does not modify them.
 ## Current status (v0.2.1)
 
 - Version: **0.2.1**
-- Commands: 201 top-level commands
-- Automated tests: **6930/6930 green**
+- Commands: 202 top-level commands
+- Automated tests: **6943/6943 green**
 - Doctor: **40** checks (pass/warn/fail reported honestly)
 
 ## Recent rounds
