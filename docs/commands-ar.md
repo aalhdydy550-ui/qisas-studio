@@ -6,7 +6,7 @@
 
 صفحة مولّدة تلقائيًا من `lib/help_ar.py` — لا تعدّلها يدويًا؛ أعد توليدها بـ `python3 scripts/gen_commands_ar.py --write`.
 
-الإدخالات: 217 (أوامر علوية وأوامر فرعية موثقة).
+الإدخالات: 220 (أوامر علوية وأوامر فرعية موثقة).
 
 ## `today`
 
@@ -238,6 +238,30 @@ python3 studio.py credit-ledger spend --amount 20 --plan-remaining 100
 
 ```sh
 python3 studio.py goal-loop init --title "ألف مشترك" --criterion "مشتركون:>=:1000" --baseline مشتركون=65
+```
+
+## `research-kit`
+
+عدّة بحث قصص: init خطة متوازية بهدف وأسئلة فرعية واستعلامات قصيرة وحدود مصادر/جلب وفحص خصوصية قبل مغادرة الاستعلام، وadd-source/add-claim سجل مصادر واقتباسات، وverify تحقق ادعاءات محسوب بمطابقة عربية (مؤكد بمصدرين مستقلين/مصدر واحد/متنازع)، وsocial-plan خطة بحث اجتماعي قراءة فقط بنطاق ضيق تعلن حاجة اشتراك/مفتاح ولا تنفّذ ولا تكشط
+
+```sh
+python3 studio.py research-kit init --objective "قصة حقيقية" --subquestion "متى؟|تاريخ الحدث"
+```
+
+## `web-design-kit`
+
+تدقيق تصميم/إمكانية وصول محلي مقاس: audit لHTML/CSS (تباين WCAG محسوب وRTL وخط/لمس وalt وviewport) بنتيجة 0-100 وإصلاح عربي، وcontrast لنسبة لونين، وextract لاستخراج بمحددات احتياطية من HTML جاهز مع احترام robots وشروط الموقع ورفض التخفي والكابتشا وتجاوز الحماية، وrobots لحكم السماح
+
+```sh
+python3 studio.py web-design-kit contrast --fg "#14532d" --bg "#ffffff"
+```
+
+## `persona-video-kit`
+
+ملف شخصية/خبير من مصادر علنية موثقة فقط: init بغرض character/expert_view/inspired ورفض انتحال أو تقليد صوت/أسلوب شخص حي بلا إذن مكتوب، وsource/claim/trait بمصادر ووسم حقيقة/رأي/استنتاج وحد صدق، وplan/shot خطة لقطات 50-60 ثانية باستمرارية مقفلة، وprompts برومبتات سداسية عمودية بوجه ظاهر وبلا نص داخل الصورة، وframe فحص فريمات وقائمة إعادة توليد
+
+```sh
+python3 studio.py persona-video-kit init --name "شخصية القصة"
 ```
 
 ## `fleet`

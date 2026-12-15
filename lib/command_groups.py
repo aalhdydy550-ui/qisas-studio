@@ -6,7 +6,7 @@
 
 دوال نقية فوق قاموس مخطط من ``lib.command_schema.export_schema`` —
 بلا استيراد ``studio.py``: المجموعات الثماني تغطي الأوامر
-الـ196 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
+الـ200 كلها (كل أمر في مجموعة واحدة بالضبط)، وأسماؤها أوامر
 عليا موجودة فعلًا في
 المخطط، وتُكتشف عبره — أي أن ``list_groups`` و``commands_in_group``
 ترجعان فقط الأوامر الحاضرة في المخطط المعطى، فمخطط أقدم (أو
@@ -24,18 +24,18 @@
 # للعرض)، وكل اسم فيها أمر حقيقي في `studio.py` — لا أمر مخترع.
 # المجموعات منفصلة: لا أمر في مجموعتين.
 GROUPS = {
-    # خط إنتاج الفيديو (45 أمرًا)
-    'video': ['run', 'produce', 'assemble', 'publish', 'script', 'check', 'queue', 'run-queue', 'batch', 'daily', 'quick', 'generate-clip', 'build-storyboard', 'scene-shorts', 'shorts-cut', 'reframe', 'preview', 'transcode', 'compress-output', 'fx', 'trim', 'grade', 'thumbnail', 'quote-cards', 'quote-video', 'long-video', 'scene-plan', 'scene-style', 'schedule', 'puppet', 'avatar-job', 'manifest', 'check-job', 'show-latest', 'expand-motion-prompts', 'clip-rank', 'caption-templates', 'video-breakdown', 'transcript-edit', 'caption-edit', 'caption-qc', 'karaoke-ass', 'srt-ass', 'whisper-ass', 'subscribe-cta'],
+    # خط إنتاج الفيديو (46 أمرًا)
+    'video': ['run', 'produce', 'assemble', 'publish', 'script', 'check', 'queue', 'run-queue', 'batch', 'daily', 'quick', 'generate-clip', 'build-storyboard', 'scene-shorts', 'shorts-cut', 'reframe', 'preview', 'transcode', 'compress-output', 'fx', 'trim', 'grade', 'thumbnail', 'quote-cards', 'quote-video', 'long-video', 'scene-plan', 'scene-style', 'schedule', 'puppet', 'avatar-job', 'manifest', 'check-job', 'show-latest', 'expand-motion-prompts', 'clip-rank', 'caption-templates', 'video-breakdown', 'transcript-edit', 'caption-edit', 'caption-qc', 'karaoke-ass', 'srt-ass', 'whisper-ass', 'subscribe-cta', 'persona-video-kit'],
     # الصوت والسرد (12 أمرًا)
     'audio': ['voice-roster', 'voice-clone', 'narration-gate', 'redub', 'fix-audio', 'clean-audio', 'long-narration', 'audiobook', 'tts-serve', 'tts-mcp', 'phoneme-coverage', 'arabic-text'],
     # النشر والمنصات (12 أمرًا)
     'publish': ['youtube-auth', 'youtube-reauth', 'tiktok-auth', 'instagram-auth', 'tiktok-bundle', 'tiktok-long', 'tiktok-status', 'request', 'publish-guard', 'publish-meta', 'comment-triage', 'notify-outbox'],
-    # النمو/SEO والأداء (34 أمرًا)
-    'growth': ['seo-check', 'title-lint', 'hook-score', 'viral-rank', 'retention-read', 'channel-audit', 'trend-scout', 'keyword-analyze', 'keyword-generate', 'content-optimize', 'micro-niche', 'page-analyze', 'fresh-keywords', 'topical-authority', 'topic-brief', 'hook-title', 'analyze', 'analyze-ref', 'tiktok-check', 'ab', 'ab-results', 'ideas', 'rank-ideas', 'review-draft', 'script-check', 'trend-radar', 'trend-watch', 'yt-research', 'perf-memory', 'metrics-board', 'growth-kit', 'recycle', 'prompt-bank', 'dilemma-votes'],
+    # النمو/SEO والأداء (35 أمرًا)
+    'growth': ['seo-check', 'title-lint', 'hook-score', 'viral-rank', 'retention-read', 'channel-audit', 'trend-scout', 'keyword-analyze', 'keyword-generate', 'content-optimize', 'micro-niche', 'page-analyze', 'fresh-keywords', 'topical-authority', 'topic-brief', 'hook-title', 'analyze', 'analyze-ref', 'tiktok-check', 'ab', 'ab-results', 'ideas', 'rank-ideas', 'review-draft', 'script-check', 'trend-radar', 'trend-watch', 'yt-research', 'perf-memory', 'metrics-board', 'growth-kit', 'recycle', 'prompt-bank', 'dilemma-votes', 'research-kit'],
     # الذكاء والنماذج المحلية (12 أمرًا)
     'ai': ['llm-status', 'local-ai', 'music-gen', 'model-router', 'studio-ai', 'token-pool', 'relay-kit', 'switch-model', 'keys', 'router', 'agent-ui', 'mcp-kit', 'flow-graph', 'teach'],
-    # الموثوقية/SRE والحوكمة (42 أمرًا)
-    'reliability': ['today', 'doctor', 'status', 'reliability-report', 'failure-classify', 'incident-probe', 'runbook-check', 'failure-drill', 'sentinel', 'balance', 'usage', 'models', 'logs', 'jobs', 'routines', 'check-back', 'update', 'restore', 'backup', 'export', 'protect', 'debug-config', 'id-mask', 'dep-audit', 'apk-audit', 'workflow-check', 'stage-gate', 'governance', 'boundary', 'routine-guard', 'run-policy', 'code-graph', 'ops', 'tools-compact', 'context-store', 'read-log', 'search-log', 'stock-dashboard', 'release-guard', 'parity-ledger', 'checkin-plan', 'credit-ledger'],
+    # الموثوقية/SRE والحوكمة (43 أمرًا)
+    'reliability': ['today', 'doctor', 'status', 'reliability-report', 'failure-classify', 'incident-probe', 'runbook-check', 'failure-drill', 'sentinel', 'balance', 'usage', 'models', 'logs', 'jobs', 'routines', 'check-back', 'update', 'restore', 'backup', 'export', 'protect', 'debug-config', 'id-mask', 'dep-audit', 'apk-audit', 'workflow-check', 'stage-gate', 'governance', 'boundary', 'routine-guard', 'run-policy', 'code-graph', 'ops', 'tools-compact', 'context-store', 'read-log', 'search-log', 'stock-dashboard', 'release-guard', 'parity-ledger', 'checkin-plan', 'credit-ledger', 'web-design-kit'],
     # الفريق/التنسيق (24 أمرًا)
     'team': ['team', 'approval', 'orders', 'client-run', 'process-queue', 'handoffs', 'brief', 'workers', 'send-work', 'wait-job', 'interrupt-job', 'wait', 'events', 'inspect', 'control', 'recipe', 'triage', 'round-pack', 'fleet', 'case-router', 'webhook', 'round-state', 'board', 'goal-loop'],
     # الميتا والاكتشاف والإعداد (14 أمرًا)

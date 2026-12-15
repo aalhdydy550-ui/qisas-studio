@@ -874,6 +874,13 @@ def _is_readonly_invocation(args):
         return getattr(args, "action", None) == "report"
     if args.cmd == "goal-loop":
         return getattr(args, "action", None) in ("verdict", "show")
+    if args.cmd == "research-kit":
+        return getattr(args, "action", None) in (
+            "plan", "verify", "show", "social-plan")
+    if args.cmd == "web-design-kit":
+        return True  # تدقيق/استخراج محلي قراءة فقط
+    if args.cmd == "persona-video-kit":
+        return getattr(args, "action", None) in ("prompts", "show")
     if args.cmd == "teach":
         return getattr(args, "action", None) in (
             "show", "list", "handover-status", "guard")
@@ -12247,6 +12254,103 @@ def cmd_goal_loop(args, out):
     return _emit_ok(out, result, human="\n".join(lines))
 
 
+def cmd_research_kit(args, out):
+    """عدّة بحث: خطة متوازية وسجل مصادر وتحقق ادعاءات."""
+    from lib import research_kit as _rk
+    try:
+        result = _rk.dispatch(args)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=_rk._human(result))
+
+
+def cmd_web_design_kit(args, out):
+    """تدقيق تصميم محلي واستخراج ويب مرن من HTML جاهز."""
+    from lib import web_design_kit as _wk
+    try:
+        if args.action == "contrast":
+            result = _wk.check_contrast(
+                args.fg, args.bg, args.font_px, args.bold)
+            human = result["verdict_ar"]
+        elif args.action == "audit":
+            result = _wk.audit_html(
+                _wk._read(expand(args.html)),
+                _wk._read(expand(args.css)) if args.css else "")
+            human = "النتيجة %d/100 — %s" % (
+                result["score"], result["verdict_ar"])
+        elif args.action == "robots":
+            result = _wk.robots_allows(
+                _wk._read(expand(args.robots)), args.url, args.agent)
+            human = result["verdict_ar"]
+        else:
+            result = _wk.extract(
+                _wk._read(expand(args.html)),
+                _wk._parse_fields(args.field),
+                source_url=args.url or None,
+                robots_text=(_wk._read(expand(args.robots))
+                             if args.robots else None),
+                terms_ack=args.terms_ack)
+            human = result["policy_ar"]
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=human)
+
+
+def cmd_persona_video_kit(args, out):
+    """ملف شخصية موثق وخطة لقطات باستمرارية وفحص فريمات."""
+    from lib import persona_video_kit as _pv
+    try:
+        kit = _pv.PersonaVideoKit(expand(args.file))
+        now = _parse_now_arg(args.now)
+        if args.action == "init":
+            result = kit.init(
+                args.name, now, purpose=args.purpose,
+                living=args.living, consent=args.consent,
+                voice_clone=args.voice_clone,
+                style_mimic=args.style_mimic, domain=args.domain)
+        elif args.action == "source":
+            src = _pv.parse_source(args.source)
+            result = kit.add_source(
+                src["title"], src["url"], src["kind"], now)
+        elif args.action == "claim":
+            claim = _pv.parse_claim(args.claim)
+            result = kit.add_claim(
+                claim["claim_type"], claim["text"], now,
+                source=claim["source"], quote=args.quote)
+        elif args.action == "trait":
+            result = kit.add_trait(
+                args.layer, args.text, now, source=args.source_name)
+        elif args.action == "plan":
+            result = kit.init_plan(
+                args.title, args.total_seconds, args.character,
+                args.wardrobe, args.lighting, args.setting, now)
+        elif args.action == "shot":
+            result = kit.add_shot(
+                args.beat, args.seconds, args.shot_action,
+                args.camera, now, caption=args.caption)
+        elif args.action == "prompts":
+            result = kit.prompts()
+            return _emit_ok(
+                out, result,
+                human="\n".join(
+                    "%d. %s" % (r["index"], r["prompt"])
+                    for r in result["prompts"]))
+        elif args.action == "frame":
+            checks = {}
+            for part in (args.checks or "").split(","):
+                if "=" in part:
+                    key, value = part.split("=", 1)
+                    checks[key.strip()] = value.strip() in (
+                        "1", "true", "yes", "نعم")
+            result = kit.record_frame_check(
+                args.shot_index, checks, now, drift=args.drift)
+        else:
+            result = kit.show(now)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=_pv.render_ar(result))
+
+
 def cmd_teach(args, out):
     """تعليم إجراء باعتماد بشري + تسليم تحكم (OpenBot)."""
     from lib import teach_handover as _th
@@ -15724,6 +15828,86 @@ def main():
                    help="موعد نهائي epoch أو ISO (init)")
     p.add_argument("--now", default="",
                    help="وقت مُحقن epoch أو ISO (افتراضي الآن)")
+    # أنماط منشور مهارات Muse (2026-12-14): بحث/تصميم/شخصية.
+    from lib import research_kit as _research_kit
+    _research_kit.register(sub)
+    p = sub.add_parser(
+        "web-design-kit",
+        help="تدقيق تصميم/إمكانية وصول محلي (تباين WCAG محسوب، "
+             "RTL، خط/لمس) واستخراج ويب مرن بمحددات احتياطية "
+             "من HTML جاهز مع احترام robots والشروط — "
+             "بلا شبكة وبلا تخفٍّ ولا كابتشا")
+    p.add_argument("action", choices=[
+        "audit", "contrast", "extract", "robots"])
+    p.add_argument("--html", default="", help="ملف HTML محلي")
+    p.add_argument("--css", default="", help="ملف CSS إضافي")
+    p.add_argument("--fg", default="", help="لون النص (contrast)")
+    p.add_argument("--bg", default="", help="لون الخلفية (contrast)")
+    p.add_argument("--font-px", type=float, default=None)
+    p.add_argument("--bold", action="store_true")
+    p.add_argument("--field", action="append", default=[],
+                   help="اسم=محدد|احتياطي — يكرر (extract)")
+    p.add_argument("--url", default="",
+                   help="رابط المصدر المجلوب مسبقًا (extract/robots)")
+    p.add_argument("--robots", default="",
+                   help="ملف robots.txt محلي يُحترم")
+    p.add_argument("--terms-ack", action="store_true",
+                   help="أقرّ أن شروط الموقع تسمح بالاستخراج")
+    p.add_argument("--agent", default="*")
+    p = sub.add_parser(
+        "persona-video-kit",
+        help="ملف شخصية/خبير من مصادر علنية موثقة فقط (حقيقة/"
+             "رأي/استنتاج، ورفض انتحال شخص حي بلا إذن) وخطة "
+             "لقطات 50-60 ثانية باستمرارية مقفلة وبرومبتات "
+             "وفحص فريمات — عمودي ووجه ظاهر ونص أسفل فقط")
+    p.add_argument("action", choices=[
+        "init", "source", "claim", "trait", "plan", "shot",
+        "prompts", "frame", "show"])
+    p.add_argument("--file", default="runs/persona-video-kit.json")
+    p.add_argument("--name", default="", help="اسم الشخصية (init)")
+    p.add_argument("--purpose", default="character",
+                   choices=["character", "expert_view", "inspired",
+                            "impersonate"])
+    p.add_argument("--living", action="store_true",
+                   help="شخص حي (init)")
+    p.add_argument("--consent", default="",
+                   help="إثبات إذن مكتوب (init)")
+    p.add_argument("--voice-clone", action="store_true")
+    p.add_argument("--style-mimic", action="store_true")
+    p.add_argument("--domain", default="")
+    p.add_argument("--source", default="",
+                   help="عنوان|رابط|نوع (source)")
+    p.add_argument("--claim", default="",
+                   help="نوع|نص[|عنوان مصدر] (claim)")
+    p.add_argument("--quote", action="store_true",
+                   help="اقتباس حرفي من المصدر (claim)")
+    p.add_argument("--layer", default="expression",
+                   choices=["expression", "mental_model",
+                            "heuristic", "anti_pattern", "limit"])
+    p.add_argument("--text", default="", help="نص السمة (trait)")
+    p.add_argument("--source-name", default="",
+                   help="عنوان مصدر السمة (trait)")
+    p.add_argument("--title", default="", help="عنوان الفيديو (plan)")
+    p.add_argument("--total-seconds", type=float, default=55)
+    p.add_argument("--character", default="",
+                   help="وصف الشخصية الثابت (plan)")
+    p.add_argument("--wardrobe", default="", help="الملابس الثابتة")
+    p.add_argument("--lighting", default="", help="الإضاءة الثابتة")
+    p.add_argument("--setting", default="", help="المشهد الأساسي")
+    p.add_argument("--beat", default="", help="نبضة اللقطة (shot)")
+    p.add_argument("--seconds", type=float, default=5)
+    p.add_argument("--shot-action", default="",
+                   help="فعل اللقطة (shot)")
+    p.add_argument("--camera", default="", help="لغة الكاميرا")
+    p.add_argument("--caption", default="",
+                   help="كتابة أسفل الصورة في المونتاج")
+    p.add_argument("--shot-index", type=int, default=1)
+    p.add_argument("--checks", default="",
+                   help="بنود فريم اسم=1/0 مفصولة بفواصل (frame)")
+    p.add_argument("--drift", default="",
+                   help="ملاحظة انحراف اللقطة الفاشلة (frame)")
+    p.add_argument("--now", default="",
+                   help="وقت مُحقن epoch أو ISO (افتراضي الآن)")
     p = sub.add_parser("teach",
                        help="تعليم إجراء وتسليم تحكم: record خطوات "
                             "مسودة، approve اعتماد بشري، show/list، "
@@ -16290,6 +16474,12 @@ def main():
         return cmd_credit_ledger(args, _out)
     if args.cmd == "goal-loop":
         return cmd_goal_loop(args, _out)
+    if args.cmd == "research-kit":
+        return cmd_research_kit(args, _out)
+    if args.cmd == "web-design-kit":
+        return cmd_web_design_kit(args, _out)
+    if args.cmd == "persona-video-kit":
+        return cmd_persona_video_kit(args, _out)
     if args.cmd == "teach":
         return cmd_teach(args, _out)
     if args.cmd == "agent-ui":

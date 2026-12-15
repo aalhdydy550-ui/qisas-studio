@@ -441,7 +441,7 @@ class TestRealStudioSchema(unittest.TestCase):
     def test_live_schema_lists_new_commands_and_count_163(self):
         doc = self._live_schema()
         names = [c["name"] for c in doc["commands"]]
-        self.assertEqual(len(names), 197)
+        self.assertEqual(len(names), 200)
         self.assertEqual(len(names), len(set(names)))
         for want in ("release-guard", "workflow-check",
                      "dep-audit", "arabic-text", "subscribe-cta"):
