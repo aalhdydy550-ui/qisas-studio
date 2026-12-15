@@ -256,5 +256,44 @@ class TestFrameRender(unittest.TestCase):
                                        quote_video.HEIGHT))
 
 
+class TestFramesDirFingerprint(unittest.TestCase):
+    """انحدار 15 ديسمبر 2026: إطارات أمس في مجلد مشترك
+    خرجت نسخة مطابقة لفيديو اليوم."""
+
+    def _seed(self, frames_dir, count):
+        os.makedirs(frames_dir, exist_ok=True)
+        for i in range(count):
+            with open(os.path.join(
+                    frames_dir, "frame_%04d.png" % i), "wb") as fh:
+                fh.write(b"old")
+
+    def test_new_fingerprint_clears_stale_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frames = os.path.join(tmp, "frames")
+            self._seed(frames, 5)
+            quote_video.prepare_frames_dir(frames, "quote-8", 5)
+            # لا بصمة سابقة: الإطارات القديمة تُمسح كلها.
+            self.assertEqual(
+                [n for n in os.listdir(frames)
+                 if n.startswith("frame_")], [])
+            self._seed(frames, 5)
+            quote_video.prepare_frames_dir(frames, "quote-9", 5)
+            self.assertEqual(
+                [n for n in os.listdir(frames)
+                 if n.startswith("frame_")], [])
+
+    def test_same_fingerprint_keeps_frames_for_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frames = os.path.join(tmp, "frames")
+            quote_video.prepare_frames_dir(frames, "quote-9", 5)
+            self._seed(frames, 7)
+            quote_video.prepare_frames_dir(frames, "quote-9", 5)
+            kept = sorted(n for n in os.listdir(frames)
+                          if n.startswith("frame_"))
+            # الخمسة المطلوبة تبقى للاستئناف، والزائد يُمسح.
+            self.assertEqual(len(kept), 5)
+            self.assertEqual(kept[-1], "frame_0004.png")
+
+
 if __name__ == "__main__":
     unittest.main()

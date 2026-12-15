@@ -639,6 +639,40 @@ def assemble_frames(frames_dir, out_mp4, fps=FPS):
     return out_mp4
 
 
+def prepare_frames_dir(frames_dir, fingerprint, frames_count):
+    """جهّز مجلد الإطارات لريندر بصمة معينة.
+
+    إطارات ريندر سابق تُعاد استخدامها فقط إن طابقت بصمتها
+    (نفس الاقتباس والمدة والرسمة) — استئناف بعد انقطاع. أي
+    اختلاف يمسح الإطارات القديمة كلها قبل الريندر، حتى لا
+    يخرج فيديو اليوم نسخة من فيديو أمس (حادثة 15 ديسمبر
+    2026: مجلد quote-work مشترك وإطارات موجودة تُتخطى).
+    """
+    os.makedirs(frames_dir, exist_ok=True)
+    marker = os.path.join(frames_dir, "fingerprint.txt")
+    previous = None
+    if os.path.isfile(marker):
+        with open(marker, encoding="utf-8") as fh:
+            previous = fh.read()
+    if previous != fingerprint:
+        for name in os.listdir(frames_dir):
+            if name.startswith("frame_") and name.endswith(".png"):
+                os.remove(os.path.join(frames_dir, name))
+        with open(marker, "w", encoding="utf-8") as fh:
+            fh.write(fingerprint)
+    else:
+        # بصمة مطابقة: امسح أي إطار زائد عن عدد هذا الريندر
+        # حتى لا يمدّ ffmpeg المدة بإطارات غريبة.
+        for name in os.listdir(frames_dir):
+            if name.startswith("frame_") and name.endswith(".png"):
+                try:
+                    index = int(name[6:-4])
+                except ValueError:
+                    continue
+                if index >= frames_count:
+                    os.remove(os.path.join(frames_dir, name))
+
+
 def render_quote_video(number, illustration_path, out_path,
                        bank_path=None, duration=None, work_dir=None):
     """نقطة الدخول: اقرأ الاقتباس برقمه من البنك، وابنِ مواصفته،
@@ -663,7 +697,12 @@ def render_quote_video(number, illustration_path, out_path,
         work_dir = os.path.join(
             os.path.dirname(os.path.abspath(out_path)), "quote-work")
     frames_dir = os.path.join(work_dir, "frames")
-    os.makedirs(frames_dir, exist_ok=True)
+    fingerprint = "|".join([
+        str(spec["number"]), spec["kind"], spec["text"],
+        str(spec["duration_seconds"]),
+        os.path.abspath(illustration_path)
+        if illustration_path else "fallback"])
+    prepare_frames_dir(frames_dir, fingerprint, spec["frames"])
     for i in range(spec["frames"]):
         path = os.path.join(frames_dir, "frame_%04d.png" % i)
         if os.path.isfile(path):
