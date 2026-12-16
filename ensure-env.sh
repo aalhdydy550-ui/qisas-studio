@@ -233,6 +233,24 @@ omniroute_start_lock_acquire() {
 }
 omniroute_start_lock_release() { rmdir /tmp/omniroute-start.lock.d 2>/dev/null || true; }
 
+# انتظار صحة OmniRoute بمهلة واضحة (2026-12-16): الحلقات القديمة
+# `seq 1 30` مع `curl --max-time 2` + `sleep 1` كانت تنتظر حتى
+# ~90ث فعليًا (30 × (2+1)) بلا موعد نهائي — نافذة صمت ~دقيقة+
+# بعد كل ريستارت. الآن موعد نهائي صريح: 60ث إجمالًا (نافذة
+# الإقلاع المرصودة ~دقيقة) بمسبار كل ثانية، ويُرجع 0 عند الصحة.
+# عميل الاستوديو (lib/omniroute_client.py) ينتظر بدوره حتى 75ث
+# قبل أول استخدام/عند فشل اتصال عابر، فلا يضيع أول طلب في
+# النافذة حتى لو رجع الحارس قبل جاهزية الخادم.
+OMNIROUTE_HEALTH_WAIT_SECONDS=60
+omniroute_wait_health() {
+    local _deadline=$((SECONDS + OMNIROUTE_HEALTH_WAIT_SECONDS))
+    while [ "$SECONDS" -lt "$_deadline" ]; do
+        curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1
+}
+
 HOME_TOOLS=(ffmpeg melt yt-dlp omniroute ollama piper zstd)
 PROTECT_TOOLS=(lynis clamscan rkhunter chkrootkit fail2ban-client ufw)
 # مسارات أدوات الحماية المنزلية (جولة الدوام 2026-11-29): كل أداة
@@ -539,21 +557,18 @@ done
 
 # --- إصلاح سريع متزامن: خادم OmniRoute المتوقف ---
 if [ "$server_down" -eq 1 ] && [ "$FAST" -eq 0 ]; then
-    # Race-safe (2026-12-01) + فورية (2026-12-15): الانتظار 30ث
+    # Race-safe (2026-12-01) + فورية (2026-12-15): الانتظار حتى 60ث بموعد نهائي (2026-12-16)
     # مبرر فقط إن كان شيء يستمع فعلًا (مُقلِع آخر يُهيِّئ والربط ظهر
     # قبل جاهزية HTTP — إطلاق ثانٍ عطّل الخادم ~دقيقتين في محاكاة
     # المسح). أما إن لم يستمع شيء فالانتظار عبثي ويؤخر الإقلاع
     # 30ث بعد كل ريستارت — فيُقلع فورًا.
     if [ -n "$(omniroute_bind_address)" ]; then
-        for i in $(seq 1 30); do
-            curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
-            sleep 1
-        done
+        omniroute_wait_health || true
     fi
     if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
         log "server: صار شغالًا أثناء انتظار الصحة (كان يُقلع من مُقلِع آخر)"
     elif [ -n "$(omniroute_bind_address)" ]; then
-        log "server: تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد 30ث؛ لا يُطلق ثانٍ"
+        log "server: تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد ${OMNIROUTE_HEALTH_WAIT_SECONDS}ث؛ لا يُطلق ثانٍ"
     else
         if omniroute_start_lock_acquire; then
             # نفس أمر الإقلاع في setup-env.sh خطوة 10: loopback فقط + مفتاح إلزامي.
@@ -569,10 +584,7 @@ if [ "$server_down" -eq 1 ] && [ "$FAST" -eq 0 ]; then
             # سيُسجَّل «أُعيد التشغيل» بلا أي تحذير. القفل يُحرَّر بعد
             # تأكيد الربط (لا بعد أمر الإقلاع وحده) لأن الربط قد
             # يتأخر عن رجوع أمر `serve --daemon`.
-            for i in $(seq 1 30); do
-                curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
-                sleep 1
-            done
+            omniroute_wait_health || true
             _bind="$(omniroute_bind_address)"
             omniroute_start_lock_release
             if [ "$_bind" = "127.0.0.1" ]; then
@@ -583,15 +595,12 @@ if [ "$server_down" -eq 1 ] && [ "$FAST" -eq 0 ]; then
                 log "server: أُعيد تشغيل خادم OmniRoute (تعذّر تأكيد الربط — الخادم لا يرد؟)"
             fi
         else
-            # مُقلِع آخر يُقلع الآن — انتظر صحته حتى 30ث ولا تُطلق ثانيًا.
-            for i in $(seq 1 30); do
-                curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && break
-                sleep 1
-            done
+            # مُقلِع آخر يُقلع الآن — انتظر صحته حتى المهلة (60ث) ولا تُطلق ثانيًا.
+            omniroute_wait_health || true
             if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
                 log "server: صار شغالًا (أطلقه مُقلِع آخر أثناء انتظار القفل)"
             else
-                log "server: تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر 30ث"
+                log "server: تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر ${OMNIROUTE_HEALTH_WAIT_SECONDS}ث"
             fi
         fi
     fi

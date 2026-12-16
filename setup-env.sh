@@ -221,6 +221,20 @@ omniroute_start_lock_acquire() {
 }
 omniroute_start_lock_release() { rmdir /tmp/omniroute-start.lock.d 2>/dev/null || true; }
 
+# انتظار صحة OmniRoute بمهلة واضحة (2026-12-16، كما في ensure-env.sh):
+# الحلقات القديمة `seq 1 30` مع `curl --max-time 2` + `sleep 1` كانت
+# تنتظر حتى ~90ث فعليًا بلا موعد نهائي. الآن موعد نهائي صريح 60ث
+# إجمالًا بمسبار كل ثانية، ويُرجع 0 عند الصحة.
+OMNIROUTE_HEALTH_WAIT_SECONDS=60
+omniroute_wait_health() {
+    local _deadline=$((SECONDS + OMNIROUTE_HEALTH_WAIT_SECONDS))
+    while [ "$SECONDS" -lt "$_deadline" ]; do
+        curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1
+}
+
 echo "== 0) ملف خدمة systemd (إصلاح ذاتي من نسخة الـhome) =="
 if [ -f "$UNIT_SRC" ]; then
     if [ ! -f "$UNIT_DST" ] || ! cmp -s "$UNIT_SRC" "$UNIT_DST"; then
@@ -251,27 +265,21 @@ export PATH="$HOME_BIN:$NPM_GLOBAL/bin:$PATH"
 # الخادم apt؛ يُقلع هنا مباشرة بعد خطوة 1، وخطوة 10 تبقى تحققًا نهائيًا
 # (idempotent: تعيد الإقلاع فقط إن كان الخادم متوقفًا).
 # Race-safe: الحارس نفسه قد يكون قد أطلق الخادم قبل ثوانٍ وهو ما زال
-# يُهيَّأ (الربط يظهر قبل جاهزية HTTP) — فانتظر الصحة حتى 30ث أولًا؛
+# يُهيَّأ (الربط يظهر قبل جاهزية HTTP) — فانتظر الصحة حتى 60ث أولًا؛
 # إطلاق نسخة ثانية حينها عطّل الخادم ~دقيقتين في محاكاة المسح.
 if ! curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
-    for i in $(seq 1 30); do
-        if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
-        sleep 1
-    done
+    omniroute_wait_health || true
     if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
         echo "omniroute  : الخادم صار شغالًا أثناء الانتظار (كان يُقلع من الحارس)"
     elif [ -n "$(omniroute_bind_address)" ]; then
-        echo "omniroute  : تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد 30ث؛ لا يُطلق ثانٍ"
+        echo "omniroute  : تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد 60ث؛ لا يُطلق ثانٍ"
     else
         _omniroute_bin="$NPM_GLOBAL/bin/omniroute"
         [ -x "$_omniroute_bin" ] || _omniroute_bin="$(command -v omniroute 2>/dev/null || true)"
         if [ -n "$_omniroute_bin" ] && [ -x "$_omniroute_bin" ]; then
             if omniroute_start_lock_acquire; then
                 REQUIRE_API_KEY=true HOSTNAME=127.0.0.1 OMNIROUTE_SERVER_HOST=127.0.0.1 "$_omniroute_bin" serve --no-open --daemon --port 20128 >/dev/null 2>&1 || true
-                for i in $(seq 1 30); do
-                    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
-                    sleep 1
-                done
+                omniroute_wait_health || true
                 if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
                     _bind="$(omniroute_bind_address)"
                     if [ "$_bind" = "127.0.0.1" ]; then
@@ -286,15 +294,12 @@ if ! curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; th
                 fi
                 omniroute_start_lock_release
             else
-                # مُقلِع آخر يُقلع الآن — انتظر صحته حتى 30ث ولا تُطلق ثانيًا.
-                for i in $(seq 1 30); do
-                    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
-                    sleep 1
-                done
+                # مُقلِع آخر يُقلع الآن — انتظر صحته حتى 60ث ولا تُطلق ثانيًا.
+                omniroute_wait_health || true
                 if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
                     echo "omniroute  : الخادم صار شغالًا (أطلقه مُقلِع آخر أثناء انتظار القفل)"
                 else
-                    echo "omniroute  : تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر 30ث"
+                    echo "omniroute  : تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر 60ث"
                 fi
             fi
             unset _omniroute_bin _bind
@@ -671,14 +676,11 @@ if command -v omniroute >/dev/null 2>&1; then
         # Race-safe (2026-12-01): كما في الكتلة المبكرة — انتظر الصحة
         # حتى 30ث أولًا (قد يكون مُقلِع آخر قد أطلقه قبل ثوانٍ وهو ما
         # زال يُهيَّأ)، ولا تُطلق ثانيًا إن كان شيء يستمع على المنفذ.
-        for i in $(seq 1 30); do
-            if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
-            sleep 1
-        done
+        omniroute_wait_health || true
         if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
             echo "omniroute  : الخادم صار شغالًا أثناء الانتظار (كان يُقلع من مُقلِع آخر)"
         elif [ -n "$(omniroute_bind_address)" ]; then
-            echo "omniroute  : تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد 30ث؛ لا يُطلق ثانٍ"
+            echo "omniroute  : تحذير — شيء يستمع على 20128 لكن الصحة لا ترد بعد 60ث؛ لا يُطلق ثانٍ"
         else
             if omniroute_start_lock_acquire; then
                 # H2: المتغير الفعّال HOSTNAME (الحزمة تتجاهل OMNIROUTE_SERVER_HOST).
@@ -690,10 +692,7 @@ if command -v omniroute >/dev/null 2>&1; then
                 # إصلاح 2026-11-21: إقلاع الخادم يستغرق أكثر من 5 ثوانٍ أحيانًا
                 # (لوحظ بعد ريستارت VM: الخادم قام بعد انتهاء مهلة الـ5 ثوانٍ
                 # فأبلغ السكربت تحذيرًا كاذبًا) — نفحص الصحة حتى 30 ثانية.
-                for i in $(seq 1 30); do
-                    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
-                    sleep 1
-                done
+                omniroute_wait_health || true
                 if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
                     # H2: أكّد الربط الفعلي بعد الإقلاع — صحة HTTP وحدها لا تثبت
                     # أن الخادم على loopback فقط.
@@ -710,15 +709,12 @@ if command -v omniroute >/dev/null 2>&1; then
                 fi
                 omniroute_start_lock_release
             else
-                # مُقلِع آخر يُقلع الآن — انتظر صحته حتى 30ث ولا تُطلق ثانيًا.
-                for i in $(seq 1 30); do
-                    if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then break; fi
-                    sleep 1
-                done
+                # مُقلِع آخر يُقلع الآن — انتظر صحته حتى 60ث ولا تُطلق ثانيًا.
+                omniroute_wait_health || true
                 if curl -sf --max-time 2 http://127.0.0.1:20128/api/health >/dev/null 2>&1; then
                     echo "omniroute  : الخادم صار شغالًا (أطلقه مُقلِع آخر أثناء انتظار القفل)"
                 else
-                    echo "omniroute  : تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر 30ث"
+                    echo "omniroute  : تحذير — الخادم لا يرد بعد انتظار مُقلِع آخر 60ث"
                 fi
             fi
         fi

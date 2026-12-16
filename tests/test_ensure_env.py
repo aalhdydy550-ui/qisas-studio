@@ -859,13 +859,18 @@ class TestPermanentEnvFix20261201(unittest.TestCase):
         """سباق 2026-12-01: إطلاقا الحارس والخلفية معًا عطّلا
         الخادم ~دقيقتين (الثاني يُطلق بينما الأول ما زال يُهيَّأ
         والربط يظهر قبل جاهزية HTTP) — فالإقلاع الآن ينتظر
-        الصحة 30ث أولًا، ولا يُطلق ثانيًا إن كان شيء يستمع
-        على المنفذ أصلًا."""
+        الصحة حتى مهلة واضحة 60ث أولًا (omniroute_wait_health
+        بموعد نهائي — الحلقات القديمة seq 1 30 × (curl حتى 2ث
+        + نوم 1ث) كانت تنتظر حتى ~90ث)، ولا يُطلق ثانيًا إن
+        كان شيء يستمع على المنفذ أصلًا."""
         src = _read(GUARD)
+        self.assertIn("OMNIROUTE_HEALTH_WAIT_SECONDS=60", src)
+        self.assertIn("omniroute_wait_health() {", src)
+        self.assertNotIn("for i in $(seq 1 30)", src)
         block = src[src.index("إصلاح سريع متزامن: خادم OmniRoute المتوقف"):
                     src.index("تحذيرات متزامنة: سكربت حماية")]
         self.assertIn("Race-safe", block)
-        self.assertLess(block.index("for i in $(seq 1 30)"),
+        self.assertLess(block.index("omniroute_wait_health"),
                         block.index("serve --no-open --daemon"))
         self.assertLess(block.index("omniroute_bind_address"),
                         block.index("serve --no-open --daemon"))
@@ -903,18 +908,21 @@ class TestPermanentEnvFix20261201(unittest.TestCase):
 
     def test_server_start_is_race_safe_in_setup_env(self):
         """النمط نفسه في موقعي setup-env.sh: الكتلة المبكرة
-        وخطوة 10 — انتظار صحة 30ث أولًا ثم فحص الربط قبل أي
-        إطلاق ثانٍ."""
+        وخطوة 10 — انتظار صحة بمهلة واضحة 60ث أولًا
+        (omniroute_wait_health كما في ensure-env.sh، بلا حلقات
+        seq 1 30 القديمة) ثم فحص الربط قبل أي إطلاق ثانٍ."""
         src = _read(SETUP)
         self.assertEqual(src.count("Race-safe"), 2)
+        self.assertIn("omniroute_wait_health() {", src)
+        self.assertNotIn("for i in $(seq 1 30)", src)
         early = src[src.index("إقلاع مبكر لخادم OmniRoute"):
                     src.index("== 2) yt-dlp")]
-        self.assertLess(early.index("for i in $(seq 1 30)"),
+        self.assertLess(early.index("omniroute_wait_health"),
                         early.index("serve --no-open --daemon"))
         self.assertIn("لا يُطلق ثانٍ", early)
         step10 = src[src.index("== 10) خادم OmniRoute"):
                      src.index("== 11) gitleaks")]
-        self.assertLess(step10.index("for i in $(seq 1 30)"),
+        self.assertLess(step10.index("omniroute_wait_health"),
                         step10.index("serve --no-open --daemon"))
         self.assertIn("لا يُطلق ثانٍ", step10)
 

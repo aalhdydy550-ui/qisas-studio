@@ -152,7 +152,9 @@ _NOT_FOUND_PATTERNS = ("404", "not found", "model not found",
                        "غير موجود في ollama")
 _NETWORK_PATTERNS = ("timed out", "timeout", "connection",
                      "unreachable", "name resolution",
-                     "temporary failure", "timedout")
+                     "temporary failure", "timedout",
+                     "econnrefused", "fetch failed",
+                     "socket hang up")
 
 
 def classify_llm_error(text):
@@ -1027,6 +1029,154 @@ def _clean_cli_output(text):
     return "\n".join(kept)
 
 
+
+# ─── انتظار صحة OmniRoute بعد الإقلاع (2026-12-16) ───
+# نافذة الصمت بعد ريستارت الـVM ~دقيقة: الحارس يُقلع الخادم في
+# الخلفية والربط يظهر قبل جاهزية HTTP، فكان أول طلب يفشل فورًا
+# (اتصال مرفوض/مهلة) ويُهدر على البدائل رغم أن الخادم يوشك أن
+# يجهز. الحل انتظار صحي بمهلة واضحة لا إعادة محاولات عمياء:
+# - قبل أول استخدام: مسبار واحد؛ إن كان شيء يستمع ولا يرد بعد
+#   (إقلاع جارٍ) ننتظر الصحة حتى OMNIROUTE_HEALTH_WAIT_SECONDS
+#   ‏(75ث = نافذة الصمت المرصودة ~60ث + هامش). الاتصال المرفوض
+#   وحده لا يُنتظر قبل الاستخدام (قد لا يكون الخادم يُقلع أصلًا).
+# - عند فشل اتصال عابر (network فقط — لا 429 ولا أخطاء إعداد
+#   401/403/404 أبدًا): انتظار الصحة بالمهلة نفسها ثم إعادة
+#   المحاولة مرة واحدة إن صار الخادم سليمًا. إن بقي الاتصال
+#   مرفوضًا طوال OMNIROUTE_HEALTH_REFUSED_GRACE_SECONDS ‏(10ث)
+#   فالخادم لا يُقلع أصلًا — نستسلم سريعًا بلا إطالة، ولا نمدّ
+#   الانتظار للمهلة الكاملة إلا عند علامة إقلاع (مهلة مسبار أو
+#   HTTP 5xx من نقطة الصحة).
+# - base_url غير loopback: لا انتظار إطلاقًا (الانتظار لخادم
+#   محلي يُقلع بعد ريستارت، لا لبوابة بعيدة).
+OMNIROUTE_HEALTH_WAIT_SECONDS = 75.0
+OMNIROUTE_HEALTH_REFUSED_GRACE_SECONDS = 10.0
+OMNIROUTE_HEALTH_POLL_SECONDS = 1.0
+OMNIROUTE_HEALTH_PROBE_TIMEOUT_SECONDS = 2.0
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _is_loopback_base_url(base_url):
+    """هل base_url خادم محلي (loopback)؟"""
+    from urllib.parse import urlparse
+    try:
+        host = urlparse(base_url or "").hostname or ""
+    except ValueError:
+        return False
+    return host.lower() in _LOOPBACK_HOSTS
+
+
+def _probe_omniroute_health(base_url, timeout):
+    """مسبار صحة واحد: "ok"|"refused"|"booting"|"config".
+
+    ok = ‏/api/health رد 200؛ refused = لا شيء يستمع بعد؛
+    booting = شيء يستمع ولا يجهز (مهلة/قطع/HTTP 5xx)؛
+    config = رد HTTP غير 5xx (خدمة أخرى/إعداد خاطئ — الانتظار
+    لا يصلحه).
+    """
+    req = urllib.request.Request(
+        (base_url or "").rstrip("/") + "/api/health", method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return "ok" if resp.status == 200 else "config"
+    except urllib.error.HTTPError as e:
+        return "booting" if e.code >= 500 else "config"
+    except urllib.error.URLError as e:
+        reason = e.reason
+        if isinstance(reason, ConnectionRefusedError) or \
+                getattr(reason, "errno", None) == 111:
+            return "refused"
+        return "booting"
+    except (TimeoutError, ConnectionResetError, OSError):
+        return "booting"
+
+
+def wait_for_omniroute_health(
+        base_url, timeout=OMNIROUTE_HEALTH_WAIT_SECONDS,
+        refused_grace=OMNIROUTE_HEALTH_REFUSED_GRACE_SECONDS,
+        poll=OMNIROUTE_HEALTH_POLL_SECONDS, probe=None,
+        sleep=None, clock=None):
+    """انتظر صحة خادم OmniRoute المحلي حتى مهلة واضحة.
+
+    يرجع True إن صار سليمًا داخل المهلة. المهلة الكاملة
+    (timeout، افتراضيًا 75ث) تُستهلك فقط عند علامة إقلاع؛
+    والاتصال المرفوض المتواصل يُستسلم بعده refused_grace
+    ‏(10ث) لأن الخادم عندها لا يُقلع أصلًا. base_url غير
+    loopback يرجع True فورًا بلا أي مسبار. probe/sleep/clock
+    قابلة للحقن في الاختبارات.
+    """
+    if not _is_loopback_base_url(base_url):
+        return True
+    probe = probe or _probe_omniroute_health
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    if timeout <= 0:
+        return probe(base_url,
+                     OMNIROUTE_HEALTH_PROBE_TIMEOUT_SECONDS) == "ok"
+    start = clock()
+    deadline = start + timeout
+    refused_deadline = start + min(refused_grace, timeout)
+    saw_booting = False
+    while True:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False
+        status = probe(base_url, min(
+            OMNIROUTE_HEALTH_PROBE_TIMEOUT_SECONDS, remaining))
+        if status == "ok":
+            return True
+        if status == "config":
+            return False
+        if status == "booting":
+            saw_booting = True
+        now = clock()
+        limit = deadline if saw_booting else refused_deadline
+        if now >= limit:
+            return False
+        sleep(min(poll, limit - now))
+
+
+def _prewait_omniroute_health(base_url, health_wait):
+    """قبل أول استخدام: انتظر فقط إن كان الإقلاع جاريًا فعلًا.
+
+    مسبار واحد أولًا — سليم أو مرفوض أو إعداد خاطئ = لا انتظار
+    (المرفوض تعالجه إعادة المحاولة بعد فشل عابر، بمهلة الرفض
+    القصيرة)؛ وعلامة إقلاع = انتظار حتى health_wait.
+    """
+    if health_wait is None or health_wait <= 0:
+        return
+    if not _is_loopback_base_url(base_url):
+        return
+    status = _probe_omniroute_health(
+        base_url, OMNIROUTE_HEALTH_PROBE_TIMEOUT_SECONDS)
+    if status == "booting":
+        wait_for_omniroute_health(base_url, timeout=health_wait)
+
+
+def _call_with_health_retry(fn, base_url,
+                            health_wait=OMNIROUTE_HEALTH_WAIT_SECONDS):
+    """استدعاء OmniRoute مع انتظار صحة عند فشل اتصال عابر.
+
+    فشل network فقط (خادم يُقلع بعد ريستارت) ← انتظار الصحة
+    حتى health_wait ثم إعادة واحدة إن صار سليمًا. ‏429 وأخطاء
+    الإعداد (401/403/404) تُرفع فورًا بلا انتظار ولا إعادة —
+    الانتظار لا يصلح حصة ولا إعدادًا. وإن لم يصر سليمًا يُرفع
+    الخطأ الأصلي كما هو.
+    """
+    try:
+        return fn()
+    except OmniRouteError as e:
+        if classify_llm_error(str(e)) != "network":
+            raise
+        if health_wait is None or health_wait <= 0:
+            raise
+        if not _is_loopback_base_url(base_url):
+            raise
+        if not wait_for_omniroute_health(base_url,
+                                         timeout=health_wait):
+            raise
+        return fn()
+
+
 def chat_cli(model, prompt, system=None, max_tokens=200, temperature=0.7,
              timeout=180):
     """استدعاء واحد عبر `omniroute chat`. يرجع نص الرد.
@@ -1107,28 +1257,37 @@ def chat_http(base_url, model, prompt, system=None, max_tokens=200,
 
 
 def _omniroute_attempts(prompt, models, base_url, system,
-                        max_tokens, temperature):
+                        max_tokens, temperature,
+                        health_wait=OMNIROUTE_HEALTH_WAIT_SECONDS):
     """محاولات OmniRoute لموديلات: CLI لكل موديل ثم HTTP لكل
     موديل (إن وُجد مفتاح) — الترتيب القديم محفوظ."""
     attempts = []
     for m in models:
         attempts.append({"label": "%s عبر CLI" % m, "provider": m,
                          "via": "cli", "model": m,
-                         "fn": (lambda m=m: chat_cli(
-                             m, prompt, system, max_tokens,
-                             temperature))})
+                         "fn": (lambda m=m: _call_with_health_retry(
+                             lambda: chat_cli(
+                                 m, prompt, system, max_tokens,
+                                 temperature), base_url,
+                             health_wait=health_wait))})
     if os.environ.get("OMNIROUTE_API_KEY", "").strip():
         for m in models:
             attempts.append({"label": "%s عبر HTTP" % m,
                              "provider": m, "via": "http", "model": m,
-                             "fn": (lambda m=m: chat_http(
-                                 base_url, m, prompt, system,
-                                 max_tokens, temperature))})
+                             "fn": (lambda m=m:
+                                    _call_with_health_retry(
+                                        lambda: chat_http(
+                                            base_url, m, prompt,
+                                            system, max_tokens,
+                                            temperature),
+                                        base_url,
+                                        health_wait=health_wait))})
     return attempts
 
 
 def _provider_attempts(prompt, providers, base_url, system,
-                       max_tokens, temperature):
+                       max_tokens, temperature,
+                       health_wait=OMNIROUTE_HEALTH_WAIT_SECONDS):
     """محاولات سلسلة N-provider: كل مزود كاملًا بالترتيب
     (OmniRoute: CLI ثم HTTP؛ Gemini: المساعد الآمن؛
     Ollama: /api/chat المحلي — ساق أخيرة).
@@ -1160,7 +1319,7 @@ def _provider_attempts(prompt, providers, base_url, system,
         else:
             prov_attempts = _omniroute_attempts(
                 prompt, [model], base_url, system, max_tokens,
-                temperature)
+                temperature, health_wait=health_wait)
         if (prov or {}).get("free_rotation"):
             for att in prov_attempts:
                 att["rotate_on_quota"] = True
@@ -1173,7 +1332,8 @@ def chat_chain(prompt, providers, system=None, max_tokens=200,
                temperature=0.7, retries=1, retry_delay=5,
                base_url="http://localhost:20128", state=None,
                on_attempt=None, router_decider=None,
-               usage_kind="unattended", check_usage_caps=True):
+               usage_kind="unattended", check_usage_caps=True,
+               health_wait=OMNIROUTE_HEALTH_WAIT_SECONDS):
     """سلسلة بدائل LLM: يجرّب كل مزود بالترتيب حتى ينجح أحدها.
 
     providers: [{"kind": "omniroute"|"gemini"|"ollama", "model": ...}].
@@ -1203,8 +1363,13 @@ def chat_chain(prompt, providers, system=None, max_tokens=200,
         decider=router_decider)
     providers = _reorder_providers(providers, decision)
     _record_router_decision(state, decision)
+    if any(isinstance(p, dict)
+           and p.get("kind") not in ("gemini", "ollama")
+           for p in providers):
+        _prewait_omniroute_health(base_url, health_wait)
     attempts = _provider_attempts(prompt, providers, base_url, system,
-                                  max_tokens, temperature)
+                                  max_tokens, temperature,
+                                  health_wait=health_wait)
     return _run_attempts(prompt, attempts, retries, retry_delay,
                          state=state, on_attempt=on_attempt)
 
@@ -1245,13 +1410,17 @@ def chat(prompt, model, fallback_model=None, base_url="http://localhost:20128",
          system=None, max_tokens=200, temperature=0.7,
          retries=1, retry_delay=5, providers=None, state=None,
          on_attempt=None, router_decider=None,
-         usage_kind="unattended", check_usage_caps=True):
+         usage_kind="unattended", check_usage_caps=True,
+         health_wait=OMNIROUTE_HEALTH_WAIT_SECONDS):
     """يحاول CLI أولًا، ثم HTTP لو وُجد مفتاح، ثم الموديل البديل.
 
     كل محاولة تُعاد تلقائيًا `retries` مرة بفاصل انتظار متضاعف
     مع jitter (lib.retry_policy) قبل الانتقال للمحاولة التالية،
     حتى تتجاوز الانقطاعات العابرة بدل اللجوء فورًا للبديل.
-    أخطاء الإعداد (401/403/404) لا تُعاد أبدًا، وRetry-After
+    أخطاء الإعداد (401/403/404) لا تُعاد أبدًا، و429 لا يُنتظر
+    صحيًا؛ وفشل الاتصال العابر بعد إقلاع الخادم المحلي ينتظر
+    الصحة حتى health_wait (75ث افتراضيًا) ثم يُعاد مرة واحدة،
+    وRetry-After
     طويل لا يُنام داخل الكرون — يُسجَّل الفشل ويُعاد في كرون
     لاحق.
     يرجع (النص، المسار المستخدم، الموديل المستخدم).
@@ -1283,8 +1452,13 @@ def chat(prompt, model, fallback_model=None, base_url="http://localhost:20128",
             decider=router_decider)
         providers = _reorder_providers(providers, decision)
         _record_router_decision(state, decision)
+        if any(isinstance(p, dict)
+               and p.get("kind") not in ("gemini", "ollama")
+               for p in providers):
+            _prewait_omniroute_health(base_url, health_wait)
         attempts = _provider_attempts(prompt, providers, base_url,
-                                      system, max_tokens, temperature)
+                                      system, max_tokens, temperature,
+                                      health_wait=health_wait)
         return _run_attempts(prompt, attempts, retries, retry_delay,
                              state=state, on_attempt=on_attempt)
     models = []
@@ -1295,7 +1469,9 @@ def chat(prompt, model, fallback_model=None, base_url="http://localhost:20128",
                             decider=router_decider)
     models = _reorder_models(models, decision)
     _record_router_decision(state, decision)
+    _prewait_omniroute_health(base_url, health_wait)
     attempts = _omniroute_attempts(prompt, models, base_url, system,
-                                   max_tokens, temperature)
+                                   max_tokens, temperature,
+                                   health_wait=health_wait)
     return _run_attempts(prompt, attempts, retries, retry_delay,
                          state=state, on_attempt=on_attempt)

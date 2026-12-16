@@ -245,7 +245,14 @@ class TestCheckRules(unittest.TestCase):
         self.assertFalse(check_lib.eval_duration(49.9, False)[0])
         self.assertFalse(check_lib.eval_duration(60.1, False)[0])
         self.assertTrue(check_lib.eval_duration(600, True)[0])
-        self.assertFalse(check_lib.eval_duration(300, True)[0])
+        # الأفقي الطويل الفعلي ~4:40–6:35 (279.9–395.4ث، قياس
+        # ffprobe 2026-12-16) — نطاق القبول 240–720ث لا الهدف
+        # 480–720ث؛ فـ300ث صارت مقبولة بعدما كانت مرفوضة.
+        self.assertTrue(check_lib.eval_duration(280, True)[0])
+        self.assertTrue(check_lib.eval_duration(300, True)[0])
+        self.assertTrue(check_lib.eval_duration(240, True)[0])
+        self.assertFalse(check_lib.eval_duration(239.9, True)[0])
+        self.assertTrue(check_lib.eval_duration(720, True)[0])
         self.assertFalse(check_lib.eval_duration(721, True)[0])
         # الشورت المقطوع من فيديو طويل: 60–100ث (cut_mode).
         self.assertTrue(check_lib.eval_duration(60, False, True)[0])
