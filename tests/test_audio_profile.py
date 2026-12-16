@@ -9,7 +9,6 @@ wav اصطناعي (نغمة 440Hz ‏3ث + صمت 1ث + نغمة 2ث): 6 سلا
 وعبارة في الجزء الصاخب مؤكَّدة وفي الصامت لا؛ وملف مفقود
 يرفع AudioProfileError؛ وحفظ/تحميل ذهابًا وإيابًا.
 """
-import json
 import os
 import shutil
 import subprocess

@@ -10,7 +10,6 @@ audio_type/settings/audio.kind)؛ وقاعدة «الصوت النظيف فقط�
 math) بلا ffmpeg؛ وفحص الصمت/المستوى يحتاج ffmpeg في PATH
 (يتخطى عند غيابه كما في test_audio_profile.py).
 """
-import json
 import math
 import os
 import shutil

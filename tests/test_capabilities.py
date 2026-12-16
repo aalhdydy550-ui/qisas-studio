@@ -16,7 +16,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import capabilities
 from lib.capabilities import (
     check_commands,
     get_capability,

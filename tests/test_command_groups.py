@@ -10,7 +10,6 @@
 الأربع + أوامر الميتا، ونسخ منه بحذف أوامر عمدًا لفحص
 الاكتشاف عبر المخطط.
 """
-import copy
 import os
 import sys
 import unittest

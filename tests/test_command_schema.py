@@ -20,7 +20,6 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lib import cli_output
-from lib import command_schema
 from lib.command_schema import export_schema, schema_to_json
 
 VERSION = "0.1.63"

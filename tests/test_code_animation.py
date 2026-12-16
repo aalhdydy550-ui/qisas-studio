@@ -9,7 +9,6 @@
 """
 import hashlib
 import io
-import math
 import os
 import sys
 import tempfile

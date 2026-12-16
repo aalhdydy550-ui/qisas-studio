@@ -14,13 +14,11 @@
 """
 import datetime
 import io
-import json
 import os
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
-from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

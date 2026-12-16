@@ -337,7 +337,7 @@ class TestReadAndDraft(ApprovalTestBase):
 
 class TestConfigFile(ApprovalTestBase):
     def test_config_saved_atomic_0600(self):
-        gate = self._gate("auto")
+        self._gate("auto")
         path = os.path.join(self.td, "approval.json")
         self.assertTrue(os.path.isfile(path))
         mode = stat.S_IMODE(os.stat(path).st_mode)

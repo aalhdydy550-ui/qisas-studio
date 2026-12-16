@@ -328,7 +328,7 @@ class TestFlowDbAndJobs(unittest.TestCase):
 
     def test_start_job_idempotent_resume(self):
         with tempfile.TemporaryDirectory() as td:
-            job_id = job_registry.start_job(
+            job_registry.start_job(
                 "video", {"prompt": "س", "duration_seconds": 8},
                 runs_dir=td, job_id="job-fixed-1")
             job_registry.update_generation(

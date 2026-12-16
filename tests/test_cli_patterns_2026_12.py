@@ -309,7 +309,7 @@ class TestDoctorCoverage(unittest.TestCase):
 
     def test_fast_mode_skips_only_slow_warn_checks(self):
         # بوابة العتاد (W5، جولة أنماط Mimvox): 35 − فحصان بطيئان = 33 في الوضع السريع — تغيير مقصود.
-        checks = _fast_run_checks({})
+        _fast_run_checks({})
         fast = doctor.run_checks({}, fast=True)
         self.assertEqual(len(fast), 33)
         names = [c["name"] for c in fast]

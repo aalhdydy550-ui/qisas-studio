@@ -19,7 +19,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import compact_tools
 from lib.compact_tools import (
     DEFAULT_CORE,
     UnknownToolError,

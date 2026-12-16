@@ -16,7 +16,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import content_optimizer
 from lib.content_optimizer import format_report, optimize_content, to_json
 
 # جملة أساس بلا كلمة مفتاحية: 12 كلمة بالضبط.

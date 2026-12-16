@@ -147,7 +147,7 @@ class TestLimits(unittest.TestCase):
 class TestDueAndConsume(unittest.TestCase):
     def test_overdue_runs_once_then_consumed(self):
         with tempfile.TemporaryDirectory() as runs_dir:
-            rec = check_back.add_check_back(
+            check_back.add_check_back(
                 runs_dir, "run-1", "worker-a", _due_in(-5))
             due = check_back.due_check_backs(runs_dir)
             self.assertEqual(len(due), 1)

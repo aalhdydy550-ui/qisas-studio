@@ -8,7 +8,6 @@
 منه يدويًا عبر `studio.py run --demo` (انظر README).
 """
 import io
-import json
 import os
 from pathlib import Path
 import sys

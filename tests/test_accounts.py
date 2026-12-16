@@ -8,14 +8,12 @@ facebook-cli يُستبدل بمحاكاة؛ وتوكن يوتيوب ملف مؤ
 إنشاء مضبوط (os.utime)؛ ورصيد Veo من إعداد مؤقت.
 """
 import datetime
-import io
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
