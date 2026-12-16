@@ -93,7 +93,7 @@ snapshot with restore test.
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **7009/7009 automated tests green** (v0.2.1) and CI on GitHub.
+- **7027/7027 automated tests green** (current tree, unreleased after v0.2.1) and CI on GitHub.
   `doctor` runs 40 checks; on a fresh machine expect honest
   FAIL/warn lines naming
   each missing tool until `setup.sh` installs it. That is the point:
@@ -186,7 +186,7 @@ python3 studio.py run --story anza --project anza-part1 \
 
 ### Discovering commands
 
-The tool has **203 top-level commands**; these three reveal the map:
+The tool has **204 top-level commands**; these three reveal the map:
 
 | Command | What it does |
 |---|---|
@@ -233,7 +233,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 7009 automated tests (standard library only)
+├── tests/               # 7027 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -485,7 +485,8 @@ does not change the license: personal use stays free.
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) — latest: **0.2.1 (2026-12-14)**.
+See [CHANGELOG.md](CHANGELOG.md) — latest: **0.2.1 (2026-12-14)**;
+the counts above are the unreleased tree after it.
 
 - **0.1.70** — CI-fix round: the two red CI tests on v0.1.69 fixed
   from the root (`schema` is now a read-only command; a
@@ -520,6 +521,6 @@ See [CHANGELOG.md](CHANGELOG.md) — latest: **0.2.1 (2026-12-14)**.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **7009/7009**; `doctor` 40 checks (a fresh
-machine reports its missing tools instead of passing them). The tool has **203
+Full test suite **7027/7027**; `doctor` 40 checks (a fresh
+machine reports its missing tools instead of passing them). The tool has **204
 top-level commands** (verified with `python3 studio.py --help`).

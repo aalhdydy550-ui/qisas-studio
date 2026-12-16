@@ -320,9 +320,10 @@ def rules_for(numbers):
         return "latest: **%s (%s)**" % (version, date or old_date)
 
     readme_en_status_block = (
-        "\n## Current status (v%s)\n"
+        "\n## Current status (unreleased, after v%s)\n"
         "\n"
-        "- Version: **%s**\n"
+        "- Latest release: **%s**; counts below are the "
+        "unreleased tree after it\n"
         "- Commands: %d top-level commands\n"
         "- Automated tests: **%d/%d green**\n"
         "- Doctor: **%d** checks (pass/warn/fail reported "
@@ -333,8 +334,10 @@ def rules_for(numbers):
     return {
         "README.md": [
             ("عدد الاختبارات الأخضر (سطر الجودة)",
-             re.compile(r"\*\*\d+/\d+ automated tests green\*\* \(v[0-9.]+\)"),
-             "**%d/%d automated tests green** (v%s)" % (total, total, version)),
+             re.compile(r"\*\*\d+/\d+ automated tests green\*\* "
+                        r"\(current tree, unreleased after v[0-9.]+\)"),
+             "**%d/%d automated tests green** (current tree, "
+             "unreleased after v%s)" % (total, total, version)),
             ("عدد الاختبارات الأخضر (الخلاصة)",
              re.compile(r"(Full test suite \*\*)\d+/\d+(\*\*)"),
              lambda m: "%s%d/%d%s" % (m.group(1), total, total,
@@ -357,8 +360,10 @@ def rules_for(numbers):
         ],
         "README-AR.md": [
             ("عدد الاختبارات الآلية الناجحة",
-             re.compile(r"\d+ اختبارًا آليًا ناجحًا \(v[0-9.]+\)"),
-             "%d اختبارًا آليًا ناجحًا (v%s)" % (total, version)),
+             re.compile(r"\d+ اختبارًا آليًا ناجحًا \(الشجرة الحالية، "
+                        r"غير مُصدرة بعد v[0-9.]+\)"),
+             "%d اختبارًا آليًا ناجحًا (الشجرة الحالية، غير مُصدرة "
+             "بعد v%s)" % (total, version)),
             # أنماط مثبّتة على سياق «الحالي» حرفيًا: النمط العام
             # (\d+ أمرًا) كان سيعيد كتابة أي رقم تاريخي يطابقه.
             ("عدد الأوامر",
@@ -376,12 +381,13 @@ def rules_for(numbers):
         ],
         "README_EN.md": [
             ("قسم «الحالة الحالية» (يُدرج إن غاب)",
-             re.compile(r"## Current status \(v[0-9.]+\)"),
-             "## Current status (v%s)" % version,
+             re.compile(r"## Current status \(unreleased, after "
+                        r"v[0-9.]+\)"),
+             "## Current status (unreleased, after v%s)" % version,
              re.compile(r"^the three tools and does not modify them\.$"),
              readme_en_status_block),
             ("النسخة في سطر الحالة الحالية",
-             re.compile(r"(- Version: \*\*)[0-9.]+(\*\*)"),
+             re.compile(r"(- Latest release: \*\*)[0-9.]+(\*\*)"),
              lambda m: "%s%s%s" % (m.group(1), version, m.group(2))),
             ("عدد الأوامر العلوية",
              re.compile(r"(- Commands: )\d+( top-level commands)"),
