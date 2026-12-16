@@ -884,7 +884,8 @@ def _is_readonly_invocation(args):
         return getattr(args, "action", None) != "project" or not getattr(args, "out", "")
     if args.cmd == "take-kit":
         return True  # خطة/فحص محلي قراءة فقط
-    if args.cmd in ("pipeline-kit", "defense-kit"):
+    if args.cmd in ("pipeline-kit", "defense-kit", "foss-kit",
+                    "saas-kit", "opencode-kit"):
         return True  # خطة/تدقيق محلي قراءة فقط
     if args.cmd == "research-kit":
         return getattr(args, "action", None) in (
@@ -12424,6 +12425,36 @@ def cmd_defense_kit(args, out):
     return _emit_ok(out, result, human=_dk._human(result))
 
 
+def cmd_foss_kit(args, out):
+    """عدّة اكتشاف برامج مفتوحة المصدر أصلية: بطاقة/بوابة/بحث/تثبيت آمن."""
+    from lib import foss_kit as _fk
+    try:
+        result = _fk.dispatch(args)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=_fk._human(result))
+
+
+def cmd_saas_kit(args, out):
+    """عدّة SaaS أصلية: خطة MVP/طبقة مجانية/تحقق/إطلاق/تسعير."""
+    from lib import saas_kit as _sk
+    try:
+        result = _sk.dispatch(args)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=_sk._human(result))
+
+
+def cmd_opencode_kit(args, out):
+    """عدّة وكيل برمجة محلي أصلية: نماذج مجانية/جلسة/أذونات/مهمة."""
+    from lib import opencode_kit as _ok
+    try:
+        result = _ok.dispatch(args)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=_ok._human(result))
+
+
 def cmd_web_design_kit(args, out):
     """تدقيق تصميم محلي واستخراج ويب مرن من HTML جاهز."""
     from lib import web_design_kit as _wk
@@ -16005,6 +16036,12 @@ def main():
     _pipeline_kit.register(sub)
     from lib import defense_kit as _defense_kit
     _defense_kit.register(sub)
+    from lib import foss_kit as _foss_kit
+    _foss_kit.register(sub)
+    from lib import saas_kit as _saas_kit
+    _saas_kit.register(sub)
+    from lib import opencode_kit as _opencode_kit
+    _opencode_kit.register(sub)
     p = sub.add_parser(
         "web-design-kit",
         help="تدقيق تصميم/إمكانية وصول محلي (تباين WCAG محسوب، "
@@ -16664,6 +16701,12 @@ def main():
         return cmd_pipeline_kit(args, _out)
     if args.cmd == "defense-kit":
         return cmd_defense_kit(args, _out)
+    if args.cmd == "foss-kit":
+        return cmd_foss_kit(args, _out)
+    if args.cmd == "saas-kit":
+        return cmd_saas_kit(args, _out)
+    if args.cmd == "opencode-kit":
+        return cmd_opencode_kit(args, _out)
     if args.cmd == "web-design-kit":
         return cmd_web_design_kit(args, _out)
     if args.cmd == "persona-video-kit":
