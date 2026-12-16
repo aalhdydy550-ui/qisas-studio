@@ -56,8 +56,9 @@ jobs:
         run: python -m lib.dep_audit
       - name: Run tests
         # أمر التشغيل المحلي الموثق الأخضر (جولة v0.1.42/AGENTS):
-        # `env -u PYTHONNOUSERSITE` يمنع بايثون من رؤية حزم
-        # ~/.local القديمة (Pillow النظامي 10.2.0 بلا
+        # `env -u PYTHONNOUSERSITE` يعيد رؤية حزم ~/.local
+        # (بيئة الوكيل تضبط PYTHONNOUSERSITE=1 فيخفيها ويرجع
+        # بايثون إلى Pillow النظامي 10.2.0 بلا
         # get_flattened_data)، وSTUDIO_ENV_RESTORED=1 يمنع
         # studio.py من إعادة تشغيل سكربت استعادة البيئة أثناء
         # الاختبارات — بلا هذين المتغيرين كان التشغيل المحلي
