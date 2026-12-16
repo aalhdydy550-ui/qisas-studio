@@ -13,7 +13,6 @@ CLI المباشرة عبر دوال cmd_* (بلا عملية فرعية إلا 
 الملف (بيئة CI عارية) — فالصوت خيار موثَّق لا ملف مفروض.
 """
 import contextlib
-import copy
 import io
 import json
 import os

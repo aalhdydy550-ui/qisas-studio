@@ -12,7 +12,6 @@ tests.test_run_log -v` من ~/workspace/studio/. بلا شبكة وبلا
 """
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest

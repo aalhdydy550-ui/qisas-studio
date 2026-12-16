@@ -14,7 +14,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import page_analyze
 from lib.page_analyze import (
     analyze_page,
     format_report,

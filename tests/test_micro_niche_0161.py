@@ -16,7 +16,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import micro_niche
 from lib.micro_niche import (
     UNMEASURED,
     VERDICT_CROWDED,

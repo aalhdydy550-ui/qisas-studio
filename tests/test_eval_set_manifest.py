@@ -5,7 +5,6 @@
 """اختبارات مجموعة التقييم الثابتة والبيان — جولة v0.1.37
 (مقترحا tinker رقما 5 و2).
 """
-import json
 import os
 import shutil
 import subprocess

@@ -14,7 +14,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import failure_drill
 from lib.failure_drill import DrillError, list_drills, run_all_drills, run_drill
 
 

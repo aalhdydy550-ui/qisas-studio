@@ -14,11 +14,10 @@ import json
 import os
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import reliability_report
 from lib.reliability_report import build_reliability_report
 
 

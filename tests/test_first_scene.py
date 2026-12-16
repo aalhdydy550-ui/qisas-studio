@@ -20,7 +20,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import studio
 from lib import first_scene
-from lib import openmontage_stage
 
 QUEUE_TEXT = """# طابور قصص
 

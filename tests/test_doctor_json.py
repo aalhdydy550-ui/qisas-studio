@@ -10,7 +10,6 @@
 الأساسية تُتحقق أنها ما زالت 27 في run_checks + فحص
 الترخيص، وخضراء في بيئة محاكاة كاملة.
 """
-import io
 import os
 from pathlib import Path
 import sys

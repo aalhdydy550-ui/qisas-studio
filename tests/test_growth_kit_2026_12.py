@@ -3,7 +3,6 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """اختبارات growth-kit: مقترحات جمهور، مصغرات A/B، سلاسل."""
-import json
 import os
 import pathlib
 import tempfile

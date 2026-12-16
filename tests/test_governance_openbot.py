@@ -2,7 +2,6 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """اختبارات حوكمة open.bot المحلية (2026-12-13)."""
-import json
 import os
 import tempfile
 import unittest

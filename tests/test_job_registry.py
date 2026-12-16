@@ -8,7 +8,6 @@
 كل الكتابة في مجلدات مؤقتة — لا يُمس سجل runs/ الحقيقي.
 بلا أي شبكة.
 """
-import json
 import os
 import sys
 import tempfile
@@ -200,7 +199,7 @@ class TestListJobs(unittest.TestCase):
 
 class TestFormatJobs(unittest.TestCase):
     def test_format_empty(self):
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory():
             self.assertIn("لا مهام",
                           job_registry.format_jobs([]))
 
@@ -318,7 +317,7 @@ class TestDeliverySourceAndFlag(unittest.TestCase):
     def test_flag_and_list_filters(self):
         with tempfile.TemporaryDirectory() as td:
             a = job_registry.register_delivery(td, SRC, title="أ")
-            b = job_registry.register_delivery(td, SRC, title="ب")
+            job_registry.register_delivery(td, SRC, title="ب")
             flagged = job_registry.flag_delivery(td, a["id"])
             self.assertTrue(flagged["flagged"])
             self.assertEqual(

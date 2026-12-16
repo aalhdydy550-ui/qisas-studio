@@ -10,7 +10,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import retention_read
 from lib.retention_read import RetentionError, format_report, read_retention
 
 
