@@ -54,7 +54,7 @@ class TestGroupsDefinition(unittest.TestCase):
                          ["ai", "audio", "growth", "meta", "publish",
                           "reliability", "team", "video"])
         flat = [c for members in GROUPS.values() for c in members]
-        self.assertEqual(len(flat), 203)
+        self.assertEqual(len(flat), 205)
 
     def test_video_group_starts_with_core_commands(self):
         self.assertEqual(GROUPS["video"][:10],
@@ -196,7 +196,7 @@ class TestExperimentalHiddenByDefaultView(unittest.TestCase):
     def test_full_coverage_unchanged_by_default(self):
         groups = list_groups(self.schema)
         flat = [c for members in groups.values() for c in members]
-        self.assertEqual(len(flat), 203)
+        self.assertEqual(len(flat), 205)
         self.assertEqual(len(flat), len(set(flat)))
         for cmd in command_groups.EXPERIMENTAL:
             self.assertIn(cmd, flat)
@@ -205,7 +205,7 @@ class TestExperimentalHiddenByDefaultView(unittest.TestCase):
         groups = list_groups(self.schema,
                              include_experimental=False)
         flat = [c for members in groups.values() for c in members]
-        self.assertEqual(len(flat), 203 - 6)
+        self.assertEqual(len(flat), 205 - 6)
         for cmd in command_groups.EXPERIMENTAL:
             self.assertNotIn(cmd, flat)
         # لا أمر آخر نقص: الفرق هو الستة بالضبط.

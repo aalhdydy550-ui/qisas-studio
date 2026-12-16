@@ -882,6 +882,8 @@ def _is_readonly_invocation(args):
         return True  # خطة/بوابات محلية قراءة فقط بلا رندر
     if args.cmd == "remake-kit":
         return getattr(args, "action", None) != "project" or not getattr(args, "out", "")
+    if args.cmd == "take-kit":
+        return True  # خطة/فحص محلي قراءة فقط
     if args.cmd == "research-kit":
         return getattr(args, "action", None) in (
             "plan", "verify", "show", "social-plan")
@@ -12390,6 +12392,16 @@ def cmd_remake_kit(args, out):
     return _emit_ok(out, result, human=_rk._human(result))
 
 
+def cmd_take_kit(args, out):
+    """عدّة لقطات وحزمة تسليم أصلية: جلسة/قصّ/مزامنة/تسليم/مراجعة."""
+    from lib import take_kit as _tk
+    try:
+        result = _tk.dispatch(args)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=_tk._human(result))
+
+
 def cmd_web_design_kit(args, out):
     """تدقيق تصميم محلي واستخراج ويب مرن من HTML جاهز."""
     from lib import web_design_kit as _wk
@@ -15965,6 +15977,8 @@ def main():
     _visual_plan.register(sub)
     from lib import remake_kit as _remake_kit
     _remake_kit.register(sub)
+    from lib import take_kit as _take_kit
+    _take_kit.register(sub)
     p = sub.add_parser(
         "web-design-kit",
         help="تدقيق تصميم/إمكانية وصول محلي (تباين WCAG محسوب، "
@@ -16618,6 +16632,8 @@ def main():
         return cmd_visual_plan(args, _out)
     if args.cmd == "remake-kit":
         return cmd_remake_kit(args, _out)
+    if args.cmd == "take-kit":
+        return cmd_take_kit(args, _out)
     if args.cmd == "web-design-kit":
         return cmd_web_design_kit(args, _out)
     if args.cmd == "persona-video-kit":
