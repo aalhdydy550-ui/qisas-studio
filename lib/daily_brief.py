@@ -342,6 +342,10 @@ def build_brief_from_runs(runs_dir, date=None, now=None):
       أحدث أيام النشاط موسومة بتاريخها بدل الفراغ.
     - needs_you: «جارٍ» العالقة بعد المهلة + الفاشلة/
       المتعطلة الحديثة (آخر 3 أيام) — ما يحتاج قرار مالك.
+      فشلٌ تلاه نجاح أحدث لنفس التشغيل (إعادة/استئناف بعد
+      ريستارت) مُستعادٌ فلا يُنبَّه عنه — كان تنبيه long-video
+      المنقطع 13 ديسمبر يتكرر 3 أيام رغم نجاح إعادة الليلة
+      نفسها ونجاحي 14 و15 ديسمبر.
     - routines: وقوعات سجل الروتينات لليوم المعروض.
     - important_emails: بلا مصدر محلي — تبقى فارغة صراحة.
     قراءة فقط؛ التسليم/الحالة كما هما (deliver_brief).
@@ -374,7 +378,17 @@ def build_brief_from_runs(runs_dir, date=None, now=None):
             "source": "logs",
         })
     needs_you = []
+    # entries الأحدث أولًا: نجاحٌ يُرى قبل فشلٍ أقدم لنفس
+    # (kind, title) يعني أن الفشل استُعيد بإعادة/استئناف.
+    recovered = {}
     for entry in entries:
+        key = (entry.get("kind"), entry.get("title"))
+        if entry.get("status") == "ناجح":
+            recovered.setdefault(key, entry.get("date") or "")
+            continue
+        if key in recovered and \
+                recovered[key] > (entry.get("date") or ""):
+            continue
         if entry.get("stale"):
             needs_you.append({
                 "id": "stale-%s" % (entry.get("run_id")

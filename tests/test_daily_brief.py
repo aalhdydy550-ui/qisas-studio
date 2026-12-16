@@ -187,5 +187,47 @@ class TestDismissOwnership(unittest.TestCase):
             self.assertIn(row_id, state["last_dismissals"])
 
 
+class TestRecoveredFailureNotAlerted(unittest.TestCase):
+    """فشل تلاه نجاح أحدث لنفس التشغيل لا يدخل «يحتاجك»."""
+
+    def _runs(self, records):
+        tmp = tempfile.mkdtemp()
+        for name, record in records:
+            with open(os.path.join(tmp, name), "w",
+                      encoding="utf-8") as fh:
+                json.dump(record, fh)
+        return tmp
+
+    def _record(self, run_id, status, started):
+        return {"run_id": run_id, "command": "long-video",
+                "status": status, "started_at": started,
+                "settings": {"story": "long-video"},
+                "error": "انقطع التشغيل (boot-changed: ريستارت VM)"}
+
+    def test_crashed_then_success_same_evening_is_silent(self):
+        runs = self._runs([
+            ("run-20261213-180704-long-video.json", self._record(
+                "long-video-20261213-180704", "crashed",
+                "2026-12-13T20:07:04+02:00")),
+            ("run-20261213-181542-long-video.json", self._record(
+                "long-video-20261213-181542", "done",
+                "2026-12-13T20:15:42+02:00")),
+        ])
+        brief = daily_brief.build_brief_from_runs(
+            runs, date="2026-12-16")
+        self.assertEqual(brief["sections"]["needs_you"], [])
+
+    def test_unrecovered_crash_still_alerts(self):
+        runs = self._runs([
+            ("run-20261215-180622-long-video.json", self._record(
+                "long-video-20261215-180622", "crashed",
+                "2026-12-15T20:06:22+02:00")),
+        ])
+        brief = daily_brief.build_brief_from_runs(
+            runs, date="2026-12-16")
+        self.assertEqual(
+            len(brief["sections"]["needs_you"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

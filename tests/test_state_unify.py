@@ -180,8 +180,11 @@ class TestBriefFromRuns(unittest.TestCase):
             runs = Path(td) / "runs"
             runs.mkdir()
             _record(runs, "r1", "done", "2026-12-13T20:15:42+02:00")
+            # عالق غير مستعاد: أمر مختلف لم ينجح بعده (نجاح نفس
+            # الأمر لاحقًا يكتم التنبيه — مغطى في test_daily_brief).
             _record(runs, "r2", "running",
-                    "2026-12-13T20:07:04+02:00")
+                    "2026-12-13T20:07:04+02:00",
+                    command="other-job")
             brief = daily_brief.build_brief_from_runs(
                 str(runs), date="2026-12-13", now=NOW)
             self.assertFalse(daily_brief.is_empty(brief))
