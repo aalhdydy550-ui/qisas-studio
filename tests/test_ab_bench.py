@@ -33,11 +33,34 @@ def _fast_fn(text):
     return fn
 
 
+def _scripted_clock(runs, a_secs=0.005, b_secs=0.03):
+    """ساعة perf_counter مكتوبة سلفًا: أ أسرع من ب حتميًا.
+
+    حكم الفائز بالتوقيت الحقيقي (sleep 5ms مقابل 30ms) انقلب
+    تحت حمل عدّاء CI ففشل الاختبار رغم سلامة الكود — فأي
+    اختبار يحسم فائزًا يُثبّت زمنه كما في اختبار التعادل.
+    """
+    ticks = []
+    now = 0.0
+    for _ in range(runs):
+        ticks.append(now)
+        now += a_secs
+        ticks.append(now)
+        ticks.append(now)
+        now += b_secs
+        ticks.append(now)
+    it = iter(ticks)
+    return lambda: next(it)
+
+
 class TestBenchInterleaved(unittest.TestCase):
     def test_matching_outputs(self):
-        result = ab.bench_interleaved(
-            _fast_fn("سطر أول\nسطر ثانٍ"),
-            _slow_fn("سطر أول\nسطر ثانٍ"), runs=3)
+        from unittest import mock
+        with mock.patch("time.perf_counter",
+                        side_effect=_scripted_clock(3)):
+            result = ab.bench_interleaved(
+                lambda: "سطر أول\nسطر ثانٍ",
+                lambda: "سطر أول\nسطر ثانٍ", runs=3)
         self.assertEqual(result["runs"], 3)
         for side in ("a", "b"):
             self.assertEqual(len(result[side]["times"]), 3)
@@ -137,9 +160,12 @@ class TestBenchInterleaved(unittest.TestCase):
 
 class TestFormatBench(unittest.TestCase):
     def test_matching_outputs_summary(self):
-        result = ab.bench_interleaved(
-            _fast_fn("سطر أول\nسطر ثانٍ"),
-            _slow_fn("سطر أول\nسطر ثانٍ"), runs=2)
+        from unittest import mock
+        with mock.patch("time.perf_counter",
+                        side_effect=_scripted_clock(2)):
+            result = ab.bench_interleaved(
+                lambda: "سطر أول\nسطر ثانٍ",
+                lambda: "سطر أول\nسطر ثانٍ", runs=2)
         text = ab.format_bench(result)
         self.assertIn("الوسيط", text)
         self.assertIn("الانحراف المعياري", text)
