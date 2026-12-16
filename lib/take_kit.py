@@ -28,7 +28,6 @@ Windows 10/11 يُنزَّل من الإنترنت، بترخيص MIT مع عل�
   كلمة، أعلام تفريغ مشبوهة، وفحص هوامش قبل الاعتماد.
 """
 import json
-import os
 
 CARD = {
     "sources": ["palash-alt/youtube-ai-video-editing-system "

@@ -13,7 +13,7 @@ the three tools and does not modify them.
 - Latest release: **0.2.1** (2026-12-14); counts below are the
   unreleased tree after it
 - Commands: 205 top-level commands
-- Automated tests: **7040/7040 green**
+- Automated tests: **7059/7059 green**
 - Doctor: **40** checks (pass/warn/fail reported honestly)
 
 ## Recent rounds
