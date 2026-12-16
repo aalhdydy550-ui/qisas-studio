@@ -4,9 +4,17 @@
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """بوابة ما قبل الدفع — شغّلها قبل كل push-files (AGENTS.md §9).
 
-بلا وسيطات: تفحص الملفات المعدّلة منذ علامة آخر دفع وتشغّل
-مجموعات الاختبار المتأثرة + عدّ الأوامر + الترخيص + help-ar.
-أي فشل = خروج 1 ولا دفع. بعد دفع ناجح متحقق: ``--mark``.
+بلا وسيطات: تقارن بصمة blob لكل ملف محلي ضد البعيد نفسه على
+GitHub (لا علامة آخر دفع وحدها — درس 2026-12-16: العلامة قفزت
+فوق ملفين فقالت البوابة «0 معدلة» كذبًا) وتشغّل مجموعات
+الاختبار المتأثرة + عدّ الأوامر + الترخيص + help-ar.
+تعذر الوصول للبعيد = فشل مغلق «لم يُتحقق من البعيد»، لا صفر
+مدّعى؛ التجاوز الصريح الوحيد --allow-unverified-remote.
+بصمات البعيد تُكاش 15 دقيقة فالتشغيلات المتقاربة لا تنادي
+GitHub، وعند 429 تهدئة محفوظة متصاعدة بلا محاولات متقاربة
+(--refresh-remote يجبر إعادة جلب ولا يتجاوز التهدئة).
+أي فشل اختبار = خروج 1 ولا دفع. بعد دفع ناجح متحقق: ``--mark``
+(ويبطل الكاش لأن البعيد تغيّر).
 """
 import argparse
 import os
@@ -19,6 +27,68 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
 from lib import pre_push_gate as gate
 
 
+def _print_remote_report(resolved):
+    report = resolved["report"]
+    if resolved.get("remote_source") == "cache":
+        print("تحقق من البعيد: نعم — من كاش بصمات عمره %d "
+              "دقيقة (بلا نداءات GitHub؛ --refresh-remote "
+              "لإعادة الجلب)."
+              % int(resolved["remote_cache_age_seconds"] // 60))
+    else:
+        print("تحقق من البعيد: نعم — بصمات blob قورنت "
+              "بالبعيد نفسه (جلب حي).")
+    print("  متطابقة مع البعيد: %d" % report["identical"])
+    print("  مختلفة عن البعيد: %d" % len(report["changed"]))
+    for rel in report["changed"]:
+        print("    ~ %s" % rel)
+    print("  جديدة محليًا (غائبة عن البعيد): %d"
+          % len(report["new"]))
+    for rel in report["new"]:
+        print("    + %s" % rel)
+    if report["missing_locally"]:
+        print("  تحذير: موجودة بالبعيد وغائبة محليًا: %d "
+              "(push-files لا يحذف — راجعها يدويًا)"
+              % len(report["missing_locally"]))
+        for rel in report["missing_locally"]:
+            print("    - %s" % rel)
+    if resolved["marker_missed"]:
+        print("تحذير عمى العلامة: %d ملفًا مختلفًا عن البعيد "
+              "لم تلتقطه علامة آخر دفع — لولا مقارنة البعيد "
+              "لضاع من الدفعة:" % len(resolved["marker_missed"]))
+        for rel in resolved["marker_missed"]:
+            print("    ! %s" % rel)
+
+
+def _annotate_files(root, changed, owner, repo,
+                    refresh_remote=False):
+    """علّق على قائمة --files الصريحة بحالة كل ملف ضد البعيد."""
+    try:
+        remote, info = gate.fetch_remote_shas_info(
+            owner, repo, refresh=refresh_remote)
+    except gate.PrePushGateError as exc:
+        print("تحذير: لم يُتحقق من البعيد (%s/%s): %s — القائمة "
+              "الصريحة تُفحص اختباريًا فقط، ولا ادعاء أنها "
+              "كل المعدّلات." % (owner, repo, exc))
+        return
+    if info["source"] == "cache":
+        print("حالة البعيد من كاش بصمات عمره %d دقيقة "
+              "(بلا نداءات GitHub)."
+              % int(info["cache_age_seconds"] // 60))
+    for rel in changed:
+        posix = rel.replace(os.sep, "/")
+        full = os.path.join(root, rel)
+        if posix not in remote:
+            print("  + %s (جديد — غائب عن البعيد)" % rel)
+        elif not os.path.lexists(full):
+            print("  - %s (غائب محليًا — push-files لا يحذف)"
+                  % rel)
+        elif gate.local_blob_sha(full) == remote[posix]:
+            print("  = %s (متطابق مع البعيد — دفعه بلا أثر)"
+                  % rel)
+        else:
+            print("  ~ %s (مختلف عن البعيد)" % rel)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="بوابة اختبار ما قبل الدفع")
@@ -26,11 +96,25 @@ def main(argv=None):
         os.path.dirname(os.path.abspath(__file__))),
         help="جذر الاستوديو")
     parser.add_argument("--since", default=None,
-                        help="بداية النافذة: \"2026-12-13 17:34\"")
+                        help="بداية نافذة العلامة: "
+                             "\"2026-12-13 17:34\" (مساعدة فقط؛ "
+                             "الحسم لمقارنة البعيد)")
     parser.add_argument("--files", default=None,
                         help="ملفات صريحة مفصولة بفواصل")
     parser.add_argument("--marker", default=gate.DEFAULT_MARKER,
                         help="مسار علامة آخر دفع")
+    parser.add_argument("--repo", default="%s/%s" % (
+        gate.DEFAULT_OWNER, gate.DEFAULT_REPO),
+        help="البعيد owner/repo للمقارنة")
+    parser.add_argument("--allow-unverified-remote",
+                        action="store_true",
+                        help="تجاوز صريح: عند تعذر البعيد اعتمد "
+                             "العلامة/--since مع تحذير ظاهر "
+                             "(بلا ادعاء صفر تعديلات)")
+    parser.add_argument("--refresh-remote", action="store_true",
+                        help="تجاهل كاش بصمات البعيد (15 دقيقة) "
+                             "وأعد الجلب حيًا — لا يتجاوز "
+                             "تهدئة 429 المحفوظة")
     parser.add_argument("--mark", action="store_true",
                         help="حدّث العلامة الآن (بعد دفع ناجح فقط)")
     parser.add_argument("--dry-run", action="store_true",
@@ -43,25 +127,43 @@ def main(argv=None):
               % (path, time.strftime("%Y-%m-%d %H:%M:%S")))
         return 0
 
+    owner, _, repo = args.repo.partition("/")
+    if not owner or not repo:
+        print("--repo يجب أن يكون owner/repo: %r" % args.repo)
+        return 1
+
     if args.files:
         changed = [f.strip() for f in args.files.split(",")
                    if f.strip()]
+        print("ملفات صريحة: %d" % len(changed))
+        _annotate_files(args.root, changed, owner, repo,
+                        refresh_remote=args.refresh_remote)
     else:
         if args.since:
             since = gate.parse_since(args.since)
         else:
             since = gate.read_marker(args.marker)
-            if since is None:
-                print("لا علامة دفع سابقة في %s — مرّر --since "
-                      "صريحًا أول مرة، وبعد أول دفع ناجح "
-                      "شغّل --mark. البوابة لا تخمّن."
-                      % args.marker)
-                return 1
-        changed = gate.changed_since(args.root, since)
+        try:
+            resolved = gate.resolve_changed(
+                args.root, since_ts=since, owner=owner,
+                repo=repo,
+                allow_unverified=args.allow_unverified_remote,
+                refresh_remote=args.refresh_remote)
+        except gate.PrePushGateError as exc:
+            print("فشلت بوابة ما قبل الدفع: %s" % exc)
+            return 1
+        changed = resolved["changed"]
+        if resolved["remote_verified"]:
+            _print_remote_report(resolved)
+        else:
+            print("تحذير: %s" % resolved["warning"])
+            print("القائمة من علامة آخر دفع فقط — غير متحقق "
+                  "منها ضد البعيد، وقد تفوتها ملفات. "
+                  "العدد التالي ليس ادعاء اكتمال.")
+            for rel in changed:
+                print("  ? %s" % rel)
+        print("ملفات معدّلة معتمدة للفحص: %d" % len(changed))
 
-    print("ملفات معدّلة منذ آخر دفع: %d" % len(changed))
-    for rel in changed:
-        print("  - %s" % rel)
     modules, uncovered = gate.map_tests(args.root, changed)
     print("مجموعات الاختبار المتأثرة: %d" % len(modules))
     for module in modules:

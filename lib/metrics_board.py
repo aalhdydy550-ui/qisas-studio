@@ -25,6 +25,19 @@
    (أرقام موثقة بتاريخها، لا قراءة حية). ما لا يمكن
    قراءته يُذكر «غير متاح» بسببه — لا أرقام مخترعة أبدًا.
 
+3. **لقطة يومية ثابتة** (`record_snapshot`): أول عرض للوحة
+   في اليوم (``show``/``alert`` — مسار الموجز/اللوحة اليومي
+   القائم، بلا كرون جديد) يثبّت لقطة بتاريخها في سجل JSONL
+   خارج المستودع، ولا تُستبدل في اليوم نفسه مهما تكرر
+   العرض؛ هكذا توجد دائمًا لقطة قبل ~7 أيام فيعمل تنبيه
+   التراجع الأسبوعي فعليًا. اللقطة تحمل أرقام المنصات
+   الثلاث ومصدر كل رقم، وغياب أي رقم يُسجَّل «غير متاح»
+   بسببه في حقل ``unavailable``.
+
+مسار يوتيوب الأساسي مؤقتًا هو مفتاح YouTube Data API
+الرسمي (محفوظ مقفولًا خارج المستودع) حتى عودة رصيد vidIQ
+في 2026-12-28 — التفاصيل في ``docs/metrics-snapshot-ar.md``.
+
 كل المصادر قابلة للحقن للاختبار (client/runner/مسارات).
 """
 import json
@@ -506,8 +519,10 @@ def build_board(channel=None, fb_page_id=None,
     """لوحة الأرقام الثلاثة — كل قسم مستقل الفشل.
 
     مع record_history تُقارن اللوحة بلقطة ~7 أيام سابقة من
-    السجل (تنبيه تراجع) ثم تُسجَّل لقطة اليوم — بهذا الترتيب
-    حتى لا تقارن اللوحة بنفسها.
+    السجل (تنبيه تراجع) ثم تُثبَّت لقطة اليوم إن لم تكن
+    مثبّتة بعد — بهذا الترتيب حتى لا تقارن اللوحة بنفسها،
+    ولقطة اليوم لا تُستبدل في اليوم نفسه (``board["snapshot"]``
+    يبيّن هل ثُبّتت الآن أم كانت ثابتة من عرض أبكر اليوم).
     """
     board = {
         "generated_at": (now or datetime.now(timezone.utc)).isoformat(),
@@ -521,7 +536,8 @@ def build_board(channel=None, fb_page_id=None,
         board["decline"] = decline_report(
             board, history=load_history(history_path),
             threshold=decline_threshold, now=now)
-        record_snapshot(board, path=history_path, now=now)
+        board["snapshot"] = record_snapshot(
+            board, path=history_path, now=now)
     return board
 
 
@@ -590,23 +606,51 @@ def format_board(board):
     lines.extend(_fb_lines(board.get("facebook") or {}))
     lines.append("")
     lines.extend(_tiktok_lines(board.get("tiktok") or {}))
+    snap = board.get("snapshot")
+    if snap is not None:
+        lines.append("")
+        if snap.get("recorded"):
+            lines.append("لقطة اليوم (%s) ثُبّتت في سجل الأرقام "
+                         "— لا تُستبدل اليوم." % snap.get("date"))
+        else:
+            lines.append("لقطة اليوم (%s) ثابتة من عرض أبكر "
+                         "اليوم — لم تُستبدل. %s"
+                         % (snap.get("date"),
+                            snap.get("reason") or ""))
     if board.get("decline") is not None:
         lines.append("")
         lines.append(format_decline(board["decline"]))
     return "\n".join(lines)
 
 
-# --- تنبيه تراجع أسبوعي (تحسينات 2026-12-13 «كلها» جولة 2) ------
-# كل عرض للوحة (show/alert) يسجّل لقطة أرقام في سجل JSONL خارج
-# المستودع، وتُقارن اللقطة الحالية بأقرب لقطة قبل ~7 أيام:
-# مشاهدات فيسبوك (نافذة LAST_7D أصلًا) ووسيط مشاهدات أحدث
-# فيديوهات يوتيوب (المجموع التراكمي لا يتراجع فلا يصلح مؤشرًا).
-# نزول عند الحد أو أعمق (الافتراضي -30%) = تنبيه عربي في الموجز.
-# غياب لقطة أساس = «لا أساس للمقارنة» — لا أرقام مخترعة أبدًا.
+# --- لقطة يومية ثابتة + تنبيه تراجع أسبوعي ---------------------
+# (تحسينات 2026-12-13 «كلها» جولة 2، وتثبيت 2026-12-16)
+# أول عرض للوحة في اليوم (show/alert — مسار الموجز/اللوحة
+# اليومي القائم، بلا كرون جديد) يثبّت لقطة أرقام المنصات
+# الثلاث بتاريخها في سجل JSONL خارج المستودع، ولا تُستبدل
+# في اليوم نفسه مهما تكرر العرض — فلا يمحو عرض مسائي أرقام
+# الصباح ولا يتزحزح أساس المقارنة. وتُقارن أرقام اليوم
+# الحية بأقرب لقطة قبل ~7 أيام: مشاهدات فيسبوك (نافذة
+# LAST_7D أصلًا) ووسيط مشاهدات أحدث فيديوهات يوتيوب
+# (المجموع التراكمي لا يتراجع فلا يصلح مؤشرًا) ومتابعو
+# تيك توك. نزول عند الحد أو أعمق (الافتراضي -30%) = تنبيه
+# عربي في الموجز. غياب لقطة أساس = «لا أساس للمقارنة» —
+# لا أرقام مخترعة أبدًا، وغياب رقم منصة يُسجَّل في اللقطة
+# «غير متاح» بسببه (حقل unavailable).
 
 HISTORY_FILE = os.path.join(os.path.expanduser("~"), ".config",
                             "qisas-studio", "metrics-history.jsonl")
 DEFAULT_DECLINE_THRESHOLD = -30.0  # بالمئة
+# مسار يوتيوب الأساسي مؤقتًا (2026-12-16): رصيد vidIQ صفر
+# حتى 2026-12-28، فأرقام يوتيوب من مفتاح YouTube Data API
+# الرسمي المحفوظ مقفولًا خارج المستودع (لا سر في المستودع
+# أبدًا) عبر lib.yt_official ودفتر الحصة أعلاه. غياب رقم
+# يوتيوب يُذكر «غير متاح» بسببه — لا يُستعاض عنه بتقدير
+# vidIQ ولا برقم مخترع. التفاصيل: docs/metrics-snapshot-ar.md
+YOUTUBE_PRIMARY_NOTE = (
+    "يوتيوب: المسار الأساسي المؤقت هو مفتاح YouTube Data "
+    "API الرسمي حتى عودة رصيد vidIQ في 2026-12-28؛ غياب "
+    "رقم يُذكر «غير متاح» بسببه.")
 
 
 def _first_number(value):
@@ -621,37 +665,88 @@ def _first_number(value):
         return None
 
 
-def extract_views(board):
-    """أرقام المقارنة الأسبوعية من لوحة مبنية (None = غير متاح)."""
-    fb_views = None
+def _fb_metric(board, field):
+    """رقم حقل رؤى فيسبوك من لوحة مبنية — أو None إن غاب."""
     fb = board.get("facebook") or {}
-    if fb.get("available"):
-        for result in (fb.get("insights") or {}).get("results") or []:
-            for metric in (result or {}).get("metrics") or []:
-                if isinstance(metric, dict) \
-                        and metric.get("field") == "views":
-                    fb_views = _first_number(
-                        metric.get("rendered_text")
-                        if metric.get("rendered_text") is not None
-                        else metric.get("value"))
+    if not fb.get("available"):
+        return None
+    insights = fb.get("insights") or {}
+    for result in insights.get("results") or []:
+        for metric in (result or {}).get("metrics") or []:
+            if isinstance(metric, dict) \
+                    and metric.get("field") == field:
+                return _first_number(
+                    metric.get("rendered_text")
+                    if metric.get("rendered_text") is not None
+                    else metric.get("value"))
+    direct = insights.get(field)
+    return float(direct) if isinstance(direct, (int, float)) else None
+
+
+def extract_views(board):
+    """أرقام اللقطة/المقارنة من لوحة مبنية (None = غير متاح).
+
+    المنصات الثلاث من مصادرها الحالية في اللوحة: فيسبوك
+    (مشاهدات 7 أيام + متابعون) ويوتيوب الرسمي (وسيط أحدث
+    الفيديوهات + مشتركون + عدد فيديوهات) وتيك توك من سجل
+    التحليل اليومي (متابعون + إعجاب + تاريخ السجل).
+    """
     yt = board.get("youtube") or {}
+    tt = board.get("tiktok") or {}
     yt_median = yt.get("median_views_latest") \
         if yt.get("available") else None
-    return {"facebook_views_7d": fb_views,
-            "youtube_median_views": (float(yt_median)
-                                     if yt_median is not None
-                                     else None)}
+    return {
+        "facebook_views_7d": _fb_metric(board, "views"),
+        "facebook_followers": _fb_metric(board, "follower_count"),
+        "youtube_median_views": (float(yt_median)
+                                 if yt_median is not None
+                                 else None),
+        "youtube_subscribers": (yt.get("subscribers")
+                                if yt.get("available") else None),
+        "youtube_video_count": (yt.get("video_count")
+                                if yt.get("available") else None),
+        "tiktok_followers": (tt.get("followers")
+                             if tt.get("available") else None),
+        "tiktok_likes": (tt.get("likes")
+                         if tt.get("available") else None),
+        "tiktok_record_date": (tt.get("record_date")
+                               if tt.get("available") else None),
+    }
+
+
+# مصدر كل منصة في اللقطة — توثيق من أين جاء الرقم.
+SNAPSHOT_SOURCES = {
+    "facebook": "facebook-cli account-insights (قراءة فقط)",
+    "youtube": "YouTube Data API الرسمي (مفتاح خارج المستودع)",
+    "tiktok": "سجل التحليل اليومي المحلي",
+}
 
 
 def snapshot_from_board(board, now=None):
+    """لقطة يوم من لوحة مبنية: أرقام + مصادر + «غير متاح» بسببه."""
     snap = {"date": _today_utc(now),
             "ts": (now or datetime.now(timezone.utc)).isoformat()}
     snap.update(extract_views(board))
+    snap["sources"] = dict(SNAPSHOT_SOURCES)
+    unavailable = {}
+    for key in ("facebook", "youtube", "tiktok"):
+        section = board.get(key) or {}
+        if not section.get("available"):
+            unavailable[key] = ("غير متاح: %s"
+                                % (section.get("reason")
+                                   or "لا بيانات"))
+    if unavailable:
+        snap["unavailable"] = unavailable
     return snap
 
 
 def load_history(path=None):
-    """لقطات السجل مرتبة بالتاريخ (الأحدث لكل يوم يفوز)."""
+    """لقطات السجل مرتبة بالتاريخ (أول لقطة لكل يوم تفوز).
+
+    اللقطة اليومية ثابتة: إن وُجدت لقطات مكررة لليوم نفسه
+    (سجل قديم قبل التثبيت) فالأولى هي لقطة اليوم ولا
+    تستبدلها اللاحقة.
+    """
     path = path or HISTORY_FILE
     by_date = {}
     try:
@@ -664,7 +759,7 @@ def load_history(path=None):
                     row = json.loads(line)
                 except ValueError:
                     continue
-                if row.get("date"):
+                if row.get("date") and row["date"] not in by_date:
                     by_date[row["date"]] = row
     except OSError:
         return []
@@ -672,15 +767,35 @@ def load_history(path=None):
 
 
 def record_snapshot(board, path=None, now=None):
-    """سجّل لقطة اليوم (استبدال ضمني عند إعادة العرض)."""
+    """ثبّت لقطة اليوم إن لم تكن مثبّتة — ولا تُستبدل اليوم.
+
+    أول عرض في اليوم يكتب اللقطة بتاريخها؛ أي عرض لاحق في
+    اليوم نفسه يرجع اللقطة الثابتة كما هي مع
+    ``recorded: False`` وسبب عربي، بلا كتابة. فشل الكتابة
+    لا يحجب الموجز ويرجع ``recorded: False`` بسببه.
+    """
     path = path or HISTORY_FILE
     snap = snapshot_from_board(board, now)
+    for row in load_history(path):
+        if row.get("date") == snap["date"]:
+            existing = dict(row)
+            existing["recorded"] = False
+            existing["reason"] = ("لقطة %s مثبّتة من أول عرض "
+                                  "اليوم (%s) ولا تُستبدل في "
+                                  "اليوم نفسه"
+                                  % (snap["date"],
+                                     str(row.get("ts") or "")[:16]))
+            return existing
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(snap, ensure_ascii=False) + "\n")
-    except OSError:
-        pass  # السجل توثيق لا حاجب موجز
+    except OSError as e:
+        snap["recorded"] = False
+        snap["reason"] = ("غير متاح: تعذّرت كتابة لقطة اليوم "
+                          "في السجل (%s)" % type(e).__name__)
+        return snap
+    snap["recorded"] = True
     return snap
 
 
@@ -705,7 +820,8 @@ def decline_report(board, history=None, threshold=None, now=None):
                                or abs(age - 7) < best_gap):
             baseline, best_gap = row, abs(age - 7)
     labels = {"facebook_views_7d": "مشاهدات فيسبوك (7 أيام)",
-              "youtube_median_views": "وسيط مشاهدات أحدث فيديوهات يوتيوب"}
+              "youtube_median_views": "وسيط مشاهدات أحدث فيديوهات يوتيوب",
+              "tiktok_followers": "متابعو تيك توك"}
     platforms, alerts = {}, []
     for key, label in labels.items():
         cur = current.get(key)
@@ -739,8 +855,9 @@ def _fmt_num(value):
 def format_decline(report):
     if not report.get("has_basis"):
         return ("تنبيه التراجع الأسبوعي: لا أساس للمقارنة بعد "
-                "(لا لقطة قبل ~7 أيام في السجل) — تُبنى اللقطات "
-                "من عرض اللوحة اليومي.")
+                "(لا لقطة قبل ~7 أيام في السجل) — تُثبَّت لقطة "
+                "كل يوم من أول عرض للوحة ولا تُستبدل في اليوم "
+                "نفسه، فيعمل التنبيه فور اكتمال أسبوع لقطات.")
     lines = ["تنبيه التراجع الأسبوعي (أساس %s، حد %.0f%%):"
              % (report["baseline_date"], report["threshold_pct"])]
     for entry in report["platforms"].values():

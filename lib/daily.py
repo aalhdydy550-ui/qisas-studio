@@ -84,8 +84,9 @@ def require_post_spendable(slug, post_store):
 
 VEO_MIN_BALANCE = 50  # سقف Veo Lite اليومي المعتمد (كريدت/يوم)
 
-DEFAULT_QUESTION = ("اكتب 1 أو 2: 1 = كنت هتعمل زيه، "
-                    "2 = كنت هتختار طريق تاني؟ 👇")
+# صيغة المعضلة القصيرة v2 (2026-12-16، lib.hook_gate):
+# خط الأساس صفر إجابات جمهور — السطر أقصر وخياراه قصيران.
+DEFAULT_QUESTION = "اكتب 1 أو 2 👇 1: زيّه — 2: غيره"
 NEXT_PART_LINE = ("الجزء الثاني بكرة 8:30 مساءً — لو حابب "
                   "يوصلك أول ما ينزل، تابع الصفحة")
 FINAL_PART_LINE = ("عندك قصة حصلتلك؟ ابعتها في رسائل الصفحة "
@@ -206,15 +207,12 @@ def real_scene_prompts(scene_plan, story):
 
 
 def dilemma_line(question=""):
-    """سطر المعضلة الثنائي المعتمد — أول سطر الكابشن وأول
-    تعليق حرفيًا: «اكتب 1 أو 2» دائمًا، والسؤال المخصص يُلحق
-    بها إن لم يكن بصيغتها أصلًا."""
-    q = (question or "").strip()
-    if not q:
-        return DEFAULT_QUESTION
-    if q.startswith("اكتب 1 أو 2"):
-        return q if "👇" in q else q + " 👇"
-    return "اكتب 1 أو 2: %s 👇" % q
+    """سطر المعضلة القصير v2 (2026-12-16) — أول سطر الكابشن
+    وأول تعليق حرفيًا. خيارا سؤال مخصص بصيغة «1 = …، 2 = …»
+    يُقصّان لثلاث كلمات، وبلا خيارين الافتراضيان القصيران —
+    لا السؤال الطويل الذي جاء بصفر إجابات (lib.hook_gate)."""
+    from lib import hook_gate as _hg
+    return _hg.dilemma_line(question)
 
 
 def announcement_path(cfg):
@@ -621,6 +619,7 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         planned_video = os.path.abspath(os.path.expanduser(video))
     elif slug:
         planned_video = os.path.join(videos_dir, "%s-daily.mp4" % slug)
+    from lib import hook_gate as _hg
     plan = {
         "slot": slot,
         "story": {"number": story["number"], "title": title,
@@ -641,6 +640,11 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         "question": question or "",
         "caption": fb_caption,
         "dilemma": dilemma,
+        # أسطح المعضلة الأربعة v2 + بوابة الهوك المقاسة
+        # (2026-12-16): تراكب «1 ولا 2؟» أول ثانيتين أسفل
+        # الصورة، وبطاقة النهاية، والكابشن، وأول تعليق.
+        "dilemma_surfaces": _hg.dilemma_surfaces(question),
+        "hook_gate_formula": _hg.HOOK_FORMULA,
         "dilemma_announcement": announcement,
         "warnings": warnings,
         "youtube_description": yt_desc,
@@ -705,6 +709,20 @@ def format_plan(plan):
             if piece.get("cached"):
                 detail += " — من الكاش"
             lines.append("studio-ai %s: %s" % (label, detail))
+    surfaces = plan.get("dilemma_surfaces") or {}
+    if surfaces:
+        lines.append(
+            "المعضلة (%s): أول ثانيتين «%s» أسفل الصورة / "
+            "آخر الفيديو «%s» / الكابشن وأول تعليق «%s»"
+            % (surfaces.get("formula"),
+               surfaces.get("opening_overlay_first_2s"),
+               surfaces.get("end_card_last_2s"),
+               surfaces.get("caption_first_line")))
+        lines.append(
+            "بوابة الهوك (%s): ≤7 كلمات ينتهي ≤2ث، ضربة ثانية "
+            "≤5ث، لا تمهيد قبل 10ث — تُقاس من timing.json قبل "
+            "النشر والفشل المقاس يحجب النشر"
+            % plan.get("hook_gate_formula"))
     lines += ["",
              "-- الكابشن (فيسبوك) --",
              plan["caption"],
@@ -946,6 +964,31 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     print("   %s" % ("كل الفحوصات ناجحة"
                      if check.get("passed") else "فشل فحص الجودة"))
     if not check.get("passed"):
+        return 1, result
+    # بوابة هوك مقاسة قبل النشر (2026-12-16، lib.hook_gate):
+    # هوك ≤7 كلمات ينتهي ≤2ث، ضربة ثانية تبدأ ≤5ث، لا تمهيد
+    # قبل 10ث — من timing.json بجوار الفيديو/المشروع. فشل
+    # مقاس يحجب النشر (يُعاد مقطع الافتتاح وحده). غياب
+    # timing.json = «غير مقاس» مسجَّل ومطبوع، ويحجب فقط إن
+    # ضُبط hook_gate.require_timing صراحةً في الإعداد.
+    from lib import hook_gate as _hg
+    _hg_cfg = cfg.get("hook_gate") if isinstance(cfg, dict) else None
+    _hg_cfg = _hg_cfg if isinstance(_hg_cfg, dict) else {}
+    _timing = _hg.find_timing_file(
+        video, project=plan.get("project"),
+        explicit=_hg_cfg.get("timing_file"))
+    gate = _hg.evaluate_file(_timing)
+    gate["line"] = _hg.format_report(gate)
+    result["steps"]["hook_gate"] = gate
+    result["dilemma_formula"] = _hg.DILEMMA_FORMULA
+    print("   %s" % gate["line"])
+    if gate["measured"] and not gate["passed"]:
+        print("بوابة الهوك لم تُجتز — لا نشر؛ أعد كتابة/تسجيل "
+              "مقطع الافتتاح وحده ثم أعد اليوم")
+        return 1, result
+    if not gate["measured"] and _hg_cfg.get("require_timing") is True:
+        print("بوابة الهوك غير مقاسة وrequire_timing مضبوط — "
+              "لا نشر بلا timing.json")
         return 1, result
     # فحص تشابه/حقوق قبل النشر (2026-12-13): عنوان+كابشن+
     # ملاحظة القصة ضد مدونة منشوراتنا (ملف الطابور من cfg

@@ -31,13 +31,16 @@ def _capture(fn, *args, **kwargs):
 
 class TestDailyDilemma(unittest.TestCase):
     def test_dilemma_line_forms(self):
-        self.assertTrue(daily.dilemma_line("").startswith(
-            "اكتب 1 أو 2: 1 ="))
+        # صيغة قصيرة v2 (2026-12-16): خط الأساس صفر إجابات.
+        self.assertEqual(
+            daily.dilemma_line(""),
+            "اكتب 1 أو 2 👇 1: زيّه — 2: غيره")
         self.assertEqual(
             daily.dilemma_line("لو كنت مكانه؟"),
-            "اكتب 1 أو 2: لو كنت مكانه؟ 👇")
-        self.assertTrue(daily.dilemma_line(
-            "اكتب 1 أو 2: 1 = أ، 2 = ب؟").endswith("👇"))
+            "اكتب 1 أو 2 👇 لو كنت مكانه؟ 1: زيّه — 2: غيره")
+        self.assertEqual(
+            daily.dilemma_line("اكتب 1 أو 2: 1 = أ، 2 = ب؟"),
+            "اكتب 1 أو 2 👇 1: أ — 2: ب")
 
     def test_first_comment_dilemma_first_no_follow_gate(self):
         text = daily.build_first_comment("قصة", "عبرة.", "", 2)

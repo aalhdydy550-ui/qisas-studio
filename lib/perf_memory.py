@@ -120,7 +120,130 @@ def validate_record(rec):
             out["retention_pct"] = float(rec["retention_pct"])
         except (TypeError, ValueError):
             raise PerfMemoryError("retention_pct غير رقمي")
+    # ربط القياس بصيغة الهوك/المعضلة (2026-12-16): حقول
+    # اختيارية من بوابة الهوك المقاسة (lib.hook_gate) ومن
+    # عدّ إجابات «1 ولا 2» — غيابها صريح ولا يُخترع.
+    for field in ("hook_end_s", "second_beat_start_s",
+                  "first_preamble_start_s"):
+        if rec.get(field) is not None:
+            try:
+                out[field] = float(rec[field])
+            except (TypeError, ValueError):
+                raise PerfMemoryError("%s غير رقمي" % field)
+            if out[field] < 0:
+                raise PerfMemoryError("%s سالب" % field)
+    for field in ("hook_words", "dilemma_answers", "comments"):
+        if rec.get(field) is not None:
+            try:
+                out[field] = int(rec[field])
+            except (TypeError, ValueError):
+                raise PerfMemoryError("%s غير رقمي" % field)
+            if out[field] < 0:
+                raise PerfMemoryError("%s سالب" % field)
+    if rec.get("hook_gate_passed") is not None:
+        out["hook_gate_passed"] = bool(rec["hook_gate_passed"])
+    for field in ("hook_formula", "dilemma_formula"):
+        if rec.get(field):
+            out[field] = str(rec[field]).strip()
     return out
+
+
+# حقول تُورَّث من سجل النشر إلى قياس ~24 ساعة لنفس الفيديو:
+# صيغة الهوك/المعضلة ثابتة للفيديو، والأرقام تتجدد بالقياس.
+INHERITED_FIELDS = ("hook_end_s", "hook_words",
+                    "second_beat_start_s",
+                    "first_preamble_start_s", "hook_gate_passed",
+                    "hook_formula", "dilemma_formula")
+
+
+def age_hours(rec):
+    """عمر الفيديو بالساعات عند القياس، أو None بلا قياس."""
+    if not rec.get("measured_at"):
+        return None
+    delta = (_parse_dt(rec["measured_at"], "measured_at")
+             - _parse_dt(rec["published_at"], "published_at"))
+    return round(delta.total_seconds() / 3600.0, 2)
+
+
+def is_24h_measurement(rec, low=20.0, high=36.0):
+    """قياس في نافذة ~24 ساعة (20–36 ساعة) — نافذة معلنة
+    لأن مواعيد النشر والقياس اليومي لا تصطف على 24 بالضبط."""
+    age = age_hours(rec)
+    return age is not None and low <= age <= high
+
+
+def enrich_from_history(rec, records):
+    """اربط قياسًا جديدًا بصيغة هوك/معضلة فيديوه من سجلاته
+    السابقة (نفس المنصة+المعرّف) إن غابت عنه — فقياس ~24
+    ساعة يُقرأ دائمًا مع صيغة الهوك التي أنتجته. لا يخترع:
+    بلا سجل سابق يحمل الحقل يبقى غائبًا."""
+    out = dict(rec)
+    vid = out.get("video_id")
+    if not vid:
+        return out
+    for prev in records or []:
+        if prev.get("platform") != out.get("platform") \
+                or prev.get("video_id") != vid:
+            continue
+        for field in INHERITED_FIELDS:
+            if out.get(field) is None and prev.get(field) is not None:
+                out[field] = prev[field]
+    return out
+
+
+def due_for_24h(records, now):
+    """فيديوهات بلغت نافذة ~24 ساعة بلا قياس داخلها بعد.
+
+    now: datetime. يرجع قائمة {platform, video_id, title,
+    published_at, age_hours, hook_formula, dilemma_formula}
+    — قائمة عمل القياس اليومي، لا أرقام مخترعة."""
+    by_video = {}
+    for rec in records or []:
+        vid = rec.get("video_id")
+        if vid:
+            by_video.setdefault((rec["platform"], vid),
+                                []).append(rec)
+    due = []
+    for (platform, vid), rows in sorted(by_video.items()):
+        if any(is_24h_measurement(r) for r in rows):
+            continue
+        first = min(rows, key=lambda r: r["published_at"])
+        age = (now - _parse_dt(first["published_at"],
+                               "published_at")).total_seconds() / 3600.0
+        if age < 20.0:
+            continue
+        due.append({
+            "platform": platform, "video_id": vid,
+            "title": first["title"],
+            "published_at": first["published_at"],
+            "age_hours": round(age, 1),
+            "hook_formula": first.get("hook_formula"),
+            "dilemma_formula": first.get("dilemma_formula"),
+            "overdue": age > 36.0,
+        })
+    return due
+
+
+def dilemma_rate(records):
+    """إجابات «1 ولا 2» لكل 1000 مشاهدة حسب صيغة المعضلة.
+
+    سجلات بلا dilemma_answers أو بلا مشاهدات تُتخطى صراحةً
+    (لا صفر مخترع). يرجع {formula: {n, answers, views,
+    per_1000}} — خط أساس v1 صفر يُقارن به v2."""
+    groups = {}
+    for rec in records or []:
+        if rec.get("dilemma_answers") is None \
+                or not rec.get("views"):
+            continue
+        formula = rec.get("dilemma_formula") or "غير مسجلة"
+        g = groups.setdefault(formula, {"n": 0, "answers": 0,
+                                        "views": 0})
+        g["n"] += 1
+        g["answers"] += rec["dilemma_answers"]
+        g["views"] += rec["views"]
+    for g in groups.values():
+        g["per_1000"] = round(g["answers"] * 1000.0 / g["views"], 2)
+    return groups
 
 
 def append_record(rec, path=None):
@@ -183,6 +306,15 @@ def _hook_bucket(rec):
         "هوك 7-12 كلمة" if words <= 12 else "هوك >12 كلمة")
 
 
+def _hook_end_bucket(rec):
+    """شريحة نهاية الهوك المنطوق المقاسة (بوابة 2026-12-16):
+    ≤2ث مجتازة مقابل >2ث — بلا قياس تُتخطى لا تُخمَّن."""
+    end = rec.get("hook_end_s")
+    if end is None:
+        return None
+    return "هوك ينتهي ≤2ث" if end <= 2.0 else "هوك ينتهي >2ث"
+
+
 def _duration_bucket(rec):
     d = rec.get("duration_s")
     if d is None:
@@ -234,7 +366,9 @@ def suggest(records):
         base["warning"] = ("بعض السجلات بلا تاريخ قياس — "
                            "المقارنة بالمشاهدات الخام غير "
                            "مُطبَّعة بالعمر")
+    base["dilemma_rate"] = dilemma_rate(records)
     for label, fn in (("الهوك", _hook_bucket),
+                      ("نهاية الهوك", _hook_end_bucket),
                       ("المدة", _duration_bucket)):
         groups = _buckets(records, fn)
         eligible = {k: v for k, v in groups.items()

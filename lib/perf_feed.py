@@ -48,7 +48,12 @@ def _existing_keys(path):
 
 
 def _append_new(records, path, now):
-    """ألحق الجديد فقط (منصة+معرّف+يوم قياس) وارجع العدّادات."""
+    """ألحق الجديد فقط (منصة+معرّف+يوم قياس) وارجع العدّادات.
+
+    كل قياس جديد يُربط بصيغة هوك/معضلة فيديوه من سجلاته
+    السابقة (2026-12-16) — فقياس ~24 ساعة يُقرأ مع الصيغة
+    التي أنتجته، لا رقمًا معزولًا."""
+    history = _pm.load_records(path)["records"]
     keys = _existing_keys(path)
     today = _now(now).strftime("%Y-%m-%d")
     added = skipped = 0
@@ -57,7 +62,9 @@ def _append_new(records, path, now):
         if not rec.get("video_id") or key in keys:
             skipped += 1
             continue
+        rec = _pm.enrich_from_history(rec, history)
         _pm.append_record(rec, path)
+        history.append(rec)
         keys.add(key)
         added += 1
     return added, skipped
