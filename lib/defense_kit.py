@@ -96,3 +96,101 @@ def gate(tool: str, official_source: bool, needs_cookies: bool,
         blockers.append("التكلفة غير معلومة — لا اعتماد بلا مبلغ صريح")
     return {"tool": tool, "approved": not blockers, "blockers": blockers,
             "fallback": "البديل المحلي/من الصفر" if local_alt else "ابنِ النمط من الصفر"}
+
+
+import json as _json
+
+
+def _load_rows(path):
+    with open(path, encoding="utf-8") as fh:
+        data = _json.load(fh)
+    if isinstance(data, dict):
+        data = data.get("rows") or data.get("models") or []
+    if not isinstance(data, list):
+        raise ValueError("الملف يجب أن يحمل قائمة JSON")
+    return data
+
+
+def dispatch(args):
+    action = args.action
+    if action == "audit":
+        answers = {}
+        for pair in str(args.answers or "").split(","):
+            if "=" in pair:
+                k, v = pair.split("=", 1)
+                answers[k.strip()] = v.strip().lower() in (
+                    "1", "true", "yes", "نعم")
+        return audit(args.account, answers)
+    if action == "incident":
+        was = None
+        if args.was_user == "yes":
+            was = True
+        elif args.was_user == "no":
+            was = False
+        return incident(args.kind, was)
+    if action == "benchmark":
+        return benchmark(_load_rows(args.file))
+    if action == "gate":
+        return gate(args.tool, args.official_source,
+                    args.needs_cookies, args.cost_known,
+                    args.local_alt)
+    raise ValueError("إجراء غير معروف: %s" % action)
+
+
+def _human(result):
+    if "score" in result:
+        return ("تدقيق «%s»: %s — %s%s"
+                % (result["account"], result["score"],
+                   result["verdict"],
+                   ("؛ ناقص: " + "، ".join(result["missing"]))
+                   if result["missing"] else ""))
+    if "status" in result:
+        return "حادث %s: %s" % (result["status"], result["next"])
+    if "cheapest_effective" in result:
+        best = result["cheapest_effective"]
+        return ("الأرخص فعليًا: %s بتكلفة %s للمهمة الناجحة — %s"
+                % (best["model"], best["cost_per_success"],
+                   result["note"])) if best else result["note"]
+    if "approved" in result:
+        return ("«%s» معتمدة" % result["tool"] if result["approved"]
+                else "«%s» مرفوضة: %s — البديل: %s"
+                     % (result["tool"],
+                        "؛ ".join(result["blockers"]),
+                        result["fallback"]))
+    return _json.dumps(result, ensure_ascii=False)
+
+
+def register(subparsers):
+    p = subparsers.add_parser(
+        "defense-kit",
+        help="عدّة دفاع أصلية (أنماط منشور نموذج اختراق مفتوح "
+             "من الصفر ودفاعيًا فقط بلا أدوات هجومية): audit "
+             "تدقيق حساب، incident فرز حادث، benchmark مقارنة "
+             "نماذج لمهام مشروعة، gate بوابة اعتماد أداة خارجية")
+    p.add_argument("action",
+                   choices=["audit", "incident", "benchmark", "gate"])
+    p.add_argument("--account", default="",
+                   help="اسم الحساب (audit)")
+    p.add_argument("--answers", default="",
+                   help="إجابات key=yes مفصولة بفواصل (audit)")
+    p.add_argument("--kind", default="",
+                   help="نوع الحادث (incident)")
+    p.add_argument("--was-user", default="unknown",
+                   choices=["yes", "no", "unknown"],
+                   help="هل كان من صاحب الحساب؟ (incident)")
+    p.add_argument("--file", default="",
+                   help="ملف JSON صفوف النماذج (benchmark)")
+    p.add_argument("--tool", default="", help="الأداة (gate)")
+    p.add_argument("--official-source", action="store_true",
+                   help="مصدر رسمي موثّق (gate)")
+    p.add_argument("--needs-cookies", action="store_true",
+                   help="يطلب كوكيز/جلسات (gate)")
+    p.add_argument("--cost-known", action="store_true",
+                   help="التكلفة معلومة (gate)")
+    p.add_argument("--local-alt", action="store_true",
+                   help="يوجد بديل محلي (gate)")
+    return p
+
+
+__all__ = ["AUDIT_ITEMS", "audit", "incident", "benchmark",
+           "gate", "dispatch", "register"]

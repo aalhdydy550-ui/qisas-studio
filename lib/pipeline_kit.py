@@ -135,3 +135,87 @@ def gate(hook_words: int, hook_end_s: float, duration_s: float,
         "dilemma_present": bool(dilemma),
     }
     return {"pass": all(checks.values()), "checks": checks}
+
+
+import json as _json
+
+
+def _load_items(path):
+    with open(path, encoding="utf-8") as fh:
+        data = _json.load(fh)
+    if isinstance(data, dict):
+        data = data.get("items") or data.get("queue") or []
+    if not isinstance(data, list):
+        raise ValueError("الملف يجب أن يحمل قائمة JSON")
+    return data
+
+
+def dispatch(args):
+    action = args.action
+    if action == "plan":
+        return plan(args.topic, fmt=args.format)
+    if action == "queue":
+        return queue(_load_items(args.file))
+    if action == "review":
+        return review(args.views, args.answers, args.baseline)
+    if action == "gate":
+        return gate(args.hook_words, args.hook_end, args.duration,
+                    args.text_below, args.dilemma, fmt=args.format)
+    raise ValueError("إجراء غير معروف: %s" % action)
+
+
+def _human(result):
+    if "stages" in result:
+        return ("خطة «%s» %s: %s — %s"
+                % (result["topic"], result["size"],
+                   " ← ".join(s["stage"] for s in result["stages"]),
+                   result["hook_gate"]))
+    if "queue" in result:
+        return "طابور جدولة: %d عنصرًا بلا نشر مزدوج" % result["count"]
+    if "decision" in result:
+        return ("مشاهدات %d (×%.2f خط الأساس)، إجابات %.2f/1000 — %s"
+                % (result["views"], result["vs_baseline"],
+                   result["answers_per_1000_views"], result["decision"]))
+    if "checks" in result:
+        failed = [k for k, v in result["checks"].items() if not v]
+        return ("بوابة الجاهزية: ناجحة" if result["pass"]
+                else "بوابة الجاهزية: فاشلة — " + "، ".join(failed))
+    return _json.dumps(result, ensure_ascii=False)
+
+
+def register(subparsers):
+    p = subparsers.add_parser(
+        "pipeline-kit",
+        help="عدّة خط إنتاج فيديو أصلية (أنماط منشور مصنع "
+             "فيديوهات من الصفر بلا خدمة جدولة خارجية ولا "
+             "حسابات): plan خطة مراحل خمس بأدواتنا، queue "
+             "طابور جدولة محلي بمواعيد ثابتة بلا نشر مزدوج، "
+             "review مراجعة أداء مقابل خط أساس، gate بوابة "
+             "جاهزية قبل النشر")
+    p.add_argument("action", choices=["plan", "queue", "review", "gate"])
+    p.add_argument("--topic", default="", help="موضوع الفيديو (plan)")
+    p.add_argument("--format", default="vertical",
+                   choices=["vertical", "horizontal"],
+                   help="صيغة الفيديو (plan/gate)")
+    p.add_argument("--file", default="",
+                   help="ملف JSON عناصر الطابور (queue)")
+    p.add_argument("--views", type=int, default=0, help="مشاهدات (review)")
+    p.add_argument("--answers", type=int, default=0,
+                   help="إجابات معضلة (review)")
+    p.add_argument("--baseline", type=int, default=1,
+                   help="مشاهدات خط الأساس (review)")
+    p.add_argument("--hook-words", type=int, default=0,
+                   help="كلمات الهوك (gate)")
+    p.add_argument("--hook-end", type=float, default=0.0,
+                   help="نهاية الهوك بالثواني (gate)")
+    p.add_argument("--duration", type=float, default=0.0,
+                   help="مدة الفيديو بالثواني (gate)")
+    p.add_argument("--text-below", action="store_true",
+                   help="النص أسفل الصورة فقط (gate)")
+    p.add_argument("--dilemma", action="store_true",
+                   help="سؤال معضلة حاضر (gate)")
+    return p
+
+
+__all__ = ["STAGES", "TOOL_MATRIX", "SLOTS", "FORMATS", "plan",
+           "queue", "review", "gate", "dispatch", "register"]
