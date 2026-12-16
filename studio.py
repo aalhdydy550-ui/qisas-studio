@@ -880,6 +880,8 @@ def _is_readonly_invocation(args):
         return True  # مواصفة/معاينة/خطة محلية قراءة فقط
     if args.cmd == "visual-plan":
         return True  # خطة/بوابات محلية قراءة فقط بلا رندر
+    if args.cmd == "remake-kit":
+        return getattr(args, "action", None) != "project" or not getattr(args, "out", "")
     if args.cmd == "research-kit":
         return getattr(args, "action", None) in (
             "plan", "verify", "show", "social-plan")
@@ -12378,6 +12380,16 @@ def cmd_visual_plan(args, out):
     return _emit_ok(out, result, human=_vp._human(result))
 
 
+def cmd_remake_kit(args, out):
+    """عدّة إعادة صنع أصلية: بنية/كاروسيل/مشروع/تصدير/حقوق."""
+    from lib import remake_kit as _rk
+    try:
+        result = _rk.dispatch(args)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=_rk._human(result))
+
+
 def cmd_web_design_kit(args, out):
     """تدقيق تصميم محلي واستخراج ويب مرن من HTML جاهز."""
     from lib import web_design_kit as _wk
@@ -13026,7 +13038,7 @@ def main():
     p_req = la.add_parser("request-check",
                           help="تحقق طلب متوافق OpenAI قبل الإرسال")
     p_req.add_argument("--endpoint", required=True,
-                       help="chat/embeddings/images/speech/rerank/...")
+                       help="نقطة النهاية: chat/embeddings/images/speech/rerank/...")
     p_req.add_argument("--file", required=True, help="JSON الحمولة")
     p_err = la.add_parser("error-parse", help="تحليل غلاف خطأ وتصنيفه")
     p_err.add_argument("--file", required=True, help="JSON الخطأ")
@@ -13064,7 +13076,7 @@ def main():
     p_cat.add_argument("--ram-gb", type=float, default=None)
     p_cat.add_argument("--vram-gb", type=float, default=None)
     p_cat.add_argument("--modality", default=None,
-                       help="text/image/audio/video")
+                       help="الوسيط: text/image/audio/video")
     p_bud = la.add_parser(
         "budget",
         help="خطة اختيار نموذج محلي (ومنها مزال الرقابة) بميزانية "
@@ -13129,7 +13141,7 @@ def main():
     te_.add_parser("card", help="بطاقة الموقع الممسوح وحكمه")
     p_te = te_.add_parser("plan", help="خطة قص من تفريغ كلمات موقوت")
     p_te.add_argument("--file", required=True,
-                      help="JSON: [{word,start,end}]")
+                      help="ملف JSON: [{word,start,end}]")
     p_te.add_argument("--delete", default="",
                       help="عبارات تحذف مفصولة بـ;")
     p_te.add_argument("--fillers", action="store_true",
@@ -13210,7 +13222,7 @@ def main():
     pl_.add_parser("card", help="بطاقة المشروع الممسوح وحكمه")
     p_pl = pl_.add_parser("check", help="تغطية محسوبة من دفتر JSON")
     p_pl.add_argument("--file", required=True,
-                      help="JSON: [{name,status,check?,reason?,area?}]")
+                      help="ملف JSON: [{name,status,check?,reason?,area?}]")
     p_pl = pl_.add_parser("bench", help="وسيط عينات قياس خام")
     p_pl.add_argument("--samples", required=True, help="أرقام بفواصل، 3+")
     p_pl.add_argument("--unit", default="ثانية")
@@ -13372,7 +13384,7 @@ def main():
     p_g.add_argument("--series", required=True, help="اسم السلسلة")
     p_g.add_argument("--part", type=int, required=True)
     p_g.add_argument("--platform", required=True,
-                     help="facebook/youtube/tiktok")
+                     help="المنصة: facebook/youtube/tiktok")
     p_g.add_argument("--url", help="رابط المنشور")
     p_g.add_argument("--file", help="سجل سلاسل بديل")
     p_g = gc.add_parser(
@@ -15822,7 +15834,7 @@ def main():
     p.add_argument("--file", help="ملف قواعد/قيود/أحداث/تشغيلات")
     p.add_argument("--tool", default="")
     p.add_argument("--subjects", default="",
-                   help="bot=x,role=y,person=z,team=w")
+                   help="الذوات بصيغة bot=x,role=y,person=z,team=w")
     p.add_argument("--subject-kind", default="bot",
                    choices=["bot", "role", "person", "team"])
     p.add_argument("--subject", default="")
@@ -15833,7 +15845,7 @@ def main():
     p.add_argument("--decided-by", default="")
     p.add_argument("--ttl-seconds", type=int, default=0)
     p.add_argument("--caps", default="",
-                   help="day=10,week=50,month=150")
+                   help="السقوف بصيغة day=10,week=50,month=150")
     p.add_argument("--max-age-days", type=int, default=0)
     p.add_argument("--person", default="")
     p.add_argument("--path")
@@ -15852,7 +15864,7 @@ def main():
     p.add_argument("--cases", help="ملف حالات JSON (what-if)")
     p.add_argument("--tool", default="")
     p.add_argument("--context", default="",
-                   help="tool=x,host=y,initiator=routine")
+                   help="السياق بصيغة tool=x,host=y,initiator=routine")
     p.add_argument("--url", default="")
     p.add_argument("--allow", default="",
                    help="قائمة سماح مضيفين دقيقة بفواصل")
@@ -15951,6 +15963,8 @@ def main():
     _html_frame.register(sub)
     from lib import visual_plan as _visual_plan
     _visual_plan.register(sub)
+    from lib import remake_kit as _remake_kit
+    _remake_kit.register(sub)
     p = sub.add_parser(
         "web-design-kit",
         help="تدقيق تصميم/إمكانية وصول محلي (تباين WCAG محسوب، "
@@ -16602,6 +16616,8 @@ def main():
         return cmd_html_frame(args, _out)
     if args.cmd == "visual-plan":
         return cmd_visual_plan(args, _out)
+    if args.cmd == "remake-kit":
+        return cmd_remake_kit(args, _out)
     if args.cmd == "web-design-kit":
         return cmd_web_design_kit(args, _out)
     if args.cmd == "persona-video-kit":
