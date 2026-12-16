@@ -210,7 +210,7 @@ class TestPublishWithoutApprovalConfig(unittest.TestCase):
             video = _mp4(td)
             bundle = os.path.join(td, "bundle")
             with _approval_env(td):
-                res = tp.write_tiktok_bundle(
+                tp.write_tiktok_bundle(
                     bundle, video, "عنوان القصة", "نص القصة.",
                     probe_info=_probe())
             self.assertTrue(os.path.isfile(

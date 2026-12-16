@@ -11,7 +11,6 @@
 وفشل وانتهاء مهلة — لا تشغيل حقيقي لـ``studio.py doctor``
 داخل هذه الاختبارات.
 """
-import copy
 import os
 import subprocess
 import sys

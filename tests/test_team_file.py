@@ -10,7 +10,6 @@ tests.test_team_file`. كل الكتابة في مجلدات مؤقتة — بل
 وبلا ملفات خارج الشجرة (حارس skip-if-absent عند غياب ملف
 اختياري مثل مثال الفريق).
 """
-import copy
 import os
 import sys
 import tempfile

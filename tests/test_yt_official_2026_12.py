@@ -106,7 +106,6 @@ class TestYtOfficial(unittest.TestCase):
         self.assertIn("حصة", str(ctx.exception))
 
     def test_key_from_locked_file(self):
-        import os
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "youtube-api-key")
@@ -117,7 +116,6 @@ class TestYtOfficial(unittest.TestCase):
                 yo.api_key(environ={}, key_file=path), "FILEKEY")
 
     def test_key_file_open_permissions_refused(self):
-        import os
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "youtube-api-key")

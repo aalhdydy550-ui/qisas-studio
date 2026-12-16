@@ -17,7 +17,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import trend_scout
 from lib.trend_scout import (
     PATTERN_HORROR,
     PATTERN_OTHER,

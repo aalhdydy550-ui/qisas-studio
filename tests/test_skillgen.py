@@ -20,7 +20,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import skillgen
 from lib import test_contract
 from lib.command_schema import export_schema
 from lib.skillgen import (

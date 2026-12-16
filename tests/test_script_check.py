@@ -3,7 +3,6 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """اختبارات بوابة السكريبت `lib/script_check.py` (جولة v0.1.58، W4)."""
-import copy
 import io
 import json
 import os

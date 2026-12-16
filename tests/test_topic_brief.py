@@ -22,7 +22,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import topic_brief
 from lib.topic_brief import BriefError, build_brief, main, \
     titles_from_queue_text
 

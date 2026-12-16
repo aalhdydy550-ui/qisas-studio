@@ -27,7 +27,6 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import studio
-from lib import publish
 
 STUDIO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VENV_PYTHON = os.path.join(STUDIO_DIR, ".venv-youtube", "bin", "python")

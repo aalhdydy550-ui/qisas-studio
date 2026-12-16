@@ -56,7 +56,6 @@ UNRELATED_CAR = ("مركز صيانة سيارات يقدم سمكرة وميك�
 
 class TestFakeEmbedSanity(unittest.TestCase):
     def test_same_topic_high_cross_topic_low(self):
-        import math
 
         def cos(a, b):
             return sum(x * y for x, y in zip(a, b))

@@ -19,7 +19,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lib import topical_authority
 from lib.topical_authority import (
     DEFAULT_TOPIC_MAP,
     TOPIC_OTHER,
