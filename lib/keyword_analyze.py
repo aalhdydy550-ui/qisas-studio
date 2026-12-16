@@ -437,7 +437,7 @@ def _report_entry_lines(result):
     lines.append("   الحجم: "
                  + (f"{_format_number(volume)} بحث/شهر"
                     if volume is not None else UNMEASURED)
-                 + f" | المنافسة: "
+                 + " | المنافسة: "
                  + (f"{result['competition']}/100 "
                     f"({result['competition_label']})"
                     if result["competition"] is not None

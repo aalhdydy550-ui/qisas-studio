@@ -48,3 +48,5 @@ whisper-test-results/
 storage/
 *.db
 runs/ensure-env-runs.log
+# لوحة محلية مولّدة (scripts/local_dashboard.py) — لقطة تشغيل لا مصدر
+dashboard.html

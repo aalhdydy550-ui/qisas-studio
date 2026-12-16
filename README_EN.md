@@ -17,19 +17,16 @@ the three tools and does not modify them.
 
 ## Recent rounds
 
-- **0.1.69** — Duration round (50–60s shorts, one-story TikTok
-  longs), code-motion round (animated hook title, scene motion
-  fields, kinetic moral cards, export-verify gate, 19-card prompt
-  library), and Mimvox-patterns round (narration quality gate, voice
-  roster, audiobook mode, redub, 7 new commands, 152 total).
-- **0.1.70** — CI-fix round: the two red CI tests on v0.1.69 fixed
-  from the root (`schema` is now a read-only command; a
-  `STUDIO_CONFIG` override makes tests self-contained), the
-  clean-checkout parity gap closed (CI_STRICT mode), and the five
-  hidden defects from the full review fixed (pacing as an
-  informational `check` field, doctor gate on `run-queue`, the `say`
-  field wired to the narrator, voice thresholds recalibrated, measured
-  word timings in the six build scripts).
+- **Unreleased (after v0.2.1)** — `reach-kit`, `html-frame` and
+  `visual-plan` commands (patterns rebuilt from scratch, surveyed
+  tools rejected), a pre-push gate that compares local blob hashes
+  against the GitHub remote itself, a hook/dilemma gate in the daily
+  line, and a fixed daily metrics snapshot. Full detail in
+  [`CHANGELOG.md`](CHANGELOG.md).
+- **0.2.1** — UX round (`today` one-screen board, progress indicator,
+  quality-check fingerprint cache and `check --quick`, unified state
+  sources, Arabic subcommand errors, grouped summary help, lazy
+  imports) plus the `studio-ai` command and Concat 0.2.14 notes.
 
 ## Architecture
 

@@ -125,16 +125,18 @@ class TestRoute(unittest.TestCase):
         self.assertEqual(result["reason"], "provider_error")
 
     def test_fail_open_on_timeout(self):
+        # مهلة صريحة قصيرة بدل الافتراضية (1.5ث): هامش التوقيت
+        # أوسع بكثير تحت الحمل، والاختبار أسرع.
         def slow(state):
             time.sleep(3)
             return {"model": "gemini-flash-lite", "effort": "low",
                     "confidence": 0.99}
         started = time.monotonic()
-        result = self._route(decider=slow)
+        result = self._route(decider=slow, timeout=0.2)
         elapsed = time.monotonic() - started
         self.assertEqual(result["source"], "fallback")
         self.assertEqual(result["reason"], "timeout")
-        self.assertLess(elapsed, 2.5)
+        self.assertLess(elapsed, 1.5)
 
     def test_low_confidence_falls_back(self):
         def unsure(state):
