@@ -186,7 +186,7 @@ python3 studio.py run --story anza --project anza-part1 \
 
 ### Discovering commands
 
-The tool has **205 top-level commands**; these three reveal the map:
+The tool has **207 top-level commands**; these three reveal the map:
 
 | Command | What it does |
 |---|---|
@@ -522,5 +522,5 @@ the counts above are the unreleased tree after it.
   commands.
 
 Full test suite **7059/7059**; `doctor` 40 checks (a fresh
-machine reports its missing tools instead of passing them). The tool has **205
+machine reports its missing tools instead of passing them). The tool has **207
 top-level commands** (verified with `python3 studio.py --help`).
