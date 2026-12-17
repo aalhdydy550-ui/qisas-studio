@@ -167,10 +167,37 @@ def _run(cmd):
 
 def render_scene_clip(image, duration, out_path, move="push_in",
                       width=720, height=1280, fps=30,
-                      focus_x=0.5, focus_y=0.5):
-    """ريندر مقطع مشهد متحرك (يقسّم الطويل لمقاطعات)."""
+                      focus_x=0.5, focus_y=0.5, parallax=True,
+                      people_landmarks=None, people_boxes=None):
+    """ريندر مقطع مشهد متحرك (يقسّم الطويل لمقاطعات).
+
+    إن مُرّرت نقاط/صناديق أشخاص فالأولوية لتحريك الأشخاص
+    أنفسهم داخل الصورة (رؤوس/صدور/أيدٍ — توضيح المستخدم
+    2026-12-17)؛ وإلا بارالاكس طبقات داخل الصورة، و
+    parallax=False يرجع لحركة الكاميرا القديمة.
+    """
     if not os.path.isfile(image):
         raise MotionError("صورة المشهد غير موجودة: %s" % image)
+    if people_landmarks or people_boxes:
+        from lib import person_motion
+        points = people_landmarks or \
+            person_motion.landmarks_from_boxes(people_boxes)
+        r = person_motion.render_person_clip(
+            image, duration, out_path, points,
+            size=(width, height), fps=min(fps, 24), strength=1.8)
+        return {"output": out_path, "move": "people_moving",
+                "subshots": 1, "duration": float(duration),
+                "frames": r["frames"], "points": r["points"]}
+    if parallax:
+        from lib import image_parallax
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)),
+                    exist_ok=True)
+        r = image_parallax.render_parallax_clip(
+            image, duration, out_path, size=(width, height),
+            fps=min(fps, 24), strength=1.6)
+        return {"output": out_path, "move": "parallax_layers",
+                "subshots": 1, "duration": float(duration),
+                "frames": r["frames"]}
     plan = plan_motion([duration])["scenes"][0]
     # الحركة المطلوبة للمشهد، والمقاطعات تتناوب بعدها.
     subs = plan["subshots"]

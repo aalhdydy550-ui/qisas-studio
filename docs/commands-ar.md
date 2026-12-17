@@ -258,7 +258,7 @@ python3 studio.py reach-kit doctor
 
 ## `html-frame`
 
-تكوين فيديو تصريحي قابل للبحث الزمني (أنماط HyperFrames من الصفر، قراءة فقط وبلا محرك خارجي): init لمواصفة JSON لشورت عربي 720×1280 بنص أسفل/وسط فقط وRTL، وvalidate لفحص الحتمية وقابلية البحث، وpreview لمعاينة حالة العناصر عند أي زمن، وrender-plan لخطة رندر محلية dry-run (التنفيذ يبقى melt/Concat)، وcomponents/add لمكوّنات أصلية قابلة للإضافة، وfidelity لفحص مطابقة مرجع بدرجة محسوبة
+تكوين فيديو تصريحي قابل للبحث الزمني (أنماط HyperFrames من الصفر، قراءة فقط وبلا محرك خارجي): init لمواصفة JSON لشورت عربي 720×1280 بنص أسفل/وسط فقط وRTL، وvalidate لفحص الحتمية وقابلية البحث، وpreview لمعاينة حالة العناصر عند أي زمن، وrender-plan لخطة رندر محلية dry-run (التنفيذ يبقى melt/Concat)، وcomponents/add لمكوّنات أصلية قابلة للإضافة، وfidelity لفحص مطابقة مرجع، وcatalog/frame-tokens/style-sample/kinetic/timeline-edit/audio-mix/media-plan/lint/inspect/slideshow/port/reverse/share من مستودع HyperFrames الكامل، وdoctor/scaffold/render/batch/jobs/incremental/probe/contact-sheet أنماط تشغيله الخارجي من الصفر محليًا (رندر Pillow→FFmpeg حتمي بكاش بصمة وبريسيتات، بلا تشغيل كودهم ولا Node/Chrome)، وأنماط كودهم core/engine/producer/cli/player من الصفر: variables/compile متغيرات معلنة ومجمّع إطاري وbundle/seek/session/encode/config/job/distributed/render-chunk/assemble/calibrate/audio-measure/normalize-audio/diagnostic/lint-findings/compositions/benchmark/info/player/transition/golden/registry-add — كلها محلية بلا نسخ ولا تشغيل كودهم
 
 ```sh
 python3 studio.py html-frame init --title "قصة اليوم" --duration 55

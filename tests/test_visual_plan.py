@@ -399,8 +399,12 @@ class TestDailyFoudaPlan(unittest.TestCase):
                          "daily-vertical")
         self.assertEqual(r["fx"]["assignments"][0]["fx"],
                          None)  # هوك بلا مؤثر
+        # إلغاء التحرك 2026-12-17: لا zoom-punch في اليومي
         self.assertEqual(r["fx"]["assignments"][1]["fx"],
-                         "zoom-punch")
+                         "fade")
+        self.assertNotIn(
+            "zoom-punch",
+            [a["fx"] for a in r["fx"]["assignments"]])
         self.assertTrue(r["audio_chain"]["ok"])
         self.assertEqual(
             r["audio_chain"]["music_db_actual"], -26.0)

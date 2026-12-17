@@ -43,6 +43,28 @@ class TestSceneMotion(unittest.TestCase):
                             for m in moments))
         self.assertGreaterEqual(moments[0]["zoom_to"], 1.2)
 
+    def test_daily_line_still_no_motion_wiring(self):
+        # إلغاء التحرك 2026-12-17: الخط اليومي صور ثابتة —
+        # لا auto_moments في التجميع ولا plan_motion في اليومي،
+        # وبناء MLT بلا moments بلا أي فلتر حركة.
+        root = os.path.join(os.path.dirname(__file__), "..")
+        with open(os.path.join(root, "studio.py"),
+                  encoding="utf-8") as fh:
+            self.assertNotIn("auto_moments", fh.read())
+        with open(os.path.join(root, "lib", "daily.py"),
+                  encoding="utf-8") as fh:
+            daily_src = fh.read()
+        self.assertNotIn("plan_motion", daily_src)
+        self.assertIn('"mode": "still"', daily_src)
+        manifest = {"project": "t", "sequence": ["a.jpg"],
+                    "image_clip_seconds": 5,
+                    "narration_duration": 5, "phrases": []}
+        xml = mlt_stage.build_mlt(
+            manifest, "عنوان", "/tmp/assets",
+            {"width": 720, "height": 1280, "fps": 30},
+            moments=None)
+        self.assertNotIn("filter-kb", xml)
+
     def test_mlt_dict_moments_render_filters(self):
         manifest = {"project": "t", "sequence": ["a.jpg", "b.jpg"],
                     "image_clip_seconds": 5,
