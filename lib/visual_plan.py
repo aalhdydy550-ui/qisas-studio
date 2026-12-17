@@ -1467,7 +1467,9 @@ def daily_fouda_plan(segments, duration=None, bpm=None,
         warnings.append(
             "قص على الإيقاع غير مقاس: لا bpm/beats في "
             "الإعداد — القص مربوط بحدود العبارات المقاسة")
-    fx_by_kind = {"question": ("zoom-punch", 0.4),
+    # إلغاء التحرك 2026-12-17: لا zoom-punch ولا حركة
+    # كاميرا في اليومي — صور ثابتة، وfade/title-bottom فقط.
+    fx_by_kind = {"question": ("fade", 0.4),
                   "reveal": ("title-bottom", 2.0),
                   "scene": ("fade", 0.4)}
     requests, assignments = [], []

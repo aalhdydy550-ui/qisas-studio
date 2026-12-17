@@ -147,7 +147,7 @@ def split_sentences(text):
     return sentences
 
 
-def split_chunks(text, max_chars=MAX_CHUNK_CHARS):
+def split_chunks(text, max_chars=MAX_CHUNK_CHARS, merge=False):
     """قسّم نصًا طويلًا إلى مقاطع Piper (جملة لكل مقطع غالبًا).
 
     الجملة الأطول من max_chars تُقسَّم عند «،» أو «؛» أو «,» أو
@@ -155,7 +155,22 @@ def split_chunks(text, max_chars=MAX_CHUNK_CHARS):
     منتصف كلمة أبدًا.
     """
     chunks = []
-    for sentence in split_sentences(text):
+    sentences = split_sentences(text)
+    if merge:
+        # صوت عمر: مقاطع أطول في توليد واحد تمنع تغيّر الهوية
+        # بين جملة وجملة (حكم المستخدم 2026-12-17).
+        merged, cur = [], ""
+        for sentence in sentences:
+            trial = (cur + " " + sentence).strip()
+            if len(trial) <= max_chars or not cur:
+                cur = trial
+            else:
+                merged.append(cur)
+                cur = sentence
+        if cur:
+            merged.append(cur)
+        sentences = merged
+    for sentence in sentences:
         if len(sentence) <= max_chars:
             chunks.append(sentence)
             continue
@@ -215,11 +230,13 @@ def synthesize_chunk(text, out_wav, piper_bin=PIPER_BIN,
         except gtts_voice.GttsError as e:
             raise LongNarrationError(str(e))
     if voice == "omar":
+        # الأصلي فقط (2026-12-17 «خد الاصلي بس»): نسخ التسجيل
+        # نفسه بلا إعادة ترميز/معدل/مستوى، ورفض أي نص بلا
+        # تسجيل أصلي مطابق — لا توليد ولا استنساخ.
         try:
-            omar_voice.synthesize(text, out_path=out_wav)
+            return omar_voice.synthesize(text, out_path=out_wav)
         except omar_voice.OmarVoiceError as e:
             raise LongNarrationError(str(e))
-        return _resample_to_22050_mono(out_wav)
     if voice == "supertonic-M1":
         try:
             supertonic_voice.synthesize(text, out_path=out_wav)
@@ -345,7 +362,22 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
     if gap < 0 or gap > 2.0:
         raise LongNarrationError(
             "فاصل الصمت يجب أن يكون بين 0 و2 ثانية (وصل: %s)" % gap)
-    chunks = split_chunks(text)
+    # عمر المعتمد في الفيديوهات (2026-12-17 «اعتمد الصوت ده
+    # في الفيديوهات») ضمن حد الأصلي بس: إن وُجد تسجيله
+    # الأصلي المطابق فالنص كله مقطع واحد منه كما هو؛ وإن لم
+    # يوجد فلا استنساخ — رجوع صريح إلى Piper حتى لا يتوقف
+    # النشر، مع تسجيل السبب ومتطلب تسجيل السكربت في النتيجة.
+    voice_requested = voice
+    fallback_reason = None
+    recording_requirement = None
+    if voice == "omar":
+        adopted = omar_voice.resolve_adopted(text)
+        if adopted["voice"] != "omar":
+            voice = "piper"
+            fallback_reason = adopted["fallback_reason"]
+            recording_requirement = adopted["recording_requirement"]
+    chunks = ([text.strip()] if voice == "omar"
+              else split_chunks(text, max_chars=MAX_CHUNK_CHARS))
     if not chunks:
         raise LongNarrationError("نص السرد فارغ بعد التقسيم")
     # الموديل من lang عند غياب model صريح (العربي افتراضيًا)؛
@@ -369,7 +401,7 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
             # chunks[].text بالنص المكتوب (الكابشن يُبنى منه
             # فيبقى بالأرقام). بلا أرقام يرجع spoken_form النص
             # كما هو، والإنجليزي (lang="en") يمرّ دون تغيير.
-            spoken = (chunk_text if lang == "en"
+            spoken = (chunk_text if lang == "en" or voice == "omar"
                       else spoken_form(chunk_text))
             synthesize_chunk(spoken, raw, piper_bin, model,
                              voice=voice, lang=lang)
@@ -388,4 +420,9 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
     finally:
         if work_dir is None:
             shutil.rmtree(tmp, ignore_errors=True)
-    return {"output": out_wav, "duration": total, "chunks": chunk_infos}
+    return {"output": out_wav, "duration": total,
+            "chunks": chunk_infos,
+            "voice_requested": voice_requested,
+            "voice_used": voice,
+            "fallback_reason": fallback_reason,
+            "recording_requirement": recording_requirement}

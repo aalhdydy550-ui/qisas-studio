@@ -267,7 +267,10 @@ class TestQuickFormulaStructure(unittest.TestCase):
         self.assertIn("== خطة quick", out)
         self.assertIn("العنوان: عنوان تجريبي", out)
         self.assertIn("اللغة: ar", out)
-        self.assertIn("الصوت: piper", out)
+        # piper افتراضي الكود؛ omar إن اعتُمد في الإعداد المحلي
+        # (قرار 2026-12-17: الأصلي المطابق فقط وبلا تسجيل رجوع
+        # صريح إلى Piper) — الاختبار لا يفترض إعداد جهاز بعينه.
+        self.assertRegex(out, r"الصوت: (piper|omar)")
         self.assertIn("kenburns", out)
         self.assertIn("النشر: لا", out)
 

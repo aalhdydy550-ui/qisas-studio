@@ -1091,24 +1091,13 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
         print("خطة Fouda لم تُجتز — لا نشر: %s"
               % "؛ ".join(_fouda.get("errors") or []))
         return 1, result
-    # حركة كاميرا لكل عبارة/مشهد (2026-12-17 «خلي
-    # الفيديوهات كأنها تتحرك»): خطة مسجلة في نتيجة اليوم
-    # وينفذها تجميع MLT تلقائيًا (moments) وrender_scene_clip
-    # في سكربتات المشاهد — punch/pan/drift/zoom متنوعة
-    # ومقاطعات للعبارات الطويلة، لا زوم بطيء بالكاد يُرى.
-    try:
-        from lib import scene_motion as _sm
-        _durs = [max(0.1, float(s.get("end") or 0)
-                     - float(s.get("start") or 0))
-                 for s in _segs]
-        if _durs:
-            _motion = _sm.plan_motion(
-                _durs, [s.get("text") for s in _segs])
-            result["steps"]["scene_motion"] = _motion
-            print("   %s" % _motion["detail_ar"])
-    except Exception as _e:  # الخطة لا تحجب النشر
-        result["steps"]["scene_motion"] = {
-            "error": str(_e)}
+    # إلغاء موضوع التحرك (قرار المستخدم 2026-12-17
+    # «الغي موضوع التحرك»): صور ثابتة في الخط اليومي —
+    # لا حركة كاميرا ولا بارالاكس ولا تحريك أشخاص.
+    result["steps"]["scene_motion"] = {
+        "mode": "still",
+        "detail_ar": "صور ثابتة — التحرك ملغي بقرار المستخدم"}
+    print("   %s" % result["steps"]["scene_motion"]["detail_ar"])
     # أنماط النمو في الفيديو اليومي (2026-12-17): قاموس
     # نطق على نص السرد، وسم قمع كتب/مدونة، سجل أنواع
     # جمل الافتتاح لربط الاحتفاظ لاحقًا، وبنك أسئلة فارغ
@@ -1138,6 +1127,9 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
         _dilemma_present = any(x in _caption_all for x in
                                ("اكتب 1 أو 2", "اكتب 1 او 2",
                                 "1 ولا 2"))
+        _narr_cfg = cfg.get("narration") if isinstance(cfg, dict) else None
+        _voice = (_narr_cfg.get("voice")
+                  if isinstance(_narr_cfg, dict) else "piper")
         _growth = {
             "pronounce": {"applied": _pron["applied"],
                           "suspects": _pron["suspects"]},
@@ -1153,16 +1145,37 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             "viral_alert": {"measured": False,
                             "note": "يُقاس بعد النشر من "
                                     "سرعة المشاهدات"},
-            "dilemma_absent": not _dilemma_present}
+            "dilemma_absent": not _dilemma_present,
+            "video_improvement_audit": _gk.video_improvement_audit(
+                _segs, probe=_probe,
+                voice=_voice,
+                caption_text=_caption_all)}
     except Exception as e:  # أنماط مساعِدة لا تعطّل النشر
         _growth = {"error": str(e), "dilemma_absent": True}
     result["steps"]["growth_patterns"] = _growth
+    _audit = _growth.get("video_improvement_audit") or {}
+    if _audit.get("detail_ar"):
+        print("   %s" % _audit["detail_ar"])
+        for _w in _audit.get("warnings") or []:
+            print("   ⚠️ %s — %s" % (_w.get("detail_ar"),
+                                      _w.get("action_ar")))
     print("   أنماط نمو: نطق %d مطبق/%d مشكوك، وسم قمع %s"
           % (len((_growth.get("pronounce") or {})
                  .get("applied") or []),
              len((_growth.get("pronounce") or {})
                  .get("suspects") or []),
              _growth.get("funnel_tag", "—")))
+    # أنماط Flow من التحليل الساكن (2026-12-17): برومبتات
+    # مفحوصة وبناء مشاهد وميزانية أرصدة وبوابة تأكيد —
+    # محليًا بصور ثابتة فالأرصدة صفر ولا إنفاق بلا تأكيد.
+    try:
+        from lib import flow_look as _fl
+        _flow = _fl.daily_flow_plan(_segs, title=plan.get("title"))
+    except Exception as e:  # خطة مساعِدة لا تعطّل النشر
+        _flow = {"measured": False, "ok": True, "error": str(e),
+                 "detail_ar": "خطة Flow غير مقاسة: %s" % e}
+    result["steps"]["flow_plan"] = _flow
+    print("   %s" % _flow["detail_ar"])
     if not _growth.get("dilemma_absent", True):
         print("صيغة المعضلة المحذوفة حاضرة في الكابشن — "
               "لا نشر")
