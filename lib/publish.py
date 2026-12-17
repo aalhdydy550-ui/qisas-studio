@@ -130,15 +130,17 @@ def build_youtube_description(title, caption, moral="", ai_voice=False,
     (إلزامي لترخيص Supertonic، المادة A(e)) قبل الهاشتاجات —
     لفيديوهات Supertonic فقط، لا لصوت Piper أبدًا.
     """
+    # dilemma مهمل عمدًا: الصيغة محذوفة نهائيًا 2026-12-17،
+    # والوصف يبدأ بالعنوان/العبرة؛ وأي سطر صيغة في المدخلات
+    # يُحذف فلا يصل لوصف جديد.
+    _strip = caption_templates_lib.strip_dilemma_formula
     lines = []
-    if dilemma:
-        lines.append(dilemma.strip())
-    if title:
-        lines.append(title.strip())
-    if caption:
-        lines.append(caption.strip())
-    if moral:
-        lines.append("العبرة: %s" % moral.strip())
+    if _strip(title):
+        lines.append(_strip(title))
+    if _strip(caption):
+        lines.append(_strip(caption))
+    if _strip(moral):
+        lines.append("العبرة: %s" % _strip(moral))
     lines.append("اشترك في القناة عشان قصة جديدة توصلك كل يوم.")
     lines.append("صفحة فيسبوك: %s" % PAGE_URL)
     if ai_voice:

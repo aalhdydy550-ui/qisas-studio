@@ -32,9 +32,20 @@
 """
 from __future__ import annotations
 
+import math
 import statistics
 
 MEMORY_METRICS = ("rss", "footprint", "pss")
+
+
+def _num(value, name, *, positive=False):
+    """رقم منتهٍ صالح؛ NaN كان يمرّ صامتًا في الوسيط والنسب."""
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)) \
+            or not math.isfinite(value) \
+            or value < 0 or (positive and value == 0):
+        raise ValueError("رقم غير صالح لـ%s: %r" % (name, value))
+    return float(value)
 
 
 def benchmark(runs, *, warm_cache=True, same_extensions=True,
@@ -62,7 +73,8 @@ def benchmark(runs, *, warm_cache=True, same_extensions=True,
     for name, rows in by_name.items():
         entry = {"runs": len(rows)}
         for key in ("ready_s", "rss_mib", "footprint_mib", "pss_mib"):
-            vals = [r[key] for r in rows if r.get(key) is not None]
+            vals = [_num(r[key], key) for r in rows
+                    if r.get(key) is not None]
             entry[key] = round(statistics.median(vals), 2) if vals else None
         summary[name] = entry
     return {"summary": summary, "warnings": warnings,
@@ -71,8 +83,9 @@ def benchmark(runs, *, warm_cache=True, same_extensions=True,
 
 def memory_saving_pct(baseline_mib, candidate_mib):
     """نسبة توفير ذاكرة صريحة بمقياس واحد معلن، لا رقمًا مختارًا."""
-    if baseline_mib <= 0:
-        raise ValueError("خط الأساس يجب أن يكون موجبًا")
+    baseline_mib = _num(baseline_mib, "baseline_mib",
+                        positive=True)
+    candidate_mib = _num(candidate_mib, "candidate_mib")
     return round((1 - candidate_mib / baseline_mib) * 100, 1)
 
 
@@ -125,8 +138,9 @@ def telemetry_audit(*, telemetry=False, vendor_services=False,
 
 def cost_ledger(sessions, tokens_billion, usd_list_price):
     """تكلفة بناء بالوكلاء بأسعار قائمة معلنة لا فاتورة فعلية."""
-    if sessions <= 0 or tokens_billion < 0 or usd_list_price < 0:
-        raise ValueError("أرقام تكلفة غير صالحة")
+    _num(sessions, "sessions", positive=True)
+    _num(tokens_billion, "tokens_billion")
+    _num(usd_list_price, "usd_list_price")
     return {
         "sessions": sessions,
         "tokens_billion": tokens_billion,

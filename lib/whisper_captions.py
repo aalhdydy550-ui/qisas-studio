@@ -162,16 +162,24 @@ def load_wav_16k(path):
     return out
 
 
-def ensure_wav(audio_path, tmpdir=None):
+def ensure_wav(audio_path, tmpdir=None, timeout=300):
     """يرجع مسار wav جاهزًا: الملف نفسه لو كان wav، وإلا تحويل
-    مؤقت عبر ffmpeg (16kHz أحادي)."""
+    مؤقت عبر ffmpeg (16kHz أحادي) بمهلة — بلا مهلة كان مدخل
+    تالف يعلّق خط الكابشن للأبد."""
     if audio_path.lower().endswith(".wav"):
         return audio_path, None
     tmpdir = tmpdir or tempfile.mkdtemp(prefix="whisper-ass-")
     out = os.path.join(tmpdir, "audio.wav")
-    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path,
-                        "-ac", "1", "-ar", "16000", out],
-                       capture_output=True, text=True)
+    try:
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i",
+                            audio_path, "-ac", "1", "-ar", "16000",
+                            out], capture_output=True, text=True,
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise WhisperError("انتهت مهلة تحويل الصوت عبر ffmpeg "
+                           "(%s ثانية): %s" % (timeout, audio_path))
+    except OSError as e:
+        raise WhisperError("تعذر تشغيل ffmpeg: %s" % e)
     if r.returncode != 0 or not os.path.isfile(out):
         raise WhisperError("تعذر تحويل الصوت عبر ffmpeg: %s"
                            % (r.stderr.strip() or audio_path))

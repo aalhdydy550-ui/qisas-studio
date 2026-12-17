@@ -61,6 +61,19 @@
 
 التوصيل كأمر `script-check` في `studio.py` ليس من هذه الوحدة؛
 `cmd_script_check(args)` جاهزة للتوصيل بنمط `cmd_*` المتبع.
+
+بوابة السكربت قبل الإنتاج (2026-12-17): `check_script`
+يدمج `lib.hook_gate.evaluate_opening` فحصًا صلبًا يفشل
+`ok`/`issues` قبل التسجيل/التجميع — عبارة الهوك الأولى
+≤7 كلمات، والجملة/المقطع الثاني ضربة ملموسة (رقم/اسم/
+مكان أو سؤال جديد) لا خلفية، وحظر أي تمهيد/خلفية/تعريف
+شخصية قبل الثانية 10. الدليل: احتفاظ فيسبوك متوسط 7.22%
+في 16 ديسمبر والخلفية «يُحكى…» بدأت 2.485 و4.279 و2.436ث
+رغم هوكات نحو ثانيتين. البدايات مقاسة من `timed_phrases`
+إن حملت نصًا، أو مقدّرة من `narration_wpm` إن مرّره
+المشغّل (تقدير معلن)، وإلا قاعدة أول 3 جمل المحافظة
+المعلنة «غير مقاسة زمنيًا» بلا زمن مخترع. التقرير الكامل
+في `result["script_gate"]` ويظهر في `format_report`.
 """
 import argparse
 import json
@@ -70,6 +83,7 @@ import wave
 
 from lib import caption_check
 from lib import dna as dna_lib
+from lib import hook_gate
 from lib import ideas as ideas_lib
 
 # نطاق مدة الشورت بالثواني (صيغة الاستوديو: 50–60 ثانية).
@@ -118,6 +132,26 @@ _ISSUE_META = {
     "story_choice": ("SC-STORY-008", "medium"),
     "story_kid": ("SC-STORY-010", "medium"),
     "question_cadence": ("SC-QUEST-001", "medium"),
+    "script_gate_hook": ("SC-GATE-001", "high"),
+    "script_gate_beat": ("SC-GATE-002", "high"),
+    "script_gate_preamble": ("SC-GATE-003", "high"),
+}
+
+# إصلاحات بوابة السكربت قبل الإنتاج حسب نوع الفشل.
+_GATE_ISSUE_KEYS = {
+    "hook_words": "script_gate_hook",
+    "second_beat": "script_gate_beat",
+    "preamble": "script_gate_preamble",
+}
+_GATE_FIXES = {
+    "hook_words": "قصّر عبارة الهوك الأولى إلى 7 كلمات كحد "
+                  "أقصى قبل التسجيل.",
+    "second_beat": "اجعل العبارة/الجملة الثانية ضربة ملموسة: "
+                   "رقم أو اسم أو مكان محدد أو سؤال جديد — لا "
+                   "خلفية ولا حدث عام بلا تفصيلة.",
+    "preamble": "احذف التمهيد/الخلفية/تعريف الشخصية من أول "
+                "10 ثوانٍ (أو أول 3 جمل عند غياب القياس) "
+                "وانقله بعد الضربة الثانية إن لزم.",
 }
 
 # --- قائمة فحص القصة من 10 بنود (story-video §6.3، جولة v0.1.68) ---
@@ -971,6 +1005,53 @@ def check_question_cadence(script, duration_seconds=None,
             "gaps": gaps, "detail": detail}
 
 
+def _gate_timed_segments(script, timed_phrases):
+    """مقاطع موقوتة بنص لبوابة السكربت، أو None إن غاب النص.
+
+    عبارات بلا نص (توقيت فقط) لا تُرسم على الجمل تخمينًا —
+    عندها تسقط البوابة لقاعدة النص/المعدل المعلنة. صيغ
+    الأزمنة نفس صيغ `_phrases_duration`."""
+    phrases = timed_phrases if timed_phrases is not None \
+        else script.get("timed_phrases")
+    if not isinstance(phrases, list):
+        return None
+    segments = []
+    for phrase in phrases:
+        if not isinstance(phrase, dict):
+            continue
+        text = phrase.get("text")
+        if not _is_str(text) or not text.strip():
+            continue
+        start = end = None
+        for s_key, e_key, scale in (
+                ("start", "end", 1.0),
+                ("start_seconds", "end_seconds", 1.0),
+                ("start_ms", "end_ms", 0.001)):
+            if s_key in phrase and e_key in phrase:
+                try:
+                    start = _parse_time(phrase[s_key]) * scale
+                    end = _parse_time(phrase[e_key]) * scale
+                except ScriptCheckError:
+                    start = end = None
+                break
+        if start is None or end is None:
+            continue
+        segments.append({"text": text.strip(),
+                         "start": start, "end": end})
+    return segments or None
+
+
+def _gate_wpm(script, narration_wpm):
+    """معدل سرد صالح لبوابة السكربت أو None — بلا أخطاء جديدة:
+    المعدل الفاسد تعالجه `estimate_duration` في مساره القائم."""
+    wpm = narration_wpm if narration_wpm is not None \
+        else script.get("narration_wpm")
+    if isinstance(wpm, bool) \
+            or not isinstance(wpm, (int, float)) or wpm <= 0:
+        return None
+    return float(wpm)
+
+
 def check_script(script, timed_phrases=None, narration_audio=None,
                  narration_wpm=None, narration_duration_seconds=None):
     """افحص سكريبتًا كاملًا قبل الإنتاج.
@@ -1222,6 +1303,21 @@ def check_script(script, timed_phrases=None, narration_audio=None,
             "أضف سؤالًا مفتوحًا جديدًا كل ~10 ثوانٍ، وأجب عنه "
             "بانقلاب أو سؤال أكبر."))
 
+    # 11) بوابة السكربت قبل الإنتاج (2026-12-17) — فحص صلب:
+    # هوك ≤7 كلمات، ثانية ضربة ملموسة، لا خلفية قبل 10ث.
+    gate = hook_gate.evaluate_opening(
+        hook, caption_check.split_sentences(text),
+        timed_segments=_gate_timed_segments(script, timed_phrases),
+        narration_wpm=_gate_wpm(script, narration_wpm))
+    checks.append(_check(
+        "بوابة السكربت قبل الإنتاج", gate["passed"],
+        hook_gate.format_opening_report(gate)))
+    for failure in gate["failures"]:
+        issues.append(_issue(
+            _GATE_ISSUE_KEYS[failure["kind"]],
+            "بوابة السكربت قبل الإنتاج: %s" % failure["message"],
+            _GATE_FIXES[failure["kind"]]))
+
     ok = all(c["ok"] is not False for c in checks)
     return {
         "ok": ok,
@@ -1233,6 +1329,7 @@ def check_script(script, timed_phrases=None, narration_audio=None,
         "duration_source": duration_source,
         "story_checklist": story,
         "question_cadence": cadence,
+        "script_gate": gate,
         "checks": checks,
         "issues": issues,
     }
@@ -1261,6 +1358,10 @@ def format_report(result):
     else:
         lines.append("المدة المقدّرة: %.1f ثانية (%s)"
                      % (duration, result.get("duration_source") or "؟"))
+    gate = result.get("script_gate")
+    if gate:
+        lines.append("بوابة السكربت قبل الإنتاج: %s"
+                     % hook_gate.format_opening_report(gate))
     lines.append("")
     lines.append("-- الفحوصات --")
     for check in result.get("checks", []):

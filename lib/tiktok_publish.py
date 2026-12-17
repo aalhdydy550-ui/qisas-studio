@@ -33,6 +33,7 @@ video.upload وموافقة مراجعة قد تستغرق أيامًا — فل
 """
 import json
 import os
+import re
 import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -141,6 +142,115 @@ def _require_approval(action, scope="*"):
         % action, exit_code=3)
 
 
+# صيغة المعضلة محذوفة نهائيًا 2026-12-17 من كل المنصات
+# (تيك توك أولًا ثم فيسبوك/يوتيوب بصفر إجابات مقاسة).
+# الكابشن الوارد قد يحمل سطرها من إنتاج قديم، فيُحذف هنا.
+_DILEMMA_LINE_RE = re.compile(
+    r"اكتب\s*1\b[^؟?\n]{0,60}?(?:أو|او)\s*2\b|1\s*ولا\s*2|اكتب\s*رقمك")
+
+
+def strip_dilemma_lines(text):
+    """احذف صيغة المعضلة («اكتب 1 أو 2»/«1 ولا 2؟») من نص
+    كابشن تيك توك: سطر يبدأ بها يُحذف كله، وسطر يحملها في
+    ذيله (عنوان + «— اكتب 1 أو 2…») يُقصّ عندها ويبقى صدره،
+    وبقية الأسطر كما هي."""
+    kept = []
+    for line in (text or "").splitlines():
+        match = _DILEMMA_LINE_RE.search(line)
+        if not match:
+            kept.append(line)
+            continue
+        head = line[:match.start()].rstrip(" —-–:👇")
+        if head:
+            kept.append(head)
+    return "\n".join(kept).strip()
+
+
+def tiktok_variant_path(video):
+    """مسار نسخة تيك توك المنفصلة بلا معضلة لفيديو ما:
+    `<الأساس>-tiktok.mp4` (يُجرَّد لاحق `-final` إن وُجد)."""
+    base = os.path.splitext(os.path.abspath(video))[0]
+    if base.endswith("-final"):
+        base = base[:-len("-final")]
+    return base + "-tiktok.mp4"
+
+
+def make_tiktok_variant(video, out_path=None, cfg=None):
+    """ابنِ نسخة تيك توك بلا تراكب «1 ولا 2؟» وبلا بطاقة
+    نهاية معضلة (قرار 2026-12-17).
+
+    المصدر المفضل ملف المصدر (`<الأساس>.mp4` بجوار
+    `<الأساس>-final.mp4`) فيُطبَّق عليه موسيقى فقط. إن لم
+    يوجد إلا النهائي نُسخ كما هو بلا قصّ (النهائي الجديد
+    بلا بطاقة أصلًا منذ حذفها 2026-12-17) مع تحذير أن
+    نهائيًا قديمًا قبل الحذف قد يحمل البطاقة.
+    يرجع {"output", "source", "warnings"}."""
+    video_abs = os.path.abspath(video)
+    out_path = os.path.abspath(out_path or tiktok_variant_path(video))
+    base = os.path.splitext(video_abs)[0]
+    warnings = []
+    source = video_abs
+    if base.endswith("-final"):
+        pre = base[:-len("-final")] + os.path.splitext(video_abs)[1]
+        if os.path.isfile(pre):
+            source = pre
+    if source != video_abs or not base.endswith("-final"):
+        from lib import format_decisions as _fmt
+        fmt_cfg = {}
+        if isinstance(cfg, dict) and isinstance(cfg.get("format"), dict):
+            fmt_cfg = dict(cfg["format"])
+        fmt_cfg["end_card"] = False
+        result = _fmt.apply_format_decisions(
+            source, out_path, question="", cfg={"format": fmt_cfg})
+        warnings.extend(result.get("warnings") or [])
+        if result.get("output") != out_path:
+            import shutil
+            shutil.copyfile(result.get("output") or source, out_path)
+        return {"output": out_path, "source": source,
+                "warnings": warnings}
+    # نهائي فقط: نسخ كما هو بلا قصّ — قصّ آخر ثانيتين كان
+    # لبطاقة نهاية محذوفة الآن وسيأكل ذيل القصة.
+    import shutil as _sh
+    _sh.copyfile(video_abs, out_path)
+    warnings.append(
+        "بُنيت النسخة من النهائي وحده بلا قصّ — إن كان "
+        "نهائيًا قديمًا قبل حذف البطاقة 2026-12-17 فقد "
+        "يحملها؛ أعد بناءه من المصدر عند الشك")
+    return {"output": out_path, "source": source,
+            "warnings": warnings}
+
+
+def resolve_tiktok_video(video, bundle_dir=None):
+    """اختر ملف الرفع لتيك توك: النسخة المنفصلة بلا معضلة
+    إن وُجدت، وإلا ابنِها داخل مجلد الحزمة من ملف ما قبل
+    بطاقة النهاية إن وُجد، وإلا الملف كما هو مع تحذير.
+    يرجع (المسار, قاموس وصف النسخة)."""
+    video_abs = os.path.abspath(video)
+    variant = tiktok_variant_path(video_abs)
+    if os.path.isfile(variant):
+        return variant, {"variant": variant, "source": video_abs,
+                         "dilemma_free": True, "warnings": []}
+    base = os.path.splitext(video_abs)[0]
+    if base.endswith("-final"):
+        pre = base[:-len("-final")] + os.path.splitext(video_abs)[1]
+        if os.path.isfile(pre) and bundle_dir:
+            out = os.path.join(os.path.abspath(bundle_dir),
+                               "video-tiktok.mp4")
+            os.makedirs(os.path.abspath(bundle_dir), exist_ok=True)
+            built = make_tiktok_variant(video_abs, out_path=out)
+            return out, {"variant": out, "source": built["source"],
+                         "dilemma_free": True,
+                         "warnings": built["warnings"]}
+        return video_abs, {
+            "variant": None, "source": video_abs,
+            "dilemma_free": False,
+            "warnings": ["لا نسخة تيك توك بلا معضلة ولا ملف "
+                         "ما قبل بطاقة النهاية — رُفع النهائي "
+                         "كما هو؛ ابنِ النسخة قبل النشر"]}
+    return video_abs, {"variant": None, "source": video_abs,
+                       "dilemma_free": True, "warnings": []}
+
+
 def build_tiktok_caption(title, caption, moral="",
                          extra_hashtags=None,
                          next_part=False,
@@ -149,12 +259,15 @@ def build_tiktok_caption(title, caption, moral="",
     """ابنِ كابشن TikTok: عنوان + نص + عبرة + دعوة لطيفة +
     إفصاح (لصوت Supertonic فقط) + الوسوم الأربعة.
 
+    أسطر صيغة المعضلة تُحذف من العنوان والنص والعبرة قبل
+    البناء (حذف نهائي 2026-12-17 لكل المنصات).
     يرفع TikTokPublishError إن كان النص فارغًا أو أطول من
     2200 حرفًا، أو إن وجد `caption_check.check_caption` أي
     مشكلة في الناتج (بلا إصلاح صامت).
     """
-    title = (title or "").strip()
-    caption = (caption or "").strip()
+    title = strip_dilemma_lines(title)
+    caption = strip_dilemma_lines(caption)
+    moral = strip_dilemma_lines(moral)
     if not title and not caption:
         raise TikTokPublishError(
             "كابشن TikTok فارغ — اكتب عنوانًا أو نص قصة قبل النشر")
@@ -230,7 +343,12 @@ def _browser_task_steps(video_abs):
         "5) انشر الفيديو.\n"
         "6) تحقق: افتح رابط الفيديو المنشور وتأكد أنه يعمل ويُشغَّل.\n"
         "قواعد فشل (لا تُتجاوز):\n"
-        "- لا تتابع أحدًا ولا تعلّق على أي فيديو أثناء المهمة.\n"
+        "- الملف المرفوع نسخة تيك توك المنفصلة بلا تراكب "
+        "«1 ولا 2؟» وبلا بطاقة نهاية معضلة.\n"
+        "- لا تتابع أحدًا ولا تعلّق على أي فيديو أثناء المهمة، "
+        "ولا تنشر أول تعليق بصيغة المعضلة («اكتب 1 أو 2»/"
+        "«1 ولا 2؟») — محذوفة نهائيًا من كل المنصات "
+        "2026-12-17.\n"
         "- إن نُشر الفيديو فلا تعيد الرفع — الرفع المكرر مرفوض.\n"
         "- إن طلب TikTok تسجيل دخول فأبلغ عن ذلك ولا تسجّل بحساب آخر.\n"
         % (TIKTOK_USERNAME_DEFAULT, TIKTOK_UPLOAD_URL,
@@ -259,7 +377,11 @@ def write_tiktok_bundle(bundle_dir, video, title, caption, moral="",
                                 next_part=next_part,
                                 next_part_time=next_part_time,
                                 ai_voice=ai_voice)
-    info = validate_tiktok_video(video, probe_info=probe_info,
+    # نسخة تيك توك المنفصلة بلا معضلة تُفضَّل دائمًا على
+    # النهائي (قرار 2026-12-17) وتُبنى داخل الحزمة إن أمكن.
+    upload_video, variant_info = resolve_tiktok_video(
+        video, bundle_dir=bundle_dir)
+    info = validate_tiktok_video(upload_video, probe_info=probe_info,
                                  duration=duration)
     video_abs = info["video"]
     bundle_dir = os.path.abspath(bundle_dir)
@@ -278,6 +400,7 @@ def write_tiktok_bundle(bundle_dir, video, title, caption, moral="",
         "privacy": "public",
         "created_at": datetime.now(CAIRO_TZ).isoformat(),
         "video_info": info,
+        "tiktok_variant": variant_info,
     }
     with open(metadata_path, "w", encoding="utf-8") as f:
         json.dump(metadata, f, ensure_ascii=False, indent=2)
@@ -287,7 +410,7 @@ def write_tiktok_bundle(bundle_dir, video, title, caption, moral="",
         f.write(_browser_task_steps(video_abs))
     return {"bundle_dir": bundle_dir, "caption": text,
             "metadata_path": metadata_path, "steps_path": steps_path,
-            "video_info": info}
+            "video_info": info, "tiktok_variant": variant_info}
 
 
 def browser_task_brief(bundle_dir):

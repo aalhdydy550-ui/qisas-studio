@@ -31,6 +31,7 @@
 """
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -162,6 +163,15 @@ def inventory(root=DEFAULT_ROOT, older_than_days=14,
     "protected_count"} — المرشحون الأكبر أولًا، والمذكور في
     مرجع حي محمي لا مرشح أبدًا.
     """
+    # حدّ سالب/NaN يجعل كل فيديو مرشحًا عند --execute — ارفضه.
+    for _name, _value in (("older_than_days", older_than_days),
+                          ("min_size_mb", min_size_mb)):
+        if isinstance(_value, bool) \
+                or not isinstance(_value, (int, float)) \
+                or not math.isfinite(_value) or _value < 0:
+            raise VideoArchiveError(
+                "%s يجب أن يكون رقمًا منتهيًا غير سالب: %r"
+                % (_name, _value))
     root = os.path.abspath(os.path.expanduser(root))
     if not os.path.isdir(root):
         raise VideoArchiveError("مجلد الفيديوهات غير موجود: %s"

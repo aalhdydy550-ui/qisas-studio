@@ -49,6 +49,22 @@ class TestRenderPlatformCaption(unittest.TestCase):
         self.assertIn("منصة غير معروفة", msg)
         self.assertIn("instagram", msg)
 
+    def test_dilemma_formula_never_rendered(self):
+        # حذف نهائي 2026-12-17: معامل dilemma وسطر الصيغة في
+        # المدخلات لا يصلان لأي منصة، والبداية عنوان/عبرة.
+        for platform in ("facebook", "youtube", "tiktok"):
+            text = templates.render_platform_caption(
+                platform, TITLE + " — اكتب 1 أو 2",
+                "اكتب 1 أو 2 👇 1: زيّه — 2: غيره\n" + CAPTION,
+                moral=MORAL, dilemma="اكتب 1 أو 2 👇")
+            self.assertNotIn("اكتب 1 أو 2", text, platform)
+            self.assertTrue(text.startswith(TITLE), platform)
+        yt = publish.build_youtube_description(
+            TITLE, CAPTION, moral=MORAL,
+            dilemma="اكتب 1 أو 2 👇 1: زيّه — 2: غيره")
+        self.assertTrue(yt.startswith(TITLE))
+        self.assertNotIn("اكتب 1 أو 2", yt)
+
     def test_templates_differ_in_hook_length_and_cta(self):
         """القوالب الثلاثة ليست ثلاث نسخ من نص واحد."""
         fb = templates.render_platform_caption(

@@ -94,8 +94,9 @@ TASKS = {
         "name_ar": "قصة قصيرة",
         "system": ("أنت كاتب قصص عربية قصيرة لقناة «قصص وعبر». "
                    "اكتب قصة واحدة كاملة بعبرة واضحة، تُروى في "
-                   "50–60 ثانية، بلغة سليمة بسيطة، واختم بسؤال "
-                   "معضلة ثنائي: اكتب 1 أو 2."),
+                   "50–60 ثانية، بلغة سليمة بسيطة، واختم "
+                   "بالعبرة في جملة واحدة بلا خيارات مرقمة "
+                   "للمتابعين."),
         "chain": ("gemini-lite", "nemotron"),
         "max_tokens": 1200, "temperature": 0.8,
         "len_range": (600, 4000), "arabic": True,
@@ -112,8 +113,9 @@ TASKS = {
     "caption": {
         "name_ar": "كابشن منشور",
         "system": ("أنت كاتب كابشنات فيسبوك عربية لقصص قصيرة. "
-                   "ابدأ بسؤال معضلة ثنائي «اكتب 1 أو 2» في أول "
-                   "سطر، ثم سطرين تشويق، بلا بوابة متابعة قسرية."),
+                   "ابدأ بالعنوان أو العبرة في أول سطر، ثم "
+                   "سطرين تشويق، بلا خيارات مرقمة للمتابعين "
+                   "وبلا بوابة متابعة قسرية."),
         "chain": ("gemini-lite", "nemotron"),
         "max_tokens": 400, "temperature": 0.8,
         "len_range": (80, 1200), "arabic": True,
@@ -277,7 +279,9 @@ def usage_summary(path=None, limit=20):
 DEFAULT_CONTEXT = {
     "channel": "قصص وعبر",
     "narrator": "راوٍ رجل دائمًا",
-    "dilemma": "سؤال معضلة ثنائي في الختام: اكتب 1 أو 2",
+    "dilemma": "بلا صيغة خيارات مرقمة للمتابعين — محذوفة "
+               "نهائيًا 2026-12-17 بصفر إجابات مقاسة؛ الختام "
+               "بالعبرة",
     "follow_gate": "بلا بوابة متابعة قسرية — دعوة لطيفة فقط",
     "language": "فصحى مبسطة سليمة",
     "format": "فيديو قصير 50–60 ثانية، الكتابة أسفل الصورة فقط",
@@ -285,7 +289,7 @@ DEFAULT_CONTEXT = {
 
 _CONTEXT_LABELS = {
     "channel": "القناة", "narrator": "الراوي",
-    "dilemma": "المعضلة", "follow_gate": "المتابعة",
+    "dilemma": "الختام", "follow_gate": "المتابعة",
     "language": "اللغة", "format": "الصيغة",
     "audience": "الجمهور", "notes": "ملاحظات",
 }
@@ -323,6 +327,8 @@ def load_context(path=None):
             "ملف سياق القناة ليس كائن JSON (%s)" % target)
     merged = dict(DEFAULT_CONTEXT)
     merged.update(data)
+    # ملف سياق قديم قد يحمل صيغة المعضلة المحذوفة — لا تعود.
+    merged["dilemma"] = DEFAULT_CONTEXT["dilemma"]
     return merged
 
 
@@ -332,6 +338,7 @@ def save_context(data, path=None):
         raise StudioAIError("سياق القناة يجب أن يكون كائنًا (dict)")
     merged = dict(DEFAULT_CONTEXT)
     merged.update(data)
+    merged["dilemma"] = DEFAULT_CONTEXT["dilemma"]
     target = context_path(path)
     try:
         os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
@@ -562,20 +569,27 @@ def score_output(task, text):
         parts["arabic"] = 30
     key = profile["task"]
     if key in ("story", "caption"):
-        parts["dilemma"] = 20 if "اكتب 1 أو 2" in body else 0
+        # الصيغة المرقمة محذوفة 2026-12-17: وجودها يُصفّر
+        # مكوّن الختام، والمكافأة للعبرة/سؤال مفتوح.
+        if re.search(r"اكتب\s*1\b[^؟?\n]{0,60}?(?:أو|او)\s*2\b|1\s*ولا\s*2"
+                     r"|اكتب\s*رقمك", body):
+            parts["closing"] = 0
+        else:
+            parts["closing"] = 20 if (
+                "عبرة" in body or "؟" in body or "?" in body) else 10
         parts["structure"] = 20 if body.count("\n") >= 2 else 10
     elif key == "hook":
-        parts["dilemma"] = 20 if ("؟" in body or "?" in body) else 10
+        parts["closing"] = 20 if ("؟" in body or "?" in body) else 10
         parts["structure"] = 20 if n <= 300 else 0
     elif key == "novel":
-        parts["dilemma"] = 20 if body.rstrip().endswith(
+        parts["closing"] = 20 if body.rstrip().endswith(
             ("…", "...", "؟")) else 10
         parts["structure"] = 20 if body.count("\n") >= 5 else 10
     elif key == "analytics":
-        parts["dilemma"] = 20 if re.search(r"\d", body) else 0
+        parts["closing"] = 20 if re.search(r"\d", body) else 0
         parts["structure"] = 20 if body.count("\n") >= 3 else 10
     elif key == "code":
-        parts["dilemma"] = 20 if ("```" in body or "def " in body) else 0
+        parts["closing"] = 20 if ("```" in body or "def " in body) else 0
         parts["structure"] = 20 if ("def " in body
                                     or "class " in body) else 10
     total = sum(parts.values())
@@ -714,10 +728,10 @@ def _send_once(provider_key, prompt_text, profile, system,
 _PART_LABELS_AR = {
     "length": "الطول المناسب للمهمة",
     "arabic": "نسبة العربية",
-    "dilemma": "العنصر الأساسي للمهمة (معضلة/هوك/خاتمة)",
+    "closing": "العنصر الأساسي للمهمة (عبرة/هوك/خاتمة)",
     "structure": "البنية والفقرات",
 }
-_PART_MAX = {"length": 30, "arabic": 30, "dilemma": 20,
+_PART_MAX = {"length": 30, "arabic": 30, "closing": 20,
              "structure": 20}
 
 

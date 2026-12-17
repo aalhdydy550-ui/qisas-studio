@@ -51,19 +51,36 @@ CARD = {
     "sources": [
         "explainer-video (مهارة خاصة، فحص ساكن 2026-12-16)",
         "banana3-25d-parallax (مهارة خاصة، فحص ساكن 2026-12-16)",
-        "GPT-code-video-skills (مهارة خاصة، فحص ساكن 2026-12-16)"],
+        "GPT-code-video-skills (مهارة خاصة، فحص ساكن 2026-12-16)",
+        "animation-skills/claude-animation-skills/Invokard/"
+        "Motion Master/Madhav/TikTok Video Skills/VYBE "
+        "(فحص ساكن 2026-12-17)",
+        "Fouda Studio — صفحة هبوط برنامج ويندوز مدفوع مغلق "
+        "(فحص ساكن 2026-12-17؛ المستودع صفحة فقط)"],
     "taken": ["خطة لقطات مربوطة بسطور السرد وخطّاف 3 ثوانٍ",
               "استعارة بصرية من طبيعة الفكرة وبذرة مشهد مسجلة",
               "بوابة قراءة/مناطق أمان هندسية قبل الرندر",
               "خطة طبقات parallax بمخاطر وعلاج وهامش أمان محسوب",
               "فحص إعادة تركيب SSIM/MAE مقابل الأصل",
               "مسبار مرجع محلي لملف نملكه يغذّي html-frame fidelity",
-              "بوابة تصنيف أمان ساكنة لمهارة خارجية قبل تجربتها"],
+              "بوابة تصنيف أمان ساكنة لمهارة خارجية قبل تجربتها",
+              "buckets تراخيص وspec مشهد وcontact sheet أمان",
+              "interrupts كل ≤5ث وعداد إطاري وأسماء سفلية",
+              "QC بميزانية إصلاح وصدق تدهور وseries bible",
+              "كاميرا وجه منعمّة بلا هوية وتدقيق easing",
+              "beat-map قص على الإيقاع وحماية الهوك",
+              "dub-plan تفريغ/ترجمة/صوت/ترجمة ببوابة حقوق",
+              "image-studio وfx-catalog وkeyframe-timeline",
+              "audio-chain وexport-presets وstudio-map صادقة"],
     "rejected": ["تنفيذ كود المصادر أو تثبيت أدواتها/حزمها",
                  "فصل طبقات توليدي مدفوع بلا موافقة مبلغ",
                  "كوكيز/جلسات حساب جوجل أو أي خدمة توليد",
                  "تقليد هوية قناة أو إعادة بناء مادة بلا حقوق",
-                 "عتبة LUFS جديدة — موجودة في lib.audio_qc"],
+                 "عتبة LUFS جديدة — موجودة في lib.audio_qc",
+                 "تحميل/تشغيل برنامج Fouda أو اشتراكه المدفوع "
+                 "بلا موافقة مبلغ صريحة",
+                 "تفعيل بكود جهاز عبر واتساب أو أي بصمة جهاز",
+                 "استنساخ صوت/وجه غيرنا في الدبلجة أو الصور"],
     "verdict": "تخطيط وفحص محليان فقط؛ الرندر يبقى خط "
                "melt/Concat، والسرد راوٍ رجل ونص أسفل الصورة.",
 }
@@ -574,6 +591,520 @@ def skill_gate(path, max_files=200, max_bytes=2_000_000):
                        "CAUTION تعني مراجعة بشرية قبل أي تجربة"}
 
 
+# --- أنماط مهارات الفيديو العشر (منشور 2026-12-15، فحص ساكن
+# 2026-12-17): الثلاث الأولى أعلاه، والسبع الباقية هنا من
+# الصفر: animation-skills (buckets تراخيص/preflight)،
+# claude-animation-skills (spec مشهد/kit/contact sheet)،
+# Invokard (جملة=مقطع/قص على الكلمة/معاينة وتحقق)،
+# Motion Master (كاميرا وجه منعمّة/easing/سطوع)،
+# Madhav (storyboard/كشف على الكلمة/ملف قضية)،
+# TikTok Video Skills (interrupts/كاراوكي عبارات/عداد إطاري/
+# اسم سفلي)، VYBE (QC بميزانية إصلاح/صدق تدهور/series bible/
+# manifest). لا محرك HyperFrames/Remotion/GSAP، لا تقليد
+# أسلوب مسمى بعلامة، لا وجه/صوت مستنسخ، لا مدفوع/كوكيز.
+
+LICENSE_BUCKETS = ("oss", "source-available", "proprietary-free",
+                   "unknown")
+
+
+def license_buckets(skills):
+    """تصنيف تراخيص مهارات قبل أي اعتماد (نمط Hmzbo).
+
+    كل مهارة: name/license/status؛ المقيد أو stub يُوسم ولا
+    يدخل خط الربح صامتًا.
+    """
+    out, blocked = [], []
+    for s in skills or []:
+        lic = str(s.get("license", "")).strip()
+        low = lic.lower()
+        if any(k in low for k in ("mit", "apache", "bsd",
+                                  "mpl", "ofl", "public")):
+            bucket = "oss"
+        elif "source-available" in low or "remotion" in low:
+            bucket = "source-available"
+        elif "proprietary" in low or "gsap" in low:
+            bucket = "proprietary-free"
+        else:
+            bucket = "unknown"
+        status = str(s.get("status", "ready"))
+        usable = bucket == "oss" and status != "stub"
+        row = {"name": s.get("name", ""), "license": lic,
+               "bucket": bucket, "status": status,
+               "usable_in_monetised_line": usable}
+        out.append(row)
+        if not usable:
+            blocked.append(row["name"])
+    return {"skills": out, "blocked": blocked,
+            "note_ar": "المقيد الترخيص أو stub لا يدخل خط "
+                       "الربح؛ الأنماط فقط تُبنى من الصفر"}
+
+
+def interrupt_schedule(shots, duration=55.0, max_gap=5.0):
+    """جدول pattern interrupts: لا فجوة بصرية > max_gap.
+
+    shots: [{start,end,kind}]؛ kind بصري/سؤال/انقلاب/كشف.
+    يرجع الفجوات واقتراح لحظات إدخال، وحلقة ختامية تعيد الهوك.
+    """
+    items = sorted(shots or [], key=lambda s: s["start"])
+    gaps, prev = [], 0.0
+    for s in items:
+        if s["start"] - prev > max_gap:
+            gaps.append({"from": round(prev, 2),
+                         "to": round(s["start"], 2),
+                         "suggest_at": round(prev + max_gap, 2)})
+        prev = max(prev, float(s["end"]))
+    if duration - prev > max_gap:
+        gaps.append({"from": round(prev, 2),
+                     "to": round(duration, 2),
+                     "suggest_at": round(prev + max_gap, 2)})
+    return {"ok": not gaps, "gaps": gaps, "max_gap": max_gap,
+            "loop_close_ar": "آخر جملة تعيد لفظ الهوك "
+                             "(العبرة تفتح القصة من جديد)"}
+
+
+def counter_plan(start_value, end_value, start_s, end_s,
+                 fps=30):
+    """عداد مشتق من رقم الإطار بلا انحراف (نمط TikTok/VYBE).
+
+    القيمة عند إطار f تُحسب من f نفسه لا من مؤقّت، فلا
+    تتراكم أخطاء تزامن مع الصوت.
+    """
+    if end_s <= start_s or fps <= 0:
+        raise VisualPlanError("عداد يحتاج مدة وfps موجبين")
+    frames = int(round((end_s - start_s) * fps))
+    keys = []
+    for i in range(frames + 1):
+        if i in (0, frames) or i % fps == 0:
+            frac = i / frames if frames else 1.0
+            keys.append({"frame": i,
+                         "at_s": round(start_s + i / fps, 3),
+                         "value": round(start_value +
+                                        (end_value - start_value)
+                                        * frac, 2)})
+    return {"frames": frames, "fps": fps, "keys": keys,
+            "drift_free": True,
+            "note_ar": "القيمة من رقم الإطار لا من مؤقّت"}
+
+
+def lower_third_plan(characters, hook_end_s=2.0):
+    """أسماء سفلية للشخصيات عند أول ظهور (بعد الهوك).
+
+    characters: [{name, role, first_seen_s}]؛ زمن بقاء مقاس
+    لطول الاسم، أسفل الصورة، لا يزاحم الكابشن في الهوك.
+    """
+    out = []
+    for c in characters or []:
+        name = str(c.get("name", "")).strip()
+        if not name:
+            continue
+        seen = float(c.get("first_seen_s", hook_end_s))
+        start = max(seen, hook_end_s)
+        dwell = min(4.0, 1.6 + 0.12 * len(name))
+        out.append({"name": name, "role": c.get("role", ""),
+                    "start_s": round(start, 2),
+                    "end_s": round(start + dwell, 2),
+                    "position": "bottom-safe",
+                    "deferred_past_hook": seen < hook_end_s})
+    return {"lower_thirds": out,
+            "note_ar": "أسفل الصورة فقط، بعد أول ثانيتين"}
+
+
+def scene_spec_check(spec):
+    """تحقق spec مشهد/قصة قبل الرندر (artem/Madhav/VYBE).
+
+    spec: {duration, scenes:[{start,end,kind,caption_pos,
+    narration}]}؛ يفحص التوقيت والرتابة والنص الأسفل وربط
+    كل عنصر بصري بكلمة منطوقة.
+    """
+    spec = spec or {}
+    scenes = spec.get("scenes") or []
+    duration = float(spec.get("duration", 55.0))
+    errors, warnings = [], []
+    if not scenes:
+        errors.append("لا مشاهد في spec")
+    kinds = []
+    for i, s in enumerate(scenes):
+        kinds.append(s.get("kind", ""))
+        if float(s.get("end", 0)) <= float(s.get("start", 0)):
+            errors.append("مشهد %d زمنه غير صالح" % i)
+        if s.get("caption_pos", "bottom") != "bottom":
+            errors.append("مشهد %d نصه ليس أسفل الصورة" % i)
+        if not str(s.get("narration", "")).strip():
+            warnings.append("مشهد %d بلا سرد — عنصر بصري "
+                            "بلا كلمة منطوقة يُحذف" % i)
+    if scenes and float(scenes[-1].get("end", 0)) > duration:
+        errors.append("المشاهد تتجاوز مدة الفيديو")
+    if len(scenes) >= 4 and len(set(kinds)) == 1:
+        warnings.append("رتابة: كل المشاهد نوع واحد (%s)"
+                        % kinds[0])
+    return {"ok": not errors, "errors": errors,
+            "warnings": warnings, "scenes": len(scenes)}
+
+
+def qc_plan(max_fixes=3):
+    """بوابة QC قبل/بعد الرندر بميزانية إصلاح (VYBE/Invokard).
+
+    صدق التدهور: مزوّد مختار لا يسقط صامتًا لبديل، وكاراوكي
+    بلا توقيت كلمات ينزل لمستوى العبارة ويُعلن.
+    """
+    return {"pre_render": ["lint spec", "contact sheet "
+                           "بمنطقة أمان", "تباين وقراءة",
+                           "هوك ظاهر أول ثانيتين"],
+            "post_render": ["مدة ومقاس وترميز",
+                            "إطارات سوداء/تجميد",
+                            "علو وذروة (audio_qc)",
+                            "لقطات موزعة من الملف النهائي"],
+            "max_fixes": int(max_fixes),
+            "honest_degradation_ar":
+                "لا سقوط صامت لبديل؛ أي نزول مستوى يُعلن "
+                "في التقرير ولا تُخترع توقيتات",
+            "manifest_ar": "مصدر وترخيص كل أصل في ملف مرافق"}
+
+
+def face_camera_keys(samples, width=720, height=1280):
+    """مفاتيح كاميرا من عينات وجه منعمّة (Motion Master).
+
+    samples: [{t, x, y, faces}] كسور 0-1؛ إحداثيات فقط بلا
+    هوية. لا وجه/وجوه متعددة = تثبيت مركز، لا مطاردة خطأ.
+    """
+    keys, prev = [], None
+    for s in samples or []:
+        faces = int(s.get("faces", 1))
+        if faces != 1:
+            cx, cy, mode = 0.5, 0.42, "hold-center"
+        else:
+            cx = min(0.75, max(0.25, float(s.get("x", 0.5))))
+            cy = min(0.6, max(0.25, float(s.get("y", 0.42))))
+            mode = "track"
+            if prev is not None:
+                cx = prev[0] + (cx - prev[0]) * 0.35
+                cy = prev[1] + (cy - prev[1]) * 0.35
+        prev = (cx, cy)
+        keys.append({"t": float(s.get("t", 0)),
+                     "cx": round(cx, 3), "cy": round(cy, 3),
+                     "mode": mode})
+    return {"keys": keys, "identity": "none-coordinates-only",
+            "note_ar": "تنعيم ومنع اهتزاز؛ منطقة الكلمات "
+                       "والشعار تبقى آمنة"}
+
+
+def easing_audit(curves):
+    """تدقيق منحنيات حركة: الخطي الروبوتي مرفوض."""
+    out = []
+    for c in curves or []:
+        name = str(c.get("name", ""))
+        kind = str(c.get("kind", "")).lower()
+        ok = kind not in ("linear", "خطي", "")
+        out.append({"name": name, "kind": kind, "ok": ok,
+                    "fix_ar": "" if ok else
+                    "استخدم ease-out بذيل طويل وتداخل بسيط"})
+    return {"curves": out,
+            "ok": all(c["ok"] for c in out) if out else False}
+
+
+def series_bible_check(bible, episode):
+    """ثبات شخصيات/أماكن/صوت عبر حلقات (VYBE series bible)."""
+    bible, episode = bible or {}, episode or {}
+    errors = []
+    for field in ("characters", "places"):
+        locked = set(bible.get(field) or [])
+        used = set(episode.get(field) or [])
+        extra = sorted(used - locked)
+        if locked and extra:
+            errors.append("%s خارج القفل: %s"
+                          % (field, "، ".join(extra)))
+    if bible.get("narrator") and episode.get("narrator") \
+            and bible["narrator"] != episode["narrator"]:
+        errors.append("الراوي تغيّر عن قفل السلسلة")
+    return {"ok": not errors, "errors": errors}
+
+
+# --- أنماط Fouda Studio من الصفر (فحص ساكن 2026-12-17) ---
+# صفحة هبوط برنامج ويندوز مدفوع مغلق المصدر (64 أداة معلنة:
+# مونتاج متعدد الطبقات/كي فريمز، دبلجة وترجمة آلية، استوديو
+# موسيقى VST، beat marker يوزّع الصور على النغمات، استوديو
+# صور، مؤثرات/3D/خرائط، عناوين، تصدير 4K، عمل بلا إنترنت).
+# المستودع العام صفحة هبوط وصور فقط — لا مصدر. لم يُحمَّل
+# البرنامج ولم يُشغَّل ولم يُدفع اشتراك؛ الأنماط فقط أدناه.
+
+
+def beat_map(cuts, bpm=None, beats=None, duration=55.0,
+             tolerance=0.18, offset=0.0):
+    """قصّ على الإيقاع (beat marker) مع حماية الهوك.
+
+    cuts لحظات قص مقترحة؛ beats لحظات بيت مقاسة أو bpm
+    يولّدها من offset. قص داخل أول ثانيتين لا يتحرك (الهوك
+    مقاس من الصوت لا من الموسيقى)، وما بعدها يُلصق بأقرب
+    بيت إن كان ضمن tolerance وإلا يبقى ويُحذَّر صراحة.
+    الموسيقى عندنا تحت الراوي، فالبيت إيقاع بصري لا قائد.
+    """
+    if beats:
+        grid = sorted(float(b) for b in beats)
+    elif bpm and float(bpm) > 0:
+        step = 60.0 / float(bpm)
+        grid, t = [], float(offset)
+        while t <= float(duration):
+            grid.append(round(t, 3))
+            t += step
+    else:
+        raise VisualPlanError("beat-map يحتاج beats مقاسة أو bpm")
+    out, warnings = [], []
+    for cut in sorted(float(c) for c in cuts or []):
+        if cut <= 2.0:
+            out.append({"cut": round(cut, 3), "snapped_to": None,
+                        "protected_hook": True})
+            continue
+        nearest = min(grid, key=lambda b: abs(b - cut))
+        if abs(nearest - cut) <= tolerance:
+            out.append({"cut": round(cut, 3),
+                        "snapped_to": round(nearest, 3),
+                        "shift_s": round(nearest - cut, 3),
+                        "protected_hook": False})
+        else:
+            warnings.append("قص %.2fث بعيد عن أقرب بيت %.2fث "
+                            "— يبقى كما هو" % (cut, nearest))
+            out.append({"cut": round(cut, 3), "snapped_to": None,
+                        "protected_hook": False})
+    points = [0.0] + [c["snapped_to"] or c["cut"] for c in out] \
+        + [float(duration)]
+    images = [{"image": i + 1, "from_s": round(points[i], 3),
+               "to_s": round(points[i + 1], 3)}
+              for i in range(len(points) - 1)
+              if points[i + 1] > points[i]]
+    return {"beats": len(grid), "cuts": out, "images": images,
+            "warnings": warnings,
+            "note_ar": "الهوك أول ثانيتين لا يُلصق ببيت؛ "
+                       "الموسيقى تحت الراوي عند ‎-26dB"}
+
+
+def dub_plan(segments, source_lang="en", target_lang="ar",
+             rights_owned=False):
+    """خطة دبلجة/ترجمة آلية ببوابة حقوق وتوقيت محفوظ.
+
+    مراحل: تفريغ مقاس ← ترجمة ← صوت بديل ← ترجمة سفلية.
+    بلا إقرار حقوق لا خطة تنفيذ؛ الصوت صوتنا/موافقة موثقة
+    فقط، وكثافة النص الهدف تُفحص ضد مدة كل مقطع.
+    """
+    errors, warnings, rows = [], [], []
+    if not rights_owned:
+        errors.append("لا دبلجة بلا إقرار ملكية/ترخيص المادة")
+    for i, s in enumerate(segments or []):
+        start, end = float(s.get("start", 0)), float(s.get("end", 0))
+        text = str(s.get("target_text", "")).strip()
+        dur = end - start
+        if dur <= 0:
+            errors.append("مقطع %d مدته غير صالحة" % i)
+            continue
+        cps = len(text) / dur if text else 0.0
+        if cps > 18:
+            warnings.append("مقطع %d كثيف %.1f حرف/ث — "
+                            "اختصر الترجمة" % (i, cps))
+        rows.append({"index": i, "start": start, "end": end,
+                     "chars_per_s": round(cps, 1),
+                     "subtitle_pos": "bottom"})
+    if not rows:
+        errors.append("لا مقاطع دبلجة")
+    return {"ok": not errors, "errors": errors,
+            "warnings": warnings, "segments": rows,
+            "stages": ["تفريغ بتوقيت مقاس (faster-whisper)",
+                       "ترجمة تحفظ المعنى والمدة",
+                       "صوت بديل: صوتنا أو موافقة موثقة فقط",
+                       "ترجمة عبارات أسفل الصورة"],
+            "source_lang": source_lang,
+            "target_lang": target_lang,
+            "note_ar": "لا استنساخ صوت صاحب المادة الأصلي"}
+
+
+_IMAGE_OPS = ("bg-remove", "smart-crop", "color", "paint",
+              "composite", "upscale")
+
+
+def image_studio_plan(ops, width=720, height=1280,
+                      purpose="thumbnail"):
+    """خطة استوديو صور: ترتيب عمليات وهامش أمان وحقوق.
+
+    قص/إزالة خلفية قبل التركيب واللون أخيرًا؛ نص المصغّرة
+    أسفل فقط؛ تبديل وجه/هوية مرفوض صراحة.
+    """
+    errors, steps = [], []
+    order = {name: i for i, name in enumerate(_IMAGE_OPS)}
+    last = -1
+    for op in ops or []:
+        kind = str(op.get("kind", "")).strip()
+        if kind in ("face-swap", "identity"):
+            errors.append("تبديل وجه/هوية مرفوض")
+            continue
+        if kind not in order:
+            errors.append("عملية صور مجهولة: %s" % kind)
+            continue
+        if order[kind] < last:
+            errors.append("ترتيب عمليات خاطئ عند %s" % kind)
+        last = max(last, order[kind])
+        steps.append({"kind": kind,
+                      "note_ar": str(op.get("note", ""))})
+    if not steps and not errors:
+        errors.append("لا عمليات صور")
+    return {"ok": not errors, "errors": errors, "steps": steps,
+            "canvas": {"width": int(width), "height": int(height)},
+            "safe_margin_pct": 5, "purpose": purpose,
+            "text_pos": "bottom",
+            "note_ar": "أصل كل صورة وترخيصها في manifest؛ "
+                       "لا توليد مدفوع بلا موافقة مبلغ"}
+
+
+_FX_CATALOG = {
+    "fade": {"max_s": 0.6, "pos": "none"},
+    "slide-bottom": {"max_s": 0.5, "pos": "bottom"},
+    "zoom-punch": {"max_s": 0.4, "pos": "none"},
+    "split-screen": {"max_s": 8.0, "pos": "none"},
+    "chroma-frame": {"max_s": 55.0, "pos": "none"},
+    "map-move": {"max_s": 6.0, "pos": "none"},
+    "title-bottom": {"max_s": 4.0, "pos": "bottom"},
+    "spark-wipe": {"max_s": 0.5, "pos": "none"},
+}
+
+
+def fx_catalog(requests=None):
+    """كتالوج مؤثرات/انتقالات أصلي بحدود مدة وموضع.
+
+    كل طلب يُفحص: معروف، ضمن حد مدته، بلا نص أعلى وبلا
+    وميض سريع (strobe) — اسحب وأفلت بلا فوضى بصرية.
+    """
+    errors, chosen = [], []
+    for req in requests or []:
+        name = str(req.get("name", "")).strip()
+        if name == "strobe":
+            errors.append("وميض سريع مرفوض (سلامة/احتفاظ)")
+            continue
+        spec = _FX_CATALOG.get(name)
+        if not spec:
+            errors.append("مؤثر مجهول: %s" % name)
+            continue
+        dur = float(req.get("duration_s", spec["max_s"]))
+        if dur > spec["max_s"]:
+            errors.append("%s مدته %.1fث فوق حد %.1fث"
+                          % (name, dur, spec["max_s"]))
+        if str(req.get("pos", spec["pos"])) == "top":
+            errors.append("%s نصه/موضعه أعلى الصورة" % name)
+        chosen.append({"name": name, "duration_s": dur,
+                       "pos": spec["pos"]})
+    return {"ok": not errors, "errors": errors,
+            "catalog": _FX_CATALOG, "chosen": chosen,
+            "note_ar": "مؤثر واحد لكل لحظة؛ الهوك بلا مؤثر "
+                       "يخفي الصدمة"}
+
+
+def keyframe_timeline(layers, duration=55.0):
+    """تايم لاين متعدد الطبقات بكي فريمز مدققة.
+
+    كل طبقة مفاتيح مرتبة داخل المدة، easing غير خطي،
+    وطبقة النص أسفل الصورة (y كسر من الأعلى ≥0.62).
+    """
+    errors, out = [], []
+    for layer in layers or []:
+        name = str(layer.get("name", ""))
+        kind = str(layer.get("kind", "image"))
+        keys = sorted(layer.get("keys") or [],
+                      key=lambda k: float(k.get("t", 0)))
+        if not keys:
+            errors.append("طبقة %s بلا مفاتيح" % name)
+            continue
+        for k in keys:
+            t = float(k.get("t", 0))
+            if t < 0 or t > duration:
+                errors.append("مفتاح %s عند %.1fث خارج المدة"
+                              % (name, t))
+            if str(k.get("easing", "")).lower() in (
+                    "linear", "خطي", ""):
+                errors.append("مفتاح %s easing خطي/غائب" % name)
+            if kind == "text" and float(k.get("y", 0.8)) < 0.62:
+                errors.append("نص %s ليس أسفل الصورة" % name)
+        out.append({"name": name, "kind": kind, "keys": len(keys)})
+    if not out and not errors:
+        errors.append("لا طبقات")
+    return {"ok": not errors, "errors": errors, "layers": out,
+            "duration": float(duration),
+            "note_ar": "قص دقيق على حدود العبارات المقاسة، "
+                       "لا على تخمين"}
+
+
+_AUDIO_CHAIN = ("eq", "de-ess", "compressor", "limiter")
+
+
+def audio_chain_plan(plugins):
+    """سلسلة صوت (نمط VST) بترتيب وحدود سلامة.
+
+    إضافة مجهولة المصدر/ثنائية غير موثقة تُرفض؛ العلو
+    النهائي يُقاس بـaudio_qc الموجود لا بعتبة جديدة.
+    """
+    errors, steps = [], []
+    order = {name: i for i, name in enumerate(_AUDIO_CHAIN)}
+    last = -1
+    for p in plugins or []:
+        kind = str(p.get("kind", "")).strip()
+        if kind not in order:
+            errors.append("إضافة صوت مجهولة: %s" % kind)
+            continue
+        if not str(p.get("source", "")).strip():
+            errors.append("إضافة %s بلا مصدر موثق" % kind)
+        if order[kind] < last:
+            errors.append("ترتيب سلسلة خاطئ عند %s" % kind)
+        last = max(last, order[kind])
+        steps.append({"kind": kind,
+                      "source": str(p.get("source", ""))})
+    return {"ok": not errors and bool(steps), "errors": errors,
+            "steps": steps,
+            "music_under_narrator_db": -26,
+            "note_ar": "القياس النهائي lib.audio_qc؛ لا تشغيل "
+                       "ثنائيات VST مجهولة"}
+
+
+def export_presets():
+    """إعدادات تصدير محلية: عمودي يومي حتى 4K عند الحاجة."""
+    return {"presets": [
+        {"name": "daily-vertical", "width": 720,
+         "height": 1280, "fps": 30, "use_ar": "النشر اليومي"},
+        {"name": "hd-vertical", "width": 1080,
+         "height": 1920, "fps": 30, "use_ar": "أرشيف/إعادة"},
+        {"name": "uhd-vertical", "width": 2160,
+         "height": 3840, "fps": 30,
+         "use_ar": "4K فقط إن كان المصدر يستحق الحجم"}],
+        "note_ar": "تصدير محلي بلا إنترنت؛ الحجم لا يصنع "
+                   "احتفاظًا — الهوك أولًا"}
+
+
+def studio_map():
+    """خريطة «استوديو كامل في مكان واحد» مقابل موجودنا بصدق.
+
+    كل فئة معلنة عند المصدر تقابل أمرًا/خطًا قائمًا أو فجوة
+    مسماة — لا ادعاء تغطية كاملة ولا أداة مقفولة للتجربة.
+    """
+    rows = [
+        ("مونتاج متعدد الطبقات وكي فريمز",
+         "daily + keyframe-timeline + melt", "مغطى تخطيطًا/رندرًا"),
+        ("دبلجة وترجمة آلية", "dub-plan + faster-whisper/Piper",
+         "مغطى ببوابة حقوق"),
+        ("استوديو موسيقى وVST", "موسيقى محلية + audio-chain",
+         "جزئي: لا بيانو/آلات، لا حاجة لقصصنا"),
+        ("beat marker", "beat-map", "مغطى"),
+        ("استوديو صور", "image-studio + مصغّرات الاستوديو",
+         "مغطى تخطيطًا"),
+        ("مؤثرات وانتقالات و3D وخرائط", "fx-catalog + parallax",
+         "جزئي: 3D/خرائط تكتيكية فجوة معلنة لا تلزمنا"),
+        ("عناوين وتايتلات", "title-bottom + lower-thirds",
+         "مغطى أسفل الصورة فقط"),
+        ("تصدير 4K وبلا إنترنت", "export-presets + خط محلي",
+         "مغطى"),
+        ("تفعيل/اشتراك", "لا شيء — خطنا محلي مفتوح",
+         "مرفوض: مدفوع وكود جهاز بلا موافقة مبلغ"),
+    ]
+    return {"rows": [{"category_ar": a, "ours": b, "status_ar": c}
+                     for a, b, c in rows],
+            "note_ar": "تجربة كاملة بلا أداة مقفولة نمط صادق "
+                       "لمنتجاتنا؛ اشتراك المصدر نفسه مرفوض "
+                       "بلا موافقة صريحة على المبلغ والخدمة"}
+
+
 def _load_json(path):
     with open(os.path.expanduser(path), encoding="utf-8") as fh:
         return json.load(fh)
@@ -589,7 +1120,12 @@ def register(subparsers):
              "ref-probe مرجع نملكه، skill-gate أمان مهارة خارجية")
     p.add_argument("action", choices=[
         "card", "explainer", "readcheck", "parallax",
-        "recompose", "ref-probe", "skill-gate"])
+        "recompose", "ref-probe", "skill-gate", "licenses",
+        "interrupts", "counter", "lower-thirds", "scene-spec",
+        "qc-plan", "face-camera", "easing", "series-bible",
+        "beat-map", "dub-plan", "image-studio", "fx-catalog",
+        "keyframe-timeline", "audio-chain", "export-presets",
+        "studio-map"])
     p.add_argument("--file", default="",
                    help="ملف: سطور سرد/مواصفة JSON/مرجع/مهارة")
     p.add_argument("--text", default="",
@@ -667,6 +1203,90 @@ def dispatch(args):
         cuts = [float(x) for x in args.cuts.split(",") if x] \
             or None
         return ref_probe(args.file, owned=args.owned, cuts=cuts)
+    if args.action == "qc-plan":
+        return qc_plan()
+    if args.action == "counter":
+        spec = _load_json(args.file) if args.file else {}
+        return counter_plan(spec.get("from", 0),
+                            spec.get("to", 12),
+                            spec.get("start_s", 2.0),
+                            spec.get("end_s", 8.0),
+                            spec.get("fps", 30))
+    if args.action == "export-presets":
+        return export_presets()
+    if args.action == "studio-map":
+        return studio_map()
+    if args.action == "fx-catalog" and not args.file:
+        return fx_catalog()
+    if args.action in ("beat-map", "dub-plan", "image-studio",
+                       "fx-catalog", "keyframe-timeline",
+                       "audio-chain"):
+        if not args.file:
+            raise VisualPlanError(
+                "%s يحتاج --file مواصفة JSON" % args.action)
+        spec = _load_json(args.file)
+        if args.action == "beat-map":
+            return beat_map(spec.get("cuts", []),
+                            spec.get("bpm"), spec.get("beats"),
+                            spec.get("duration", args.duration),
+                            spec.get("tolerance", 0.18),
+                            spec.get("offset", 0.0))
+        if args.action == "dub-plan":
+            return dub_plan(spec.get("segments", []),
+                            spec.get("source_lang", "en"),
+                            spec.get("target_lang", "ar"),
+                            bool(spec.get("rights_owned")))
+        if args.action == "image-studio":
+            return image_studio_plan(
+                spec.get("ops", spec) if isinstance(spec, dict)
+                else spec,
+                spec.get("width", 720) if isinstance(spec, dict)
+                else 720,
+                spec.get("height", 1280)
+                if isinstance(spec, dict) else 1280,
+                spec.get("purpose", "thumbnail")
+                if isinstance(spec, dict) else "thumbnail")
+        if args.action == "fx-catalog":
+            return fx_catalog(spec.get("requests", spec)
+                              if isinstance(spec, dict) else spec)
+        if args.action == "keyframe-timeline":
+            return keyframe_timeline(
+                spec.get("layers", []),
+                spec.get("duration", args.duration))
+        return audio_chain_plan(spec.get("plugins", spec)
+                                if isinstance(spec, dict) else spec)
+    if args.action in ("licenses", "interrupts",
+                       "lower-thirds", "scene-spec",
+                       "face-camera", "easing",
+                       "series-bible"):
+        if not args.file:
+            raise VisualPlanError(
+                "%s يحتاج --file مواصفة JSON" % args.action)
+        spec = _load_json(args.file)
+        if args.action == "licenses":
+            return license_buckets(
+                spec.get("skills", spec)
+                if isinstance(spec, dict) else spec)
+        if args.action == "interrupts":
+            return interrupt_schedule(
+                spec.get("shots", []),
+                spec.get("duration", args.duration))
+        if args.action == "lower-thirds":
+            return lower_third_plan(
+                spec.get("characters", spec)
+                if isinstance(spec, dict) else spec)
+        if args.action == "scene-spec":
+            return scene_spec_check(spec)
+        if args.action == "face-camera":
+            return face_camera_keys(
+                spec.get("samples", spec)
+                if isinstance(spec, dict) else spec)
+        if args.action == "easing":
+            return easing_audit(
+                spec.get("curves", spec)
+                if isinstance(spec, dict) else spec)
+        return series_bible_check(spec.get("bible", {}),
+                                  spec.get("episode", {}))
     if not args.file:
         raise VisualPlanError("skill-gate يحتاج --file مسار مهارة")
     return skill_gate(args.file)
@@ -713,6 +1333,193 @@ def _human(result):
     if "errors" in result:
         lines = ["سليم ✅" if result["ok"] else "أخطاء ❌"]
         lines += ["  ✗ " + e for e in result["errors"]]
-        lines += ["  ⚠ " + w for w in result["warnings"]]
+        lines += ["  ⚠ " + w for w in result.get("warnings", [])]
         return "\n".join(lines)
     return json.dumps(result, ensure_ascii=False, indent=1)
+
+
+_NAME_RE = re.compile(
+    r"(?:اسمه|اسمها|يُدعى|تدعى|يدعى)\s+([\u0621-\u064A]{2,20})")
+
+
+def daily_visual_qc(segments, duration=None, note="",
+                    title=""):
+    """تطبيق أنماط المهارات العشر في خط الفيديو اليومي.
+
+    segments مقاطع timing مقاسة [{start,end,text}]؛ كل مقطع
+    مشهد مربوط بكلمته المنطوقة، فحص spec + interrupts
+    (فجوة >5ث) + أسماء سفلية مستخرجة من «اسمه/اسمها» في
+    السرد/الملاحظة + readcheck لصناديق الكابشن والاسم أسفل
+    الصورة + خطة QC. بلا مقاطع = غير مقاس صريح لا نجاح.
+    """
+    segs = []
+    for s in segments or []:
+        try:
+            start, end = float(s["start"]), float(s["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end > start:
+            segs.append({"start": start, "end": end,
+                         "text": str(s.get("text") or "")})
+    segs.sort(key=lambda s: s["start"])
+    if not segs:
+        return {"measured": False, "ok": None,
+                "detail_ar": "فحص بصري غير مقاس: لا مقاطع "
+                             "timing — لا نجاح مُدّعى",
+                "qc": qc_plan()}
+    dur = float(duration or segs[-1]["end"])
+    scenes = []
+    for i, s in enumerate(segs):
+        kind = ("hook" if i == 0 else
+                "question" if "؟" in s["text"] or "?" in s["text"]
+                else "reveal" if _DIGITS.search(s["text"])
+                else "scene")
+        scenes.append({"start": s["start"], "end": s["end"],
+                       "kind": kind, "caption_pos": "bottom",
+                       "narration": s["text"]})
+    spec = scene_spec_check({"duration": dur, "scenes": scenes})
+    interrupts = interrupt_schedule(
+        [{"start": s["start"], "end": s["start"]}
+         for s in scenes],
+        duration=dur, max_gap=5.0)
+    characters, seen_names = [], set()
+    haystack = [(s["text"], s["start"]) for s in segs]
+    haystack.append((str(note or ""), 2.0))
+    haystack.append((str(title or ""), 2.0))
+    for text, at in haystack:
+        for name in _NAME_RE.findall(text):
+            if name not in seen_names:
+                seen_names.add(name)
+                characters.append({"name": name, "role": "",
+                                   "first_seen_s": at})
+    thirds = lower_third_plan(characters, hook_end_s=2.0)
+    elements = [{"id": "caption", "kind": "text",
+                 "text": segs[0]["text"][:60],
+                 "x": 0.08, "y": 0.78, "w": 0.84, "h": 0.14,
+                 "font_px": 44}]
+    if thirds["lower_thirds"]:
+        elements.append(
+            {"id": "lower-third", "kind": "text",
+             "text": thirds["lower_thirds"][0]["name"],
+             "x": 0.08, "y": 0.66, "w": 0.5, "h": 0.07,
+             "font_px": 36})
+    read = readcheck(elements)
+    warnings = list(spec["warnings"]) + list(read["warnings"])
+    if interrupts["gaps"]:
+        warnings.append(
+            "فجوات بصرية >5ث: %s — أضف interrupt بصريًا عند "
+            "اللحظات المقترحة" % "، ".join(
+                "%.1fث" % g["suggest_at"]
+                for g in interrupts["gaps"]))
+    errors = list(spec["errors"]) + list(read["errors"])
+    return {"measured": True, "ok": not errors,
+            "errors": errors, "warnings": warnings,
+            "scenes": len(scenes), "duration": round(dur, 2),
+            "scene_spec": spec, "interrupts": interrupts,
+            "lower_thirds": thirds["lower_thirds"],
+            "readcheck": read, "qc": qc_plan(),
+            "detail_ar": "فحص بصري يومي: %d مشهدًا مربوطًا "
+                         "بالسرد، %d اسمًا سفليًا، فجوات %d"
+                         % (len(scenes),
+                            len(thirds["lower_thirds"]),
+                            len(interrupts["gaps"]))}
+
+
+def daily_fouda_plan(segments, duration=None, bpm=None,
+                     beats=None, width=None, height=None,
+                     music_db=-26):
+    """تطبيق أنماط Fouda في خط الفيديو اليومي فعليًا.
+
+    من مقاطع timing المقاسة: قصّات المشاهد على الإيقاع
+    (beat_map، الهوك محمي؛ بلا bpm/beats = غير مقاس صريح
+    والقص يبقى مربوطًا بالسرد)، مؤثر واحد لكل مشهد من
+    الكتالوج (الهوك بلا مؤثر يخفي الصدمة)، سلسلة صوت
+    محلية موثقة بموسيقى ‎-26dB تحت الراوي، ومطابقة أبعاد
+    الفيديو الفعلية بإعداد تصدير. أخطاء المؤثر/الصوت/
+    التصدير تحجب، وفجوات الإيقاع تحذير مسجّل.
+    """
+    segs = []
+    for s in segments or []:
+        try:
+            start, end = float(s["start"]), float(s["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end > start:
+            segs.append({"start": start, "end": end,
+                         "text": str(s.get("text") or "")})
+    segs.sort(key=lambda s: s["start"])
+    if not segs:
+        return {"measured": False, "ok": None,
+                "detail_ar": "خطة Fouda غير مقاسة: لا مقاطع "
+                             "timing — لا نجاح مُدّعى"}
+    dur = float(duration or segs[-1]["end"])
+    warnings, errors = [], []
+    cuts = [s["start"] for s in segs[1:]]
+    if bpm or beats:
+        beat = beat_map(cuts, bpm=bpm, beats=beats,
+                        duration=dur)
+        warnings += beat["warnings"]
+    else:
+        beat = {"measured": False, "cuts": [
+            {"cut": round(c, 3), "snapped_to": None,
+             "protected_hook": c <= 2.0} for c in cuts],
+            "warnings": []}
+        warnings.append(
+            "قص على الإيقاع غير مقاس: لا bpm/beats في "
+            "الإعداد — القص مربوط بحدود العبارات المقاسة")
+    fx_by_kind = {"question": ("zoom-punch", 0.4),
+                  "reveal": ("title-bottom", 2.0),
+                  "scene": ("fade", 0.4)}
+    requests, assignments = [], []
+    for i, s in enumerate(segs):
+        if i == 0:
+            assignments.append({"scene": 1, "at_s": s["start"],
+                                "fx": None,
+                                "note_ar": "هوك بلا مؤثر"})
+            continue
+        kind = ("question" if "؟" in s["text"]
+                or "?" in s["text"]
+                else "reveal" if _DIGITS.search(s["text"])
+                else "scene")
+        name, fx_dur = fx_by_kind[kind]
+        requests.append({"name": name, "duration_s": fx_dur})
+        assignments.append({"scene": i + 1,
+                            "at_s": round(s["start"], 3),
+                            "fx": name, "duration_s": fx_dur})
+    fx = fx_catalog(requests)
+    fx["assignments"] = assignments
+    errors += fx["errors"]
+    chain = audio_chain_plan([
+        {"kind": "eq", "source": "local ffmpeg"},
+        {"kind": "compressor", "source": "local ffmpeg"},
+        {"kind": "limiter", "source": "local ffmpeg"}])
+    errors += chain["errors"]
+    if float(music_db) != -26.0:
+        warnings.append(
+            "موسيقى عند %sdB لا ‎-26dB تحت الراوي" % music_db)
+    chain["music_db_actual"] = float(music_db)
+    presets = export_presets()["presets"]
+    matched = None
+    if width and height:
+        for p in presets:
+            if (p["width"], p["height"]) == (int(width),
+                                              int(height)):
+                matched = p["name"]
+        if not matched:
+            errors.append(
+                "أبعاد %sx%s لا تطابق أي إعداد تصدير عمودي"
+                % (width, height))
+    else:
+        warnings.append("أبعاد الفيديو غير مقاسة — "
+                        "مطابقة التصدير غير مؤكدة")
+    export = {"width": width, "height": height,
+              "preset": matched, "presets": presets}
+    return {"measured": True, "ok": not errors,
+            "errors": errors, "warnings": warnings,
+            "beat_map": beat, "fx": fx, "audio_chain": chain,
+            "export": export, "duration": round(dur, 2),
+            "detail_ar": "خطة Fouda يومية: %d قصًا، %d مؤثرًا "
+                         "من الكتالوج، سلسلة صوت محلية، "
+                         "تصدير %s"
+                         % (len(cuts), len(requests),
+                            matched or "غير مطابق")}
