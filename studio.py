@@ -1723,18 +1723,11 @@ def cmd_assemble_mlt(cfg, run_dir, title, out_path,
             title, story_text=manifest.get("full_text"))
         opening_hook = burn_title
         hook_score = _hook_score.get("total")
-    # حركة كاميرا حقيقية لكل مشهد تلقائيًا (2026-12-17
-    # «خلي الفيديوهات كأنها تتحرك») — كانت moments لا
-    # تُمرَّر أصلًا فالصور ثابتة. بيان يطلب still صراحة
-    # (motion="still") يوقفها.
-    from lib import scene_motion as _scene_motion
+    # إلغاء موضوع التحرك (قرار المستخدم 2026-12-17
+    # «الغي موضوع التحرك»): صور ثابتة دائمًا في خط
+    # الفيديوهات — لا حركة كاميرا ولا بارالاكس ولا تحريك
+    # أشخاص، وتُتجاهل أي moments/motion في البيان.
     _moments = None
-    if manifest.get("motion") != "still":
-        _moments = manifest.get("moments") or \
-            _scene_motion.auto_moments(
-                len(manifest.get("sequence") or []),
-                [p.get("text") for p in
-                 manifest.get("phrases") or []])
     xml_text = mlt_stage.build_mlt(manifest, burn_title, assets_dir,
                                    cfg["video"], images_dir=fill_dir,
                                    as_hook_title=True,
