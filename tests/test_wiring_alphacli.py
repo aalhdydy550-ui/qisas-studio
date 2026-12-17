@@ -84,7 +84,7 @@ class TestWiringSchema(_MainMixin):
             self.assertEqual(rc, 0)
             doc = json.loads(out)
             names = [c["name"] for c in doc["commands"]]
-            self.assertEqual(len(names), 210)
+            self.assertEqual(len(names), 212)
             self.assertEqual(len(names), len(set(names)))
             for want in ("release-guard", "workflow-check",
                          "dep-audit", "arabic-text", "subscribe-cta"):
@@ -313,6 +313,27 @@ class TestModelRouterUsageUnlimited(_MainMixin):
             self.assertEqual(rc, 0)
             self.assertIn("غير محدودة", out)
             self.assertIn("47 من 50", out)
+
+
+class TestEveryCommandHasDispatch(unittest.TestCase):
+    """نهاية main() لا نجاح صامت: أمر بلا dispatch يخرج 2 عربيًا."""
+
+    def test_all_212_commands_have_dispatch_and_tail_errors(self):
+        import re
+        with open(os.path.join(STUDIO_DIR, "studio.py"),
+                  encoding="utf-8") as fh:
+            src = fh.read()
+        handled = set(re.findall(r'args\.cmd == "([^"]+)"', src))
+        for group in re.findall(r"args\.cmd in \(([^)]*)\)", src):
+            handled |= set(re.findall(r'"([^"]+)"', group))
+        from lib.command_groups import GROUPS
+        names = {c for members in GROUPS.values() for c in members}
+        self.assertEqual(len(names), 212)
+        self.assertEqual(names - handled, set())
+        tail = src.rsplit('if args.cmd == "shorts-cut":', 1)[1]
+        self.assertIn("مسجَّل بلا معالج تنفيذ", tail)
+        self.assertIn("code=2", tail)
+        self.assertNotIn("\n    return 0\n", tail)
 
 
 if __name__ == "__main__":
