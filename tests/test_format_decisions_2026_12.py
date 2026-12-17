@@ -114,16 +114,13 @@ class TestGeneratedMusic(unittest.TestCase):
 
 @unittest.skipUnless(HAS_FFMPEG, "ffmpeg/ffprobe غير متاح")
 class TestEndCardAndMix(unittest.TestCase):
-    def test_append_end_card_keeps_duration(self):
-        with tempfile.TemporaryDirectory() as td:
-            video = os.path.join(td, "in.mp4")
-            out = os.path.join(td, "out.mp4")
-            _tiny_video(video, seconds=6)
-            result = fd.append_end_card(
-                video, "يسامح", "ينتقم", out, seconds=2)
-            self.assertAlmostEqual(result["duration_after"], 6.0,
-                                   delta=0.6)
-            self.assertTrue(os.path.getsize(out) > 0)
+    def test_end_card_removed_raises(self):
+        # حذف نهائي 2026-12-17: لا بطاقة معضلة تُبنى أبدًا.
+        with self.assertRaises(fd.FormatDecisionError):
+            fd.append_end_card("in.mp4", "يسامح", "ينتقم",
+                               "out.mp4", seconds=2)
+        with self.assertRaises(fd.FormatDecisionError):
+            fd.render_end_card_image("يسامح", "ينتقم", "c.png")
 
     def test_mix_music_keeps_duration(self):
         with tempfile.TemporaryDirectory() as td:
@@ -144,11 +141,16 @@ class TestEndCardAndMix(unittest.TestCase):
                 video, out,
                 question="اكتب 1 أو 2: 1 = يسامح، 2 = ينتقم")
             self.assertEqual(result["output"], out)
-            self.assertIsNotNone(result["end_card"])
+            # البطاقة محذوفة ولو وُجد خيارا معضلة في السؤال؛
+            # الموسيقى على المدة كلها والمدة لا تتغير.
+            self.assertIsNone(result["end_card"])
             self.assertIsNotNone(result["generated_music"])
             self.assertEqual(result["warnings"], [])
+            self.assertAlmostEqual(
+                result["generated_music"]["duration_seconds"],
+                6.0, delta=0.6)
 
-    def test_apply_without_options_warns_not_invents(self):
+    def test_apply_without_options_no_card_no_warning(self):
         with tempfile.TemporaryDirectory() as td:
             video = os.path.join(td, "in.mp4")
             out = os.path.join(td, "final.mp4")
@@ -156,8 +158,7 @@ class TestEndCardAndMix(unittest.TestCase):
             result = fd.apply_format_decisions(
                 video, out, question="سؤال حر؟")
             self.assertIsNone(result["end_card"])
-            self.assertTrue(any("لم تُخترع" in w
-                                for w in result["warnings"]))
+            self.assertEqual(result["warnings"], [])
 
 
 class TestDailyWiring(unittest.TestCase):

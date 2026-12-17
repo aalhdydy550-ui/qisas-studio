@@ -92,6 +92,19 @@ class TestExportRetry(unittest.TestCase):
             with self.assertRaises(concat_mcp.ConcatError):
                 _run(tmp, ["failed", "failed"])
 
+    def test_traversing_project_name_rejected_before_rmtree(self):
+        # اسم مشروع متجاوز كان يصل إلى rmtree خارج جذر المشاريع
+        with tempfile.TemporaryDirectory() as tmp:
+            victim = os.path.join(tmp, "victim")
+            os.makedirs(victim)
+            with self.assertRaises(ValueError):
+                concat_mcp.assemble(
+                    "/bin/false", os.path.join(tmp, "projects"),
+                    "../victim", tmp, MANIFEST, None,
+                    os.path.join(tmp, "out.mp4"), VIDEO,
+                    os.path.join(tmp, "log.jsonl"))
+            self.assertTrue(os.path.isdir(victim))
+
     def test_success_first_try_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             _out, calls = _run(tmp, ["done"])

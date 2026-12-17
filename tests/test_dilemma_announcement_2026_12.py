@@ -2,13 +2,12 @@
 # Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
-"""اختبارات إعلان نتيجة المعضلة في الفيديو التالي (مرة واحدة).
+"""إعلان نتيجة المعضلة: قياس تاريخي فقط منذ حذف الصيغة.
 
-المصدر: عدّ 2026-12-14 — صوت جمهور واحد فقط على 6 فيديوهات
-(«السبابة الشاهدة»: «1» الصبر مقابل 0 لـ«2»)، فلا «أغلبكم
-اختار» مخترعة. الآلية: سطر معلَّق في ملف حالة يقرأه التخطيط
-اليومي بلا استهلاك، يظهر في الكابشن وأول تعليق، ويُستهلك
-عند نجاح النشر فقط فلا يتكرر كل يوم ولا يضيع عند الفشل.
+المصدر: عدّ 2026-12-14 — صوت جمهور واحد فقط. منذ حذف
+«اكتب 1 أو 2» نهائيًا 2026-12-17 (صفر إجابات فيسبوك/يوتيوب)
+لا يُحقن أي إعلان معلَّق في كابشن/أول تعليق جديد ولا يُستهلك؛
+أداة العدّ/الحالة التاريخية (lib.dilemma_votes) تبقى للماضي.
 كل الكتابة في مجلدات مؤقتة وبلا أي نشر حقيقي.
 """
 import os
@@ -32,9 +31,7 @@ QUEUE_TEXT = """# طابور قصص
 
 # سطر عدّ 2026-12-14 الحقيقي كما سيُعلَّق للفيديو التالي.
 REAL_LINE = ("سألناكم: الصبر ولا العفة أصعب؟ وصلنا صوت واحد "
-             "بس اختار «1» الصبر… لسه مستنيين صوتك في معضلة "
-             "النهارده: اكتب 1 أو 2 في تعليق، والنتيجة "
-             "هنعلنها أول ما الأصوات تكمل.")
+             "بس اختار «1» الصبر.")
 
 
 def _cfg(tmpdir, balance=49):
@@ -94,7 +91,7 @@ class TestAnnouncementLineHonesty(unittest.TestCase):
         self.assertEqual(line, REAL_LINE)
         self.assertNotIn("أغلبكم", line)
         self.assertIn("صوت واحد بس", line)
-        self.assertIn("اكتب 1 أو 2", line)
+        self.assertNotIn("اكتب 1 أو 2", line)
 
     def test_small_sample_names_counts_not_winner(self):
         result = dv.tally(["1", "1", "2"])
@@ -181,25 +178,24 @@ class TestDailyIntegration(unittest.TestCase):
         self.assertNotIn("صوت واحد", plan["caption"])
         self.assertNotIn("صوت واحد", plan["first_comment"])
 
-    def test_pending_in_caption_and_first_comment_not_consumed(self):
+    def test_pending_never_injected_into_new_production(self):
         dv.queue_announcement(self.path, REAL_LINE,
                               source="عدّ 2026-12-14")
         plan = self._plan()
-        caption_lines = plan["caption"].splitlines()
-        # معضلة اليوم أول سطر دائمًا، والإعلان في جسم الكابشن.
-        self.assertTrue(caption_lines[0].startswith("اكتب 1 أو 2"))
-        self.assertIn(REAL_LINE, plan["caption"])
-        comment_lines = plan["first_comment"].splitlines()
-        self.assertTrue(comment_lines[0].startswith("اكتب 1 أو 2"))
-        self.assertEqual(comment_lines[1], REAL_LINE)
-        # لا يتسرب لوصف يوتيوب.
-        self.assertNotIn(REAL_LINE, plan["youtube_description"])
-        # التخطيط (والتجريبي) لا يستهلك: خطة ثانية تراه أيضًا.
+        self.assertIsNone(plan["dilemma_announcement"])
+        self.assertEqual(plan["caption"].splitlines()[0],
+                         "العنزة المباركة")
+        self.assertEqual(plan["first_comment"].splitlines()[0],
+                         "«العبرة هنا»")
+        for text in (plan["caption"], plan["first_comment"],
+                     plan["youtube_description"],
+                     daily.format_plan(plan)):
+            self.assertNotIn(REAL_LINE, text)
+            self.assertNotIn("اكتب 1 أو 2", text)
+        # الملف المعلَّق كما هو — لا قراءة إنتاج ولا استهلاك.
         self.assertIsNotNone(dv.peek_announcement(self.path))
-        self.assertIn(REAL_LINE, self._plan()["caption"])
-        self.assertIn(REAL_LINE, daily.format_plan(plan))
 
-    def test_publish_success_consumes_once(self):
+    def test_publish_success_does_not_consume_or_inject(self):
         dv.queue_announcement(self.path, REAL_LINE)
         plan = self._plan()
         published = []
@@ -207,15 +203,9 @@ class TestDailyIntegration(unittest.TestCase):
             self.cfg, plan, *_fakes(calls=published),
             runs_dir=self.runs_dir)
         self.assertEqual(rc, 0)
-        self.assertIn(REAL_LINE, published[0])
-        step = result["steps"]["dilemma_announcement"]
-        self.assertEqual(step["status"], "consumed")
-        self.assertIsNone(dv.peek_announcement(self.path))
-        # الفيديو التالي بلا إعلان — لا تكرار كل يوم.
-        next_plan = self._plan()
-        self.assertIsNone(next_plan["dilemma_announcement"])
-        self.assertNotIn(REAL_LINE, next_plan["caption"])
-        self.assertNotIn(REAL_LINE, next_plan["first_comment"])
+        self.assertNotIn(REAL_LINE, published[0])
+        self.assertNotIn("dilemma_announcement", result["steps"])
+        self.assertIsNotNone(dv.peek_announcement(self.path))
 
     def test_publish_failure_keeps_pending(self):
         dv.queue_announcement(self.path, REAL_LINE)
@@ -237,18 +227,17 @@ class TestDailyIntegration(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIsNotNone(dv.peek_announcement(self.path))
 
-    def test_corrupt_state_warns_and_plan_proceeds(self):
+    def test_corrupt_state_ignored_plan_proceeds(self):
         os.makedirs(self.runs_dir, exist_ok=True)
         with open(self.path, "w", encoding="utf-8") as f:
             f.write("{تالف")
         plan = self._plan()
         self.assertIsNone(plan["dilemma_announcement"])
-        self.assertTrue(any("إعلان نتيجة المعضلة لم يُقرأ" in w
-                            for w in plan["warnings"]))
+        self.assertNotIn("اكتب 1 أو 2", plan["caption"])
         with open(self.path, encoding="utf-8") as f:
             self.assertEqual(f.read(), "{تالف")
 
-    def test_ai_caption_keeps_announcement_on_top(self):
+    def test_ai_caption_no_announcement_on_top(self):
         dv.queue_announcement(self.path, REAL_LINE)
 
         def ai_fn(task, prompt, **kw):
@@ -259,11 +248,10 @@ class TestDailyIntegration(unittest.TestCase):
 
         plan = self._plan(ai_fn=ai_fn)
         self.assertEqual(plan["caption_source"], "studio-ai")
-        self.assertIn(REAL_LINE, plan["caption"])
-        self.assertLess(plan["caption"].index(REAL_LINE),
-                        plan["caption"].index("جسم كابشن"))
+        self.assertNotIn(REAL_LINE, plan["caption"])
+        self.assertIn("جسم كابشن", plan["caption"])
 
-    def test_long_ai_caption_falls_back_keeping_announcement(self):
+    def test_long_ai_caption_falls_back_no_announcement(self):
         dv.queue_announcement(self.path, REAL_LINE)
 
         def ai_fn(task, prompt, **kw):
@@ -273,17 +261,16 @@ class TestDailyIntegration(unittest.TestCase):
                     "cached": False, "score": {"score": 90}}
 
         plan = self._plan(ai_fn=ai_fn)
-        self.assertIn(REAL_LINE, plan["caption"])
+        self.assertNotIn(REAL_LINE, plan["caption"])
         self.assertIn("العبرة هنا", plan["caption"])
         self.assertLessEqual(len(plan["caption"]), 1024)
 
-    def test_explicit_path_config_wins(self):
+    def test_explicit_path_config_not_injected(self):
         explicit = os.path.join(self.tmp, "elsewhere.json")
         self.cfg["paths"]["dilemma_announcement_file"] = explicit
         self.assertEqual(daily.announcement_path(self.cfg), explicit)
         dv.queue_announcement(explicit, REAL_LINE)
-        self.assertIn(REAL_LINE, self._plan()["caption"])
-
+        self.assertNotIn(REAL_LINE, self._plan()["caption"])
 
 if __name__ == "__main__":
     unittest.main()

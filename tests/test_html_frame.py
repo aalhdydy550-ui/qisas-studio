@@ -41,11 +41,13 @@ class TestInitValidate(unittest.TestCase):
 
 
 class TestSeekPreview(unittest.TestCase):
-    def test_state_at_endcard(self):
+    def test_no_endcard_at_end(self):
+        # بطاقة المعضلة محذوفة نهائيًا 2026-12-17 ولو مُرّرت.
         spec = hf.init_spec("عنوان", 55, "اكتب 1 أو 2")
         ids = [a["id"] for a in hf.state_at(spec, 54)["active"]]
-        self.assertIn("end", ids)
+        self.assertNotIn("end", ids)
         self.assertNotIn("hook", ids)
+        self.assertNotIn("dilemma-endcard", hf.COMPONENTS)
 
     def test_progress_computed(self):
         spec = hf.init_spec("عنوان", 55)

@@ -69,6 +69,13 @@ class TestGate(unittest.TestCase):
         r = pk.gate(5, 1.8, 55, True, True)
         self.assertTrue(r["pass"])
 
+    def test_dilemma_present_fails_gate(self):
+        # المعضلة محذوفة نهائيًا 2026-12-17: حضورها يُسقط.
+        r = pk.gate(5, 1.8, 55, True, False)
+        self.assertFalse(r["pass"])
+        self.assertFalse(r["checks"]["dilemma_absent"])
+        self.assertIn("none-2026-12-17", pk.plan("قصة")["dilemma"])
+
     def test_fail_names_checks(self):
         r = pk.gate(9, 3.0, 55, False, True)
         self.assertFalse(r["pass"])

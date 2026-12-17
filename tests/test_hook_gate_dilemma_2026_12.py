@@ -2,10 +2,11 @@
 # Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
-"""بوابة الهوك المقاسة + صيغة المعضلة القصيرة v2 (2026-12-16).
+"""بوابة الهوك المقاسة + حذف المعضلة نهائيًا (2026-12-17).
 
 الدليل: هوكات 15 ديسمبر انتهت 3.641/4.878/3.199ث وتلتها
-خلفية فانهار فيديوان تحت 8%؛ وإجابات «1 أو 2» صفر.
+خلفية فانهار فيديوان تحت 8%؛ وإجابات «1 أو 2» صفر فيسبوك
+(1601 مشاهدة) ويوتيوب (1445) فحُذفت من كل المنصات.
 """
 import json
 import os
@@ -88,30 +89,25 @@ class TestHookGate(unittest.TestCase):
             self.assertTrue(hg.evaluate_file(found)["passed"])
 
 
-class TestDilemmaShortV2(unittest.TestCase):
-    def test_default_line_shorter_than_v1(self):
-        line = daily.dilemma_line("")
-        self.assertEqual(line, "اكتب 1 أو 2 👇 1: زيّه — 2: غيره")
-        self.assertLess(hg.word_count(line), 9)
+class TestDilemmaRemoved(unittest.TestCase):
+    def test_line_always_empty(self):
+        self.assertEqual(daily.dilemma_line(""), "")
+        self.assertEqual(daily.dilemma_line(
+            "اكتب 1 أو 2: 1 = يسامح، 2 = ينتقم"), "")
+        self.assertEqual(hg.dilemma_line("لو كنت مكانه؟"), "")
 
-    def test_custom_options_clipped_short(self):
-        line = daily.dilemma_line(
-            "اكتب 1 أو 2: 1 = يسامح أخوه اللي ظلمه سنين طويلة، "
-            "2 = ينتقم منه قدام الناس كلها؟")
-        self.assertTrue(line.startswith("اكتب 1 أو 2 👇 1: يسامح"))
-        self.assertIn("2: ينتقم", line)
-        self.assertLessEqual(hg.word_count(line), 12)
-
-    def test_surfaces_four_below_picture(self):
-        surfaces = hg.dilemma_surfaces("")
-        self.assertEqual(surfaces["opening_overlay_first_2s"],
-                         "1 ولا 2؟ 👇")
-        self.assertEqual(surfaces["opening_overlay_zone"],
-                         "below-picture")
-        self.assertEqual(surfaces["caption_first_line"],
-                         surfaces["first_comment_first_line"])
-        self.assertIn("اكتب رقمك", surfaces["end_card_last_2s"])
-
+    def test_surfaces_all_empty_all_platforms(self):
+        for platform in ("facebook", "youtube", "tiktok", ""):
+            surfaces = hg.dilemma_surfaces(
+                "اكتب 1 أو 2: 1 = يسامح، 2 = ينتقم",
+                platform=platform)
+            self.assertEqual(surfaces["formula"],
+                             "none-2026-12-17")
+            self.assertEqual(surfaces["opening_overlay_first_2s"], "")
+            self.assertEqual(surfaces["end_card_last_2s"], "")
+            self.assertEqual(surfaces["caption_first_line"], "")
+            self.assertEqual(
+                surfaces["first_comment_first_line"], "")
 
 def record(**kw):
     base = {"platform": "facebook", "video_id": "v1",
@@ -164,6 +160,15 @@ class TestPerfLinkage(unittest.TestCase):
         self.assertEqual(rate["v1"]["per_1000"], 0.0)
         self.assertEqual(rate[hg.DILEMMA_FORMULA]["per_1000"], 4.0)
 
+
+class TestAllPlatformsSurfacesEmpty(unittest.TestCase):
+    def test_tiktok_and_facebook_both_empty(self):
+        for platform in ("tiktok", "facebook", "youtube"):
+            surfaces = hg.dilemma_surfaces("", platform=platform)
+            self.assertEqual(surfaces["opening_overlay_first_2s"], "")
+            self.assertEqual(surfaces["caption_first_line"], "")
+            self.assertEqual(surfaces["formula"],
+                             hg.DILEMMA_FORMULA)
 
 if __name__ == "__main__":
     unittest.main()

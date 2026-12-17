@@ -65,5 +65,16 @@ class TestRscodeKit(unittest.TestCase):
         self.assertEqual(out["reasons"], [])
         self.assertIn("مقبول", rk._human(out))
 
+    def test_nan_inputs_rejected(self):
+        nan = float("nan")
+        with self.assertRaises(ValueError):
+            rk.memory_saving_pct(nan, 10)
+        with self.assertRaises(ValueError):
+            rk.cost_ledger(nan, 1, 100)
+        with self.assertRaises(ValueError):
+            rk.benchmark([{"name": "a", "ready_s": nan}])
+        with self.assertRaises(ValueError):
+            rk.benchmark([{"name": "a", "rss_mib": -5}])
+
 if __name__ == "__main__":
     unittest.main()

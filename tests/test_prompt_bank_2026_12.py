@@ -34,6 +34,13 @@ class TestPromptBank(unittest.TestCase):
         self.assertIn("الأمانة", text)
         self.assertNotIn("{", text)
 
+    def test_daily_templates_no_dilemma_formula(self):
+        for tid in ("story-hook", "story-dilemma", "caption-post",
+                    "caption-tiktok", "seo-desc", "video-voiceover"):
+            text = pb.render(tid, {}, use_examples=True)
+            self.assertNotIn("اكتب 1 أو 2", text, tid)
+            self.assertNotIn("معضلة ثنائية", text, tid)
+
     def test_render_missing_variable_named(self):
         with self.assertRaises(ValueError) as ctx:
             pb.render("story-hook", {})

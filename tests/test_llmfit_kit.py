@@ -93,5 +93,20 @@ class LlmfitKitTest(unittest.TestCase):
         self.assertEqual(out["verdict"], "comfortable")
         self.assertIn("ملاءمة", lk._human(out))
 
+    def test_nan_and_negative_inputs_rejected(self):
+        # NaN كان يفتح بوابة التنزيل (كل مقارنة معه False)
+        # والسياق السالب كان يصغّر البصمة صامتًا.
+        nan = float("nan")
+        with self.assertRaises(ValueError):
+            lk.download_gate(SMALL, nan, approved_gb=nan)
+        with self.assertRaises(ValueError):
+            lk.hardware_profile(nan)
+        with self.assertRaises(ValueError):
+            lk.model_entry("x", 7, context_k=-100)
+        with self.assertRaises(ValueError):
+            lk.model_entry("x", 7, active_b=0)
+        with self.assertRaises(ValueError):
+            lk.bench_record("x", float("inf"))
+
 if __name__ == "__main__":
     unittest.main()

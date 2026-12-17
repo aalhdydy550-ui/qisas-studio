@@ -231,6 +231,18 @@ class TestGuardFixesPresent(unittest.TestCase):
             r = subprocess.run(["/bin/bash", "-n", path],
                                capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 0, "%s: %s" % (path, r.stderr))
+        # تدقيق 2026-12-17: --help كان يُتجاهل فيشغّل الإصلاح
+        # الكامل، والوسيط المجهول/الخطأ المطبعي (--dryrun) كذلك —
+        # الآن مساعدة بخروج 0 ورفض بخروج 2 قبل أي أثر جانبي.
+        for path in (GUARD, SETUP):
+            r = subprocess.run(["/bin/bash", path, "--help"],
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, "%s: %s" % (path, r.stderr))
+            self.assertIn("الاستخدام:", r.stdout)
+            r = subprocess.run(["/bin/bash", path, "--dryrun"],
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 2, "%s: %s" % (path, r.stdout))
+            self.assertIn("وسيط غير معروف", r.stderr)
 
 
 

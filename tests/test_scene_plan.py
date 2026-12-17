@@ -355,11 +355,13 @@ class TestPulsePhases(unittest.TestCase):
             ["hook", "break", "break", "secret", "secret",
              "truth", "question"])
         self.assertTrue(scene_plan.validate_pulse_phases(board))
-        # معاني المراحل الخمس موثقة، والمرحلة 5 هي سؤال
-        # المعضلة الثنائي «اكتب 1 أو 2» حرفيًا.
+        # معاني المراحل الخمس موثقة، والمرحلة 5 سؤال مفتوح/
+        # عبرة بلا صيغة مرقمة (محذوفة 2026-12-17).
         self.assertEqual(len(scene_plan.PULSE_PHASE_MEANINGS), 5)
-        self.assertIn("اكتب 1 أو 2",
+        self.assertIn("بلا خيارات مرقمة",
                       scene_plan.PULSE_PHASE_MEANINGS["question"])
+        self.assertNotIn("اكتب 1 أو 2",
+                         scene_plan.PULSE_PHASE_MEANINGS["question"])
 
     def test_assign_does_not_mutate(self):
         original = [{"shot": 1}, {"shot": 2}, {"shot": 3}]

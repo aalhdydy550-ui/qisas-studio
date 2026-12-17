@@ -65,6 +65,25 @@ class TestUsageTriggerJumpMove(unittest.TestCase):
         self.assertEqual(r["suggested"], "codex")
         self.assertEqual(r["soonest_reset"]["in_hours"], 12.0)
 
+    def test_usage_reset_with_offset_converted_not_stripped(self):
+        # 02:00+02:00 = 00:00 UTC؛ تجريد المنطقة دون تحويل كان
+        # يعطي 14 ساعة بدل 12 على جهاز توقيته UTC.
+        import time
+        if time.localtime().tm_gmtoff != 0:
+            self.skipTest("يفترض توقيت جهاز UTC")
+        r = fo.usage_report([
+            {"name": "a", "used": 1, "limit": 10,
+             "resets_at": "2026-12-14T02:00:00+02:00"}],
+            now=datetime(2026, 12, 13, 12, 0))
+        self.assertEqual(r["accounts"][0]["reset_in_hours"], 12.0)
+
+    def test_usage_rejects_bool_and_nan(self):
+        for bad in ({"name": "a", "used": True, "limit": 10},
+                    {"name": "a", "used": 1, "limit": float("nan")},
+                    {"name": "a", "used": float("inf"), "limit": 10}):
+            with self.assertRaises(ValueError):
+                fo.usage_report([bad])
+
     def test_trigger_schedule_next(self):
         # 2026-12-13 أحد؛ الاثنين=0 فالإطلاق الاثنين 14 ديسمبر 09:00
         r = fo.check_trigger({"kind": "schedule", "weekdays": [0, 1, 2, 3, 4],

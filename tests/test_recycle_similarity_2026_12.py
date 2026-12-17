@@ -84,7 +84,7 @@ class TestRecycle(unittest.TestCase):
         result = recycle.build_drafts(self.VIDEOS, top=1)
         draft = result["drafts"][0]
         for marker in ("بطاقة/فيديو اقتباس", "مقال مدونة",
-                       "سؤال لغز", "لا نشر تلقائي", "1,070"):
+                       "سؤال نقاش مفتوح", "لا نشر تلقائي", "1,070"):
             self.assertIn(marker, draft["draft"])
         self.assertNotIn(STORY, draft["draft"])
         self.assertLess(draft["similarity_to_source"], 0.8)

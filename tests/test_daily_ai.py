@@ -93,9 +93,10 @@ class TestDailyAIPlan(unittest.TestCase):
         self.assertEqual(plan["hook"], STRONG_HOOK)
         self.assertEqual(plan["hook_source"], "studio-ai")
         self.assertEqual(plan["caption_source"], "studio-ai")
-        # المعضلة أول سطر مرة واحدة (القالب) + جسم AI + وسمات.
-        self.assertTrue(plan["caption"].startswith("اكتب 1 أو 2"))
-        self.assertEqual(plan["caption"].count("اكتب 1 أو 2"), 1)
+        # العنوان أول سطر، وصيغة المعضلة المحذوفة لا تظهر
+        # ولو أنتجها النموذج (تُنزع في التنظيف).
+        self.assertTrue(plan["caption"].startswith("العنزة المباركة"))
+        self.assertNotIn("اكتب 1 أو 2", plan["caption"])
         self.assertIn("عنزة صغيرة قلبت", plan["caption"])
         self.assertIn("#قصص_وعبر", plan["caption"])
         # أول تعليق يحمل العبرة اليدوية لا جسم كابشن AI.
@@ -191,7 +192,7 @@ class TestDailyAIPlan(unittest.TestCase):
                      "هتسكت؟\nجسم الكابشن التشويقي هنا يكمل "
                      "الحكاية دون حرق نهايتها على المشاهد.")))
         self.assertEqual(plan["hook"], STRONG_HOOK)
-        self.assertEqual(plan["caption"].count("اكتب 1"), 1)
+        self.assertNotIn("اكتب 1", plan["caption"])
         self.assertIn("جسم الكابشن", plan["caption"])
 
     def test_ai_config_sanitizes(self):

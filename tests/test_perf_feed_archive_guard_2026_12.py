@@ -178,6 +178,14 @@ class TestArchiveReferenceGuard(unittest.TestCase):
         found = va.referenced_videos([trackers])
         self.assertIn("free-old.mp4", found)
 
+    def test_negative_or_nan_threshold_rejected(self):
+        # حدّ سالب كان يجعل كل فيديو مرشحًا عند --execute
+        for kwargs in ({"older_than_days": -1},
+                       {"older_than_days": float("nan")},
+                       {"min_size_mb": -5}):
+            with self.assertRaises(va.VideoArchiveError):
+                va.inventory(self.root, **kwargs)
+
 
 if __name__ == "__main__":
     unittest.main()
