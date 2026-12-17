@@ -885,7 +885,8 @@ def _is_readonly_invocation(args):
     if args.cmd == "take-kit":
         return True  # خطة/فحص محلي قراءة فقط
     if args.cmd in ("pipeline-kit", "defense-kit", "foss-kit",
-                    "saas-kit", "opencode-kit"):
+                    "saas-kit", "opencode-kit", "llmfit-kit",
+                    "rscode-kit"):
         return True  # خطة/تدقيق محلي قراءة فقط
     if args.cmd == "research-kit":
         return getattr(args, "action", None) in (
@@ -12455,6 +12456,26 @@ def cmd_opencode_kit(args, out):
     return _emit_ok(out, result, human=_ok._human(result))
 
 
+def cmd_llmfit_kit(args, out):
+    """عدّة ملاءمة النماذج المحلية أصلية: ملاءمة/بطاقة/عتاد/بوابة تنزيل."""
+    from lib import llmfit_kit as _lk
+    try:
+        result = _lk.dispatch(args)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=_lk._human(result))
+
+
+def cmd_rscode_kit(args, out):
+    """عدّة إعادة البناء والقياس الصادق أصلية: توفير/تتبع/بوابة/تكلفة."""
+    from lib import rscode_kit as _rk
+    try:
+        result = _rk.dispatch(args)
+    except (ValueError, OSError) as e:
+        return _emit_err(out, _friendly_error(e), code=2)
+    return _emit_ok(out, result, human=_rk._human(result))
+
+
 def cmd_web_design_kit(args, out):
     """تدقيق تصميم محلي واستخراج ويب مرن من HTML جاهز."""
     from lib import web_design_kit as _wk
@@ -16042,6 +16063,10 @@ def main():
     _saas_kit.register(sub)
     from lib import opencode_kit as _opencode_kit
     _opencode_kit.register(sub)
+    from lib import llmfit_kit as _llmfit_kit
+    _llmfit_kit.register(sub)
+    from lib import rscode_kit as _rscode_kit
+    _rscode_kit.register(sub)
     p = sub.add_parser(
         "web-design-kit",
         help="تدقيق تصميم/إمكانية وصول محلي (تباين WCAG محسوب، "
@@ -16707,6 +16732,10 @@ def main():
         return cmd_saas_kit(args, _out)
     if args.cmd == "opencode-kit":
         return cmd_opencode_kit(args, _out)
+    if args.cmd == "llmfit-kit":
+        return cmd_llmfit_kit(args, _out)
+    if args.cmd == "rscode-kit":
+        return cmd_rscode_kit(args, _out)
     if args.cmd == "web-design-kit":
         return cmd_web_design_kit(args, _out)
     if args.cmd == "persona-video-kit":
@@ -17857,7 +17886,13 @@ def main():
         return cmd_shorts_cut(cfg, args.video, out_dir=args.out,
                               count=args.count, phrases=args.phrases,
                               min_len=args.min_len, max_len=args.max_len)
-    return 0
+    # أمر مسجَّل في المحلل بلا dispatch: خطأ صريح لا نجاح صامت.
+    return _emit_err(
+        _out,
+        "الأمر «%s» مسجَّل بلا معالج تنفيذ — عيب توصيل، "
+        "أبلغ عنه ولا تعتبره منجزًا." % args.cmd,
+        hint="شغّل: python3 studio.py help-ar",
+        code=2)
 
 
 if __name__ == "__main__":
