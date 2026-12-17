@@ -30,22 +30,16 @@ def _capture(fn, *args, **kwargs):
 
 
 class TestDailyDilemma(unittest.TestCase):
-    def test_dilemma_line_forms(self):
-        # صيغة قصيرة v2 (2026-12-16): خط الأساس صفر إجابات.
-        self.assertEqual(
-            daily.dilemma_line(""),
-            "اكتب 1 أو 2 👇 1: زيّه — 2: غيره")
-        self.assertEqual(
-            daily.dilemma_line("لو كنت مكانه؟"),
-            "اكتب 1 أو 2 👇 لو كنت مكانه؟ 1: زيّه — 2: غيره")
-        self.assertEqual(
-            daily.dilemma_line("اكتب 1 أو 2: 1 = أ، 2 = ب؟"),
-            "اكتب 1 أو 2 👇 1: أ — 2: ب")
+    def test_dilemma_line_always_empty(self):
+        # حذف نهائي 2026-12-17: صفر إجابات فيسبوك/يوتيوب.
+        for q in ("", "لو كنت مكانه؟",
+                  "اكتب 1 أو 2: 1 = أ، 2 = ب؟"):
+            self.assertEqual(daily.dilemma_line(q), "")
 
-    def test_first_comment_dilemma_first_no_follow_gate(self):
+    def test_first_comment_moral_first_no_follow_gate(self):
         text = daily.build_first_comment("قصة", "عبرة.", "", 2)
-        self.assertTrue(text.splitlines()[0].startswith(
-            "اكتب 1 أو 2"))
+        self.assertEqual(text.splitlines()[0], "«عبرة.»")
+        self.assertNotIn("اكتب 1 أو 2", text)
         self.assertNotIn("اعمل متابعة عشان", text)
         self.assertIn("لو حابب", text)
 
@@ -60,10 +54,13 @@ class TestDailyDilemma(unittest.TestCase):
                    "publish": {"page_id": "1"},
                    "veo": {"balance_units": 750}}
             plan = daily.plan_daily(cfg, "morning", moral="عبرة.")
-            self.assertTrue(plan["caption"].splitlines()[0]
-                            .startswith("اكتب 1 أو 2"))
             self.assertEqual(plan["caption"].splitlines()[0],
-                             plan["first_comment"].splitlines()[0])
+                             "قصة")
+            self.assertEqual(plan["first_comment"].splitlines()[0],
+                             "«عبرة.»")
+            self.assertNotIn("اكتب 1 أو 2", plan["caption"])
+            self.assertNotIn("اكتب 1 أو 2",
+                             plan["youtube_description"])
             joined = "\n".join(plan["warnings"])
             self.assertIn("50 كريدت/يوم", joined)
             self.assertIn("updated_at", joined)

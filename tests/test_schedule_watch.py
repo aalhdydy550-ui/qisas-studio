@@ -179,10 +179,18 @@ class TestBuildFirstComment(unittest.TestCase):
             schedule_watch.build_first_comment(
                 {"question": STORY["question"]})
 
-    def test_missing_question_raises_value_error(self):
-        with self.assertRaises(ValueError):
-            schedule_watch.build_first_comment(
-                {"moral": STORY["moral"]})
+    def test_missing_question_moral_first_ok(self):
+        # السؤال اختياري منذ حذف المعضلة 2026-12-17؛ العبرة أولًا.
+        text = schedule_watch.build_first_comment(
+            {"moral": STORY["moral"]})
+        self.assertTrue(text.startswith("«"))
+        self.assertNotIn("اكتب 1 أو 2", text)
+
+    def test_formula_question_dropped(self):
+        text = schedule_watch.build_first_comment(
+            {"moral": STORY["moral"],
+             "question": "اكتب 1 أو 2: 1 = أ، 2 = ب"})
+        self.assertNotIn("اكتب 1 أو 2", text)
 
     def test_uses_approved_invite_not_a_rewording(self):
         text = schedule_watch.build_first_comment(STORY)

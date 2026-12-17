@@ -235,10 +235,15 @@ class StudioAITest(unittest.TestCase):
         self.assertEqual(summary["by_provider"], {"gemini-lite": 1})
 
     def test_score_output_components(self):
-        good = ("سؤال المعضلة؟\nاكتب 1 أو 2\n"
+        good = ("هوك صادم؟\nالعبرة: الأمانة تنجي صاحبها.\n"
                 + "قصة عربية سليمة بعبرة واضحة. " * 40)
         scored = studio_ai.score_output("story", good)
         self.assertGreaterEqual(scored["score"], 85)
+        # صيغة المعضلة المحذوفة لا تُكافأ بل تُصفّر الختام.
+        bad = studio_ai.score_output(
+            "story", good + "\nاكتب 1 أو 2")
+        self.assertEqual(bad["parts"]["closing"], 0)
+        self.assertLess(bad["score"], scored["score"])
         self.assertEqual(
             studio_ai.score_output(
                 "story", "لا أستطيع المساعدة")["score"], 0)

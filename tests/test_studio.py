@@ -672,6 +672,14 @@ class TestWhisperCaptions(unittest.TestCase):
         self.assertEqual(path, "/tmp/x.wav")
         self.assertIsNone(tmpdir)
 
+    def test_ensure_wav_ffmpeg_timeout_is_whisper_error(self):
+        import subprocess as _sp
+        with mock.patch.object(
+                whisper_captions.subprocess, "run",
+                side_effect=_sp.TimeoutExpired("ffmpeg", 300)):
+            with self.assertRaises(whisper_captions.WhisperError):
+                whisper_captions.ensure_wav("/tmp/x.mp3")
+
     def test_transcribe_without_faster_whisper_errors_clearly(self):
         # في بيئة python3 النظامية faster-whisper غير مثبّت (في
         # .venv-whisper فقط) — يجب أن يكون الخطأ إرشاديًا لا غامضًا.

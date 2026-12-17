@@ -155,6 +155,33 @@ class TestBuildCaption(unittest.TestCase):
         self.assertNotIn("مش هينزل", text)
         self.assertEqual(caption_check.find_issues(text), [])
 
+    def test_dilemma_line_stripped_from_caption(self):
+        # قرار 2026-12-17: المعضلة محذوفة من تيك توك فقط —
+        # سطرها في كابشن فيسبوك الوارد لا يصل كابشن تيك توك.
+        text = tp.build_tiktok_caption(
+            "عنوان القصة",
+            "اكتب 1 أو 2 👇 1: زيّه — 2: غيره\nنص القصة هنا.")
+        self.assertNotIn("اكتب 1", text)
+        self.assertIn("نص القصة هنا.", text)
+
+    def test_dilemma_variants_stripped(self):
+        for line in ("اكتب 1 او 2 في التعليقات: لو كنت مكانها",
+                     "1 ولا 2؟ 👇",
+                     "إنت 1 ولا 2؟ اكتب رقمك 👇"):
+            text = tp.build_tiktok_caption(
+                "عنوان", line + "\nبقية النص.")
+            self.assertNotIn("1 ولا 2", text)
+            self.assertNotIn("اكتب 1", text)
+            self.assertIn("بقية النص.", text)
+
+    def test_dilemma_in_title_line_stripped(self):
+        text = tp.build_tiktok_caption(
+            "امرأة تبكي في مكة — اكتب 1 أو 2 في التعليقات",
+            "نص القصة.")
+        self.assertNotIn("اكتب 1", text)
+        self.assertIn("امرأة تبكي في مكة", text)
+        self.assertIn("نص القصة.", text)
+
     def test_gate_sentence_in_title_rejected(self):
         # جملة بوابة في العنوان نفسه تُرفض (بلا إصلاح صامت).
         with self.assertRaises(tp.TikTokPublishError) as cm:
@@ -232,7 +259,7 @@ class TestWriteBundle(unittest.TestCase):
             self.assertEqual(
                 set(res.keys()),
                 {"bundle_dir", "caption", "metadata_path",
-                 "steps_path", "video_info"})
+                 "steps_path", "video_info", "tiktok_variant"})
             self.assertEqual(res["metadata_path"],
                              os.path.join(res["bundle_dir"],
                                           "metadata.json"))
@@ -432,3 +459,70 @@ class TestConstants(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTikTokVariant(unittest.TestCase):
+    """نسخة تيك توك منفصلة بلا معضلة (قرار 2026-12-17)."""
+
+    def test_variant_path_strips_final(self):
+        self.assertTrue(tp.tiktok_variant_path(
+            "/x/story-final.mp4").endswith("story-tiktok.mp4"))
+        self.assertTrue(tp.tiktok_variant_path(
+            "/x/story.mp4").endswith("story-tiktok.mp4"))
+
+    def test_bundle_prefers_variant_over_final(self):
+        with tempfile.TemporaryDirectory() as td:
+            final = os.path.join(td, "story-final.mp4")
+            variant = os.path.join(td, "story-tiktok.mp4")
+            for path in (final, variant):
+                with open(path, "wb") as f:
+                    f.write(b"\x00" * 1024)
+            res = tp.write_tiktok_bundle(
+                os.path.join(td, "bundle"), final, "عنوان", "نص.",
+                probe_info=_probe())
+            self.assertEqual(res["video_info"]["video"],
+                             os.path.abspath(variant))
+            self.assertTrue(res["tiktok_variant"]["dilemma_free"])
+            with open(res["steps_path"], encoding="utf-8") as f:
+                steps = f.read()
+            self.assertIn(os.path.abspath(variant), steps)
+            self.assertIn("بلا تراكب", steps)
+
+    def test_bundle_builds_variant_from_pre_final(self):
+        with tempfile.TemporaryDirectory() as td:
+            pre = os.path.join(td, "story.mp4")
+            final = os.path.join(td, "story-final.mp4")
+            for path in (pre, final):
+                with open(path, "wb") as f:
+                    f.write(b"\x00" * 1024)
+            with mock.patch.object(
+                    tp, "make_tiktok_variant",
+                    return_value={"output": os.path.join(
+                        td, "bundle", "video-tiktok.mp4"),
+                        "source": pre, "warnings": []}) as built:
+                # الباني الحقيقي يكتب الملف؛ المحاكاة تكتبه هنا.
+                def _write(video, out_path=None, cfg=None):
+                    os.makedirs(os.path.dirname(out_path),
+                                exist_ok=True)
+                    with open(out_path, "wb") as f:
+                        f.write(b"\x00" * 1024)
+                    return {"output": out_path, "source": pre,
+                            "warnings": []}
+                built.side_effect = _write
+                res = tp.write_tiktok_bundle(
+                    os.path.join(td, "bundle"), final,
+                    "عنوان", "نص.", probe_info=_probe())
+            self.assertTrue(res["video_info"]["video"].endswith(
+                "video-tiktok.mp4"))
+            self.assertTrue(res["tiktok_variant"]["dilemma_free"])
+
+    def test_final_without_variant_warns_not_silent(self):
+        with tempfile.TemporaryDirectory() as td:
+            final = os.path.join(td, "story-final.mp4")
+            with open(final, "wb") as f:
+                f.write(b"\x00" * 1024)
+            path, info = tp.resolve_tiktok_video(
+                final, bundle_dir=os.path.join(td, "bundle"))
+            self.assertEqual(path, os.path.abspath(final))
+            self.assertFalse(info["dilemma_free"])
+            self.assertTrue(info["warnings"])

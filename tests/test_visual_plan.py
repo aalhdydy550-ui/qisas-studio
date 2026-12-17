@@ -241,5 +241,184 @@ class TestCard(unittest.TestCase):
         self.assertIn("audio_qc", joined)
 
 
+class TestVideoSkills10(unittest.TestCase):
+    def test_license_buckets_block_restricted(self):
+        r = vp.license_buckets([
+            {"name": "a", "license": "MIT"},
+            {"name": "b", "license": "Remotion source-available"},
+            {"name": "c", "license": "MIT", "status": "stub"}])
+        self.assertEqual(r["blocked"], ["b", "c"])
+
+    def test_interrupts_gap(self):
+        r = vp.interrupt_schedule(
+            [{"start": 0, "end": 2}, {"start": 12, "end": 55}])
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["gaps"])
+
+    def test_counter_drift_free(self):
+        r = vp.counter_plan(0, 12, 2.0, 8.0)
+        self.assertTrue(r["drift_free"])
+        self.assertEqual(r["keys"][-1]["value"], 12)
+
+    def test_lower_third_after_hook(self):
+        r = vp.lower_third_plan(
+            [{"name": "أم يوسف", "role": "الأم",
+              "first_seen_s": 0.5}])
+        self.assertGreaterEqual(
+            r["lower_thirds"][0]["start_s"], 2.0)
+
+    def test_scene_spec_bottom_and_monotony(self):
+        bad = vp.scene_spec_check({"duration": 55, "scenes": [
+            {"start": 0, "end": 5, "kind": "x",
+             "caption_pos": "top", "narration": "قصة"}]})
+        self.assertFalse(bad["ok"])
+
+    def test_qc_and_easing_and_bible(self):
+        self.assertEqual(vp.qc_plan()["max_fixes"], 3)
+        self.assertFalse(vp.easing_audit(
+            [{"name": "zoom", "kind": "linear"}])["ok"])
+        self.assertFalse(vp.series_bible_check(
+            {"characters": ["أ"]},
+            {"characters": ["أ", "ب"]})["ok"])
+
+    def test_face_camera_fallback(self):
+        r = vp.face_camera_keys(
+            [{"t": 0, "x": 0.9, "y": 0.4, "faces": 2}])
+        self.assertEqual(r["keys"][0]["mode"], "hold-center")
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDailyVisualQc(unittest.TestCase):
+    SEGS = [{"start": 0, "end": 1.8, "text": "لماذا خبأ المال؟"},
+            {"start": 1.8, "end": 4.5,
+             "text": "اسمه يوسف ودفع 500 جنيه"},
+            {"start": 4.5, "end": 12.0, "text": "ثم سافر بعيدًا"}]
+
+    def test_scenes_lower_third_and_gap(self):
+        r = vp.daily_visual_qc(self.SEGS, duration=12.0)
+        self.assertTrue(r["measured"] and r["ok"])
+        self.assertEqual(r["scenes"], 3)
+        self.assertEqual(r["lower_thirds"][0]["name"], "يوسف")
+        self.assertGreaterEqual(r["lower_thirds"][0]["start_s"], 2.0)
+        self.assertTrue(r["interrupts"]["gaps"])
+        self.assertTrue(r["readcheck"]["ok"])
+        self.assertIn("qc", r)
+
+    def test_unmeasured_without_segments(self):
+        r = vp.daily_visual_qc([])
+        self.assertFalse(r["measured"])
+        self.assertIsNone(r["ok"])
+
+
+class TestFoudaPatterns(unittest.TestCase):
+    def test_beat_map_protects_hook_and_snaps(self):
+        r = vp.beat_map([1.5, 4.1, 7.7], bpm=60, duration=10)
+        self.assertTrue(r["cuts"][0]["protected_hook"])
+        self.assertEqual(r["cuts"][1]["snapped_to"], 4.0)
+        self.assertTrue(r["warnings"])  # 7.7 بعيد عن بيت
+        self.assertTrue(r["images"])
+
+    def test_dub_plan_rights_gate_and_density(self):
+        seg = [{"start": 0, "end": 2,
+                "target_text": "نص قصير"}]
+        self.assertFalse(vp.dub_plan(seg)["ok"])
+        self.assertTrue(vp.dub_plan(seg, rights_owned=True)["ok"])
+        dense = [{"start": 0, "end": 1,
+                  "target_text": "كلام كثير جدا في ثانية واحدة فقط"}]
+        self.assertTrue(vp.dub_plan(
+            dense, rights_owned=True)["warnings"])
+
+    def test_image_studio_order_and_face_swap(self):
+        ok = vp.image_studio_plan(
+            [{"kind": "bg-remove"}, {"kind": "smart-crop"},
+             {"kind": "color"}])
+        self.assertTrue(ok["ok"])
+        self.assertEqual(ok["text_pos"], "bottom")
+        self.assertFalse(vp.image_studio_plan(
+            [{"kind": "face-swap"}])["ok"])
+        self.assertFalse(vp.image_studio_plan(
+            [{"kind": "color"}, {"kind": "smart-crop"}])["ok"])
+
+    def test_fx_catalog_limits(self):
+        self.assertTrue(vp.fx_catalog(
+            [{"name": "fade", "duration_s": 0.4}])["ok"])
+        self.assertFalse(vp.fx_catalog(
+            [{"name": "strobe"}])["ok"])
+        self.assertFalse(vp.fx_catalog(
+            [{"name": "title-bottom", "pos": "top"}])["ok"])
+        self.assertFalse(vp.fx_catalog(
+            [{"name": "fade", "duration_s": 3}])["ok"])
+
+    def test_keyframe_timeline_bottom_text_easing(self):
+        good = [{"name": "img", "kind": "image", "keys": [
+            {"t": 0, "easing": "ease-out"},
+            {"t": 5, "easing": "ease-in-out"}]},
+            {"name": "cap", "kind": "text", "keys": [
+                {"t": 2, "y": 0.85, "easing": "ease-out"}]}]
+        self.assertTrue(vp.keyframe_timeline(good)["ok"])
+        bad = [{"name": "cap", "kind": "text", "keys": [
+            {"t": 2, "y": 0.1, "easing": "linear"}]}]
+        self.assertFalse(vp.keyframe_timeline(bad)["ok"])
+
+    def test_audio_chain_order_and_source(self):
+        good = [{"kind": "eq", "source": "local"},
+                {"kind": "compressor", "source": "local"},
+                {"kind": "limiter", "source": "local"}]
+        r = vp.audio_chain_plan(good)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["music_under_narrator_db"], -26)
+        self.assertFalse(vp.audio_chain_plan(
+            [{"kind": "limiter"}, {"kind": "eq",
+                                   "source": "x"}])["ok"])
+
+    def test_export_and_studio_map_honest(self):
+        names = [p["name"] for p in
+                 vp.export_presets()["presets"]]
+        self.assertIn("uhd-vertical", names)
+        rows = vp.studio_map()["rows"]
+        joined = " ".join(r["status_ar"] for r in rows)
+        self.assertIn("فجوة معلنة", joined)
+        self.assertIn("مرفوض", joined)
+
+
+class TestDailyFoudaPlan(unittest.TestCase):
+    SEGS = [
+        {"start": 0.0, "end": 2.0, "text": "صدمة الهوك"},
+        {"start": 2.0, "end": 6.0, "text": "هل ينجو؟"},
+        {"start": 6.0, "end": 12.0, "text": "بعد 10 سنين رجع"},
+        {"start": 12.0, "end": 20.0, "text": "مشهد عادي"},
+    ]
+
+    def test_applied_with_bpm_and_export_match(self):
+        r = vp.daily_fouda_plan(self.SEGS, bpm=60,
+                                width=720, height=1280)
+        self.assertTrue(r["ok"], r["errors"])
+        self.assertEqual(r["export"]["preset"],
+                         "daily-vertical")
+        self.assertEqual(r["fx"]["assignments"][0]["fx"],
+                         None)  # هوك بلا مؤثر
+        self.assertEqual(r["fx"]["assignments"][1]["fx"],
+                         "zoom-punch")
+        self.assertTrue(r["audio_chain"]["ok"])
+        self.assertEqual(
+            r["audio_chain"]["music_db_actual"], -26.0)
+
+    def test_no_bpm_unmeasured_not_claimed(self):
+        r = vp.daily_fouda_plan(self.SEGS, width=720,
+                                height=1280)
+        self.assertTrue(r["ok"])
+        self.assertFalse(r["beat_map"]["measured"])
+        self.assertTrue(any("غير مقاس" in w
+                            for w in r["warnings"]))
+
+    def test_bad_export_dims_block(self):
+        r = vp.daily_fouda_plan(self.SEGS, bpm=60,
+                                width=1280, height=720)
+        self.assertFalse(r["ok"])
+
+    def test_no_segments_unmeasured(self):
+        r = vp.daily_fouda_plan([])
+        self.assertFalse(r["measured"])
+        self.assertIsNone(r["ok"])
