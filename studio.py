@@ -842,7 +842,9 @@ def _is_readonly_invocation(args):
             "recent")
     if args.cmd == "growth-kit":
         return getattr(args, "growth_cmd", None) in (
-            "proposals", "series-show", "slot-plan")
+            "proposals", "series-show", "slot-plan",
+            "pronounce-check", "retention-link", "viral-alert",
+            "funnel", "question-bank")
     if args.cmd == "notify-outbox":
         return getattr(args, "outbox_cmd", None) in ("list", "dead")
     if args.cmd == "puppet":
@@ -1721,10 +1723,30 @@ def cmd_assemble_mlt(cfg, run_dir, title, out_path,
             title, story_text=manifest.get("full_text"))
         opening_hook = burn_title
         hook_score = _hook_score.get("total")
+    # حركة كاميرا حقيقية لكل مشهد تلقائيًا (2026-12-17
+    # «خلي الفيديوهات كأنها تتحرك») — كانت moments لا
+    # تُمرَّر أصلًا فالصور ثابتة. بيان يطلب still صراحة
+    # (motion="still") يوقفها.
+    from lib import scene_motion as _scene_motion
+    _moments = None
+    if manifest.get("motion") != "still":
+        _moments = manifest.get("moments") or \
+            _scene_motion.auto_moments(
+                len(manifest.get("sequence") or []),
+                [p.get("text") for p in
+                 manifest.get("phrases") or []])
     xml_text = mlt_stage.build_mlt(manifest, burn_title, assets_dir,
                                    cfg["video"], images_dir=fill_dir,
                                    as_hook_title=True,
-                                   subscribe_cta=True)
+                                   subscribe_cta=True,
+                                   moments=_moments,
+                                   # أسماء سفلية محروقة أسفل الصورة
+                                   # بعد ثانيتين (2026-12-17)؛ بلا
+                                   # حقل في البيان تُستخرج من عبارات
+                                   # السرد الموقوتة داخل build_mlt.
+                                   lower_thirds=manifest.get(
+                                       "lower_thirds",
+                                       manifest.get("characters")))
     with open(mlt_path, "w", encoding="utf-8") as f:
         f.write(xml_text)
     out_dir = os.path.dirname(os.path.abspath(out_path))
@@ -4102,6 +4124,41 @@ def cmd_growth_kit(args, out):
                 lines.append(result["evaluation"]["verdict"])
             out.result(result, human_lines=lines)
             return 0
+        if action == "pronounce-check":
+            text = args.text or ""
+            if args.text_file:
+                with open(os.path.expanduser(args.text_file),
+                          encoding="utf-8") as f:
+                    text = f.read()
+            result = _gk.pronounce_check(text, path=args.file)
+            lines = ["نص التسجيل: %s" % result["text_for_tts"]]
+            lines += ["طُبّق: %s ← %s" % (a["word"], a["say"])
+                      for a in result["applied"]]
+            lines += ["مشكوك: %s (%s)" % (x["word"], x["reason"])
+                      for x in result["suspects"]]
+            out.result(result, human_lines=lines)
+            return 0
+        if action == "pronounce-add":
+            result = _gk.pronounce_add(args.word, args.say,
+                                       path=args.file)
+            out.result(result, human_lines=[
+                "أُضيف للقاموس: %s ← %s" % (args.word, args.say)])
+            return 0
+        if action in ("retention-link", "viral-alert", "funnel",
+                      "question-bank"):
+            data = _gk._load_json(args.file, "ملف الأرقام")
+            if isinstance(data, dict):
+                data = (data.get("records") or data.get("videos")
+                        or data.get("posts")
+                        or data.get("comments") or [])
+            fn = {"retention-link": _gk.retention_sentence_link,
+                  "viral-alert": _gk.viral_alert,
+                  "funnel": _gk.funnel_report,
+                  "question-bank": _gk.question_bank}[action]
+            result = fn(data)
+            out.result(result, human_lines=[
+                result.get("note", "تم القياس")])
+            return 0
     except (ValueError, OSError) as e:
         out.result({"ok": False, "error": _friendly_error(e)},
                    human_lines=["فشل: %s" % _friendly_error(e)])
@@ -5063,7 +5120,7 @@ def _default_voice(cfg):
     صوت ثانٍ اختياري مسموح في الإعداد — الافتراضي يبقى piper
     دائمًا.)"""
     voice = (cfg.get("narration") or {}).get("voice") or "piper"
-    return voice if voice in ("piper", "gtts", "supertonic-M1") \
+    return voice if voice in ("piper", "gtts", "supertonic-M1", "omar") \
         else "piper"
 
 
@@ -5082,7 +5139,7 @@ def _resolve_voice_arg(voice, lang="ar"):
     name = str(voice).strip()
     if name.endswith(".onnx"):
         name = name[:-5]
-    if name in ("piper", "gtts", "supertonic-M1"):
+    if name in ("piper", "gtts", "supertonic-M1", "omar"):
         return name, None
     for key, entry in i18n_lib.PIPER_VOICES.items():
         if name in (entry["model"], entry.get("voice_dir")):
@@ -12985,7 +13042,7 @@ def main():
                               description=_desc,
                               epilog=_epilog)
     # --help الجذري ملخص عربي (بداية + مجموعات) لا جدار
-    # 189 أمرًا؛ الكامل بـhelp-ar --all. وبيئة إنجليزية
+    # 212 أمرًا؛ الكامل بـhelp-ar --all. وبيئة إنجليزية
     # (LANG) تبقي مساعدة argparse الإنجليزية بوصفها.
     if _help_lang != "en":
         ap.help_summary = help_ar.summary_text()
@@ -13489,6 +13546,25 @@ def main():
                      help="متابعون لسلّم المدة المقترح")
     p_g.add_argument("--trials",
                      help="JSON تجارب [{hour,views,source}] للحكم")
+    p_g = gc.add_parser(
+        "pronounce-check",
+        help="قاموس نطق عربي: تطبيق المشكول وتنبيه المشكوك قبل التسجيل")
+    p_g.add_argument("--text", help="نص السكربت مباشرة")
+    p_g.add_argument("--text-file", help="ملف نص السكربت")
+    p_g.add_argument("--file", help="قاموس نطق بديل")
+    p_g = gc.add_parser(
+        "pronounce-add", help="إضافة كلمة مشكولة لقاموس النطق المتراكم")
+    p_g.add_argument("--word", required=True)
+    p_g.add_argument("--say", required=True, help="النطق المشكول")
+    p_g.add_argument("--file", help="قاموس نطق بديل")
+    for _name, _help in (
+            ("retention-link", "ربط الاحتفاظ بأنواع جمل الافتتاح"),
+            ("viral-alert", "منبّه فيديو بيولّع وحزمة تصرف للمراجعة"),
+            ("funnel", "قمع كتب/مدونة: زيارات ومهتمون لكل قصة"),
+            ("question-bank", "بنك أسئلة جمهور حقيقية وبذور هوكات")):
+        p_g = gc.add_parser(_name, help=_help)
+        p_g.add_argument("--file", required=True,
+                         help="JSON أرقام/تعليقات حقيقية بمصدرها")
     p = sub.add_parser(
         "dilemma-votes",
         help="عدّ أصوات المعضلة «اكتب 1 أو 2» أو كلمة مفتاحية "
@@ -14603,7 +14679,9 @@ def main():
     p.add_argument("--moral", default="",
                    help="العبرة لنص أول تعليق والكابشن")
     p.add_argument("--question", default="",
-                   help="سؤال المعضلة لنص أول تعليق")
+                   help="سؤال مفتوح اختياري لنص أول تعليق "
+                        "(صيغة الخيارات المرقمة محذوفة "
+                        "2026-12-17 وتُحذف إن مُرّرت)")
     p.add_argument("--queue-file", default=None,
                    help="ملف طابور بديل (للاختبار)")
     p.add_argument("--auto-approve", action="store_true",
@@ -15243,7 +15321,7 @@ def main():
     # أوامر جولة CLI-Anything (المرحلة 6): مجموعات الأوامر
     # وعقد الاختبار وملف القدرات — اكتشاف عبر المخطط الحي.
     p = sub.add_parser("groups", help="مجموعات الأوامر الثماني "
-                                      "تغطي الـ189 كلها (اكتشاف "
+                                      "تغطي الـ212 كلها (اكتشاف "
                                       "عبر المخطط، والتجريبي "
                                       "معلَّم؛ بلا فعل فرعي = list)")
     _sp = p.add_subparsers(dest="groups_cmd", required=False, parser_class=ArabicArgumentParser)
