@@ -339,18 +339,17 @@ def format_report(result):
     return "\n".join(lines)
 
 
-# ─── إعلان نتيجة المعضلة في الفيديو التالي (مرة واحدة) ───
+# ─── إعلان نتيجة تاريخية (قياس ماضٍ فقط منذ حذف الصيغة) ───
 ANNOUNCEMENT_FILENAME = "dilemma-announcement.json"
 
 
 def announcement_line(result, question="", labels=None):
-    """سطر إعلان نتيجة صادق بحجم العينة — أو None إن لا صوت.
+    """سطر نتيجة تاريخية صادق بحجم العينة — أو None إن لا صوت.
 
-    result: مخرجات ``tally``. labels: {خيار: اسم مقروء}
-    مثل {"1": "الصبر", "2": "العفة"}. «أغلبكم اختار» لا
-    تُقال إلا بعينة ≥ SMALL_SAMPLE وغالب فعلي؛ دونها يُعلن
-    العدد الحقيقي وتُدعى الأصوات لمعضلة اليوم — لا فائز
-    مخترع من صوت واحد."""
+    result: مخرجات ``tally``. labels: {خيار: اسم مقروء}.
+    «أغلبكم اختار» لا تُقال إلا بعينة ≥ SMALL_SAMPLE وغالب
+    فعلي. بلا أي دعوة لمعضلة اليوم: الصيغة محذوفة نهائيًا
+    2026-12-17 فالأداة تقيس الماضي ولا تُنتج الصيغة."""
     counted = int((result or {}).get("counted") or 0)
     if counted <= 0:
         return None
@@ -364,33 +363,23 @@ def announcement_line(result, question="", labels=None):
 
     prefix = ("سألناكم: %s " % question.strip()
               if (question or "").strip() else "")
-    invite = "اكتب 1 أو 2 في تعليق"
     if counted == 1 and winner is not None:
-        return ("%sوصلنا صوت واحد بس اختار %s… لسه مستنيين "
-                "صوتك في معضلة النهارده: %s، والنتيجة هنعلنها "
-                "أول ما الأصوات تكمل."
-                % (prefix, named(winner), invite))
+        return ("%sوصلنا صوت واحد بس اختار %s."
+                % (prefix, named(winner)))
     if winner is None:
         if counted < SMALL_SAMPLE:
-            return ("%sوصلنا %d أصوات بس ومتعادلين لحد "
-                    "دلوقتي… صوتك هو اللي هيحسم: %s في معضلة "
-                    "النهارده، والنتيجة هنعلنها أول ما الأصوات "
-                    "تكمل." % (prefix, counted, invite))
-        return ("%sتعادلتم بـ%d صوت ولسه مفيش غالب… ومعضلة "
-                "النهارده مستنية صوتك: %s 👇"
-                % (prefix, counted, invite))
+            return ("%sوصلنا %d أصوات بس ومتعادلين."
+                    % (prefix, counted))
+        return ("%sتعادلتم بـ%d صوت ولسه مفيش غالب."
+                % (prefix, counted))
     if counted < SMALL_SAMPLE:
         return ("%sوصلنا %d أصوات بس، والأكتر لحد دلوقتي %s "
-                "(%d من %d)… عينة صغيرة لسه وصوتك يفرق: %s "
-                "في معضلة النهارده، والنتيجة هنعلنها أول ما "
-                "الأصوات تكمل."
+                "(%d من %d) — عينة صغيرة لسه."
                 % (prefix, counted, named(winner),
-                   int(votes.get(winner) or 0), counted, invite))
-    return ("%sأغلبكم اختار %s: %d من %d صوت… ومعضلة "
-            "النهارده مستنية صوتك: %s 👇"
+                   int(votes.get(winner) or 0), counted))
+    return ("%sأغلبكم اختار %s: %d من %d صوت."
             % (prefix, named(winner),
-               int(votes.get(winner) or 0), counted, invite))
-
+               int(votes.get(winner) or 0), counted))
 
 def _now_iso(now=None):
     if now:

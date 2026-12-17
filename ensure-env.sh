@@ -124,6 +124,22 @@ for arg in "$@"; do
         --dry-run) DRY_RUN=1 ;;
         --apt-only) APT_ONLY=1 ;;
         --fast) FAST=1 ;;
+        --help|-h)
+            printf '%s\n' \
+                "الاستخدام: bash ensure-env.sh [--dry-run] [--apt-only] [--fast]" \
+                "  بلا وسائط   فحص كامل + إصلاح" \
+                "  --dry-run   قراءة فقط: ما الغائب وما الذي كان سيُصلح" \
+                "  --apt-only  أدوات الحماية + قاعدة ClamAV فقط" \
+                "  --fast      فوري فقط: خدمة+روابط+مسارات ClamAV (بلا خادم/خلفية)"
+            exit 0 ;;
+        *)
+            # وسيط مجهول (أو خطأ مطبعي مثل --dryrun) كان يُتجاهل
+            # صامتًا فيتحول طلب القراءة فقط إلى إصلاح كامل — ارفض
+            # قبل أي أثر جانبي (تدقيق 2026-12-17).
+            printf 'ensure-env: وسيط غير معروف: %s\n' "$arg" >&2
+            printf '%s\n' \
+                "الاستخدام: bash ensure-env.sh [--dry-run] [--apt-only] [--fast]" >&2
+            exit 2 ;;
     esac
 done
 

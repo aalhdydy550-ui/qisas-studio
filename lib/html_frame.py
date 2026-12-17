@@ -52,10 +52,6 @@ COMPONENTS = {
                        "duration": 2.0, "track": 3,
                        "animation": "fade",
                        "desc_ar": "عبارة كابشن أسفل الصورة متزامنة"},
-    "dilemma-endcard": {"kind": "text", "zone": "middle",
-                        "duration": 2.0, "track": 2,
-                        "animation": "fade-scale",
-                        "desc_ar": "بطاقة ختام «اكتب 1 أو 2» آخر ثانيتين"},
     "quote-card": {"kind": "text", "zone": "middle", "duration": 6.0,
                    "track": 1, "animation": "fade",
                    "desc_ar": "اقتباس 6–8 ثوانٍ بلا صوت"},
@@ -81,7 +77,8 @@ def components():
 
 
 def init_spec(title, duration=55.0, dilemma=""):
-    """قالب شورت قصصي: هوك + كابشن + بطاقة معضلة + شعار."""
+    """قالب شورت قصصي: هوك + كابشن + شعار. dilemma مهمل
+    عمدًا — بطاقة المعضلة محذوفة نهائيًا 2026-12-17."""
     duration = float(duration)
     if not 5 <= duration <= 180:
         raise ValueError("المدة بين 5 و180 ثانية")
@@ -90,9 +87,6 @@ def init_spec(title, duration=55.0, dilemma=""):
         _el("cap1", "caption-bottom", "…", 0.0),
         _el("logo", "logo-mark", "", 0.0, duration=duration),
     ]
-    if dilemma:
-        els.append(_el("end", "dilemma-endcard", dilemma,
-                       max(0.0, duration - 2.0)))
     return {"title": title, "width": 720, "height": 1280, "fps": 30,
             "duration": duration, "dir": "rtl", "elements": els}
 
@@ -204,7 +198,7 @@ def render_plan(spec):
             "steps_ar": ["validate: فحص حتمية وRTL ومناطق",
                          "preview: معاينة إطارات مفتاحية",
                          "render: خط melt/Concat المحلي (لا تنفيذ هنا)",
-                         "qc: فحص كابشن أسفل ≤92% وشعار ومعضلة"],
+                         "qc: فحص كابشن أسفل ≤92% وشعار وغياب صيغة المعضلة"],
             "dry_run": True}
 
 
@@ -243,7 +237,8 @@ def register(subparsers):
     p.add_argument("--reference", default="", help="مرجع (fidelity)")
     p.add_argument("--title", default="", help="عنوان (init)")
     p.add_argument("--duration", type=float, default=55.0)
-    p.add_argument("--dilemma", default="", help="نص المعضلة (init)")
+    p.add_argument("--dilemma", default="",
+                   help="مهمل — المعضلة محذوفة 2026-12-17 (init)")
     p.add_argument("--component", default="", help="مكوّن (add)")
     p.add_argument("--text", default="", help="نص المكوّن (add)")
     p.add_argument("--start", type=float, default=0.0)

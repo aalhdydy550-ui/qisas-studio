@@ -32,6 +32,8 @@
 """
 from __future__ import annotations
 
+import math
+
 QUANTS = {"f16": 16, "q8": 8, "q6": 6, "q5": 5, "q4": 4,
           "q3": 3, "q2": 2}
 BACKENDS = ("cpu", "cuda", "rocm", "metal", "oneapi")
@@ -41,12 +43,30 @@ _EFFICIENCY = 0.6
 _OVERHEAD = 1.10  # أوزان + مخازن تشغيل تقريبية
 
 
+def _num(value, name, *, positive=False):
+    """رقم منتهٍ صالح؛ NaN/Inf/bool/سالب مرفوض صراحة.
+
+    المقارنات مع NaN كلها False، فبلا هذا الفحص كانت بوابة
+    التنزيل تُفتح بـfree=nan وسياق سالب يصغّر البصمة صامتًا.
+    """
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)) \
+            or not math.isfinite(value) \
+            or value < 0 or (positive and value == 0):
+        raise ValueError("%s must be a finite %s number: %r"
+                         % (name, "positive" if positive
+                            else "non-negative", value))
+    return float(value)
+
+
 def hardware_profile(ram_gb, cpu_cores=0, vram_gb=0.0,
                      backend="cpu", unified=False,
                      bandwidth_gb_s=0.0):
     """بطاقة عتاد؛ القيم الناقصة تُسمّى ولا تُخترع."""
-    if ram_gb <= 0:
-        raise ValueError("ram_gb must be positive")
+    ram_gb = _num(ram_gb, "ram_gb", positive=True)
+    cpu_cores = int(_num(cpu_cores, "cpu_cores"))
+    vram_gb = _num(vram_gb, "vram_gb")
+    bandwidth_gb_s = _num(bandwidth_gb_s, "bandwidth_gb_s")
     if backend not in BACKENDS:
         raise ValueError(f"unknown backend: {backend}")
     missing = []
@@ -71,11 +91,15 @@ def model_entry(name, params_b, quant="q4", context_k=8,
                 active_b=None, backends=("cpu",), use_cases=(),
                 license_name="", quality=0.0):
     """بطاقة نموذج موحدة؛ MoE بمعاملات نشطة أقل من الكلية."""
-    if params_b <= 0:
-        raise ValueError("params_b must be positive")
+    params_b = _num(params_b, "params_b", positive=True)
+    context_k = int(_num(context_k, "context_k", positive=True))
+    quality = _num(quality, "quality")
+    if quality > 100:
+        raise ValueError("quality must be within 0..100")
     if quant not in QUANTS:
         raise ValueError(f"unknown quant: {quant}")
-    active = float(active_b) if active_b else float(params_b)
+    active = (_num(active_b, "active_b", positive=True)
+              if active_b is not None else float(params_b))
     if active > params_b:
         raise ValueError("active_b cannot exceed params_b")
     bad = [b for b in backends if b not in BACKENDS]
@@ -92,7 +116,8 @@ def model_entry(name, params_b, quant="q4", context_k=8,
 
 def footprint_gb(model, context_k=None):
     """بصمة ذاكرة تقريبية بافتراضات معلنة في الناتج نفسه."""
-    ctx = context_k or model["context_k"]
+    ctx = int(_num(context_k, "context_k", positive=True)) \
+        if context_k is not None else model["context_k"]
     bits = QUANTS[model["quant"]]
     weights = model["params_b"] * bits / 8.0 * _OVERHEAD
     # KV cache تقريبي: يكبر مع السياق وحجم النموذج.
@@ -118,6 +143,7 @@ def speed_estimate(model, hardware):
 
 def fit(model, hardware, reserve_gb=1.5):
     """حكم ملاءمة بأبعاد أربعة وسبب صريح عند الرفض."""
+    reserve_gb = _num(reserve_gb, "reserve_gb")
     fp = footprint_gb(model)
     usable = hardware["usable_gb"] - reserve_gb
     reasons = []
@@ -160,6 +186,7 @@ def recommend(models, hardware, use_case=None, top=5,
         rows.append(row)
     rows.sort(key=lambda r: (r["verdict"] == "no",
                              -r["overall"]))
+    top = int(_num(top, "top"))
     return {"hardware": hardware, "use_case": use_case,
             "models": rows[:top]}
 
@@ -178,6 +205,9 @@ def storage_plan(models, keep=3, selection="largest",
     """مساحة مكتبة نماذج: ملفات + خدش تنزيل + احتياطي + هامش."""
     if selection not in ("largest", "smallest"):
         raise ValueError("selection must be largest/smallest")
+    keep = int(_num(keep, "keep"))
+    free_gb = _num(free_gb, "free_gb")
+    os_reserve_gb = _num(os_reserve_gb, "os_reserve_gb")
     sized = sorted(models,
                    key=lambda m: footprint_gb(m)["weights_gb"],
                    reverse=selection == "largest")[:keep]
@@ -196,8 +226,9 @@ def storage_plan(models, keep=3, selection="largest",
 def bench_record(model_name, tok_s, hardware_label="",
                  prompt_eval_tok_s=0.0):
     """قياس حقيقي يُحفظ محليًا أولًا؛ المشاركة ليست افتراضية."""
-    if tok_s <= 0:
-        raise ValueError("tok_s must be positive")
+    tok_s = _num(tok_s, "tok_s", positive=True)
+    prompt_eval_tok_s = _num(prompt_eval_tok_s,
+                             "prompt_eval_tok_s")
     return {"name": str(model_name), "tok_s": float(tok_s),
             "prompt_eval_tok_s": float(prompt_eval_tok_s),
             "hardware": str(hardware_label), "measured": True,
@@ -243,6 +274,8 @@ def info_card(model, hardware):
 def download_gate(model, free_gb, approved_gb=0.0,
                   cookies=False):
     """بوابة تنزيل: ترخيص ومساحة وموافقة حجم وبلا كوكيز."""
+    free_gb = _num(free_gb, "free_gb")
+    approved_gb = _num(approved_gb, "approved_gb")
     size = footprint_gb(model)["weights_gb"]
     problems = []
     if not model["license"]:
@@ -262,8 +295,8 @@ def pack_nodes(models, nodes):
     """توزيع نماذج على عقد كاملة: نموذج لكل عقدة أو أكثر بلا
     تقسيم GPU ولا مشاركة عقدة بين نموذجين ثقيلين."""
     placed, unplaced = [], []
-    free = [{"name": n["name"], "gb": float(n["gb"])}
-            for n in nodes]
+    free = [{"name": n["name"],
+             "gb": _num(n["gb"], "node gb")} for n in nodes]
     for model in sorted(models, key=lambda m:
                         -footprint_gb(m)["total_gb"]):
         need = footprint_gb(model)["total_gb"]

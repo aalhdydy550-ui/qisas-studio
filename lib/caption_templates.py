@@ -14,7 +14,7 @@ Instagram خارج النطاق في هذه الجولة — يبقى على ا�
 - يوتيوب: هوك (العنوان) + ملخص + سطر عبرة + دعوة اشتراك +
   رابط فيسبوك + وسمات؛ حد 5000 حرف.
 - TikTok: كابشن قصير يبدأ بالهوك (العنوان)، ثم مقتطف قصير من
-  النص، ثم سؤال معضلة لطيف كدعوة — أبدًا بوابة متابعة، وأبدًا
+  النص، ثم سؤال مفتوح لطيف كدعوة — أبدًا بوابة متابعة، وأبدًا
   قمع تعليق-بكلمة-مفتاحية (قائمة المنع الموحدة §3: بندان 2 و10)؛
   حد 2200 حرف (حد `social_publish._validate_text`).
 
@@ -28,6 +28,8 @@ Instagram خارج النطاق في هذه الجولة — يبقى على ا�
 الدوال المعدّة لأمر المعاينة `caption-templates` (يُربط في T4):
 `render_platform_caption` لمنصة واحدة و`render_all` للثلاث معًا.
 """
+import re
+
 from lib.caption_timing import normalize_word
 from lib.supertonic_voice import DISCLOSURE_LINE
 
@@ -63,9 +65,30 @@ FACEBOOK_INVITE_LINE = ("عندك قصة حصلتلك؟ ابعتها في رسا
                         "وهنحكيها باسمك أو بدون اسم.")
 YOUTUBE_SUBSCRIBE_LINE = ("اشترك في القناة عشان قصة جديدة توصلك "
                           "كل يوم.")
-# سؤال معضلة لطيف لدعوة TikTok — بلا بوابة متابعة وبلا طلب
+# سؤال مفتوح لطيف لدعوة TikTok — بلا بوابة متابعة وبلا طلب
 # تعليق بكلمة مفتاحية وبلا شرط على أي تفاعل.
 TIKTOK_DILEMMA_QUESTION = "لو كنت مكانه، كنت هتعمل إيه؟"
+
+# صيغة «اكتب 1 أو 2» محذوفة نهائيًا من كل المنصات 2026-12-17
+# (صفر إجابات مقاسة فيسبوك/يوتيوب) — أي سطر يحملها في مدخل
+# قالب يُحذف/يُقصّ عندها فلا تصل لمنشور جديد أبدًا.
+_DILEMMA_FORMULA_RE = re.compile(
+    r"اكتب\s*1\b[^؟?\n]{0,60}?(?:أو|او)\s*2\b|1\s*ولا\s*2|اكتب\s*رقمك")
+
+
+def strip_dilemma_formula(text):
+    """احذف صيغة المعضلة المحذوفة من نص: سطر يبدأ بها يُحذف
+    كله، وسطر يحملها في ذيله يُقصّ عندها ويبقى صدره."""
+    kept = []
+    for line in str(text or "").splitlines():
+        match = _DILEMMA_FORMULA_RE.search(line)
+        if not match:
+            kept.append(line)
+            continue
+        head = line[:match.start()].rstrip(" —-–:👇")
+        if head:
+            kept.append(head)
+    return "\n".join(kept).strip()
 
 # طول المقتطف القصير في قالب TikTok (كابشن قصير يبدأ بالهوك).
 TIKTOK_EXCERPT_LIMIT = 200
@@ -126,10 +149,9 @@ def _check_length(platform, text):
 
 def _render_facebook(title, caption, part_tag=None, ai_voice=False,
                      dilemma=None):
-    """قالب فيسبوك — سطر المعضلة أولًا إن مُرّر، ثم العنوان."""
+    """قالب فيسبوك — يبدأ بالعنوان ثم النص/العبرة. معامل
+    dilemma مهمل عمدًا (الصيغة محذوفة 2026-12-17)."""
     lines = []
-    if dilemma:
-        lines.append(dilemma.strip())
     if title:
         lines.append(title)
     if caption:
@@ -143,8 +165,10 @@ def _render_facebook(title, caption, part_tag=None, ai_voice=False,
     return _check_length("facebook", "\n".join(lines))
 
 
-def _render_youtube(title, caption, moral="", ai_voice=False):
-    """قالب يوتيوب — هوك + ملخص + عبرة + اشتراك + رابط + وسمات."""
+def _render_youtube(title, caption, moral="", ai_voice=False,
+                    dilemma=None):
+    """قالب يوتيوب — عنوان + ملخص + عبرة + اشتراك + رابط +
+    وسمات. معامل dilemma مهمل عمدًا (محذوفة 2026-12-17)."""
     lines = []
     if title:
         lines.append(title)
@@ -162,7 +186,7 @@ def _render_youtube(title, caption, moral="", ai_voice=False):
 
 def _render_tiktok(title, caption, moral="", part_tag=None,
                    ai_voice=False):
-    """قالب TikTok — كابشن قصير يبدأ بالهوك ثم سؤال معضلة."""
+    """قالب TikTok — كابشن قصير يبدأ بالهوك ثم سؤال مفتوح."""
     hook = title or _first_sentence(caption)
     lines = []
     if hook:
@@ -197,16 +221,16 @@ def render_platform_caption(platform, title, caption, moral="",
             "منصة غير معروفة: %s — المنصات المدعومة: فيسبوك "
             "(facebook)، يوتيوب (youtube)، تيك توك (tiktok)"
             % (platform,))
-    title = _clean(title)
-    caption = _clean(caption)
-    moral = _clean(moral)
+    title = strip_dilemma_formula(_clean(title))
+    caption = strip_dilemma_formula(_clean(caption))
+    moral = strip_dilemma_formula(_clean(moral))
     part_tag = _clean(part_tag) or None
     if platform == "facebook":
         return _render_facebook(title, caption, part_tag=part_tag,
                                 ai_voice=ai_voice, dilemma=dilemma)
     if platform == "youtube":
         return _render_youtube(title, caption, moral=moral,
-                               ai_voice=ai_voice)
+                               ai_voice=ai_voice, dilemma=dilemma)
     return _render_tiktok(title, caption, moral=moral,
                           part_tag=part_tag, ai_voice=ai_voice)
 

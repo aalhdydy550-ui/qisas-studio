@@ -2,13 +2,14 @@
 # Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
-"""قرارات صيغة 2026-12-13 («كلها»): بطاقة نهاية بخيارين،
-موسيقى مولّدة محليًا، وبوابة موافقة قبل التوليد المدفوع.
+"""قرارات صيغة: موسيقى مولّدة محليًا وبوابة موافقة قبل
+التوليد المدفوع (2026-12-13) — وبطاقة نهاية المعضلة محذوفة
+نهائيًا 2026-12-17.
 
-- بطاقة النهاية: آخر ثانيتين داخل مدة الفيديو (تستبدل ذيله لا
-  تُضاف فوقه فلا تكسر 50–60 ثانية) تعرض سؤال المعضلة بخيارين
-  مرقّمين «اكتب 1 أو 2». النص في النطاق الأوسط/السفلي فقط —
-  لا نص أعلى الشاشة أبدًا.
+- بطاقة النهاية كانت كلها معضلة «اكتب 1 أو 2» (آخر ثانيتين
+  تستبدل ذيل الفيديو)؛ حُذفت بالدليل المقاس (صفر إجابات
+  فيسبوك/يوتيوب) فلا بطاقة فارغة مكانها: ذيل القصة يبقى
+  كاملًا والموسيقى تمتد على المدة كلها، والمدة لا تتغير.
 - الموسيقى: وسادة وترية هادئة تُولَّد محليًا بالكامل (جيوب
   نقية بلا أي ملف أو خدمة أو حقوق طرف ثالث) وتُمزج بمستوى
   منخفض تحت الراوي. لا خدمة موسيقى مدفوعة هنا إطلاقًا.
@@ -141,7 +142,7 @@ def veo_lite_gate(total_units, daily_cap=VEO_LITE_DAILY_CAP,
         approved_amount=approved_units)
 
 
-# ------------------------------------------------------- بطاقة النهاية
+# --------------------------------- بطاقة النهاية (محذوفة 2026-12-17)
 _DILEMMA_RE = re.compile(
     r"1\s*=\s*(.+?)\s*[،,]\s*2\s*=\s*(.+?)\s*$", re.S)
 
@@ -163,62 +164,22 @@ def parse_dilemma_options(question):
     return first, second
 
 
-def _font(size):
-    from PIL import ImageFont
-    if os.path.isfile(FONT_BOLD):
-        return ImageFont.truetype(FONT_BOLD, size)
-    return ImageFont.load_default()
-
-
-def _wrap(draw, text, font, max_width):
-    words = text.split()
-    lines, line = [], ""
-    for word in words:
-        trial = (line + " " + word).strip()
-        if draw.textlength(trial, font=font) <= max_width or not line:
-            line = trial
-        else:
-            lines.append(line)
-            line = word
-    if line:
-        lines.append(line)
-    return lines[:3]
-
-
 def render_end_card_image(option1, option2, out_path,
                           width=WIDTH, height=HEIGHT):
-    """صورة بطاقة نهاية 720×1280: «اكتب 1 أو 2» + الخياران،
-    كل النص في النصف السفلي (لا نص أعلى الشاشة أبدًا)."""
-    option1 = (option1 or "").strip()
-    option2 = (option2 or "").strip()
-    if not option1 or not option2:
-        raise FormatDecisionError(
-            "بطاقة النهاية تحتاج خيارين غير فارغين")
-    from PIL import Image, ImageDraw
-    img = Image.new("RGB", (width, height), BG)
-    draw = ImageDraw.Draw(img)
-    title_font = _font(64)
-    opt_font = _font(52)
-    y = int(height * 0.52)
-    title = "اكتب 1 أو 2"
-    draw.text((width / 2, y), title, font=title_font, fill=GOLD,
-              anchor="mm", direction="rtl", language="ar")
-    y += 90
-    draw.rectangle([width / 2 - 90, y, width / 2 + 90, y + 6],
-                   fill=GOLD)
-    y += 70
-    for number, option in ((1, option1), (2, option2)):
-        for line in _wrap(draw, "%d = %s" % (number, option),
-                          opt_font, int(width * 0.84)):
-            draw.text((width / 2, y), line, font=opt_font,
-                      fill=CREAM, anchor="mm", direction="rtl",
-                      language="ar")
-            y += 78
-        y += 26
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)),
-                exist_ok=True)
-    img.save(out_path)
-    return out_path
+    """محذوفة نهائيًا 2026-12-17 — لا تُبنى بطاقة معضلة."""
+    raise FormatDecisionError(
+        "بطاقة نهاية المعضلة محذوفة نهائيًا 2026-12-17 — "
+        "الفيديو ينتهي بذيل القصة والموسيقى بلا بطاقة")
+
+
+def append_end_card(video_path, option1, option2, out_path,
+                    seconds=END_CARD_SECONDS, replace_tail=True):
+    """محذوفة نهائيًا 2026-12-17 — لا تُلحق بأي فيديو جديد.
+    كانت تستبدل آخر ثانيتين؛ حذفها يُبقي ذيل القصة كاملًا
+    والمدة كما هي."""
+    raise FormatDecisionError(
+        "بطاقة نهاية المعضلة محذوفة نهائيًا 2026-12-17 — "
+        "لا تُلحق بأي فيديو جديد")
 
 
 def _probe_duration(path):
@@ -256,81 +217,6 @@ def _run_ffmpeg(args, what):
     if proc.returncode != 0:
         raise FormatDecisionError(
             "فشل %s: %s" % (what, (proc.stderr or "")[-300:]))
-
-
-def append_end_card(video_path, option1, option2, out_path,
-                    seconds=END_CARD_SECONDS, replace_tail=True):
-    """ألحق بطاقة النهاية بآخر الفيديو.
-
-    replace_tail=True (الافتراضي): البطاقة تستبدل آخر `seconds`
-    من الفيديو فتبقى المدة الكلية كما هي (لا كسر 50–60).
-    صوت البطاقة صامت بنفس معدل العينة الشائع 44100.
-    يرجع قاموس نتيجة بالمدتين.
-    """
-    if not os.path.isfile(video_path):
-        raise FormatDecisionError(
-            "فيديو بطاقة النهاية غير موجود: %s" % video_path)
-    seconds = float(seconds)
-    if seconds <= 0 or seconds > 5:
-        raise FormatDecisionError(
-            "مدة بطاقة النهاية يجب أن تكون 0–5 ثوانٍ: %s" % seconds)
-    duration = _probe_duration(video_path)
-    if replace_tail and duration <= seconds + 1:
-        raise FormatDecisionError(
-            "الفيديو أقصر من أن يستبدل ذيله ببطاقة نهاية "
-            "(%.1f ثانية)" % duration)
-    keep = duration - seconds if replace_tail else duration
-    with tempfile.TemporaryDirectory() as tmp:
-        card_png = os.path.join(tmp, "end-card.png")
-        render_end_card_image(option1, option2, card_png)
-        card_mp4 = os.path.join(tmp, "end-card.mp4")
-        _run_ffmpeg(
-            ["-loop", "1", "-i", card_png,
-             "-f", "lavfi", "-i",
-             "anullsrc=channel_layout=stereo:sample_rate=44100",
-             "-t", "%.3f" % seconds, "-r", str(FPS),
-             "-vf", "scale=%d:%d,format=yuv420p" % (WIDTH, HEIGHT),
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-             "-c:a", "aac", "-shortest", card_mp4],
-            "بناء مقطع بطاقة النهاية")
-        main_mp4 = os.path.join(tmp, "main.mp4")
-        args = ["-i", video_path, "-t", "%.3f" % keep]
-        if _has_audio(video_path):
-            args += ["-vf",
-                     "scale=%d:%d:force_original_aspect_ratio="
-                     "decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,"
-                     "format=yuv420p" % (WIDTH, HEIGHT, WIDTH, HEIGHT),
-                     "-c:v", "libx264", "-preset", "veryfast",
-                     "-crf", "20", "-r", str(FPS),
-                     "-c:a", "aac", "-ar", "44100", "-ac", "2",
-                     main_mp4]
-        else:
-            args += ["-f", "lavfi", "-i",
-                     "anullsrc=channel_layout=stereo:"
-                     "sample_rate=44100",
-                     "-vf",
-                     "scale=%d:%d:force_original_aspect_ratio="
-                     "decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,"
-                     "format=yuv420p" % (WIDTH, HEIGHT, WIDTH, HEIGHT),
-                     "-c:v", "libx264", "-preset", "veryfast",
-                     "-crf", "20", "-r", str(FPS),
-                     "-c:a", "aac", "-shortest", main_mp4]
-        _run_ffmpeg(args, "تجهيز جسم الفيديو لبطاقة النهاية")
-        listing = os.path.join(tmp, "concat.txt")
-        with open(listing, "w", encoding="utf-8") as fh:
-            fh.write("file '%s'\nfile '%s'\n" % (main_mp4, card_mp4))
-        os.makedirs(os.path.dirname(os.path.abspath(out_path)),
-                    exist_ok=True)
-        _run_ffmpeg(
-            ["-f", "concat", "-safe", "0", "-i", listing,
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-             "-c:a", "aac", "-movflags", "+faststart", out_path],
-            "دمج بطاقة النهاية")
-    return {"output": out_path, "option1": option1,
-            "option2": option2, "card_seconds": seconds,
-            "duration_before": duration,
-            "duration_after": _probe_duration(out_path),
-            "replace_tail": bool(replace_tail)}
 
 
 # ------------------------------------------------- موسيقى مولّدة محليًا
@@ -448,10 +334,11 @@ def mix_generated_music(video_path, out_path,
 # ------------------------------------------------------------ التطبيق
 def apply_format_decisions(video_path, out_path, question="",
                            cfg=None):
-    """طبّق قرارات الصيغة على فيديو جاهز: موسيقى محلية ثم
-    بطاقة نهاية (إن وُجد خيارا معضلة في السؤال).
+    """طبّق قرارات الصيغة على فيديو جاهز: موسيقى محلية على
+    المدة كلها فقط — بلا بطاقة نهاية معضلة (محذوفة نهائيًا
+    2026-12-17؛ question وend_card مهملان عمدًا).
 
-    cfg["format"]: {"end_card": True, "generated_music": True,
+    cfg["format"]: {"generated_music": True,
     "music_gain_db": -26, "music_seed": 7} — الافتراضي مفعّل
     بقرار المستخدم 2026-12-13، والتعطيل صريح فقط.
     فشل خطوة لا يبتلع بصمت: يُسجَّل في النتيجة ويستمر بأفضل
@@ -479,19 +366,11 @@ def apply_format_decisions(video_path, out_path, question="",
             except Exception as e:
                 result["warnings"].append(
                     "الموسيقى المولّدة تعذّرت: %s" % e)
-        options = parse_dilemma_options(question)
-        if fmt.get("end_card", True) and options:
-            try:
-                result["end_card"] = append_end_card(
-                    current, options[0], options[1], out_path)
-                current = out_path
-            except Exception as e:
-                result["warnings"].append(
-                    "بطاقة النهاية تعذّرت: %s" % e)
-        elif fmt.get("end_card", True):
-            result["warnings"].append(
-                "بطاقة النهاية بلا خيارين بصيغة «1 = ..، 2 = ..» "
-                "في السؤال — لم تُخترع خيارات")
+        # بطاقة نهاية المعضلة محذوفة نهائيًا 2026-12-17 مهما
+        # كان السؤال أو cfg["format"]["end_card"] — ذيل
+        # القصة كامل والموسيقى على المدة كلها، بلا بطاقة
+        # فارغة وبلا تحذير «بلا خيارين».
+        result["end_card"] = None
         if current != out_path and current != video_path:
             shutil.copyfile(current, out_path)
             current = out_path

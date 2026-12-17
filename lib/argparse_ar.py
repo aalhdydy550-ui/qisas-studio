@@ -206,7 +206,7 @@ class ArabicArgumentParser(argparse.ArgumentParser):
         for action in self._actions:
             known.extend(action.option_strings)
         # بلا جدار استخدام: سطر خطأ عربي قصير واحد (الاستخدام
-        # الكامل في --help/help-ar) — جدار الـ189 أمرًا كان
+        # الكامل في --help/help-ar) — جدار الـ212 أمرًا كان
         # يبتلع الرسالة نفسها.
         self.exit(2, "خطأ: %s\n" % translate_error(
             message, known_options=known, argv=sys.argv[1:]))

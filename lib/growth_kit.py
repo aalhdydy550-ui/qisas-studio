@@ -357,7 +357,7 @@ def duration_ladder(followers):
     if followers < 1000:
         stage, short = "بداية", "50-55 ثانية، خطّاف في أول ثانيتين"
     elif followers < 10000:
-        stage, short = "نمو", "55-60 ثانية، معضلة أبكر وأوضح"
+        stage, short = "نمو", "55-60 ثانية، عبرة أبكر وأوضح"
     else:
         stage, short = "ثبات", "50-60 ثانية + طويل أسبوعي أقوى"
     return {"followers": followers, "stage": stage,
@@ -365,3 +365,261 @@ def duration_ladder(followers):
             "long": "65-120 ثانية قصة واحدة كاملة (تيك توك)",
             "note": "اقتراح من نمط مسح، لا يغيّر قواعد الصيغة "
                     "المعتمدة ولا الإنتاج تلقائيًا"}
+
+
+# --- مزايا 2026-12-17: نطق/احتفاظ/طفرة/قمع/أسئلة جمهور ---
+# توصيلات داخل growth-kit الموجود، لا أوامر جديدة مكدسة.
+# كلها محلية قراءة/تسجيل فقط: لا نشر ولا تعليق ولا دفع.
+import re as _re
+import statistics as _statistics
+
+DEFAULT_PRONUNCIATION_FILE = os.path.join(
+    os.path.expanduser("~"), ".config", "qisas-studio",
+    "pronunciation-ar.json")
+# بذرة صغيرة لأسماء/أماكن تتكرر في قصصنا ويخطئ فيها Piper
+# بلا تشكيل؛ القاموس يتراكم بعدها من أخطاء حقيقية فقط.
+PRONUNCIATION_SEED = {
+    "مكة": "مَكَّة", "المدينة": "الْمَدِينَة",
+    "القاهرة": "الْقَاهِرَة", "بغداد": "بَغْدَاد",
+    "دمشق": "دِمَشْق", "القدس": "الْقُدْس",
+    "يوسف": "يُوسُف", "إبراهيم": "إِبْرَاهِيم",
+    "إسماعيل": "إِسْمَاعِيل", "موسى": "مُوسَى",
+    "عيسى": "عِيسَى", "محمد": "مُحَمَّد",
+    "عمر": "عُمَر", "خديجة": "خَدِيجَة",
+    "فاطمة": "فَاطِمَة", "مريم": "مَرْيَم",
+}
+_SUSPECT_RE = _re.compile(r"[A-Za-z]|\d")
+_WORD_RE = _re.compile(r"[^\s،؛:.!?؟«»\"'()\[\]]+")
+
+
+def load_pronunciation(path=None):
+    """قاموس النطق: بذرة + ما تراكم في ملف المشغّل."""
+    merged = dict(PRONUNCIATION_SEED)
+    target = os.path.expanduser(path or DEFAULT_PRONUNCIATION_FILE)
+    if os.path.exists(target):
+        data = _load_json(target, "قاموس النطق")
+        if isinstance(data, dict):
+            for word, say in data.items():
+                if isinstance(say, dict):
+                    say = say.get("say", "")
+                if word and say:
+                    merged[str(word)] = str(say)
+    return merged
+
+
+def pronounce_add(word, say, path=None):
+    """أضف/حدّث كلمة في قاموس النطق المتراكم (خارج المستودع)."""
+    word, say = (word or "").strip(), (say or "").strip()
+    if not word or not say:
+        raise GrowthKitError("الكلمة ونطقها المشكول مطلوبان")
+    target = os.path.expanduser(path or DEFAULT_PRONUNCIATION_FILE)
+    data = {}
+    if os.path.exists(target):
+        loaded = _load_json(target, "قاموس النطق")
+        if isinstance(loaded, dict):
+            data = loaded
+    data[word] = say
+    os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+    with open(target, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    return {"word": word, "say": say, "dictionary_size":
+            len(load_pronunciation(target)), "path": target}
+
+
+def pronounce_check(text, dictionary=None, path=None):
+    """فحص قبل التسجيل: طبّق القاموس ونبّه للمشكوك فيه.
+
+    المشكوك: حروف لاتينية/أرقام داخل النص العربي، وكلمات
+    طويلة جدًا بلا تشكيل. لا اختراع نطق — التنبيه للمراجعة.
+    """
+    if not (text or "").strip():
+        raise GrowthKitError("نص فارغ لفحص النطق")
+    dic = dictionary if dictionary is not None \
+        else load_pronunciation(path)
+    applied, suspects, out = [], [], text
+    for word in sorted(dic, key=len, reverse=True):
+        if word in out:
+            applied.append({"word": word, "say": dic[word],
+                            "count": out.count(word)})
+            out = out.replace(word, dic[word])
+    for token in _WORD_RE.findall(text):
+        if _SUSPECT_RE.search(token):
+            suspects.append({"word": token,
+                             "reason": "حروف لاتينية/أرقام في نص عربي"})
+        elif len(token) >= 11 and token not in dic:
+            suspects.append({"word": token,
+                             "reason": "كلمة طويلة بلا تشكيل معروف"})
+    seen, uniq = set(), []
+    for s in suspects:
+        if s["word"] not in seen:
+            seen.add(s["word"])
+            uniq.append(s)
+    return {"text_for_tts": out, "applied": applied,
+            "suspects": uniq,
+            "note": "المشكوك يُراجَع ويُضاف بـpronounce-add "
+                    "بعد سماعه، لا يُخمَّن نطقه"}
+
+
+_SENTENCE_KINDS = ("hook", "second_beat", "background",
+                   "escalation", "moral", "other")
+
+
+def retention_sentence_link(records, min_videos=6):
+    """اربط احتفاظ كل فيديو بأنواع جمل افتتاحه.
+
+    records: [{video, retention_pct, sentences:[{kind,start_s}]}]
+    الحكم لكل نوع يحتاج عينة كافية؛ دونها «غير كافٍ» صراحة.
+    """
+    if not records:
+        raise GrowthKitError("لا سجلات احتفاظ للربط")
+    by_kind = {}
+    usable = 0
+    for rec in records:
+        try:
+            retention = float(rec.get("retention_pct"))
+        except (TypeError, ValueError):
+            continue
+        usable += 1
+        kinds = {s.get("kind") for s in rec.get("sentences") or []
+                 if s.get("kind") in _SENTENCE_KINDS}
+        for kind in kinds:
+            by_kind.setdefault(kind, []).append(retention)
+    if not usable:
+        raise GrowthKitError("لا سجل فيه احتفاظ رقمي بمصدره")
+    rows = []
+    for kind, values in sorted(by_kind.items()):
+        rows.append({
+            "kind": kind, "videos": len(values),
+            "median_retention_pct": round(
+                _statistics.median(values), 2),
+            "verdict": ("مقاس" if len(values) >= min_videos
+                        else "عينة غير كافية للحكم")})
+    rows.sort(key=lambda r: r["median_retention_pct"])
+    return {"videos": usable, "by_kind": rows,
+            "weakest": rows[0] if rows and
+            rows[0]["verdict"] == "مقاس" else None,
+            "note": "ارتباط لا سببية؛ الحكم بعد عينة كافية "
+                    "وبوابة السكربت أولًا"}
+
+
+def viral_alert(videos, factor=3.0, min_views=200):
+    """منبّه «فيديو بيولّع»: سرعة مشاهدات مقابل الوسيط.
+
+    videos: [{title, views, hours, platform}] بأرقام حقيقية.
+    يجهّز حزمة تصرف للمراجعة فقط — لا نشر ولا تعليق تلقائي.
+    """
+    rows = []
+    for v in videos or []:
+        try:
+            views, hours = float(v["views"]), float(v["hours"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if hours > 0:
+            rows.append({"title": v.get("title", ""),
+                         "platform": v.get("platform", ""),
+                         "views": int(views), "hours": hours,
+                         "views_per_hour": round(views / hours, 2)})
+    if len(rows) < 3:
+        raise GrowthKitError(
+            "يلزم 3 فيديوهات على الأقل بأرقام حقيقية للوسيط")
+    median_vph = _statistics.median(
+        r["views_per_hour"] for r in rows)
+    alerts = []
+    for r in rows:
+        ratio = (r["views_per_hour"] / median_vph
+                 if median_vph else 0)
+        if ratio >= factor and r["views"] >= min_views:
+            alerts.append(dict(
+                r, ratio=round(ratio, 2),
+                action_pack={
+                    "pinned_comment":
+                        "سؤال مفتوح خاص بهذه القصة يُكتب "
+                        "ويُثبَّت يدويًا/بكرون النشر",
+                    "sequel": "قصة شقيقة بنفس العلاقة/المكان "
+                              "تُجهَّز لموعد النشر التالي",
+                    "next_slot": "فيسبوك 20:30 / يوتيوب ~21:00 "
+                                 "— لا نشر فوري عشوائي"}))
+    return {"median_views_per_hour": round(median_vph, 2),
+            "alerts": sorted(alerts, key=lambda a: -a["ratio"]),
+            "note": "تنبيه وحزمة مراجعة فقط، لا تصرف تلقائي"}
+
+
+def funnel_tag(story, platform, date):
+    """وسم مصدر موحد لربط فيديو بزيارة كتاب/مدونة."""
+    slug = _re.sub(r"\s+", "-", (story or "").strip())
+    if not slug or not platform or not date:
+        raise GrowthKitError("القصة والمنصة والتاريخ مطلوبة للوسم")
+    return "src=%s|%s|%s" % (slug, platform, date)
+
+
+def funnel_report(posts):
+    """قمع كتب/مدونة: أي قصة جابت زيارات/مهتمين فعلًا.
+
+    posts: [{story, platform, views, visits, interested}]
+    أرقام حقيقية فقط؛ الغائب صفر معلن لا تقدير.
+    """
+    if not posts:
+        raise GrowthKitError("لا منشورات بأرقام قمع للقياس")
+    rows, totals = [], {"views": 0, "visits": 0, "interested": 0}
+    for p in posts:
+        row = {"story": p.get("story", ""),
+               "platform": p.get("platform", "")}
+        for key in totals:
+            try:
+                row[key] = int(p.get(key) or 0)
+            except (TypeError, ValueError):
+                row[key] = 0
+            totals[key] += row[key]
+        row["visit_rate_pct"] = round(
+            100.0 * row["visits"] / row["views"], 3) \
+            if row["views"] else None
+        rows.append(row)
+    rows.sort(key=lambda r: (-r["interested"], -r["visits"]))
+    return {"totals": totals, "rows": rows,
+            "best": rows[0] if rows and
+            (rows[0]["interested"] or rows[0]["visits"]) else None,
+            "note": "الحكم على بناء المنتج بعد قياس الطُعم "
+                    "7 أيام و20 مهتمًا، لا من انطباع"}
+
+
+_QUESTION_WORDS = ("ليه", "لماذا", "إزاي", "ازاي", "كيف", "إمتى",
+                   "امتى", "مين", "هل", "فين", "أين", "كام")
+
+
+def question_bank(comments, top=10):
+    """بنك أسئلة جمهور حقيقية ← بذور هوكات/قصص للمراجعة.
+
+    عينة التعليقات شبه صفر حاليًا؛ الفارغ يُقال صراحة ولا
+    يُخترع سؤال. الاعتراضات (نقد قراءة/صوت) تُوسم منفصلة.
+    """
+    bank, seen = [], {}
+    for c in comments or []:
+        text = (c.get("text") or "").strip() \
+            if isinstance(c, dict) else str(c).strip()
+        if not text:
+            continue
+        is_q = "؟" in text or "?" in text or any(
+            w in text for w in _QUESTION_WORDS)
+        is_objection = any(w in text for w in
+                           ("قراءة", "الصوت", "نطق", "غلط"))
+        if not (is_q or is_objection):
+            continue
+        key = _re.sub(r"\s+", " ", text)
+        likes = _safe_likes(c.get("likes")) \
+            if isinstance(c, dict) else 0
+        if key in seen:
+            seen[key]["count"] += 1
+            seen[key]["likes"] += likes
+        else:
+            entry = {"question": text, "count": 1, "likes": likes,
+                     "kind": "اعتراض" if is_objection else "سؤال",
+                     "hook_seed": "هوك يبدأ من سؤال الجمهور: "
+                                  + text[:60],
+                     "status": "للمراجعة — لا نشر تلقائي"}
+            seen[key] = entry
+            bank.append(entry)
+    bank.sort(key=lambda e: (-e["count"], -e["likes"]))
+    return {"bank": bank[:top], "total": len(bank),
+            "note": ("لا أسئلة جمهور حقيقية بعد — البنك ينتظر "
+                     "تعليقات السؤال المفتوح" if not bank
+                     else "أسئلة حقيقية فقط، للمراجعة")}

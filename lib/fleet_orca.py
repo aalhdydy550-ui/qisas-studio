@@ -10,6 +10,7 @@ diff فعلية، حدود استخدام حسابات ومواعيد إعادة
 لا يُنشئ مساحات ولا يشغّل وكلاء ولا يبدّل حسابات.
 """
 import json
+import math
 import os
 import re
 from datetime import datetime, timedelta
@@ -165,18 +166,26 @@ def usage_report(accounts, now=None):
         if not isinstance(a, dict) or not a.get("name"):
             raise ValueError("كل حساب يحتاج name")
         used, limit = a.get("used"), a.get("limit")
-        if not isinstance(used, (int, float)) \
-                or not isinstance(limit, (int, float)) or limit <= 0:
+        if isinstance(used, bool) or isinstance(limit, bool) \
+                or not isinstance(used, (int, float)) \
+                or not isinstance(limit, (int, float)) \
+                or not math.isfinite(used) \
+                or not math.isfinite(limit) or limit <= 0:
             raise ValueError("used/limit رقميان وlimit موجب في %s"
                              % a["name"])
         reset = None
         if a.get("resets_at"):
             try:
                 reset = datetime.fromisoformat(
-                    str(a["resets_at"]).replace("Z", "+00:00")
-                ).replace(tzinfo=None)
+                    str(a["resets_at"]).replace("Z", "+00:00"))
             except ValueError:
                 raise ValueError("resets_at غير صالح في %s" % a["name"])
+            # وحّد الإطار الزمني قبل الطرح: تجريد المنطقة دون
+            # تحويل كان يزيح النتيجة بمقدار الإزاحة كاملة.
+            if reset.tzinfo is not None and now.tzinfo is None:
+                reset = reset.astimezone().replace(tzinfo=None)
+            elif reset.tzinfo is None and now.tzinfo is not None:
+                reset = reset.replace(tzinfo=now.tzinfo)
         pct = round(100.0 * used / limit, 1)
         rows.append({"name": str(a["name"]), "used": used,
                      "limit": limit, "used_pct": pct,

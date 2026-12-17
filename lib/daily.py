@@ -6,8 +6,11 @@
 
 دورة اليوم كاملة في أمر واحد: إنتاج فيديو اليوم من القصة
 التالية في الطابور + فحص `check` عليه + مصغرة + نشر
-المنصتين + تجهيز نص أول تعليق (العبرة + سؤال المعضلة +
-موعد الجزء التالي).
+المنصتين + تجهيز نص أول تعليق (العبرة + سؤال مفتوح خاص
+بالقصة دائمًا + موعد الجزء التالي — بلا صيغة «اكتب 1 أو 2»
+المحذوفة نهائيًا 2026-12-17 من كل المنصات بصفر إجابات
+مقاسة؛ بديلها سؤال مفتوح يُحترم صريحًا صالحًا أو يُولَّد من
+عنوان/عبرة/ملاحظة القصة، lib.schedule_watch).
 
 - الافتراضي `--dry-run`: يطبع الخطة والحمولات بلا ريندر
   وبلا نشر وبلا كتابة أي ملف.
@@ -15,9 +18,10 @@
 - مسار الصباح Veo Lite مع فحص رصيد ≥50 كريدت (سقف اليوم
   المعتمد 2026-12-13، وبديل مجاني Wan/LTX/OpenMontage عند
   النقص)؛ ومسار المساء OpenMontage دائمًا.
-- قرارات صيغة 2026-12-13 («كلها»): بطاقة نهاية بخيارين
-  «اكتب 1 أو 2» في آخر ثانيتين داخل المدة، موسيقى مولّدة
-  محليًا بمستوى منخفض، وبوابة موافقة مبلغ قبل أي توليد
+- قرارات صيغة 2026-12-13 («كلها»): موسيقى مولّدة محليًا
+  بمستوى منخفض على المدة كلها، وبوابة موافقة مبلغ قبل أي توليد
+  (بطاقة نهاية المعضلة حُذفت نهائيًا 2026-12-17 — ذيل القصة
+  كامل بلا بطاقة فارغة مكانها)،
   مدفوع (lib.format_decisions) — Veo Lite داخل سقف 50/يوم
   معتمد قائمًا، وما تجاوزه يُحجب بلا تأكيد مبلغ صريح.
 - إنتاج Veo نفسه يتم في Google Flow يدويًا (خارج studio) —
@@ -39,16 +43,13 @@
   إعداد يدوي بلا القسم = مطفأ فلا شبكة في الاختبارات).
   الوضع التجريبي في CLI لا ينفق افتراضيًا — ``--ai``
   للمعاينة الحية و``--no-ai`` للإيقاف الصريح.
-- إعلان نتيجة المعضلة (2026-12-14): سطر نتيجة معلَّق في
-  ``runs/dilemma-announcement.json`` (أو
-  ``paths.dilemma_announcement_file``) يظهر مرة واحدة في
-  كابشن وأول تعليق الفيديو اليومي التالي — التخطيط
-  والتجريبي يقرآنه بلا استهلاك، والاستهلاك عند نجاح
-  النشر في ``execute_daily`` فقط، فلا يتكرر كل يوم ولا
-  يضيع إن فشل النشر (lib.dilemma_votes).
+- إعلان نتيجة المعضلة أُوقف 2026-12-17 مع حذف الصيغة: ملف
+  معلَّق قديم لا يُقرأ ولا يُحقن في كابشن/أول تعليق جديد
+  (أداة القياس التاريخية lib.dilemma_votes تبقى للماضي فقط).
 """
 import json
 import os
+import shutil
 import re
 import time
 
@@ -84,9 +85,9 @@ def require_post_spendable(slug, post_store):
 
 VEO_MIN_BALANCE = 50  # سقف Veo Lite اليومي المعتمد (كريدت/يوم)
 
-# صيغة المعضلة القصيرة v2 (2026-12-16، lib.hook_gate):
-# خط الأساس صفر إجابات جمهور — السطر أقصر وخياراه قصيران.
-DEFAULT_QUESTION = "اكتب 1 أو 2 👇 1: زيّه — 2: غيره"
+# صيغة «اكتب 1 أو 2» محذوفة نهائيًا 2026-12-17 (lib.hook_gate):
+# صفر إجابات مقاسة فيسبوك/يوتيوب — لا سؤال افتراضي بالصيغة.
+DEFAULT_QUESTION = ""
 NEXT_PART_LINE = ("الجزء الثاني بكرة 8:30 مساءً — لو حابب "
                   "يوصلك أول ما ينزل، تابع الصفحة")
 FINAL_PART_LINE = ("عندك قصة حصلتلك؟ ابعتها في رسائل الصفحة "
@@ -207,10 +208,7 @@ def real_scene_prompts(scene_plan, story):
 
 
 def dilemma_line(question=""):
-    """سطر المعضلة القصير v2 (2026-12-16) — أول سطر الكابشن
-    وأول تعليق حرفيًا. خيارا سؤال مخصص بصيغة «1 = …، 2 = …»
-    يُقصّان لثلاث كلمات، وبلا خيارين الافتراضيان القصيران —
-    لا السؤال الطويل الذي جاء بصفر إجابات (lib.hook_gate)."""
+    """محذوفة نهائيًا 2026-12-17 — فارغ دائمًا (lib.hook_gate)."""
     from lib import hook_gate as _hg
     return _hg.dilemma_line(question)
 
@@ -237,18 +235,11 @@ def announcement_path(cfg):
 
 
 def _pending_announcement(cfg):
-    """(سجل الإعلان المعلَّق أو None، تحذير أو None) — قراءة
-    فقط بلا استهلاك؛ ملف تالف يحذّر ويمضي اليوم بلا إعلان
-    بدل كسر النشر أو اختراع نتيجة."""
-    path = announcement_path(cfg)
-    if not path:
-        return None, None
-    from lib import dilemma_votes as _dv
-    try:
-        return _dv.peek_announcement(path), None
-    except _dv.DilemmaVotesError as e:
-        return None, ("إعلان نتيجة المعضلة لم يُقرأ (%s) — "
-                      "يمضي اليوم بدونه والملف كما هو" % e)
+    """أُوقف 2026-12-17 مع حذف الصيغة: لا إعلان نتيجة معضلة
+    يُحقن في إنتاج جديد أبدًا، ولو وُجد ملف معلَّق قديم.
+    يرجع (None, None) دائمًا؛ القياس التاريخي في
+    lib.dilemma_votes وحده."""
+    return None, None
 
 
 # ─── هوك وكابشن اليوم عبر studio-ai ───
@@ -298,8 +289,8 @@ def _ai_prompt(task, story, slot, moral, question, parts):
         lines.append("ملاحظة الطابور: %s" % note[:400])
     if moral:
         lines.append("العبرة: %s" % moral)
-    if question:
-        lines.append("سؤال المعضلة: %s" % question)
+    # question لا يُمرَّر للنموذج: كان سؤال معضلة بالصيغة
+    # المحذوفة 2026-12-17 فلا يُطلب ولا يُكافأ.
     if parts and parts > 1:
         lines.append("القصة %d أجزاء — هذا الجزء الأول." % parts)
     if task == "hook":
@@ -311,10 +302,11 @@ def _ai_prompt(task, story, slot, moral, question, parts):
             "فقط بلا أي مقدمة مثل «إليك الهوك المقترح».")
     else:
         lines.append(
-            "اكتب كابشن منشور فيسبوك: ابدأ بسؤال معضلة "
-            "ثنائي «اكتب 1 أو 2» في أول سطر، ثم سطرين أو "
-            "ثلاثة تشويق للقصة دون حرق نهايتها، بلا بوابة "
-            "متابعة قسرية وبلا هاشتاجات (تُضاف آليًا).")
+            "اكتب كابشن منشور فيسبوك: ابدأ بالعنوان أو "
+            "العبرة في أول سطر، ثم سطرين أو ثلاثة تشويق "
+            "للقصة دون حرق نهايتها، بلا خيارات مرقمة "
+            "للمتابعين وبلا بوابة متابعة قسرية وبلا "
+            "هاشتاجات (تُضاف آليًا).")
     return "\n".join(lines)
 
 
@@ -338,17 +330,18 @@ def _clean_ai_hook(text):
 
 
 def _clean_ai_caption(text):
-    """جسم كابشن صالح للإلحاق بقالب فيسبوك: سطر المعضلة
-    الأول يُنزع (القالب يضيف صيغته المعتمدة أول سطر فلا
-    تكرار)، وأسطر الهاشتاجات وحدها ودعوة الرسائل المكررة
-    تُنزع (القالب يضيفهما)."""
+    """جسم كابشن صالح للإلحاق بقالب فيسبوك: أي سطر بصيغة
+    المعضلة المحذوفة (2026-12-17) يُنزع أينما ظهر، وأسطر
+    الهاشتاجات وحدها ودعوة الرسائل المكررة تُنزع
+    (القالب يضيفهما)."""
     body = str(text or "").strip().strip("`").strip()
     kept = []
     for line in body.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
-        if not kept and re.search(r"اكتب\s*1\b.*\b2\b", stripped):
+        if re.search(r"اكتب\s*1\b[^؟?\n]{0,60}?(?:أو|او)\s*2\b|1\s*ولا\s*2"
+                     r"|اكتب\s*رقمك", stripped):
             continue
         if all(tok.startswith("#") for tok in stripped.split()):
             continue
@@ -447,20 +440,39 @@ def default_slot(now=None):
     return "morning" if hour < 12 else "evening"
 
 
+def resolve_open_question(question="", title="", moral="",
+                          note=""):
+    """السؤال المفتوح النهائي لأول تعليق — دائمًا موجود.
+
+    يفوّض lib.schedule_watch (مصدر واحد لصيغة السؤال):
+    صريح صالح يُحترم، وبصيغة «اكتب 1 أو 2» المحذوفة
+    نهائيًا 2026-12-17 أو بوابة متابعة/طلب تعليق بكلمة أو
+    غائب يُستبدل بسؤال مولَّد من عنوان/عبرة/ملاحظة القصة.
+    """
+    from lib import schedule_watch as _sw
+    return _sw.resolve_open_question(
+        question=question or "", title=title or "",
+        moral=moral or "", note=note or "")
+
+
 def build_first_comment(title, moral, question, parts,
-                        announcement=""):
-    """نص أول تعليق المثبّت: سؤال المعضلة أول سطر + إعلان
-    نتيجة المعضلة السابقة إن عُلّق (مرة واحدة) + العبرة +
-    موعد الجزء التالي (أو سطر «ابعت قصتك» للقصة الكاملة).
-    بلا بوابة متابعة — دعوة لطيفة فقط."""
-    lines = [dilemma_line(question)]
-    if (announcement or "").strip():
-        lines.append(announcement.strip())
-    if moral:
+                        announcement="", note=""):
+    """نص أول تعليق المثبّت: العبرة أول سطر (أو العنوان بلا
+    عبرة) + سؤال مفتوح خاص بالقصة دائمًا + موعد الجزء
+    التالي (أو سطر «ابعت قصتك» للقصة الكاملة).
+    announcement مهمل عمدًا (إعلان نتيجة المعضلة أُوقف مع
+    حذف الصيغة). بلا بوابة متابعة — دعوة لطيفة فقط، وبلا
+    طلب تعليق بكلمة. note ملاحظة الطابور سياقًا لتوليد
+    السؤال عند غياب سؤال صريح صالح."""
+    lines = []
+    if (moral or "").strip():
         lines.append("«%s»" % moral.strip())
+    elif (title or "").strip():
+        lines.append(title.strip())
+    lines.append(resolve_open_question(
+        question=question, title=title, moral=moral, note=note))
     lines.append(NEXT_PART_LINE if parts > 1 else FINAL_PART_LINE)
     return "\n".join(lines)
-
 
 def plan_daily(cfg, slot, video=None, moral="", question="",
                ready_fn=None, use_ai=None, ai_fn=None):
@@ -540,7 +552,7 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
                 "عنوان القصة" % (pieces["hook"].get("error")
                                   or pieces["hook"]["status"]))
         if ai_caption:
-            # جسم AI يدخل قالب فيسبوك نفسه (معضلة أول سطر +
+            # جسم AI يدخل قالب فيسبوك نفسه (عنوان أول سطر +
             # دعوة + هاشتاجات + حد 1024) — تجاوز الحد يرجع
             # للعبرة اليدوية بدل كسر الخطة.
             try:
@@ -565,10 +577,8 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
                 "من العبرة اليدوية"
                 % (pieces["caption"].get("error")
                    or pieces["caption"]["status"]))
-    # إعلان نتيجة المعضلة المعلَّق (مرة واحدة): أول سطر جسم
-    # الكابشن بعد سطر معضلة اليوم والعنوان، وسطر ثانٍ في أول
-    # تعليق — لا يدخل وصف يوتيوب. التخطيط يقرأ بلا استهلاك؛
-    # الاستهلاك عند نجاح النشر في execute_daily فقط.
+    # إعلان نتيجة المعضلة أُوقف 2026-12-17: _pending_announcement
+    # يرجع None دائمًا فلا يُحقن شيء في الكابشن/أول تعليق.
     announcement, ann_warning = _pending_announcement(cfg)
     if ann_warning:
         warnings.append(ann_warning)
@@ -609,9 +619,14 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         warnings.extend(balance_lib.balance_age_warnings(
             veo_cfg.get("updated_at")))
     # أول تعليق يحمل العبرة اليدوية دائمًا — لا جسم كابشن AI.
+    # سياق القصة كاملًا (عنوان/عبرة/ملاحظة الطابور) حتى
+    # يُولَّد سؤال مفتوح خاص بها عند غياب سؤال صريح صالح.
+    open_question = resolve_open_question(
+        question=question, title=title,
+        moral=(moral or "").strip(), note=story.get("note") or "")
     first_comment = build_first_comment(
         title, (moral or "").strip(), question, parts,
-        announcement=ann_line)
+        announcement=ann_line, note=story.get("note") or "")
     videos_dir = os.path.expanduser(
         (cfg.get("paths") or {}).get("videos_dir") or "~/workspace/videos")
     planned_video = None
@@ -638,12 +653,20 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         "caption_source": caption_source,
         "ai": ai_state,
         "question": question or "",
+        # السؤال المفتوح الفعلي في أول تعليق (صريح صالح أو
+        # مولَّد من سياق القصة) — للقياس والتقارير.
+        "open_question": open_question,
         "caption": fb_caption,
         "dilemma": dilemma,
-        # أسطح المعضلة الأربعة v2 + بوابة الهوك المقاسة
-        # (2026-12-16): تراكب «1 ولا 2؟» أول ثانيتين أسفل
-        # الصورة، وبطاقة النهاية، والكابشن، وأول تعليق.
+        # أسطح المعضلة فارغة كلها لكل المنصات (حذف نهائي
+        # 2026-12-17) + بوابة الهوك المقاسة كما هي.
         "dilemma_surfaces": _hg.dilemma_surfaces(question),
+        # نسخة تيك توك منفصلة بلا معضلة أيضًا — الأسطح فارغة
+        # للجميع الآن فلا فرق صيغة بين النسختين.
+        "tiktok_dilemma_surfaces": _hg.dilemma_surfaces(
+            question, platform="tiktok"),
+        "tiktok_video": (os.path.splitext(planned_video)[0]
+                         + "-tiktok.mp4" if planned_video else None),
         "hook_gate_formula": _hg.HOOK_FORMULA,
         "dilemma_announcement": announcement,
         "warnings": warnings,
@@ -712,17 +735,19 @@ def format_plan(plan):
     surfaces = plan.get("dilemma_surfaces") or {}
     if surfaces:
         lines.append(
-            "المعضلة (%s): أول ثانيتين «%s» أسفل الصورة / "
-            "آخر الفيديو «%s» / الكابشن وأول تعليق «%s»"
-            % (surfaces.get("formula"),
-               surfaces.get("opening_overlay_first_2s"),
-               surfaces.get("end_card_last_2s"),
-               surfaces.get("caption_first_line")))
+            "المعضلة (%s): محذوفة نهائيًا — لا تراكب افتتاح "
+            "ولا بطاقة نهاية ولا سطر كابشن/أول تعليق، "
+            "والكابشن يبدأ بالعنوان/العبرة"
+            % surfaces.get("formula"))
         lines.append(
             "بوابة الهوك (%s): ≤7 كلمات ينتهي ≤2ث، ضربة ثانية "
             "≤5ث، لا تمهيد قبل 10ث — تُقاس من timing.json قبل "
             "النشر والفشل المقاس يحجب النشر"
             % plan.get("hook_gate_formula"))
+        lines.append(
+            "تيك توك: نسخة منفصلة بلا معضلة كالباقي "
+            "(حذف نهائي 2026-12-17 لكل المنصات) — ملفها %s"
+            % (plan.get("tiktok_video") or "—"))
     lines += ["",
              "-- الكابشن (فيسبوك) --",
              plan["caption"],
@@ -931,11 +956,13 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     else:
         result["steps"]["produce"] = {"status": "ready-video",
                                       "video": video}
-    # قرارات صيغة 2026-12-13: موسيقى مولّدة محليًا + بطاقة
-    # نهاية بخيارين (داخل المدة) قبل فحص الجودة، بعلامة إنجاز
+    # قرارات صيغة: موسيقى مولّدة محليًا على المدة كلها فقط
+    # (بطاقة نهاية المعضلة محذوفة 2026-12-17) قبل فحص الجودة،
+    # بعلامة إنجاز
     # تمنع التطبيق المزدوج عند إعادة التشغيل. فشل زينة لا
     # يعطّل النشر: يُسجَّل تحذيرًا ويستمر بأفضل ملف متاح.
     _fmt_cfg = cfg.get("format") if isinstance(cfg, dict) else None
+    _source_video = video
     if not (isinstance(_fmt_cfg, dict)
             and _fmt_cfg.get("enabled") is False):
         done_fmt = (store.is_done(run_key, "format_decisions")
@@ -955,6 +982,30 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             if store is not None:
                 store.mark_done(run_key, "format_decisions",
                                 result={"output": video})
+    # نسخة تيك توك منفصلة: تُبنى من ملف المصدر بموسيقى فقط
+    # وبلا معضلة كالنسخة الأساسية (حذف نهائي لكل المنصات).
+    # فشلها تحذير مسجَّل لا يعطّل
+    # نشر فيسبوك/يوتيوب، لكنه يظهر صراحة في النتيجة.
+    _tiktok_out = os.path.splitext(_source_video)[0] + "-tiktok.mp4"
+    try:
+        from lib import format_decisions as _fmt2
+        _tt_cfg = {"format": dict(_fmt_cfg or {}, end_card=False)}
+        _tt = _fmt2.apply_format_decisions(
+            _source_video, _tiktok_out, question="", cfg=_tt_cfg)
+        if _tt.get("output") != _tiktok_out:
+            shutil.copyfile(_tt.get("output") or _source_video,
+                            _tiktok_out)
+        result["steps"]["tiktok_variant"] = {
+            "output": _tiktok_out, "end_card": None,
+            "opening_overlay": "",
+            "warnings": _tt.get("warnings") or []}
+        result["tiktok_video"] = _tiktok_out
+        print("   نسخة تيك توك بلا معضلة: %s" % _tiktok_out)
+    except Exception as e:  # نسخة جانبية لا تعطّل النشر الأساسي
+        result["steps"]["tiktok_variant"] = {
+            "output": None, "error": str(e)}
+        result["tiktok_video"] = None
+        print("⚠️ تعذّرت نسخة تيك توك بلا معضلة: %s" % e)
     print("2) فحص الجودة…")
     check = check_fn(video)
     result["steps"]["check"] = {
@@ -989,6 +1040,132 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     if not gate["measured"] and _hg_cfg.get("require_timing") is True:
         print("بوابة الهوك غير مقاسة وrequire_timing مضبوط — "
               "لا نشر بلا timing.json")
+        return 1, result
+    # فحص بصري يومي (مهارات الفيديو العشر 2026-12-17):
+    # مشاهد مربوطة بالسرد + interrupts + أسماء سفلية +
+    # readcheck أسفل الصورة + QC — من timing نفسه. أخطاء
+    # spec/قراءة تحجب النشر، والفجوات تحذير مسجّل.
+    from lib import visual_plan as _vp
+    _segs = []
+    if _timing and os.path.isfile(_timing):
+        try:
+            with open(_timing, encoding="utf-8") as _fh:
+                _segs = _hg.normalize_segments(json.load(_fh))
+        except Exception:
+            _segs = []
+    _vqc = _vp.daily_visual_qc(
+        _segs, note=(plan.get("story") or {}).get("note"),
+        title=plan.get("title"))
+    result["steps"]["visual_qc"] = _vqc
+    print("   %s" % _vqc["detail_ar"])
+    for _w in _vqc.get("warnings") or []:
+        print("   ⚠️ %s" % _w)
+    if _vqc.get("measured") and not _vqc.get("ok"):
+        print("الفحص البصري لم يُجتز — لا نشر: %s"
+              % "؛ ".join(_vqc.get("errors") or []))
+        return 1, result
+    # تطبيق أنماط Fouda في الفيديو اليومي (2026-12-17):
+    # قص على الإيقاع (bpm/beats من cfg.fouda إن وُجدا،
+    # وإلا غير مقاس صريح) + مؤثر كتالوج لكل مشهد +
+    # سلسلة صوت محلية ‎-26dB + مطابقة إعداد التصدير
+    # بأبعاد الفيديو الفعلية (ffprobe). أخطاء تحجب النشر.
+    _fouda_cfg = cfg.get("fouda") if isinstance(cfg, dict) else None
+    _fouda_cfg = _fouda_cfg if isinstance(_fouda_cfg, dict) else {}
+    try:
+        from lib import check as _chk
+        _probe = _chk.probe(video)
+    except Exception:
+        _probe = {}
+    _fouda = _vp.daily_fouda_plan(
+        _segs, duration=_probe.get("duration"),
+        bpm=_fouda_cfg.get("bpm"),
+        beats=_fouda_cfg.get("beats"),
+        width=_probe.get("width") or None,
+        height=_probe.get("height") or None,
+        music_db=_fouda_cfg.get("music_db", -26))
+    result["steps"]["fouda_plan"] = _fouda
+    print("   %s" % _fouda["detail_ar"])
+    for _w in _fouda.get("warnings") or []:
+        print("   ⚠️ %s" % _w)
+    if _fouda.get("measured") and not _fouda.get("ok"):
+        print("خطة Fouda لم تُجتز — لا نشر: %s"
+              % "؛ ".join(_fouda.get("errors") or []))
+        return 1, result
+    # حركة كاميرا لكل عبارة/مشهد (2026-12-17 «خلي
+    # الفيديوهات كأنها تتحرك»): خطة مسجلة في نتيجة اليوم
+    # وينفذها تجميع MLT تلقائيًا (moments) وrender_scene_clip
+    # في سكربتات المشاهد — punch/pan/drift/zoom متنوعة
+    # ومقاطعات للعبارات الطويلة، لا زوم بطيء بالكاد يُرى.
+    try:
+        from lib import scene_motion as _sm
+        _durs = [max(0.1, float(s.get("end") or 0)
+                     - float(s.get("start") or 0))
+                 for s in _segs]
+        if _durs:
+            _motion = _sm.plan_motion(
+                _durs, [s.get("text") for s in _segs])
+            result["steps"]["scene_motion"] = _motion
+            print("   %s" % _motion["detail_ar"])
+    except Exception as _e:  # الخطة لا تحجب النشر
+        result["steps"]["scene_motion"] = {
+            "error": str(_e)}
+    # أنماط النمو في الفيديو اليومي (2026-12-17): قاموس
+    # نطق على نص السرد، وسم قمع كتب/مدونة، سجل أنواع
+    # جمل الافتتاح لربط الاحتفاظ لاحقًا، وبنك أسئلة فارغ
+    # صريح حتى تعليقات حقيقية — تحذيرات مسجلة لا حجب،
+    # عدا حضور صيغة المعضلة المحذوفة في الكابشن.
+    try:
+        from lib import growth_kit as _gk
+        _script_text = " ".join(
+            s.get("text") or "" for s in _segs) or (
+            (plan.get("story") or {}).get("note") or "")
+        _pron = (_gk.pronounce_check(_script_text)
+                 if _script_text.strip() else
+                 {"applied": [], "suspects": [],
+                  "note": "لا نص سرد لفحص النطق"})
+        _kinds = []
+        for _i, _s in enumerate(_segs[:4]):
+            _txt = _s.get("text") or ""
+            _kinds.append({
+                "kind": ("hook" if _i == 0 else
+                         "second_beat" if _i == 1 else
+                         "escalation" if "؟" in _txt
+                         else "other"),
+                "start_s": _s.get("start")})
+        _caption_all = " ".join(t for t in (
+            plan.get("caption"), plan.get("first_comment"))
+            if t)
+        _dilemma_present = any(x in _caption_all for x in
+                               ("اكتب 1 أو 2", "اكتب 1 او 2",
+                                "1 ولا 2"))
+        _growth = {
+            "pronounce": {"applied": _pron["applied"],
+                          "suspects": _pron["suspects"]},
+            "funnel_tag": _gk.funnel_tag(
+                plan.get("title") or "قصة", "facebook",
+                time.strftime("%Y-%m-%d")),
+            "retention_record": {
+                "video": video, "retention_pct": None,
+                "sentences": _kinds,
+                "note": "يُستكمل الاحتفاظ بعد النشر ثم "
+                        "retention-link"},
+            "question_bank": _gk.question_bank([]),
+            "viral_alert": {"measured": False,
+                            "note": "يُقاس بعد النشر من "
+                                    "سرعة المشاهدات"},
+            "dilemma_absent": not _dilemma_present}
+    except Exception as e:  # أنماط مساعِدة لا تعطّل النشر
+        _growth = {"error": str(e), "dilemma_absent": True}
+    result["steps"]["growth_patterns"] = _growth
+    print("   أنماط نمو: نطق %d مطبق/%d مشكوك، وسم قمع %s"
+          % (len((_growth.get("pronounce") or {})
+                 .get("applied") or []),
+             len((_growth.get("pronounce") or {})
+                 .get("suspects") or []),
+             _growth.get("funnel_tag", "—")))
+    if not _growth.get("dilemma_absent", True):
+        print("صيغة المعضلة المحذوفة حاضرة في الكابشن — "
+              "لا نشر")
         return 1, result
     # فحص تشابه/حقوق قبل النشر (2026-12-13): عنوان+كابشن+
     # ملاحظة القصة ضد مدونة منشوراتنا (ملف الطابور من cfg

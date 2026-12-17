@@ -20,10 +20,10 @@ FFmpeg للمونتاج والترجمة، ملف مهارة يعلّم الوك
   هوك قبل أي إنتاج.
 - ``queue``: طابور جدولة نشر محلي (بديل خدمة جدولة خارجية):
   مواعيد ثابتة لكل منصة، عنصر واحد لكل موعد، بلا نشر مزدوج.
-- ``review``: مراجعة أداء بعد النشر: مشاهدات/تعليقات/إجابات
-  معضلة مقابل خط أساس، وقرار تطوير واحد للفيديو التالي.
+- ``review``: مراجعة أداء بعد النشر: مشاهدات/تعليقات مقابل
+  خط أساس (إجابات المعضلة قياس تاريخي فقط)، وقرار تطوير واحد.
 - ``gate``: بوابة جاهزية قبل النشر: هوك مقاس، مدة، نص أسفل
-  الصورة، سؤال معضلة، وعدم تكرار نفس الموعد.
+  الصورة، غياب صيغة المعضلة المحذوفة، وعدم تكرار نفس الموعد.
 """
 from __future__ import annotations
 
@@ -69,7 +69,8 @@ def plan(topic: str, fmt: str = "vertical") -> dict:
             for s in STAGES
         ],
         "hook_gate": "هوك ≤7 كلمات ينتهي ≤2ث، ضربة ثانية ≤5ث، لا خلفية قبل 10ث",
-        "dilemma": "«1 ولا 2؟» أول ثانيتين أسفل الصورة + أول سطر كابشن وأول تعليق",
+        "dilemma": "none-2026-12-17 — محذوفة نهائيًا: لا تراكب "
+                   "افتتاح ولا بطاقة نهاية ولا سطر كابشن/أول تعليق",
     }
 
 
@@ -101,7 +102,8 @@ def queue(items: list[dict]) -> dict:
 
 
 def review(views: int, answers: int, baseline_views: int) -> dict:
-    """مراجعة أداء: مشاهدات وإجابات معضلة مقابل خط أساس."""
+    """مراجعة أداء: مشاهدات مقابل خط أساس (answers قياس
+    تاريخي لإجابات المعضلة قبل حذفها 2026-12-17 فقط)."""
     if views < 0 or answers < 0 or baseline_views <= 0:
         raise ValueError("أرقام مراجعة غير صالحة")
     ratio = views / baseline_views
@@ -122,8 +124,11 @@ def review(views: int, answers: int, baseline_views: int) -> dict:
 
 
 def gate(hook_words: int, hook_end_s: float, duration_s: float,
-         text_below_picture: bool, dilemma: bool, fmt: str = "vertical") -> dict:
-    """بوابة جاهزية قبل النشر — كل شرط صريح بنتيجته."""
+         text_below_picture: bool, dilemma_absent: bool = True,
+         fmt: str = "vertical") -> dict:
+    """بوابة جاهزية قبل النشر — كل شرط صريح بنتيجته.
+    dilemma_absent: صيغة المعضلة محذوفة نهائيًا 2026-12-17
+    فحضورها يُسقط البوابة."""
     if fmt not in FORMATS:
         raise ValueError(f"صيغة غير معروفة: {fmt}")
     lo, hi = FORMATS[fmt]["duration_s"]
@@ -132,7 +137,7 @@ def gate(hook_words: int, hook_end_s: float, duration_s: float,
         "hook_ends_le_2s": 0 < hook_end_s <= 2.0,
         "duration_in_range": lo <= duration_s <= hi,
         "text_below_picture_only": bool(text_below_picture),
-        "dilemma_present": bool(dilemma),
+        "dilemma_absent": bool(dilemma_absent),
     }
     return {"pass": all(checks.values()), "checks": checks}
 
@@ -160,7 +165,8 @@ def dispatch(args):
         return review(args.views, args.answers, args.baseline)
     if action == "gate":
         return gate(args.hook_words, args.hook_end, args.duration,
-                    args.text_below, args.dilemma, fmt=args.format)
+                    args.text_below, not args.dilemma,
+                    fmt=args.format)
     raise ValueError("إجراء غير معروف: %s" % action)
 
 
@@ -201,7 +207,7 @@ def register(subparsers):
                    help="ملف JSON عناصر الطابور (queue)")
     p.add_argument("--views", type=int, default=0, help="مشاهدات (review)")
     p.add_argument("--answers", type=int, default=0,
-                   help="إجابات معضلة (review)")
+                   help="إجابات معضلة تاريخية قبل الحذف (review)")
     p.add_argument("--baseline", type=int, default=1,
                    help="مشاهدات خط الأساس (review)")
     p.add_argument("--hook-words", type=int, default=0,
@@ -213,7 +219,8 @@ def register(subparsers):
     p.add_argument("--text-below", action="store_true",
                    help="النص أسفل الصورة فقط (gate)")
     p.add_argument("--dilemma", action="store_true",
-                   help="سؤال معضلة حاضر (gate)")
+                   help="صيغة معضلة حاضرة — تُسقط البوابة "
+                        "(محذوفة نهائيًا 2026-12-17) (gate)")
     return p
 
 

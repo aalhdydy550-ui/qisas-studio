@@ -19,6 +19,7 @@ Concat يبقى الافتراضي؛ هذه الخلفية اختيارية عب
 `assemble --backend mlt` أو `run --backend mlt`.
 """
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -548,6 +549,108 @@ def _manifest_word_timings(manifest):
     return timings
 
 
+# ------------------------------------------------------------------
+# أسماء سفلية مرسومة فعليًا داخل الفيديو (2026-12-17): خطة
+# visual_plan.lower_third_plan كانت تخطط فقط؛ هنا تُحرق في
+# تايم لاين MLT نفسه بمرشح dynamictext أسفل الصورة فوق صندوق
+# العبارات مباشرة (y = height-340، صندوق 90 ينتهي قبل صندوق
+# العبارات height-230 بفجوة 20px)، لا قبل الثانية 2 أبدًا،
+# وزمن بقاء مقاس لطول النص المعروض (نفس معادلة الخطة:
+# 1.6 + 0.12/حرف، سقف 4ث) ما لم يحمل الإدخال end صريحًا.
+# ------------------------------------------------------------------
+
+LOWER_THIRD_MIN_START = 2.0
+LOWER_THIRD_FONTSIZE = 36
+LOWER_THIRD_BOX_HEIGHT = 90
+LOWER_THIRD_Y_FROM_BOTTOM = 340
+_LOWER_THIRD_NAME_RE = re.compile(
+    r"(?:اسمه|اسمها|يُدعى|تدعى|يدعى)\s+([\u0621-\u064A]{2,20})")
+
+
+def lower_third_dwell(text):
+    """زمن بقاء الاسم السفلي بالثواني — مقاس لطول النص."""
+    return round(min(4.0, 1.6 + 0.12 * len(text or "")), 2)
+
+
+def _lower_third_entries(manifest, lower_thirds):
+    """إدخالات الأسماء: صريحة، أو من البيان، أو مستخرجة من
+    عبارات السرد الموقوتة («اسمه/اسمها …» عند أول ذكر)."""
+    raw = lower_thirds
+    if raw is None and isinstance(manifest, dict):
+        raw = manifest.get("lower_thirds")
+        if raw is None:
+            raw = manifest.get("characters")
+    if isinstance(raw, dict):
+        raw = raw.get("lower_thirds") or raw.get("characters") or []
+    if raw is not None:
+        return list(raw)
+    entries, seen = [], set()
+    for p in ((manifest or {}).get("phrases") or []):
+        if not isinstance(p, dict):
+            continue
+        for name in _LOWER_THIRD_NAME_RE.findall(
+                str(p.get("text") or "")):
+            if name not in seen:
+                seen.add(name)
+                entries.append(
+                    {"name": name, "role": "",
+                     "first_seen_s": float(p.get("start") or 0.0)})
+    return entries[:3]
+
+
+def resolve_lower_thirds(manifest, lower_thirds=None, total=None):
+    """احسب أسماء سفلية قابلة للرسم: {name, text, start, end,
+    dwell}. البداية لا تسبق الثانية 2، والنهاية لا تتجاوز مدة
+    الفيديو؛ إدخال خارج المدة يُتخطى مع تحذير يسمّيه."""
+    resolved, warnings = [], []
+    for entry in _lower_third_entries(manifest, lower_thirds):
+        if not isinstance(entry, dict):
+            raise MltError("تعريف الاسم السفلي يجب أن يكون "
+                           "قاموسًا (وصل: %s)"
+                           % type(entry).__name__)
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            continue
+        role = str(entry.get("role") or "").strip()
+        text = "%s — %s" % (name, role) if role else name
+        raw_start = entry.get("start_s", entry.get(
+            "start", entry.get("first_seen_s",
+                               LOWER_THIRD_MIN_START)))
+        try:
+            start = max(float(raw_start), LOWER_THIRD_MIN_START)
+        except (TypeError, ValueError):
+            raise MltError("بداية الاسم السفلي «%s» غير صالحة: %s"
+                           % (name, raw_start))
+        raw_end = entry.get("end_s", entry.get("end"))
+        try:
+            if raw_end is not None:
+                end = float(raw_end)
+            elif entry.get("dwell_s") is not None:
+                end = start + float(entry["dwell_s"])
+            else:
+                end = start + lower_third_dwell(text)
+        except (TypeError, ValueError):
+            raise MltError("نهاية الاسم السفلي «%s» غير صالحة"
+                           % name)
+        if total is not None:
+            if start >= float(total):
+                warnings.append(
+                    "اسم سفلي «%s» يبدأ %.2fث خارج مدة الفيديو "
+                    "(%.2fث) — يُتخطى" % (name, start, total))
+                continue
+            end = min(end, float(total))
+        if end <= start:
+            warnings.append(
+                "اسم سفلي «%s» ينتهي (%.2f) قبل بدايته (%.2f) "
+                "— يُتخطى" % (name, end, start))
+            continue
+        resolved.append({"name": name, "role": role, "text": text,
+                         "start": round(start, 3),
+                         "end": round(end, 3),
+                         "dwell": round(end - start, 3)})
+    return resolved, warnings
+
+
 def _image_producer(root, pid, path, ttl_frames, start_tc, end_tc):
     prod = ET.SubElement(root, "producer",
                          {"id": pid, "in": start_tc, "out": end_tc})
@@ -639,7 +742,8 @@ def prepare_fill_images(manifest, assets_dir, out_dir, width, height):
 
 def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
               as_hook_title=False, subscribe_cta=False, cold_open=None,
-              moments=None, overlays=None, word_timings=None):
+              moments=None, overlays=None, word_timings=None,
+              lower_thirds=None):
     """ابنِ نص XML لمشروع MLT من بيان studio (دالة نقية).
 
     images_dir (اختياري): مجلد فيه نسخ الصور بمقاس الإطار
@@ -676,6 +780,12 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
     والـCTA في y الافتراضي فوق منطقة أزرار المنصة
     (overlay_cta_y). تراكب بلا توقيت يُتخطى مع تحذير
     stderr؛ وتراكب يتجاوز المدة الكلية → MltError.
+    lower_thirds (اختياري — 2026-12-17): أسماء شخصيات تُحرق
+    فعليًا أسفل الصورة فوق صندوق العبارات، لا قبل الثانية 2،
+    بزمن بقاء مقاس لطول النص (`resolve_lower_thirds`). بلا
+    تمرير تُقرأ من manifest["lower_thirds"/"characters"]،
+    وإن غابتا تُستخرج من عبارات السرد الموقوتة («اسمه…»).
+    قائمة فارغة صريحة = بلا أسماء سفلية إطلاقًا.
     """
     clip_seconds = float(manifest.get(
         "image_clip_seconds",
@@ -770,8 +880,16 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
         if moment_by_name is not None:
             moment = moment_by_name.get(name)
             if moment is not None:
+                # قاموس {moment, zoom_to, direction} من خطة
+                # scene_motion التلقائية (2026-12-17) أو اسم
+                # لحظة/حركة مباشر كما قبل.
+                _kw = {}
+                if isinstance(moment, dict):
+                    _kw = {"zoom_to": moment.get("zoom_to"),
+                           "direction": moment.get("direction")}
+                    moment = moment.get("moment")
                 params = ken_burns_params(moment, dur, width,
-                                           height, fps=fps)
+                                           height, fps=fps, **_kw)
                 _affine_filter(prod, "filter-kb%d" % i, params,
                                format_timecode(0), clip_end_tc)
     # السرد
@@ -938,6 +1056,23 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
                 ov["text"], format_timecode(ov["start"]),
                 format_timecode(ov["end"] - 1.0 / fps),
                 fontsize, ov["y"], HOOK_TITLE_BOX_HEIGHT, ow, ox)
+    # الأسماء السفلية (2026-12-17): تُحرق فعليًا أسفل الصورة
+    # فوق صندوق العبارات، بعد الثانية 2، بزمن بقاء مقاس —
+    # آخر مرشحات النص فتظهر فوق العبارات عند أي تداخل.
+    thirds, third_warnings = resolve_lower_thirds(
+        manifest, lower_thirds, total=total)
+    for warn in third_warnings:
+        print("تحذير: %s" % warn, file=sys.stderr)
+    for j, third in enumerate(thirds):
+        tx, tw = _centered_geometry(
+            third["text"], LOWER_THIRD_FONTSIZE, width)
+        _text_filter(
+            tractor, "filter-lower-third%d" % j, third["text"],
+            format_timecode(third["start"]),
+            format_timecode(third["end"] - 1.0 / fps),
+            LOWER_THIRD_FONTSIZE,
+            height - LOWER_THIRD_Y_FROM_BOTTOM,
+            LOWER_THIRD_BOX_HEIGHT, tw, tx)
     # قائمة main_bin أخيرًا: نقطة دخول melt إلى التراكتور.
     main_bin = ET.SubElement(root, "playlist", {"id": "main_bin"})
     ET.SubElement(main_bin, "entry", {

@@ -399,6 +399,8 @@ def assemble(concat_bin, projects_root, project_name, assets_dir, manifest,
     واحدة بـhook-title بدل تضاعفه. بعنوان معطًى السلوك كما قبل
     تمامًا (title_add مرة واحدة ثم حركة العنوان).
     """
+    from lib.paths import safe_component
+    safe_component(project_name, "اسم مشروع Concat")
     _ensure_mcp()
     return anyio.run(_assemble_async, concat_bin, projects_root,
                      project_name, assets_dir, manifest, title, out_path,
@@ -420,8 +422,13 @@ async def _assemble_async(concat_bin, projects_root, project_name, assets_dir,
                                      "صورة المشروع"))
     narration = os.path.join(assets_dir, "audio", "narration-full.wav")
     phrases = manifest["phrases"]
-    proj_dir = os.path.join(projects_root, project_name)
+    # اسم المشروع يُحذف مجلده بـrmtree أدناه: مكوّن واحد آمن
+    # وداخل جذر المشاريع حتمًا (رابط رمزي للخارج يُرفض أيضًا).
+    safe_component(project_name, "اسم مشروع Concat")
     os.makedirs(projects_root, exist_ok=True)
+    proj_dir = resolve_inside(
+        projects_root, os.path.join(projects_root, project_name),
+        "مجلد مشروع Concat")
     # إصلاح 2026-11-21: إعادة تجميع نفس التشغيل كانت تفشل لأن Concat
     # يرفض project_create على مجلد مشروع موجود. مجلد المشروع يُعاد
     # بناؤه كاملًا من البيان في كل تجميع، فإزالة النسخة القديمة آمنة

@@ -31,6 +31,7 @@ import subprocess
 import tempfile
 
 from . import gtts_voice
+from . import omar_voice
 from . import i18n
 from . import supertonic_voice
 from .arabic_text import spoken_form
@@ -213,6 +214,12 @@ def synthesize_chunk(text, out_wav, piper_bin=PIPER_BIN,
             return gtts_voice.synthesize_gtts_chunk(text, out_wav)
         except gtts_voice.GttsError as e:
             raise LongNarrationError(str(e))
+    if voice == "omar":
+        try:
+            omar_voice.synthesize(text, out_path=out_wav)
+        except omar_voice.OmarVoiceError as e:
+            raise LongNarrationError(str(e))
+        return _resample_to_22050_mono(out_wav)
     if voice == "supertonic-M1":
         try:
             supertonic_voice.synthesize(text, out_path=out_wav)
@@ -224,7 +231,7 @@ def synthesize_chunk(text, out_wav, piper_bin=PIPER_BIN,
     if voice != "piper":
         raise LongNarrationError(
             "صوت غير معروف: %s (المسموح: piper أو gtts أو "
-            "supertonic-M1)" % voice)
+            "supertonic-M1 أو omar)" % voice)
     if model is None:
         model = i18n.resolve_voice_model(lang=lang)[1]
     if not os.path.isfile(piper_bin):
@@ -329,10 +336,10 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
     (``spoken_form`` — الأرقام والأوقات كلمات)؛ و"text" في
     المقاطع المرجعة يبقى النص المكتوب بالأرقام للكابشن.
     """
-    if voice not in ("piper", "gtts", "supertonic-M1"):
+    if voice not in ("piper", "gtts", "supertonic-M1", "omar"):
         raise LongNarrationError(
             "صوت غير معروف: %s (المسموح: piper أو gtts أو "
-            "supertonic-M1)" % voice)
+            "supertonic-M1 أو omar)" % voice)
     if not text or not text.strip():
         raise LongNarrationError("نص السرد فارغ")
     if gap < 0 or gap > 2.0:
@@ -347,7 +354,7 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
         model = i18n.resolve_voice_model(lang=lang)[1]
     # مع supertonic-M1 يُتجاهل atempo (سرعته المدمجة 1.05 أصلًا
     # بإيقاع مقاس يعادل Piper عند 1.25 — تمريره فوقها بلا قياس).
-    effective_atempo = 1.0 if voice == "supertonic-M1" else atempo
+    effective_atempo = 1.0 if voice in ("supertonic-M1", "omar") else atempo
     out_dir = os.path.dirname(os.path.abspath(out_wav))
     os.makedirs(out_dir, exist_ok=True)
     tmp = work_dir or tempfile.mkdtemp(prefix="long-narr-")

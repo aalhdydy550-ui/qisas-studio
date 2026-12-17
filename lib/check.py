@@ -418,13 +418,16 @@ def count_gold_pixels(image_path, width):
     im = Image.open(image_path).convert("RGB")
     region = im.crop((width - LOGO_REGION, 0, width, LOGO_REGION))
     gold = 0
-    # getdata() على صورة RGB تُرجع ثلاثية لكل بكسل (نفس شكل
-    # get_flattened_data() في Pillow 13 — «مسطّحة» تعني الصفوف
-    # متتابعة لا القنوات)؛ فهي بديل حرفي هنا، والمنطق الذهبي
-    # أدناه لم يتغيّر. (ج2 — 2026-12-07: get_flattened_data لا
-    # يوجد قبل Pillow 13، فكان الفحص ينهار بـAttributeError
-    # على Pillow النظامي 10.2.0؛ وgetdata موجود في كل الإصدارات.)
-    for r, g, b in region.getdata():
+    # الثلاثيتان بنفس الشكل في الطريقتين («مسطّحة» تعني
+    # الصفوف متتابعة لا القنوات) والمنطق الذهبي لم يتغيّر.
+    # Pillow 13+: get_flattened_data (getdata مهمل ويُزال في 14)؛
+    # والأقدم بلا flattened فيرجع لـgetdata — بنمط export_verify.
+    _flat = getattr(region, "get_flattened_data", None)
+    try:
+        _pixels = _flat() if _flat else region.getdata()
+    except AttributeError:
+        _pixels = region.getdata()
+    for r, g, b in _pixels:
         if r >= 150 and g >= 90 and b <= 130 and r - b >= 40:
             gold += 1
     return gold
