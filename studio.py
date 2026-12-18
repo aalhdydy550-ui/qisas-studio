@@ -48,8 +48,8 @@
       [--motion-dir DIR] [--improve-motion] [--lang ar|en] [--voice NAME]
       # فيديو طويل أفقي 1280×720 (8–12 دقيقة) من عدة قصص: مقدمة بهوك
       # + فصل لكل قصة (بطاقة عنوان + محتوى بعبرته) + خاتمة باشتراك واحد.
-      # --motion الافتراضي kenburns (المسار السريع بلا GPU): صور ثابتة
-      # بحركة Ken Burns خفيفة؛ clips = مقاطع حركة مولّدة من مانيفست
+      # --motion الافتراضي still: صور ثابتة بلا تحرك
+      # (إلغاء التحرك 2026-12-17)؛ kenburns خيار صريح فقط؛ clips = مقاطع حركة مولّدة من مانيفست
       # الحركة (--motion-manifest) مع رجوع لصورة ثابتة بلا Ken Burns
       # عند غياب المقاطع — خيار صريح فقط؛ still = صور ثابتة بلا أي
       # حركة؛ youtube-long = مثل clips لكن الصور الاحتياطية 2.5 ثانية
@@ -2520,8 +2520,8 @@ def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
         print("اللغة: %s" % lang)
         print("الصوت: %s%s" % (voice_engine,
                                " (%s)" % model_path if model_path else ""))
-        print("الحركة: kenburns (صور ثابتة بحركة Ken Burns خفيفة — "
-              "بلا انتظار GPU)")
+        print("الحركة: still (صور ثابتة بلا تحرك — إلغاء التحرك "
+              "2026-12-17)")
         print("المخرج: %s" % out)
         print("السيناريو: LLM بالموجّه (%s)%s"
               % (lang,
@@ -14448,9 +14448,9 @@ def main():
                         "en (الإنجليزية). " + EN_VOICE_LICENSE_NOTE)
     p.add_argument("--motion", default=long_video.FAST_MOTION_DEFAULT,
                    choices=["clips", "still", "kenburns", "youtube-long"],
-                   help="وضع الحركة: kenburns (الافتراضي — المسار "
-                        "السريع بلا GPU) = صور ثابتة بحركة Ken Burns "
-                        "خفيفة؛ clips = مقاطع حركة مولّدة من المانيفست "
+                   help="وضع الحركة: still (الافتراضي — صور ثابتة بلا "
+                        "تحرك، قرار 2026-12-17)؛ kenburns = حركة Ken Burns "
+                        "خفيفة بخيار صريح فقط؛ clips = مقاطع حركة مولّدة من المانيفست "
                         "(--motion-manifest) مع رجوع لصورة ثابتة بلا "
                         "Ken Burns عند غياب المقاطع؛ youtube-long = مثل "
                         "clips لكن الصور الاحتياطية 2.5 ثانية بدل 5 "
