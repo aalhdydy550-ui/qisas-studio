@@ -413,13 +413,19 @@ class TestRenderMotion(unittest.TestCase):
                         "-frames:v", "1", out],
                        check=True, timeout=60)
         a = np.asarray(Image.open(out).convert("L"), dtype=float)
-        tight = a[740:900, 100:620]
+        # القص يبدأ فوق y0 للعنوان (677 بعد اعتماد منطقة
+        # الكابشن الآمنة 2026-12-18 التي رفعت الهوك) — قص
+        # يبدأ عند 740 كان يقص أعلى النص نفسه فيتساوى
+        # y_top في الوسط والثبات ويفشل إثبات الانزلاق
+        # (فشل CI #487/#488 حيث melt حاضر، وتخطٍّ محليًا
+        # حيث غاب عن PATH).
+        tight = a[620:900, 100:620]
         m = tight > 150
         if not m.any():
             return {"count": 0, "y_top": None, "max": float(tight.max())}
         ys, _xs = np.where(m)
         return {"count": int(m.sum()),
-                "y_top": int(ys.min()) + 740,
+                "y_top": int(ys.min()) + 620,
                 "max": float(tight.max())}
 
     def test_rendered_title_slides_fades_and_pulses(self):
