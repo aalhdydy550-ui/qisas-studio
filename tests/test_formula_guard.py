@@ -12,8 +12,12 @@
 2. الكتابة أسفل الصورة فقط في المسارين (عربي/إنجليزي).
 3. بنية الصيغة في مخرجات `quick` (هوك جملة واحدة + عبرة
    + سؤال ختامي).
-4. بلا موسيقى في assemble.
+4. بلا موسيقى في assemble (الموسيقى المولّدة محليًا تحت
+   الراوي مسارها منفصل بقرار 2026-12-13، لا راية assemble).
 5. الإنجليزية خيار صريح والافتراضيات العربية بلا مساس.
+6. بلا صيغة معضلة «اكتب 1 أو 2» بأي تهجئة (محذوفة
+   2026-12-17 بعد صفر إجابة مقاس) — والسؤال المفتوح الخاص
+   بالقصة أول تعليق بعد العبرة، لا بطاقة نهاية.
 
 ملاحظة صريحة عن التأكيد 3: `quick --dry-run` يطبع الخطة
 فقط (العنوان/اللغة/الصوت/الحركة/المخرج/النشر) ولا يولّد
@@ -36,7 +40,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import studio
-from lib import capite_captions, i18n as i18n_lib, latin_captions
+from lib import capite_captions, growth_kit, i18n as i18n_lib
+from lib import latin_captions
 from lib import long_narration, long_video, omniroute_client
 from tests.test_story_prompts_en import (
     SAMPLE_STORIES_EN, check_story_structure)
@@ -271,7 +276,7 @@ class TestQuickFormulaStructure(unittest.TestCase):
         # (قرار 2026-12-17: الأصلي المطابق فقط وبلا تسجيل رجوع
         # صريح إلى Piper) — الاختبار لا يفترض إعداد جهاز بعينه.
         self.assertRegex(out, r"الصوت: (piper|omar)")
-        self.assertIn("kenburns", out)
+        self.assertIn("still", out)
         self.assertIn("النشر: لا", out)
 
     def test_dry_run_english_prints_license_note(self):
@@ -383,7 +388,7 @@ class TestEnglishExplicitArabicDefaults(unittest.TestCase):
         self.assertNotEqual(en_prompt, expected_ar)
 
     def test_fast_motion_default_exists_and_arabic_path_untouched(self):
-        self.assertEqual(long_video.FAST_MOTION_DEFAULT, "kenburns")
+        self.assertEqual(long_video.FAST_MOTION_DEFAULT, "still")
         # المسار العربي الافتراضي (صوت kareem + خط عربي +
         # ثوابت عربية) لم يتغيّر.
         self.assertEqual(i18n_lib.voice_model_for_lang(), 
@@ -394,6 +399,43 @@ class TestEnglishExplicitArabicDefaults(unittest.TestCase):
         self.assertEqual(sig.parameters["lang"].default, "ar")
         self.assertEqual(omniroute_client.load_system_prompt(),
                          omniroute_client.load_system_prompt("ar"))
+
+
+class TestNoDilemmaOpenQuestionFirstComment(unittest.TestCase):
+    """6 — بلا معضلة بأي تهجئة؛ سؤال مفتوح أول تعليق."""
+
+    def test_dilemma_variants_all_caught(self):
+        for text in ("اكتب 1 أو 2", "اكتب ١ أو ٢", "١ ولا ٢",
+                     "اختر واحد أو اثنين", "اكتب (1) أو (2)"):
+            with self.subTest(text=text):
+                self.assertTrue(
+                    growth_kit.contains_dilemma_formula(text))
+
+    def test_open_question_is_not_dilemma(self):
+        self.assertFalse(growth_kit.contains_dilemma_formula(
+            "لو كنت مكانه، كنت عملت إيه؟"))
+
+    def test_audit_moves_open_question_to_first_comment(self):
+        result = growth_kit.video_improvement_audit(
+            [{"start": 0, "end": 1.9, "text": "هوك"},
+             {"start": 40, "end": 45, "text": "العبرة الصبر"},
+             {"start": 45.5, "end": 52,
+              "text": "إيه أصغر عمل رحمة؟"}],
+            probe={"duration": 52})
+        self.assertIn("أول تعليق",
+                      result["ending_plan"]["action_ar"])
+        self.assertTrue(result["rules"]["dilemma_absent"])
+
+    def test_viral_pack_pinned_comment_is_open_question(self):
+        result = growth_kit.viral_alert([
+            {"title": "طفرة", "views": 900, "hours": 3},
+            {"title": "ب", "views": 100, "hours": 10},
+            {"title": "ج", "views": 120, "hours": 10}])
+        pinned = result["alerts"][0]["action_pack"][
+            "pinned_comment"]
+        self.assertIn("سؤال مفتوح", pinned)
+        self.assertFalse(
+            growth_kit.contains_dilemma_formula(pinned))
 
 
 class TestNegativeControl(unittest.TestCase):

@@ -324,8 +324,8 @@ class TestQuickArgParsing(unittest.TestCase):
                                "عنوان تجريبي", dry_run=True)
         self.assertEqual(rc, 0)
         self.assertIn("عنوان تجريبي", out)
-        self.assertIn("kenburns", out)
-        self.assertIn("بلا انتظار GPU", out)
+        self.assertIn("still", out)
+        self.assertIn("بلا تحرك", out)
         self.assertIn("لا — لاحق بأمر publish الصريح", out)
         self.assertNotIn("الهوك:", out)
 
@@ -919,18 +919,18 @@ class TestLangThreading(unittest.TestCase):
 
 
 class TestMotionDefault(unittest.TestCase):
-    def test_long_video_help_says_kenburns_default(self):
+    def test_long_video_help_says_still_default(self):
         _rc, out = _run_main(["studio.py", "long-video", "--help"])
-        self.assertIn("kenburns (الافتراضي", out)
+        self.assertIn("still (الافتراضي", out)
         self.assertNotIn("clips (الافتراضي", out)
 
-    def test_long_video_default_motion_is_kenburns(self):
+    def test_long_video_default_motion_is_still(self):
         with mock.patch.object(studio, "cmd_long_video",
                                return_value=0) as cmd:
             rc, _out = _run_main(["studio.py", "long-video",
                                   "--out", "/tmp/x.mp4"])
         self.assertEqual(rc, 0)
-        self.assertEqual(cmd.call_args[0][1].motion, "kenburns")
+        self.assertEqual(cmd.call_args[0][1].motion, "still")
 
     def test_improve_motion_flag_exists(self):
         with mock.patch.object(studio, "cmd_long_video",

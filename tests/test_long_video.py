@@ -365,9 +365,8 @@ class TestDuckingWiring(unittest.TestCase):
 class TestMotionModes(unittest.TestCase):
     """أوضاع الحركة في build_project (v0.1.44 + الموجة الأولى).
 
-    الافتراضي الجديد kenburns (المسار السريع بلا GPU)؛ وclips
-    الصريح يعيد السلوك السابق بلا Ken Burns؛ وstill صور ثابتة
-    بلا أي حركة.
+    الافتراضي still صور ثابتة بلا أي حركة (إلغاء التحرك
+    2026-12-17)؛ وkenburns/clips خياران صريحان فقط.
     """
 
     def setUp(self):
@@ -399,17 +398,15 @@ class TestMotionModes(unittest.TestCase):
     def _image_tracks(self, project):
         return [t for t in project["tracks"] if t["type"] == "image"]
 
-    def test_default_mode_is_kenburns(self):
-        # الموجة الأولى (الطلب 1): الافتراضي الجديد kenburns —
-        # المسار السريع بلا GPU أولًا، وclips خيار صريح فقط.
-        self.assertEqual(long_video.FAST_MOTION_DEFAULT, "kenburns")
+    def test_default_mode_is_still(self):
+        # إلغاء التحرك 2026-12-17: الافتراضي صور ثابتة، وkenburns
+        # وclips خياران صريحان فقط.
+        self.assertEqual(long_video.FAST_MOTION_DEFAULT, "still")
         project, meta = long_video.build_project(self._spec())
-        self.assertEqual(meta["motion"], "kenburns")
-        self.assertTrue(any("ken_burns" in t
-                            for t in self._image_tracks(project)),
-                        "الافتراضي kenburns يجب أن يحمل ken_burns")
-        self.assertEqual(self._image_tracks(project)[0]["ken_burns"],
-                         "in")
+        self.assertEqual(meta["motion"], "still")
+        self.assertFalse(any("ken_burns" in t
+                             for t in self._image_tracks(project)),
+                         "الافتراضي still يجب ألا يحمل ken_burns")
 
     def test_still_mode_has_no_ken_burns(self):
         project, meta = long_video.build_project(
@@ -419,7 +416,7 @@ class TestMotionModes(unittest.TestCase):
                              for t in project["tracks"]))
 
     def test_kenburns_mode_restores_old_behavior(self):
-        # kenburns هو الافتراضي الآن؛ والصريح يطابقه تمامًا.
+        # kenburns خيار صريح فقط منذ إلغاء التحرك.
         ch = _fake_chapter(self.tmp.name, "قصة طويلة", 12.0)
         project, meta = long_video.build_project(
             self._spec(chapters=[ch], motion="kenburns"))
@@ -555,7 +552,7 @@ class TestFastDraftNote(unittest.TestCase):
             long_video.FAST_DRAFT_GPU_NOTE,
             "الفيديو السريع جاهز الآن؛ الحركة المولّدة تحتاج حصة GPU "
             "ووقتًا — أعد التشغيل بـ`--motion clips` لاحقًا")
-        self.assertEqual(long_video.FAST_MOTION_DEFAULT, "kenburns")
+        self.assertEqual(long_video.FAST_MOTION_DEFAULT, "still")
 
 
 class TestFastDraft(unittest.TestCase):
@@ -601,7 +598,7 @@ class TestFastDraft(unittest.TestCase):
         # المجموع = مقدمة 3 + (3+2) + (3+2) + خاتمة 3 = 16 ثانية
         self.assertAlmostEqual(result["duration"], 16.0)
         report = result["report"]
-        self.assertEqual(report["motion"], "kenburns")
+        self.assertEqual(report["motion"], "still")
         self.assertEqual(report["note"], long_video.FAST_DRAFT_GPU_NOTE)
         self.assertIn(long_video.FAST_DRAFT_GPU_NOTE, buf.getvalue())
         self.assertFalse(report["cache_hit"])
@@ -609,8 +606,8 @@ class TestFastDraft(unittest.TestCase):
         self.assertEqual(report["format"], "project-json")
         self.assertTrue(os.path.isfile(out))
         project = self._load_project_json(out)
-        self.assertTrue(any("ken_burns" in t
-                            for t in project["tracks"]))
+        self.assertFalse(any("ken_burns" in t
+                             for t in project["tracks"]))
         # spec الممرَّرة لا تُعدَّل (بلا motion مفروض عليها)
         self.assertNotIn("motion", spec)
 

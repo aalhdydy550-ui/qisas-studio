@@ -510,10 +510,9 @@ def _content_images(images, duration, clip_seconds=IMAGE_CLIP_SECONDS):
 
 MOTION_MODES = ("clips", "still", "kenburns", "youtube-long")
 
-# المسار السريع بلا GPU (الموجة الأولى، الطلب 1): العروض الجديدة
-# تستخدم Ken Burns افتراضيًا؛ و"clips" خيار صريح يتطلب حصة GPU
-# ووقت توليد (Wan/LTX) — يُفعَّل لاحقًا عبر improve_motion.
-FAST_MOTION_DEFAULT = "kenburns"
+# إلغاء التحرك (2026-12-17): الافتراضي صور ثابتة؛ Ken Burns وclips
+# خياران صريحان فقط بأمر جديد، لا افتراضيًا أبدًا.
+FAST_MOTION_DEFAULT = "still"
 
 # رسالة المسار السريع — نص حرفي من خطة الموجة الأولى (الطلب 1):
 # تُطبع عند إنتاج المسودة السريعة وتُحفظ في تقريرها.
@@ -580,7 +579,7 @@ def build_project(spec):
     "outro": {...}, "chapters": [فصل], "music": مسار|None,
     "width": 1280, "height": 720, "fps": 30,
     "motion": "clips"|"still"|"kenburns"|"youtube-long"
-    (الافتراضي FAST_MOTION_DEFAULT = "kenburns" — المسار السريع بلا
+    (الافتراضي FAST_MOTION_DEFAULT = "still" — صور ثابتة بلا تحرك، والمسار السريع بلا
     GPU أولًا؛ و"clips" خيار صريح كما كان)}.
     "youtube-long" مثل "clips" تمامًا في حلّ مقاطع الحركة من
     المانيفست، لكن الصور الاحتياطية تُوزَّع 2.5 ثانية للصورة بدل
@@ -858,13 +857,13 @@ def build_fast_draft(spec, out_path, cache=None, editor_path=None,
     out_path: إن انتهى بـ.json كُتب ملف المشروع فقط بلا ريندر؛
     وإلا رُندر فيديو MP4 عبر headless-editor وكُتب مشروع JSON
     بجانبه (<الاسم>-project.json). spec الممرَّرة لا تُعدَّل
-    (نسخة عميقة داخلية)، وmotion تُفرَض kenburns دائمًا.
+    (نسخة عميقة داخلية)، وmotion تُفرَض still دائمًا (إلغاء التحرك).
 
     cache: StageCache اختياري — إصابة فيديو مطابقة تعيد استخدام
     الفيديو المخزّن بلا إعادة ريندر (record في مكانه).
 
     يرجع {"output": مسار المخرج، "duration": مدة الفيديو،
-    "report": {"motion": "kenburns", "note": FAST_DRAFT_GPU_NOTE،
+    "report": {"motion": "still", "note": FAST_DRAFT_GPU_NOTE،
     "cache_hit": bool، "music_dropped": bool، "warnings": [...],
     "voice": voice، "format": "video"|"project-json"،
     "project_json": مسار مشروع JSON، "work_dir": مجلد العمل}}.
@@ -919,7 +918,7 @@ def build_fast_draft(spec, out_path, cache=None, editor_path=None,
             text, os.path.join(work, fname), work, voice)
         fast[label] = {"text": text, "narration": info["output"],
                        "duration": info["duration"]}
-    # 3) المسار السريع: Ken Burns دائمًا، وبلا موسيقى أبدًا.
+    # 3) المسار السريع: صور ثابتة دائمًا، وبلا موسيقى أبدًا.
     fast["motion"] = FAST_MOTION_DEFAULT
     music_dropped = bool(fast.get("music"))
     fast["music"] = None

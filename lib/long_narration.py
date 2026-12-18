@@ -24,6 +24,7 @@ CC BY-NC-SA 4.0 (غير تجاري — للاستخدام الشخصي/التج�
 فقط، ولا يُشحن للعملاء التجاريين)؛ انظر `docs/voices.md`
 للتفصيل ومصدر البطاقة.
 """
+import math
 import os
 import re
 import shutil
@@ -48,6 +49,24 @@ DEFAULT_GAP_SECONDS = 0.35
 
 class LongNarrationError(Exception):
     """خطأ في توليد السرد الطويل (رسالته عربية)."""
+
+
+def _finite_number(value, name, low, high):
+    """عدد حقيقي محدود داخل [low, high] أو خطأ عربي صريح.
+
+    bool ليس عددًا هنا (True كان يمر gap=1.0/atempo=1.0
+    صامتًا)، وNaN كان يتجاوز مقارنات المدى فينتج أزمنة
+    كابشن NaN، والنص/None كانا يرفعان TypeError خامًا."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise LongNarrationError(
+            "%s يجب أن يكون عددًا بين %s و%s (وصل: %r)"
+            % (name, low, high, value))
+    value = float(value)
+    if not math.isfinite(value) or not low <= value <= high:
+        raise LongNarrationError(
+            "%s يجب أن يكون عددًا بين %s و%s (وصل: %s)"
+            % (name, low, high, value))
+    return value
 
 
 def _run(cmd, what, timeout=300):
@@ -79,9 +98,15 @@ def probe_duration(path):
                 "default=noprint_wrappers=1:nokey=1", path],
                "قراءة مدة الصوت")
     try:
-        return float(out.stdout.strip())
+        duration = float(out.stdout.strip())
     except ValueError:
         raise LongNarrationError("تعذر قراءة مدة الصوت: %s" % path)
+    # ffprobe قد يطبع nan/inf/قيمة سالبة لملف تالف — مدة غير
+    # محدودة/موجبة تسمم أزمنة الكابشن كلها بصمت.
+    if not math.isfinite(duration) or duration <= 0:
+        raise LongNarrationError(
+            "مدة الصوت غير صالحة (%s): %s" % (duration, path))
+    return duration
 
 
 # اختصارات إنجليزية تنتهي بنقطة لا تنهي جملة (Mr. / Dr. / U.S. …).
@@ -138,6 +163,12 @@ def split_sentences(text):
     the U.S.» في آخرها) قد يدمجها مع الجملة التالية في مقطع
     واحد — غير ضار للسرد (Piper يقرأها متصلة كما هي).
     """
+    if text is None:
+        return []
+    if not isinstance(text, str):
+        raise LongNarrationError(
+            "نص السرد يجب أن يكون نصًا (وصل: %s)"
+            % type(text).__name__)
     if not text:
         return []
     sentences = []
@@ -154,6 +185,11 @@ def split_chunks(text, max_chars=MAX_CHUNK_CHARS, merge=False):
     «;»، وإن بقيت طويلة تُقسَّم عند حدود الكلمات. لا يُقطع نص في
     منتصف كلمة أبدًا.
     """
+    if (isinstance(max_chars, bool)
+            or not isinstance(max_chars, int) or max_chars < 1):
+        raise LongNarrationError(
+            "أقصى حروف المقطع يجب أن يكون عددًا صحيحًا موجبًا "
+            "(وصل: %r)" % (max_chars,))
     chunks = []
     sentences = split_sentences(text)
     if merge:
@@ -224,9 +260,29 @@ def synthesize_chunk(text, out_wav, piper_bin=PIPER_BIN,
     `lang`. مخرج Supertonic يُوحَّد إلى 22050 هرتز أحادي قبل
     إرجاعه (معدل Piper) ليتسق الدمج اللاحق.
     """
+    if not isinstance(text, str) or not text.strip():
+        raise LongNarrationError("نص المقطع فارغ")
+    if not out_wav or not isinstance(out_wav, (str, os.PathLike)):
+        raise LongNarrationError(
+            "مسار مخرج المقطع غير صالح: %r" % (out_wav,))
+    out_wav = os.fspath(out_wav)
+    timeout = _finite_number(timeout, "مهلة تركيب المقطع", 1, 3600)
+    parent = os.path.dirname(os.path.abspath(out_wav))
+    os.makedirs(parent, exist_ok=True)
+
+    def _checked(path):
+        # مخرج فارغ/غائب من أي محرك فشل صريح هنا، لا اكتشاف
+        # غامض لاحقًا عند الدمج/قياس المدة.
+        if (not path or not os.path.isfile(path)
+                or os.path.getsize(path) == 0):
+            raise LongNarrationError(
+                "انتهى تركيب المقطع دون ملف صوت صالح: %s" % path)
+        return path
+
     if voice == "gtts":
         try:
-            return gtts_voice.synthesize_gtts_chunk(text, out_wav)
+            return _checked(
+                gtts_voice.synthesize_gtts_chunk(text, out_wav))
         except gtts_voice.GttsError as e:
             raise LongNarrationError(str(e))
     if voice == "omar":
@@ -234,7 +290,8 @@ def synthesize_chunk(text, out_wav, piper_bin=PIPER_BIN,
         # نفسه بلا إعادة ترميز/معدل/مستوى، ورفض أي نص بلا
         # تسجيل أصلي مطابق — لا توليد ولا استنساخ.
         try:
-            return omar_voice.synthesize(text, out_path=out_wav)
+            return _checked(
+                omar_voice.synthesize(text, out_path=out_wav))
         except omar_voice.OmarVoiceError as e:
             raise LongNarrationError(str(e))
     if voice == "supertonic-M1":
@@ -244,7 +301,7 @@ def synthesize_chunk(text, out_wav, piper_bin=PIPER_BIN,
             raise LongNarrationError(str(e))
         except ValueError as e:
             raise LongNarrationError(str(e))
-        return _resample_to_22050_mono(out_wav)
+        return _checked(_resample_to_22050_mono(out_wav))
     if voice != "piper":
         raise LongNarrationError(
             "صوت غير معروف: %s (المسموح: piper أو gtts أو "
@@ -255,8 +312,6 @@ def synthesize_chunk(text, out_wav, piper_bin=PIPER_BIN,
         raise LongNarrationError("ثنائي Piper غير موجود: %s" % piper_bin)
     if not os.path.isfile(model):
         raise LongNarrationError("موديل الصوت غير موجود: %s" % model)
-    if not text or not text.strip():
-        raise LongNarrationError("نص المقطع فارغ")
     try:
         proc = subprocess.run(
             [piper_bin, "--model", model, "--output_file", out_wav],
@@ -272,33 +327,43 @@ def synthesize_chunk(text, out_wav, piper_bin=PIPER_BIN,
             "فشل Piper (رمز الخروج %d): %s"
             % (proc.returncode,
                (proc.stderr or proc.stdout or "").strip()[-400:]))
-    if not os.path.isfile(out_wav):
-        raise LongNarrationError(
-            "انتهى Piper دون إنشاء ملف الصوت: %s" % out_wav)
-    return out_wav
+    return _checked(out_wav)
 
 
 def apply_atempo(wav_path, factor, work_dir):
     """طبّق سرعة atempo على ملف WAV (1.0 = بلا تغيير)."""
+    factor = _finite_number(factor, "معامل السرعة atempo", 0.5, 2.0)
     if abs(factor - 1.0) < 1e-6:
         return wav_path
-    if not 0.5 <= factor <= 2.0:
-        raise LongNarrationError(
-            "معامل السرعة atempo يجب أن يكون بين 0.5 و2.0 (وصل: %s)"
-            % factor)
+    os.makedirs(work_dir, exist_ok=True)
     out = os.path.join(work_dir, os.path.basename(wav_path) + ".atempo.wav")
     _run(["ffmpeg", "-y", "-v", "error", "-i", wav_path,
           "-filter:a", "atempo=%.3f" % factor, out],
          "تطبيق سرعة السرد")
+    if not os.path.isfile(out) or os.path.getsize(out) == 0:
+        raise LongNarrationError(
+            "انتهى تطبيق سرعة السرد دون ملف صوت صالح: %s" % out)
     return out
 
 
 def concatenate_with_gaps(wav_paths, out_wav, gap=DEFAULT_GAP_SECONDS):
     """ادمج ملفات WAV بفواصل صمت بينها. يرجع مدة الناتج بالثواني."""
-    if not wav_paths:
+    gap = _finite_number(gap, "فاصل الصمت", 0, 2.0)
+    if isinstance(wav_paths, (str, os.PathLike)) or not wav_paths:
         raise LongNarrationError("لا توجد مقاطع صوتية للدمج")
+    wav_paths = [os.fspath(p) for p in wav_paths]
+    for p in wav_paths:
+        if not os.path.isfile(p) or os.path.getsize(p) == 0:
+            raise LongNarrationError(
+                "مقطع صوتي للدمج غير موجود أو فارغ: %s" % p)
+    if not out_wav:
+        raise LongNarrationError("مسار مخرج الدمج غير صالح")
+    out_wav = os.fspath(out_wav)
+    os.makedirs(os.path.dirname(os.path.abspath(out_wav)),
+                exist_ok=True)
     if len(wav_paths) == 1:
-        shutil.copy2(wav_paths[0], out_wav)
+        if os.path.abspath(wav_paths[0]) != os.path.abspath(out_wav):
+            shutil.copy2(wav_paths[0], out_wav)
         return probe_duration(out_wav)
     # معدل العينة من أول مقطع (Piper: 22050 هرتز أحادي) لصمت مطابق.
     info = _run(["ffprobe", "-v", "error", "-show_entries",
@@ -307,8 +372,16 @@ def concatenate_with_gaps(wav_paths, out_wav, gap=DEFAULT_GAP_SECONDS):
                 "قراءة خصائص الصوت")
     props = dict(line.split("=", 1) for line in info.stdout.strip().splitlines()
                  if "=" in line)
-    rate = props.get("sample_rate", "22050")
-    channels = int(props.get("channels", "1"))
+    try:
+        rate = int(props.get("sample_rate", "22050"))
+        channels = int(props.get("channels", "1"))
+    except ValueError:
+        raise LongNarrationError(
+            "خصائص صوت غير صالحة للدمج: %r" % (props,))
+    if rate <= 0 or channels not in (1, 2):
+        raise LongNarrationError(
+            "خصائص صوت غير مدعومة للدمج: معدل %s وقنوات %s"
+            % (rate, channels))
     layout = "mono" if channels == 1 else "stereo"
     cmd = ["ffmpeg", "-y", "-v", "error"]
     for p in wav_paths:
@@ -357,11 +430,21 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
         raise LongNarrationError(
             "صوت غير معروف: %s (المسموح: piper أو gtts أو "
             "supertonic-M1 أو omar)" % voice)
-    if not text or not text.strip():
+    if not isinstance(text, str) or not text.strip():
         raise LongNarrationError("نص السرد فارغ")
-    if gap < 0 or gap > 2.0:
+    if not out_wav or not isinstance(out_wav, (str, os.PathLike)):
         raise LongNarrationError(
-            "فاصل الصمت يجب أن يكون بين 0 و2 ثانية (وصل: %s)" % gap)
+            "مسار مخرج السرد غير صالح: %r" % (out_wav,))
+    out_wav = os.fspath(out_wav)
+    # تحقق عددي قبل أي تركيب: NaN كان يمر مقارنات المدى
+    # فيسمم أزمنة المقاطع، وatempo الفاسد كان يُكتشف بعد
+    # تركيب أول مقطع.
+    gap = _finite_number(gap, "فاصل الصمت", 0, 2.0)
+    if voice != "supertonic-M1":
+        # عمر الأصلي يتجاهل atempo، لكن رجوعه لـPiper يطبقه —
+        # فيُتحقق منه قبل التركيب في الحالتين.
+        atempo = _finite_number(
+            atempo, "معامل السرعة atempo", 0.5, 2.0)
     # عمر المعتمد في الفيديوهات (2026-12-17 «اعتمد الصوت ده
     # في الفيديوهات») ضمن حد الأصلي بس: إن وُجد تسجيله
     # الأصلي المطابق فالنص كله مقطع واحد منه كما هو؛ وإن لم
@@ -392,6 +475,11 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
     tmp = work_dir or tempfile.mkdtemp(prefix="long-narr-")
     os.makedirs(tmp, exist_ok=True)
     chunk_infos = []
+    # دمج ذري بجوار الهدف: فشل لا يترك WAV مقطوعًا مكان
+    # ناتج سابق صالح يبدو جديدًا.
+    fd, tmp_out = tempfile.mkstemp(
+        prefix=".long-narr-", suffix=".wav", dir=out_dir)
+    os.close(fd)
     try:
         wav_paths = []
         for i, chunk_text in enumerate(chunks):
@@ -407,7 +495,7 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
                              voice=voice, lang=lang)
             wav = apply_atempo(raw, effective_atempo, tmp)
             wav_paths.append(wav)
-        total = concatenate_with_gaps(wav_paths, out_wav, gap=gap)
+        total = concatenate_with_gaps(wav_paths, tmp_out, gap=gap)
         # أزمنة الجمل: تراكمية من مدد المقاطع بعد السرعة + الفواصل
         cursor = 0.0
         for i, chunk_text in enumerate(chunks):
@@ -417,7 +505,11 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
                                 "end": round(cursor + dur, 3)})
             cursor += dur + gap
         total = round(total, 3)
+        os.replace(tmp_out, out_wav)
+        tmp_out = None
     finally:
+        if tmp_out and os.path.exists(tmp_out):
+            os.unlink(tmp_out)
         if work_dir is None:
             shutil.rmtree(tmp, ignore_errors=True)
     return {"output": out_wav, "duration": total,

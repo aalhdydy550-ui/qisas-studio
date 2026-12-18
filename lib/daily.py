@@ -48,6 +48,7 @@
   (أداة القياس التاريخية lib.dilemma_votes تبقى للماضي فقط).
 """
 import json
+import math
 import os
 import shutil
 import re
@@ -93,6 +94,29 @@ NEXT_PART_LINE = ("الجزء الثاني بكرة 8:30 مساءً — لو ح�
 FINAL_PART_LINE = ("عندك قصة حصلتلك؟ ابعتها في رسائل الصفحة "
                    "وهنحكيها باسمك أو بدون اسم.")
 
+# كاشف صيغة المعضلة المحذوفة — مستقل تمامًا عن أنماط النمو:
+# فشل أي فحص مساعِد لا يجوز أن يُسقط بوابة الحذف (fail-open
+# كان يضبط dilemma_absent=True عند أي استثناء). يطوي الأرقام
+# العربية المشرقية/الفارسية والتشكيل والتطويل، ويعرف صيغ
+# «اكتب/اختر/صوّت/علّق 1 أو 2» و«1 ولا 2» والسؤال المستقل
+# «1 أو 2؟» — بلا حظر أرقام بريئة مثل «عمره 1 أو 2 سنة».
+_DILEMMA_DIGITS = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_DILEMMA_RE = re.compile(
+    r"(?:اكتب(?:وا)?|اختر|اختار(?:وا)?|صوّ?ت(?:وا)?|علّ?ق(?:وا)?)"
+    r"[^\d\n]{0,24}?(?<!\d)1(?!\d)[^\d\n]{0,24}?"
+    r"(?:أو|او|ولا|أم|ام)[^\d\n]{0,12}?(?<!\d)2(?!\d)"
+    r"|\b1\s+ولا\s+2\b"
+    r"|(?:^|\n)\s*1\s*(?:أو|او)\s*2\s*[؟?]"
+    r"|اكتب\s*رقمك")
+
+
+def dilemma_present(text):
+    """هل يحمل النص صيغة «اكتب 1 أو 2» المحذوفة بأي صيغة؟"""
+    body = str(text or "").translate(_DILEMMA_DIGITS)
+    body = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", body)
+    return bool(_DILEMMA_RE.search(body))
+
 
 class DailyError(Exception):
     """خطأ في الأمر اليومي (رسالته عربية)."""
@@ -107,8 +131,8 @@ def story_parts(note):
     كان يرفع ValueError خامًا من int() — الأرقام تُحدّ بـ6 خانات
     وأي تحويل فاشل يرفع DailyError برسالة عربية.
     """
-    note = note or ""
-    m = re.search(r"[تي]حتاج\s+(\d+)\s+أجزاء", note)
+    note = str(note or "")
+    m = re.search(r"[تي]حتاج\s+(\d+)\s+[أا]جزاء", note)
     if m:
         digits = m.group(1)
         if len(digits) > 6:
@@ -119,8 +143,15 @@ def story_parts(note):
         except ValueError:
             raise DailyError("عدد الأجزاء في الملاحظة غير صالح: %s"
                              % digits)
-    if re.search(r"[تي]حتاج\s+جز[أء](ين|ان)", note):
+    # «جزئين» بالهمزة على نبرة صيغة شائعة كانت تفلت (1 بدل 2).
+    if re.search(r"[تي]حتاج\s+جز[أءئ](?:ين|ان)", note):
         return 2
+    word = re.search(
+        r"[تي]حتاج\s+(ثلاثة|ثلاث|أربعة|اربعة|خمسة|خمس)\s+[أا]جزاء",
+        note)
+    if word:
+        return {"ثلاثة": 3, "ثلاث": 3, "أربعة": 4, "اربعة": 4,
+                "خمسة": 5, "خمس": 5}[word.group(1)]
     return 1
 
 
@@ -258,14 +289,20 @@ def ai_config(cfg):
     سياق القناة المحلي في studio_ai)."""
     raw = cfg.get("daily_ai") if isinstance(cfg, dict) else None
     raw = raw if isinstance(raw, dict) else {}
-    try:
-        min_score = int(raw.get("min_score", AI_MIN_SCORE))
-    except (TypeError, ValueError):
-        min_score = AI_MIN_SCORE
-    try:
-        cache_ttl = int(raw.get("cache_ttl", AI_CACHE_TTL))
-    except (TypeError, ValueError):
-        cache_ttl = AI_CACHE_TTL
+    def _int_or(value, default):
+        # bool ليس عددًا (True كان min_score=1) وinf كان
+        # يرفع OverflowError خامًا خارج (TypeError, ValueError).
+        if isinstance(value, bool):
+            return default
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+
+    min_score = _int_or(raw.get("min_score", AI_MIN_SCORE),
+                        AI_MIN_SCORE)
+    cache_ttl = _int_or(raw.get("cache_ttl", AI_CACHE_TTL),
+                        AI_CACHE_TTL)
     return {
         "enabled": raw.get("enabled") is True,
         "min_score": max(0, min(100, min_score)),
@@ -340,8 +377,7 @@ def _clean_ai_caption(text):
         stripped = line.strip()
         if not stripped:
             continue
-        if re.search(r"اكتب\s*1\b[^؟?\n]{0,60}?(?:أو|او)\s*2\b|1\s*ولا\s*2"
-                     r"|اكتب\s*رقمك", stripped):
+        if dilemma_present(stripped):
             continue
         if all(tok.startswith("#") for tok in stripped.split()):
             continue
@@ -404,8 +440,15 @@ def daily_ai_pieces(cfg, story, slot, moral="", question="",
             continue
         outcome = outcome if isinstance(outcome, dict) else {}
         score = outcome.get("score")
-        score_value = (score.get("score")
-                       if isinstance(score, dict) else score)
+        raw_score = (score.get("score")
+                     if isinstance(score, dict) else score)
+        # درجة صالحة فقط: عدد محدود لا bool. NaN كان يتجاوز
+        # مقارنة الحد، والنصية/الغائبة كانتا تمرّان بلا فحص
+        # جودة أصلًا — كلها الآن مرفوضة عند حد موجب.
+        score_value = (float(raw_score)
+                       if isinstance(raw_score, (int, float))
+                       and not isinstance(raw_score, bool)
+                       and math.isfinite(raw_score) else None)
         clean = (_clean_ai_hook(outcome.get("text"))
                  if task == "hook"
                  else _clean_ai_caption(outcome.get("text")))
@@ -419,12 +462,14 @@ def daily_ai_pieces(cfg, story, slot, moral="", question="",
                 base, status="fallback",
                 error="نص فارغ بعد التنظيف — fallback يدوي")
             texts[task] = None
-        elif (isinstance(score_value, (int, float))
-              and score_value < conf["min_score"]):
+        elif conf["min_score"] > 0 and (
+                score_value is None
+                or score_value < conf["min_score"]):
             pieces[task] = dict(
                 base, status="rejected_low_score",
-                error="درجة %s دون حد الجودة %d — fallback يدوي"
-                      % (score_value, conf["min_score"]))
+                error="درجة %s دون حد الجودة %d أو غير صالحة "
+                      "— fallback يدوي"
+                      % (raw_score, conf["min_score"]))
             texts[task] = None
         else:
             pieces[task] = dict(base, status="ok", error=None)
@@ -471,7 +516,13 @@ def build_first_comment(title, moral, question, parts,
         lines.append(title.strip())
     lines.append(resolve_open_question(
         question=question, title=title, moral=moral, note=note))
-    lines.append(NEXT_PART_LINE if parts > 1 else FINAL_PART_LINE)
+    try:
+        parts_count = (1 if isinstance(parts, bool)
+                       else int(parts))
+    except (TypeError, ValueError, OverflowError):
+        parts_count = 1
+    lines.append(NEXT_PART_LINE if parts_count > 1
+                 else FINAL_PART_LINE)
     return "\n".join(lines)
 
 def plan_daily(cfg, slot, video=None, moral="", question="",
@@ -489,8 +540,11 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
     if slot not in ("morning", "evening"):
         raise DailyError("الموعد غير صالح: %s (المسموح: morning/evening)"
                          % slot)
+    if not isinstance(cfg, dict):
+        raise DailyError("إعدادات اليوم غير صالحة: ليست قاموسًا")
+    _paths = cfg.get("paths") if isinstance(cfg.get("paths"), dict) else {}
     queue_path = os.path.expanduser(
-        (cfg.get("paths") or {}).get("queue_file") or "")
+        str(_paths.get("queue_file") or ""))
     stories = []
     if os.path.isfile(queue_path):
         from lib import queue as queue_lib
@@ -628,7 +682,16 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         title, (moral or "").strip(), question, parts,
         announcement=ann_line, note=story.get("note") or "")
     videos_dir = os.path.expanduser(
-        (cfg.get("paths") or {}).get("videos_dir") or "~/workspace/videos")
+        str(_paths.get("videos_dir") or "~/workspace/videos"))
+    # تحذير مبكر قبل أي إنفاق إنتاج: صيغة المعضلة في أي سطح
+    # نشر (عنوان/هوك/كابشن/أول تعليق/وصف يوتيوب) ستحجب
+    # النشر في التنفيذ — تُسمّى هنا في الخطة لا بعد الإنتاج.
+    if any(dilemma_present(t) for t in
+           (title, hook, fb_caption, first_comment, yt_desc)):
+        warnings.append(
+            "صيغة المعضلة المحذوفة «اكتب 1 أو 2» حاضرة في "
+            "أحد أسطح النشر — التنفيذ سيحجب النشر؛ أزلها من "
+            "العنوان/العبرة قبل أي إنتاج")
     planned_video = None
     if video:
         planned_video = os.path.abspath(os.path.expanduser(video))
@@ -676,7 +739,9 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         "yt_payload": None,
     }
     if planned_video and os.path.isfile(planned_video):
-        page_id = ((cfg.get("publish") or {}).get("page_id") or "")
+        _pub = cfg.get("publish") if isinstance(
+            cfg.get("publish"), dict) else {}
+        page_id = str(_pub.get("page_id") or "")
         try:
             plan["fb_argv"] = publish.facebook_argv(
                 page_id, planned_video, fb_caption)
@@ -783,29 +848,108 @@ def format_plan(plan):
 def _advance_post_state(post_store, slug, target):
     """قدّم حالة منشور خطوة بخطوة حتى الهدف (عبر الانتقالات
     المسموحة فقط — بلا قفز). بلا مخزن أو عند بلوغ الهدف = لا
-    شيء. أي رفض انتقال يُبتلع بصمت (الحالة أبعد من الهدف
-    أصلًا) — فالحالة تتبّع لا بوابة تنفيذ."""
+    شيء. يرجع None عند النجاح/البلوغ، أو نص الخطأ عند
+    الفشل: الحالة تتبّع لا بوابة تنفيذ فلا تحجب نشرًا تم،
+    لكن فشلها (مخزن تالف/حالة مجهولة) لا يُبتلع بصمت —
+    المستدعي يسجّله في نتيجة اليوم ويطبعه."""
     if post_store is None:
-        return
+        return None
     try:
         from lib import story_index as story_index_lib
         order = story_index_lib.POST_STATES
         current = post_store.get_state(slug)
         if order.index(current) >= order.index(target):
-            return
+            return None
         while post_store.get_state(slug) != target:
             nxt = story_index_lib.next_post_state(
                 post_store.get_state(slug))
             if nxt is None:
-                return
+                return ("لا انتقال تالٍ من حالة %s نحو %s"
+                        % (post_store.get_state(slug), target))
             post_store.set_state(slug, nxt)
             if order.index(nxt) >= order.index(target):
-                return
-    except Exception:
-        return
+                return None
+    except Exception as e:
+        return str(e)
+    return None
+
+
+def _record_post_state(result, post_store, slug, target):
+    error = _advance_post_state(post_store, slug, target)
+    if error:
+        result["steps"].setdefault("post_state_warnings", []).append(
+            {"target": target, "error": error})
+        print("⚠️ تعذّر تقديم حالة المنشور إلى %s: %s"
+              % (target, error))
+    return error
+
+
+def _save_daily_result(result, runs_dir, slot, story_number):
+    """حفظ ذري لنتيجة اليوم باسم فريد (ميكروثانية+موعد+قصة).
+
+    الاسم بالثانية وحدها كان يجعل تشغيلين في نفس الثانية
+    يطمس أحدهما سجل الآخر. يرجع المسار أو None مع تحذير
+    مطبوع — فشل الحفظ لا يخفي نتيجة التنفيذ نفسها."""
+    import datetime
+    import tempfile
+    try:
+        os.makedirs(runs_dir, exist_ok=True)
+        stamp = datetime.datetime.now().strftime(
+            "%Y%m%d-%H%M%S-%f")
+        out_path = os.path.join(
+            runs_dir, "daily-%s-%s-%s.json"
+            % (stamp, slot, story_number))
+        fd, tmp = tempfile.mkstemp(
+            prefix=".daily-", suffix=".json", dir=runs_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, out_path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except (OSError, TypeError, ValueError) as e:
+        print("⚠️ تعذّر حفظ سجل نتيجة اليوم في %s: %s"
+              % (runs_dir, e))
+        return None
+    print("سُجّلت نتائج اليوم في: %s" % out_path)
+    return out_path
 
 
 def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
+                  publish_fn, runs_dir, **kwargs):
+    """نفّذ الخطة واحفظ سجل النتيجة دائمًا — نجاحًا أو فشلًا.
+
+    الفشل كان يرجع بلا ملف في runs/ رغم إرشاد CLI لمراجعته،
+    فيضيع سبب توقف اليوم. الاستثناءات تُحفظ بسجل خطأ ثم
+    تُعاد كما هي."""
+    try:
+        rc, result = _execute_daily_inner(
+            cfg, plan, produce_fn, check_fn, thumbnail_fn,
+            publish_fn, runs_dir, **kwargs)
+    except Exception as e:
+        _save_daily_result(
+            {"date": time.strftime("%Y-%m-%d %H:%M:%S"),
+             "slot": (plan or {}).get("slot"),
+             "story": (plan or {}).get("story"),
+             "error": "%s: %s" % (type(e).__name__, e)},
+            runs_dir, (plan or {}).get("slot") or "unknown",
+            ((plan or {}).get("story") or {}).get("number")
+            or "unknown")
+        raise
+    result["exit_code"] = rc
+    saved = _save_daily_result(
+        result, runs_dir, plan.get("slot") or "unknown",
+        (plan.get("story") or {}).get("number") or "unknown")
+    if saved:
+        result["result_path"] = saved
+    return rc, result
+
+
+def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                   publish_fn, runs_dir, auto_approve=False,
                   record_spend_fn=None, idempotency_store=None,
                   post_store=None):
@@ -1008,10 +1152,16 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
         print("⚠️ تعذّرت نسخة تيك توك بلا معضلة: %s" % e)
     print("2) فحص الجودة…")
     check = check_fn(video)
+    if not isinstance(check, dict):
+        check = {"passed": False, "checks": None,
+                 "error": "نتيجة فحص الجودة ليست قاموسًا: %r"
+                          % (check,)}
     result["steps"]["check"] = {
         "passed": bool(check.get("passed")),
         "checks": check.get("checks"),
     }
+    if check.get("error"):
+        result["steps"]["check"]["error"] = check["error"]
     print("   %s" % ("كل الفحوصات ناجحة"
                      if check.get("passed") else "فشل فحص الجودة"))
     if not check.get("passed"):
@@ -1031,6 +1181,13 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     gate = _hg.evaluate_file(_timing)
     gate["line"] = _hg.format_report(gate)
     result["steps"]["hook_gate"] = gate
+    if _hg_cfg.get("timing_file") and not _timing:
+        # مسار صريح في الإعداد لا يشير لملف: غياب مقصود
+        # التهيئة لا غياب عابر — يُسجَّل ويُطبع صراحة.
+        result["steps"]["timing_file_missing"] = str(
+            _hg_cfg.get("timing_file"))
+        print("⚠️ timing_file المضبوط في الإعداد غير موجود: %s"
+              % _hg_cfg.get("timing_file"))
     result["dilemma_formula"] = _hg.DILEMMA_FORMULA
     print("   %s" % gate["line"])
     if gate["measured"] and not gate["passed"]:
@@ -1051,8 +1208,16 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
         try:
             with open(_timing, encoding="utf-8") as _fh:
                 _segs = _hg.normalize_segments(json.load(_fh))
-        except Exception:
-            _segs = []
+        except Exception as e:
+            # ملف timing موجود لكنه تالف ≠ غائب: الغياب
+            # «غير مقاس» مسجَّل، أما التالف فيُسقط الفحص
+            # البصري ومزامنة الكابشن بصمت إن مرّ — حجب صريح.
+            result["steps"]["timing_error"] = {
+                "path": _timing, "error": str(e)}
+            print("ملف timing موجود لكنه غير قابل للقياس "
+                  "(%s) — لا نشر بفحص بصري/كابشن غير مقاس: %s"
+                  % (_timing, e))
+            return 1, result
     _vqc = _vp.daily_visual_qc(
         _segs, note=(plan.get("story") or {}).get("note"),
         title=plan.get("title"))
@@ -1074,8 +1239,15 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     try:
         from lib import check as _chk
         _probe = _chk.probe(video)
-    except Exception:
+        if not isinstance(_probe, dict):
+            raise ValueError("نتيجة probe ليست قاموسًا: %r"
+                             % (_probe,))
+    except Exception as e:
+        # لا حجب وحده (فحص الجودة قبله هو البوابة)، لكن
+        # أبعاد/مدة غير مقاسة تُسجَّل وتُطبع لا تُبتلع.
         _probe = {}
+        result["steps"]["probe_error"] = str(e)
+        print("⚠️ تعذّر قياس أبعاد/مدة الفيديو (probe): %s" % e)
     _fouda = _vp.daily_fouda_plan(
         _segs, duration=_probe.get("duration"),
         bpm=_fouda_cfg.get("bpm"),
@@ -1103,6 +1275,24 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     # جمل الافتتاح لربط الاحتفاظ لاحقًا، وبنك أسئلة فارغ
     # صريح حتى تعليقات حقيقية — تحذيرات مسجلة لا حجب،
     # عدا حضور صيغة المعضلة المحذوفة في الكابشن.
+    # فحص المعضلة مستقل قبل أي نمط مساعِد (fail-closed):
+    # فشل growth_kit لا يجوز أن يمرّر فيديو بلا فحص معضلة —
+    # كان الاستثناء يضبط dilemma_absent=True صامتًا.
+    _caption_all = " ".join(t for t in (
+        plan.get("title"), plan.get("hook"),
+        plan.get("caption"), plan.get("first_comment"),
+        plan.get("youtube_description")) if t)
+    # المنطوق نفسه سطح نشر: معضلة في نص السرد المقاس تحجب
+    # كالكابشن تمامًا.
+    _spoken_all = " ".join(
+        s.get("text") or "" for s in _segs)
+    _dilemma_present = (dilemma_present(_caption_all)
+                        or dilemma_present(_spoken_all))
+    result["steps"]["dilemma_check"] = {
+        "absent": not _dilemma_present,
+        "surfaces": ["title", "hook", "caption",
+                     "first_comment", "youtube_description",
+                     "spoken_timing"]}
     try:
         from lib import growth_kit as _gk
         _script_text = " ".join(
@@ -1121,12 +1311,6 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "escalation" if "؟" in _txt
                          else "other"),
                 "start_s": _s.get("start")})
-        _caption_all = " ".join(t for t in (
-            plan.get("caption"), plan.get("first_comment"))
-            if t)
-        _dilemma_present = any(x in _caption_all for x in
-                               ("اكتب 1 أو 2", "اكتب 1 او 2",
-                                "1 ولا 2"))
         _narr_cfg = cfg.get("narration") if isinstance(cfg, dict) else None
         _voice = (_narr_cfg.get("voice")
                   if isinstance(_narr_cfg, dict) else "piper")
@@ -1146,12 +1330,24 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                             "note": "يُقاس بعد النشر من "
                                     "سرعة المشاهدات"},
             "dilemma_absent": not _dilemma_present,
+            # عبارات السرد المقاسة هي عبارات الكابشن، وخانات
+            # المشاهد تبدأ مع عباراتها (صور ثابتة) — فيُقاس
+            # الكابشن والثبات ومزامنة المشهد مع الصوت فعلًا
+            # بدل بقائها «غير مقاسة» في الخط اليومي.
             "video_improvement_audit": _gk.video_improvement_audit(
-                _segs, probe=_probe,
+                _segs, captions=_segs,
+                scenes=[{"start": s.get("start"),
+                         "end": s.get("end"),
+                         "motion": "still"} for s in _segs],
+                probe=_probe,
                 voice=_voice,
                 caption_text=_caption_all)}
     except Exception as e:  # أنماط مساعِدة لا تعطّل النشر
-        _growth = {"error": str(e), "dilemma_absent": True}
+        # dilemma_absent من الفحص المستقل أعلاه — لا True
+        # افتراضية عند الفشل (fail-closed).
+        _growth = {"error": str(e),
+                   "dilemma_absent": not _dilemma_present}
+        print("⚠️ تعذّرت أنماط النمو المساعِدة: %s" % e)
     result["steps"]["growth_patterns"] = _growth
     _audit = _growth.get("video_improvement_audit") or {}
     if _audit.get("detail_ar"):
@@ -1172,13 +1368,13 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
         from lib import flow_look as _fl
         _flow = _fl.daily_flow_plan(_segs, title=plan.get("title"))
     except Exception as e:  # خطة مساعِدة لا تعطّل النشر
-        _flow = {"measured": False, "ok": True, "error": str(e),
+        _flow = {"measured": False, "ok": None, "error": str(e),
                  "detail_ar": "خطة Flow غير مقاسة: %s" % e}
     result["steps"]["flow_plan"] = _flow
     print("   %s" % _flow["detail_ar"])
-    if not _growth.get("dilemma_absent", True):
-        print("صيغة المعضلة المحذوفة حاضرة في الكابشن — "
-              "لا نشر")
+    if _dilemma_present:
+        print("صيغة المعضلة المحذوفة حاضرة في أحد أسطح "
+              "النشر — لا نشر")
         return 1, result
     # فحص تشابه/حقوق قبل النشر (2026-12-13): عنوان+كابشن+
     # ملاحظة القصة ضد مدونة منشوراتنا (ملف الطابور من cfg
@@ -1187,8 +1383,9 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     # بقرار)، ولا ادعاء فحص محتوى الغير.
     try:
         from lib import similarity_guard as _sim
-        _queue = ((cfg.get("paths") or {}).get("queue_file")
-                  if isinstance(cfg, dict) else None)
+        _queue = (cfg["paths"].get("queue_file")
+                  if isinstance(cfg, dict)
+                  and isinstance(cfg.get("paths"), dict) else None)
         _candidate = "\n".join(t for t in (
             plan.get("title"),
             (plan.get("story") or {}).get("note"),
@@ -1204,7 +1401,7 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     result["steps"]["similarity"] = similarity
     if similarity.get("level") in ("high", "medium"):
         print("   ⚠️ %s" % similarity.get("detail"))
-    _advance_post_state(post_store, post_slug, "final")
+    _record_post_state(result, post_store, post_slug, "final")
     print("3) الصورة المصغرة…")
     # المصغرة تحمل هوك اليوم (studio-ai أو fallback العنوان).
     thumb = thumbnail_fn(
@@ -1262,7 +1459,7 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                 "path": announcement["path"]}
             print("إعلان نتيجة المعضلة نُشر مع الكابشن "
                   "واستُهلك مرة واحدة — لن يتكرر غدًا")
-    _advance_post_state(post_store, post_slug, "published")
+    _record_post_state(result, post_store, post_slug, "published")
     result["steps"]["first_comment"] = {
         "text": plan["first_comment"],
         "note": "يُنسخ ويُنشر من المتصفح (بطاقة موافقة) — "
@@ -1296,10 +1493,5 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                                         "new_balance": new_balance})
     print("5) نص أول تعليق (انسخه من المتصفح):")
     print(plan["first_comment"])
-    os.makedirs(runs_dir, exist_ok=True)
-    out_path = os.path.join(
-        runs_dir, "daily-%s.json" % time.strftime("%Y%m%d-%H%M%S"))
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, indent=2)
-    print("سُجّلت نتائج اليوم في: %s" % out_path)
+    # الحفظ في execute_daily الخارجي دائمًا (نجاح/فشل).
     return 0, result

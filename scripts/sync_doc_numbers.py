@@ -10,9 +10,9 @@
 
 طريقة العدّ لكل رقم (موثّقة هنا لأنها عقدة السكربت):
 - النسخة: سطر ``VERSION = "..."`` في studio.py.
-- الأوامر: أطول قائمة أقواس ``{...}`` في مخرجات
-  ``python3 studio.py --help`` — وهي قائمة الأوامر العلوية كما عدّها
-  تقييم المستخدم الجديد (ن2) — وعددها عدد العناصر المفصولة بفواصل.
+- الأوامر: طول قائمة ``commands`` في مخرجات
+  ``python3 studio.py schema`` — المخطط الحي نفسه مصدر الحقيقة
+  (لا تحليل نص ``--help`` الذي ينكسر مع أي إعادة صياغة).
 - الاختبارات: عدّ ساكن حتمي بـ``ast`` (``count_tests_static``):
   يحلّل ``tests/*.py`` ويعدّ طرق ``def test*`` لكل صنف
   ``TestCase`` مع الوراثة — الطريقة الموروثة تُعدّ لكل صنف فرعي
@@ -469,6 +469,9 @@ def plan_changes(numbers):
     rules = rules_for(numbers)
     changes = []
     for path in FILES:
+        if not path.exists():
+            raise RuntimeError(
+                "ملف وثائق مفقود يمنع المزامنة: %s" % path)
         text = path.read_text(encoding="utf-8")
         new_text = text
         applied = []

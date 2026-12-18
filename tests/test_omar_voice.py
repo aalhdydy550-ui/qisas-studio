@@ -79,7 +79,7 @@ class TestOmarOriginalOnly(unittest.TestCase):
 
             def fake(text, out_path=None):
                 seen.append(text)
-                open(out_path, "wb").close()
+                open(out_path, "wb").write(b"RIFF-original")
                 return out_path
 
             with mock.patch.object(
@@ -120,6 +120,112 @@ class TestOmarOriginalOnly(unittest.TestCase):
                 "قصة أصلية واحدة", pack_dir=tmp)
             self.assertEqual(matched["voice"], "omar")
             self.assertTrue(matched["original"].endswith("story.wav"))
+
+    def test_long_narration_omar_without_recording_uses_piper(self):
+        # «اعتمد الصوت بدون مشاكل» (2026-12-18): غياب التسجيل
+        # المطابق لا يوقف الإنتاج؛ synthesize_long نفسه يرجع
+        # إلى Piper ويسجّل السبب بدل رفع خطأ.
+        seen = []
+
+        def fake_chunk(text, out_wav, piper_bin=None, model=None,
+                       timeout=120, voice="piper", lang="ar"):
+            seen.append((text, voice))
+            open(out_wav, "wb").write(b"RIFF-piper")
+            return out_wav
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(
+                    omar_voice, "resolve_adopted",
+                    return_value={
+                        "voice": "piper", "original": None,
+                        "fallback_reason": (
+                            "لا يوجد تسجيل أصلي لعمر محسن "
+                            "لهذا النص بعد"),
+                        "recording_requirement": (
+                            omar_voice.SCRIPT_REQUIREMENT)}), \
+                mock.patch.object(
+                    long_narration, "synthesize_chunk", fake_chunk), \
+                mock.patch.object(
+                    long_narration, "probe_duration",
+                    return_value=1.0):
+            result = long_narration.synthesize_long(
+                "سكربت جديد بلا تسجيل.",
+                os.path.join(tmp, "out.wav"), voice="omar")
+        self.assertEqual(seen, [("سكربت جديد بلا تسجيل.", "piper")])
+        self.assertEqual(result["voice_requested"], "omar")
+        self.assertEqual(result["voice_used"], "piper")
+        self.assertIn("لا يوجد تسجيل أصلي",
+                      result["fallback_reason"])
+
+
+class TestAuditFixes20261218(unittest.TestCase):
+    """عيوب تدقيق 2026-12-18: حزمة تالفة لا تكسر رجوع Piper."""
+
+    def test_corrupt_transcript_falls_back_to_piper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _pack(tmp)
+            with open(os.path.join(tmp, "recordings", "story.txt"),
+                      "wb") as fh:
+                fh.write(b"\xff\xfe not utf-8")
+            with self.assertRaises(omar_voice.OmarVoiceError):
+                omar_voice.check_pack(tmp)
+            resolved = omar_voice.resolve_adopted(
+                "قصة أصلية واحدة.", pack_dir=tmp)
+            self.assertEqual(resolved["voice"], "piper")
+            self.assertIn("غير قابل للقراءة",
+                          resolved["fallback_reason"])
+
+    def test_empty_or_directory_wav_is_not_a_recording(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = _pack(tmp)
+            open(wav, "wb").close()
+            self.assertEqual(omar_voice.recordings(tmp), [])
+            with self.assertRaises(omar_voice.OmarVoiceError):
+                omar_voice.check_pack(tmp)
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "recordings", "a.wav"))
+            with open(os.path.join(tmp, "consent.txt"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("consented\n")
+            with open(os.path.join(tmp, "recordings", "a.txt"),
+                      "w", encoding="utf-8") as fh:
+                fh.write("قصة")
+            self.assertEqual(omar_voice.recordings(tmp), [])
+
+    def test_orthographic_variants_match_same_recording(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _pack(tmp, text="ذهب أحمد إلى البيت ٣ مرات.")
+            matched = omar_voice.resolve_adopted(
+                "ذهب احمد الى البيت 3 مرات", pack_dir=tmp)
+            self.assertEqual(matched["voice"], "omar")
+
+    def test_duplicate_recordings_same_text_ambiguous(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _pack(tmp)
+            rec = os.path.join(tmp, "recordings")
+            with open(os.path.join(rec, "take2.wav"), "wb") as fh:
+                fh.write(b"RIFF-other-take")
+            with open(os.path.join(rec, "take2.txt"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("قصة أصلية واحدة.")
+            resolved = omar_voice.resolve_adopted(
+                "قصة أصلية واحدة.", pack_dir=tmp)
+            self.assertEqual(resolved["voice"], "piper")
+            self.assertIn("متعددة", resolved["fallback_reason"])
+
+    def test_consent_with_bom_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _pack(tmp)
+            with open(os.path.join(tmp, "consent.txt"), "wb") as fh:
+                fh.write(b"\xef\xbb\xbfconsented\n")
+            self.assertTrue(omar_voice.check_pack(tmp))
+
+    def test_synthesize_to_directory_refused_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _pack(tmp)
+            with self.assertRaises(omar_voice.OmarVoiceError):
+                omar_voice.synthesize(
+                    "قصة أصلية واحدة.", out_path=tmp, pack_dir=tmp)
 
 
 if __name__ == "__main__":

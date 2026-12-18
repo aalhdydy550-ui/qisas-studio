@@ -354,5 +354,102 @@ class TestSynthesizeLongLang(unittest.TestCase):
             self.assertGreater(result["duration"], 0)
 
 
+class TestAuditFixes20261218(unittest.TestCase):
+    """عيوب تدقيق 2026-12-18: NaN/bool ومسارات ومخرج فارغ."""
+
+    def test_gap_nan_bool_str_rejected_before_synthesis(self):
+        for gap in (float("nan"), float("inf"), True, "0.5", None):
+            with self.assertRaises(
+                    long_narration.LongNarrationError, msg=repr(gap)):
+                long_narration.synthesize_long(
+                    "نص قصير.", "/tmp/nope.wav", gap=gap)
+
+    def test_atempo_bool_str_nan_rejected(self):
+        for factor in (True, "1.2", None, float("nan")):
+            with self.assertRaises(
+                    long_narration.LongNarrationError,
+                    msg=repr(factor)):
+                long_narration.apply_atempo(
+                    "/tmp/x.wav", factor, "/tmp")
+
+    def test_split_chunks_invalid_max_chars(self):
+        for max_chars in (0, -5, True, float("nan"), "100"):
+            with self.assertRaises(
+                    long_narration.LongNarrationError,
+                    msg=repr(max_chars)):
+                long_narration.split_chunks(
+                    "كلمة كلمة", max_chars=max_chars)
+
+    def test_split_sentences_non_text(self):
+        with self.assertRaises(long_narration.LongNarrationError):
+            long_narration.split_sentences(123)
+        self.assertEqual(long_narration.split_sentences(None), [])
+
+    def test_probe_duration_nan_and_negative_rejected(self):
+        for stdout in ("nan\n", "inf\n", "-3\n", "0\n"):
+            proc = mock.Mock(stdout=stdout)
+            with mock.patch.object(long_narration, "_run",
+                                   return_value=proc):
+                with self.assertRaises(
+                        long_narration.LongNarrationError,
+                        msg=stdout):
+                    long_narration.probe_duration("/tmp/x.wav")
+
+    def test_concatenate_string_path_and_nan_gap_rejected(self):
+        with self.assertRaises(long_narration.LongNarrationError):
+            long_narration.concatenate_with_gaps(
+                "x.wav", "/tmp/o.wav")
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = os.path.join(tmp, "a.wav")
+            with open(wav, "wb") as f:
+                f.write(b"RIFF")
+            with self.assertRaises(
+                    long_narration.LongNarrationError):
+                long_narration.concatenate_with_gaps(
+                    [wav, wav], os.path.join(tmp, "o.wav"),
+                    gap=float("nan"))
+
+    def test_synthesize_chunk_empty_text_all_voices(self):
+        for voice in ("piper", "gtts", "omar", "supertonic-M1"):
+            with self.assertRaises(
+                    long_narration.LongNarrationError, msg=voice):
+                long_narration.synthesize_chunk(
+                    "  ", "/tmp/o.wav", voice=voice)
+
+    def test_synthesize_chunk_empty_output_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "o.wav")
+
+            def fake_gtts(text, out_wav):
+                open(out_wav, "wb").close()
+                return out_wav
+
+            with mock.patch.object(
+                    long_narration.gtts_voice,
+                    "synthesize_gtts_chunk", fake_gtts):
+                with self.assertRaises(
+                        long_narration.LongNarrationError):
+                    long_narration.synthesize_chunk(
+                        "نص", out, voice="gtts")
+
+    def test_failed_synthesis_preserves_previous_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "out.wav")
+            with open(out, "wb") as f:
+                f.write(b"previous-good")
+            with mock.patch.object(
+                    long_narration, "synthesize_chunk",
+                    side_effect=long_narration.LongNarrationError(
+                        "boom")):
+                with self.assertRaises(
+                        long_narration.LongNarrationError):
+                    long_narration.synthesize_long("نص قصير.", out)
+            with open(out, "rb") as f:
+                self.assertEqual(f.read(), b"previous-good")
+            leftovers = [n for n in os.listdir(tmp)
+                         if n.startswith(".long-narr-")]
+            self.assertEqual(leftovers, [])
+
+
 if __name__ == "__main__":
     unittest.main()
