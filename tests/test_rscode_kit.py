@@ -76,5 +76,68 @@ class TestRscodeKit(unittest.TestCase):
         with self.assertRaises(ValueError):
             rk.benchmark([{"name": "a", "rss_mib": -5}])
 
+    def test_github_url_variants_local_only(self):
+        out = rk.github_url_variants(
+            "https://github.com/aalhdydy550-ui/qisas-studio")
+        self.assertIn("gitingest.com", out["variants"]["gitingest"])
+        self.assertIn("لا تُرسل", out["external_warning"])
+        with self.assertRaises(ValueError):
+            rk.github_url_variants("https://example.com/a/b")
+        with self.assertRaises(ValueError):
+            rk.github_url_variants("https://user:pass@github.com/a/b")
+
+    def test_repo_local_alternatives_no_secrets(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "lib"))
+            pathlib.Path(d, "README.md").write_text(
+                "# مشروع تجريبي\n", encoding="utf-8")
+            fake = "SHOULD_" + "NOT_LEAK"
+            pathlib.Path(d, "lib", "core.py").write_text(
+                f"api_key = '{fake}'\n"
+                "def run_story():\n    return 1\n", encoding="utf-8")
+            pathlib.Path(d, ".env").write_text(
+                f"TOKEN={fake}\n", encoding="utf-8")
+            pathlib.Path(d, "service.json").write_text(
+                '{"password": "JSON_' + 'SECRET_LEAK"}', encoding="utf-8")
+            pathlib.Path(d, "cfg.json").write_text(
+                '{"password": "JSON_' + 'PW_LEAK", "model": "x"}',
+                encoding="utf-8")
+            digest = rk.repo_digest(d, max_chars=5000)
+            self.assertNotIn(fake, digest["text"])
+            self.assertNotIn("JSON_" + "SECRET_LEAK", digest["text"])
+            self.assertNotIn("JSON_" + "PW_LEAK", digest["text"])
+            self.assertEqual(digest["skipped"]["secret"], 2)
+            self.assertIn("flowchart TD", rk.repo_diagram(d)["mermaid"])
+            docs = rk.repo_docs(d, query="run_story")
+            self.assertEqual(len(docs["hits"]), 1)
+            self.assertIn("دون نسخ", rk.repo_reverse_prompt(d)["prompt"])
+            browse = rk.repo_browse(d, query="core")
+            self.assertTrue(browse["read_only"])
+            self.assertTrue(browse["hits"])
+            # حدود OmniRoute (2026-12-18): استيراد TS نسبي،
+            # وفهرسة .tsx/.mjs، وعناوين README رغم اقتطاع الفهرس
+            os.makedirs(os.path.join(d, "src"))
+            os.makedirs(os.path.join(d, "open-sse"))
+            pathlib.Path(d, "src", "app.ts").write_text(
+                'import { x } from "../open-sse/mod";\n',
+                encoding="utf-8")
+            pathlib.Path(d, "src", "Widget.tsx").write_text(
+                "export function Widget() { return null; }\n",
+                encoding="utf-8")
+            pathlib.Path(d, "open-sse", "util.mjs").write_text(
+                "export const helper = 1;\n", encoding="utf-8")
+            diagram = rk.repo_diagram(d)
+            self.assertIn(("src", "open-sse"),
+                          [tuple(e) for e in diagram["import_edges"]])
+            self.assertEqual(
+                len(rk.repo_docs(d, query="Widget")["hits"]), 1)
+            self.assertEqual(
+                len(rk.repo_docs(d, query="helper")["hits"]), 1)
+            self.assertIn("مشروع تجريبي",
+                          rk.repo_reverse_prompt(d)["prompt"])
+
+import pathlib
+
 if __name__ == "__main__":
     unittest.main()
