@@ -49,10 +49,11 @@ def _yavg(path):
 
 
 class TestPresets(unittest.TestCase):
-    def test_list_presets_four(self):
+    def test_list_presets(self):
         presets = lut_lib.list_presets()
         self.assertEqual([p["name"] for p in presets],
-                         ["cinematic", "soft", "vivid", "warm"])
+                         ["cinematic", "match", "soft", "vivid",
+                          "warm"])
         for p in presets:
             self.assertTrue(p["exists"])
             self.assertTrue(p["description"])
@@ -89,7 +90,7 @@ class TestApplyLut(unittest.TestCase):
         _make_video(self.video)
 
     def test_apply_all_presets(self):
-        for preset in ("warm", "vivid", "cinematic", "soft"):
+        for preset in ("match", "warm", "vivid", "cinematic", "soft"):
             out = os.path.join(self.tmp, "%s.mp4" % preset)
             result = lut_lib.apply_lut(self.video, preset, out)
             self.assertTrue(os.path.isfile(out))
@@ -114,6 +115,21 @@ class TestApplyLut(unittest.TestCase):
         self.assertGreater(after, before + 5,
                            "سطوع soft (%s) لم يرتفع عن الأصل (%s)"
                            % (after, before))
+
+    def test_match_is_adopted_unified_look(self):
+        # معتمد 2026-12-18 «احسن»: فلتر التجربة حرفيًا وهو
+        # افتراضي الإنتاج.
+        self.assertEqual(lut_lib.DEFAULT_GRADE, "match")
+        self.assertEqual(
+            lut_lib.FILTER_PRESETS["match"],
+            "eq=contrast=1.05:saturation=1.08,"
+            "colorbalance=rs=.03:gs=.01:bs=-.03")
+        out = os.path.join(self.tmp, "match2.mp4")
+        result = lut_lib.apply_lut(self.video, "match", out)
+        self.assertEqual(result["filter"],
+                         lut_lib.FILTER_PRESETS["match"])
+        self.assertIsNone(result["lut_file"])
+        self.assertIn("فلتر", lut_lib.format_report(result))
 
     def test_missing_video(self):
         with self.assertRaises(lut_lib.LutError):

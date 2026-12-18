@@ -37,9 +37,20 @@ class MltError(Exception):
 HOOK_DURATION_SECONDS = 4.0
 HOOK_FONTSIZE = 58
 CAPTION_FONTSIZE = 44
+# موضع الكابشن المعتمد 2026-12-18 بحكم المستخدم «احسن» على
+# فيديو تجريبي أدوات الـ24: هامش سفلي 190px عند 1280
+# (حافة سفلى 85.16%). صندوق عبارات MLT كان y=height-230؛
+# النص مثبَّت أعلى الصندوق (valign يُتجاهل) فحافته السفلى
+# الفعلية نحو height-82 لعبارة سطرين — أُزيح الصندوق
+# والأسماء السفلية والهوك الافتراضي والتراكبات كلها 108px
+# لأعلى معًا فبقيت علاقتها كما هي، وصارت حافة الكابشن
+# السفلى نحو height-190. القيم من الأسفل عند 1280 وتُقاس
+# تناسبيًا لأي ارتفاع في build_mlt.
+CAPTION_BOX_Y_FROM_BOTTOM = 338
+HOOK_Y_FROM_BOTTOM = 528
 # قاعدة دائمة 2026-11-22: كل نصوص الشاشة أسفل فقط، ولا نص أعلى
 # أبدًا. صندوق الهوك يجلس فوق صندوق العبارات مباشرة (عبارات:
-# y=height-230 وارتفاع 170): y=height-420 وارتفاع 150 يترك فجوة
+# y=height-338 وارتفاع 170): y=height-528 وارتفاع 150 يترك فجوة
 # ~40px بين سطر الهوك الأخير وأول سطر عبارة (هوك سطران ~144px).
 # (أُلغي LOGO_RESERVE_PX مع نقل الهوك للأسفل — كان يحجز منطقة
 # الشارة أعلى اليمين للهوك حين كان أعلى الشاشة.)
@@ -361,7 +372,7 @@ def _affine_filter(parent, fid, params, start_tc, end_tc):
 # الارتفاع (top ‏1280 من 1920 في المسح — أي الكسر 2/3)،
 # داخل النطاق الأوسط فوق منطقة الكابشنات وتحت الثلث
 # العلوي المحظور؛ وباقي التراكبات في صندوق الهوك
-# الافتراضي أسفل الصورة (y = height−420).
+# الافتراضي أسفل الصورة (y = height−528).
 # ------------------------------------------------------------------
 
 OVERLAY_KINDS = ("hook", "glow", "list", "counter", "cta")
@@ -531,7 +542,8 @@ def resolve_overlay_timings(overlays, word_timings,
                 "(%.2f) — يُتخطى" % (kind, text[:30], end, start))
             continue
         y = overlay_cta_y(height) if kind == "cta" \
-            else int(height) - 420
+            else int(height) - round(
+                HOOK_Y_FROM_BOTTOM * int(height) / 1280.0)
         resolved.append({"kind": kind, "text": text,
                          "start": round(float(start), 3),
                          "end": round(float(end), 3), "y": y,
@@ -553,8 +565,8 @@ def _manifest_word_timings(manifest):
 # أسماء سفلية مرسومة فعليًا داخل الفيديو (2026-12-17): خطة
 # visual_plan.lower_third_plan كانت تخطط فقط؛ هنا تُحرق في
 # تايم لاين MLT نفسه بمرشح dynamictext أسفل الصورة فوق صندوق
-# العبارات مباشرة (y = height-340، صندوق 90 ينتهي قبل صندوق
-# العبارات height-230 بفجوة 20px)، لا قبل الثانية 2 أبدًا،
+# العبارات مباشرة (y = height-448، صندوق 90 ينتهي قبل صندوق
+# العبارات height-338 بفجوة 20px)، لا قبل الثانية 2 أبدًا،
 # وزمن بقاء مقاس لطول النص المعروض (نفس معادلة الخطة:
 # 1.6 + 0.12/حرف، سقف 4ث) ما لم يحمل الإدخال end صريحًا.
 # ------------------------------------------------------------------
@@ -562,7 +574,7 @@ def _manifest_word_timings(manifest):
 LOWER_THIRD_MIN_START = 2.0
 LOWER_THIRD_FONTSIZE = 36
 LOWER_THIRD_BOX_HEIGHT = 90
-LOWER_THIRD_Y_FROM_BOTTOM = 340
+LOWER_THIRD_Y_FROM_BOTTOM = 448
 _LOWER_THIRD_NAME_RE = re.compile(
     r"(?:اسمه|اسمها|يُدعى|تدعى|يدعى)\s+([\u0621-\u064A]{2,20})")
 
@@ -963,7 +975,10 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
             _text_filter(tractor, "filter-hook", title,
                          format_timecode(0),
                          format_timecode(HOOK_DURATION_SECONDS - 1.0 / fps),
-                         HOOK_FONTSIZE, height - 420, 150, hw, hx)
+                         HOOK_FONTSIZE,
+                         height - round(HOOK_Y_FROM_BOTTOM
+                                        * height / 1280.0),
+                         150, hw, hx)
     if subscribe_cta:
         # دعوة الاشتراك في آخر 3 ثوانٍ (جولة يوتيوب للربح
         # 2026-11-30): هندسة النطاق الأوسط عبر
@@ -1003,7 +1018,10 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
             _text_filter(tractor, "filter-phrase%d" % i, p["text"],
                          format_timecode(float(p["start"])),
                          format_timecode(float(p["end"]) - 1.0 / fps),
-                         CAPTION_FONTSIZE, height - 230, 170, pw, px)
+                         CAPTION_FONTSIZE,
+                         height - round(CAPTION_BOX_Y_FROM_BOTTOM
+                                        * height / 1280.0),
+                         170, pw, px)
             continue
         phrase_end = float(p["end"])
         for k, w in enumerate(words):
@@ -1029,7 +1047,10 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
                 " ".join(str(x["w"]) for x in words[:k + 1]),
                 format_timecode(w_start),
                 format_timecode(step_out),
-                CAPTION_FONTSIZE, height - 230, 170, pw, px)
+                CAPTION_FONTSIZE,
+                         height - round(CAPTION_BOX_Y_FROM_BOTTOM
+                                        * height / 1280.0),
+                         170, pw, px)
     if overlays:
         # تراكبات مربوطة بالكلمات (جولة أنماط 2026-12-01):
         # الظهور من توقيتات الكلمات المقاسة لا من توقيت
@@ -1071,7 +1092,8 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
             format_timecode(third["start"]),
             format_timecode(third["end"] - 1.0 / fps),
             LOWER_THIRD_FONTSIZE,
-            height - LOWER_THIRD_Y_FROM_BOTTOM,
+            height - round(LOWER_THIRD_Y_FROM_BOTTOM
+                           * height / 1280.0),
             LOWER_THIRD_BOX_HEIGHT, tw, tx)
     # قائمة main_bin أخيرًا: نقطة دخول melt إلى التراكتور.
     main_bin = ET.SubElement(root, "playlist", {"id": "main_bin"})

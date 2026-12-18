@@ -15,7 +15,7 @@
   نفسه بلا إعادة ترميز وبلا استثناء (مع تحذير مطبوع).
 - الفيديو المدخل غير الموجود يرفع AssetsError؛ وasset_path بـ
   kind/name غير صالح يرفع AssetsError.
-- التراكب لا يغطي شريط الكتابة السفلي (CAPTION_BAND_PX ‏200).
+- التراكب لا يغطي شريط الكتابة السفلي (CAPTION_BAND_PX ‏310).
 - أحداث SFX أزواج (name, at_seconds) — كما في الوحدة
   (``for name, at in events``): مثل ("pop", 1.0).
 """
@@ -191,7 +191,7 @@ class TestAssets(unittest.TestCase):
 
     def _make_video(self, bottom_white=False):
         """فيديو اختبار 720×1280 ثانيتان + سرد sine ‏440Hz بمستوى 0.5.
-        bottom_white: خلفية سوداء وشريط أبيض أسفل 200 بكسل (بديل
+        bottom_white: خلفية سوداء وشريط أبيض أسفل 310 بكسل (بديل
         نص الشاشة في اختبار حماية الشريط)."""
         if bottom_white:
             if self._white_video is None:
@@ -199,7 +199,7 @@ class TestAssets(unittest.TestCase):
                 _run(["ffmpeg", "-y", "-v", "error",
                       "-f", "lavfi", "-i",
                       "color=c=black:s=720x1280:r=30:d=2,"
-                      "drawbox=x=0:y=1080:w=720:h=200:color=white:t=fill",
+                      "drawbox=x=0:y=970:w=720:h=310:color=white:t=fill",
                       "-f", "lavfi", "-i",
                       "sine=frequency=440:duration=2",
                       "-af", "volume=0.5",
@@ -300,8 +300,8 @@ class TestAssets(unittest.TestCase):
     # -- 4) التراكب لا يغطي نص الشاشة --
 
     def test_04_overlay_protects_caption_band(self):
-        """فيديو بشريط أبيض أسفل 200 بكسل → بعد apply_overlay
-        أسفل 200 بكسل مطابق للبكسل، وفوقه متغير. «مطابق» هنا
+        """فيديو بشريط أبيض أسفل 310 بكسل → بعد apply_overlay
+        أسفل 310 بكسل مطابق للبكسل، وفوقه متغير. «مطابق» هنا
         بمتوسط فرق < 2 لكل قناة لأن إعادة الترميز lossy قد
         تحرّك بكسلًا بدرجة أو درجتين؛ ويُشترط أيضًا بقاء
         الشريط أبيض (سطوع > 230)."""
@@ -432,7 +432,7 @@ class TestAssets(unittest.TestCase):
         self.assertEqual(OVERLAYS, EXPECTED_OVERLAYS)
         self.assertEqual(BURN_OPACITY, 0.85)
         self.assertEqual(GRAIN_OPACITY, 0.12)
-        self.assertEqual(CAPTION_BAND_PX, 200)
+        self.assertEqual(CAPTION_BAND_PX, 310)
         if not os.path.exists(ADAPTED_MD):
             # ADAPTED-AR.md وثيقة أصول تعيش خارج الشجرة
             # (studio-work/) فلا توجد في CI أبدًا — فحص التوثيق

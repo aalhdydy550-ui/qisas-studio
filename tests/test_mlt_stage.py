@@ -88,7 +88,7 @@ class TestCumulativeWordSteps(unittest.TestCase):
         old = _phrase_filters(old_xml)
         self.assertEqual(len(old), 1)
         old_geo = _geometry(old[0])
-        self.assertEqual((old_geo[1], old_geo[3]), (1050, 170))
+        self.assertEqual((old_geo[1], old_geo[3]), (942, 170))
         for filt in steps:
             self.assertEqual(_geometry(filt), old_geo)
 
@@ -133,7 +133,7 @@ class TestCumulativeWordSteps(unittest.TestCase):
         self.assertEqual(len(filters), 4)
         for filt in filters:
             x, y, w, h = _geometry(filt)
-            self.assertEqual((y, h), (VIDEO["height"] - 230, 170))
+            self.assertEqual((y, h), (VIDEO["height"] - 338, 170))
             self.assertGreater(y, VIDEO["height"] // 2)
 
     def test_single_word_phrase_is_one_filter_with_old_id(self):
@@ -220,7 +220,7 @@ class TestAsHookTitleGeometry(unittest.TestCase):
         self.assertEqual(_prop(hooks[0], "in"), "00:00:00.000")
         self.assertEqual(_prop(hooks[0], "out"), "00:00:03.967")
         x, y, w, h = _geometry(hooks[0])
-        self.assertEqual((y, h), (VIDEO["height"] - 420, 150))
+        self.assertEqual((y, h), (VIDEO["height"] - 528, 150))
 
 
 class TestSubscribeCta(unittest.TestCase):

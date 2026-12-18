@@ -49,6 +49,11 @@ CAPTION_FONTSIZE = 44
 # في render.py، MarginV=70) قمته نحو 110px فوق حافته السفلى،
 # فالفجوة بين الهوك (سطران ~150px) والكابشن ~100px ولا تداخل.
 HOOK_BOTTOM_OFFSET_PX = 280
+# موضع الكابشن المعتمد 2026-12-18 «احسن»: هامش سفلي 190px
+# عند 1280 (حافة سفلى 85.16%) — يُمرَّر y صريحًا لنصوص
+# العبارات (نقطة ارتكاز أسفل-وسط) بدل MarginV ‏70 في
+# render.py، ويُقاس تناسبيًا لأي ارتفاع.
+CAPTION_BOTTOM_MARGIN_PX = 190
 
 
 def build_project(manifest, title, assets_dir, video_cfg):
@@ -118,6 +123,9 @@ def build_project(manifest, title, assets_dir, video_cfg):
             "size": CAPTION_FONTSIZE,
             "color": "#FFFFFF",
             "position": "bottom",
+            "x": width // 2,
+            "y": height - round(CAPTION_BOTTOM_MARGIN_PX
+                                * height / 1280.0),
         })
     return project
 

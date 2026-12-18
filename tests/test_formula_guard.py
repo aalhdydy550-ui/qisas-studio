@@ -53,10 +53,10 @@ EN_LICENSE_NOTE = ("الصوت الإنجليزي للاستخدام الشخص�
                    "(CC BY-NC-SA 4.0) — لا يُستخدم لفيديوهات عملاء مدفوعة")
 
 # شريط الكابشن الواحد في المسارين: محاذاة 2 (أسفل الوسط)
-# وهوامش 40/40/64 — أي قيمة أخرى تعني كسر الصيغة.
-# (64 = حد المنطقة الآمنة 5% عند ارتفاع 1280؛ كان 60 قبل v0.1.56.)
+# وهوامش 40/40/190 — أي قيمة أخرى تعني كسر الصيغة.
+# (190 = الموضع المعتمد 2026-12-18 «احسن»، خط أساس 85.16%.)
 CAPTION_BAR = {"alignment": 2, "margin_l": 40, "margin_r": 40,
-               "margin_v": 64}
+               "margin_v": 190}  # معتمد 2026-12-18 «احسن»
 # محاذاة ASS العلوية/الوسطى (7/8/9 أعلى، 4/5/6 وسط) — ممنوعة
 # في أي مسار؛ والسفلية وحدها 1/2/3، والصيغة تفرض 2 تحديدًا.
 FORBIDDEN_ALIGNMENTS = (4, 5, 6, 7, 8, 9)
@@ -254,7 +254,7 @@ class TestCaptionsBottomOnly(unittest.TestCase):
         self.assertEqual(latin_captions.CAPTION_ALIGNMENT, 2)
         self.assertEqual(latin_captions.CAPTION_MARGIN_L, 40)
         self.assertEqual(latin_captions.CAPTION_MARGIN_R, 40)
-        self.assertEqual(latin_captions.CAPTION_MARGIN_V, 64)
+        self.assertEqual(latin_captions.CAPTION_MARGIN_V, 190)
         self.assertEqual(latin_captions.LATIN_FONT, "Noto Sans")
         # الخط اللاتيني لا يحجب الخط العربي ولا يبدّله.
         self.assertEqual(capite_captions.ASS_FONT_FAMILY,

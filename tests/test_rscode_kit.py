@@ -198,6 +198,70 @@ class TestRscodeKit(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rk.repo_browse(d, limit=True)
 
+    def test_symlink_audit_safe_categories(self):
+        # دروس الروابط الرمزية: بيئة مولّدة/مكتبات مجمّعة/
+        # سلاسل soname/خارجي مطلق/سرّي الاسم/مكسور/دورة
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".venv-x", "bin"))
+            os.makedirs(os.path.join(d, "squashfs-root", "usr", "lib"))
+            pathlib.Path(d, "README.md").write_text("# x\n")
+            pathlib.Path(d, "CLAUDE.md").write_text("# c\n")
+            pathlib.Path(d, "squashfs-root", "usr", "lib",
+                         "libx.so.1.0").write_text("bin")
+            pathlib.Path(d, "squashfs-root", "AppRun").write_text("x")
+            secret = "SECRET_" + "TARGET_LEAK"
+            pathlib.Path(d, ".env").write_text(secret)
+            links = [
+                ("/usr/bin/python3", ".venv-x/bin/python3"),
+                ("python3", ".venv-x/bin/python"),
+                ("libx.so.1", "squashfs-root/usr/lib/libx.so"),
+                ("libx.so.1.0", "squashfs-root/usr/lib/libx.so.1"),
+                ("usr/lib/libx.so", "squashfs-root/AppRun-link"),
+                ("CLAUDE.md", "AGENTS.md"),
+                ("missing.txt", "broken.txt"),
+                ("loop2", "loop1"), ("loop1", "loop2"),
+                (".env", "notes-link.txt"),
+                ("../outside.txt", "escape.txt"),
+            ]
+            try:
+                for target, rel in links:
+                    os.symlink(target, os.path.join(d, rel))
+                os.symlink("lib", os.path.join(
+                    d, "squashfs-root", "usr", "lib-link"))
+            except OSError:
+                self.skipTest("symlinks unavailable")
+            audit = rk.repo_symlinks(d)
+            self.assertEqual(audit["total"], 12)
+            self.assertEqual(
+                audit["categories"]["generated_environment"], 2)
+            self.assertGreaterEqual(
+                audit["categories"]["versioned_library"], 2)
+            self.assertGreaterEqual(
+                audit["categories"]["bundled_runtime"], 2)
+            self.assertEqual(audit["categories"]["docs_alias"], 1)
+            self.assertEqual(audit["categories"]["secret_named"], 1)
+            self.assertEqual(audit["scopes"]["external_absolute"], 1)
+            self.assertEqual(audit["scopes"]["external_relative"], 1)
+            self.assertIn("broken.txt", audit["broken_internal"])
+            self.assertGreaterEqual(audit["max_chain"], 3)
+            self.assertGreaterEqual(audit["cycles"], 1)
+            blob = repr(audit)
+            self.assertNotIn(secret, blob)
+            self.assertNotIn("/usr/bin/python3", blob)
+            self.assertNotIn("outside.txt", blob)
+            # digest/browse/reverse تحمل الملخص، والمولّد لا يدخل
+            digest = rk.repo_digest(d, max_chars=5000)
+            self.assertEqual(digest["symlinks"]["total"], 12)
+            self.assertNotIn(".venv-x", digest["text"].split(
+                "## المحتوى")[1])
+            browse = rk.repo_browse(d)
+            self.assertEqual(browse["symlink_summary"]["total"], 12)
+            self.assertIn("روابط رمزية",
+                          rk.repo_reverse_prompt(d)["prompt"])
+            with self.assertRaises(ValueError):
+                rk.repo_symlinks(d, max_links=0)
+
 
 import pathlib
 

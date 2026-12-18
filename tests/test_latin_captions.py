@@ -194,7 +194,7 @@ class TestWordsToLatinAss(unittest.TestCase):
         style = _style_fields(ass_text)
         # Alignment 2 = أسفل الوسط — لا وسط (8) ولا أعلى (6/7/9).
         self.assertEqual(style["Alignment"], "2")
-        self.assertEqual(style["MarginV"], "64")
+        self.assertEqual(style["MarginV"], "190")
         self.assertEqual(style["MarginL"], "40")
         self.assertEqual(style["MarginR"], "40")
 

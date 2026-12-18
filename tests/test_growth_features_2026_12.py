@@ -112,7 +112,7 @@ class TestVideoImprovementAudit(unittest.TestCase):
             audio={"loudness_lufs": -23.4, "true_peak_dbtp": -0.05},
             caption_style={"play_res_x": 720, "play_res_y": 1280,
                            "margin_l": 40, "margin_r": 40,
-                           "margin_v": 170})
+                           "margin_v": 64})  # موضع ما قبل الاعتماد: خط أساس 95%
         base.update(kw)
         return gk.video_improvement_audit(**base)
 

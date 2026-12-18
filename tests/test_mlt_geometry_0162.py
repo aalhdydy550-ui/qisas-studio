@@ -115,7 +115,7 @@ class TestCenteredGeometryXml(unittest.TestCase):
         root = ET.fromstring(xml_text)
         phrase = root.find("tractor/filter[@id='filter-phrase0']")
         x, y, w, h = _geometry(phrase)
-        self.assertEqual((y, h), (1050, 170))
+        self.assertEqual((y, h), (942, 170))  # معتمد 2026-12-18: هامش سفلي 190
         self.assertEqual(
             (x, w), mlt_stage._centered_geometry(
                 PHRASE, mlt_stage.CAPTION_FONTSIZE, 720))
@@ -131,7 +131,7 @@ class TestCenteredGeometryXml(unittest.TestCase):
         root = ET.fromstring(xml_text)
         hook = root.find("tractor/filter[@id='filter-hook']")
         x, y, w, h = _geometry(hook)
-        self.assertEqual((y, h), (860, 150))
+        self.assertEqual((y, h), (752, 150))
         self.assertEqual(
             (x, w), mlt_stage._centered_geometry(
                 "هوك صادم", mlt_stage.HOOK_FONTSIZE, 720))
@@ -194,7 +194,7 @@ class TestRenderedGeometry(unittest.TestCase):
     def test_hook_title_line0_rendered_centered(self):
         # على الهندسة القديمة: cx≈92 وn≈385 (مقصوص) — هنا
         # سطر كامل متمركز.
-        box = _bright_bbox(self.frames["hooktitle"], 750, 810)
+        box = _bright_bbox(self.frames["hooktitle"], 685, 750)
         self.assertIsNotNone(box, "لا نص مرئي في شريط سطر الهوك 0")
         n, min_x, max_x, cx = box
         self.assertGreater(n, 1000)
@@ -204,7 +204,7 @@ class TestRenderedGeometry(unittest.TestCase):
     def test_hook_title_line1_rendered_centered(self):
         # السطر القصير «مليون مرة» أظهر العيب أوضح: قديمًا
         # cx≈51 عند x=11 — هنا متمركز تمامًا.
-        box = _bright_bbox(self.frames["hooktitle"], 815, 870)
+        box = _bright_bbox(self.frames["hooktitle"], 750, 815)
         self.assertIsNotNone(box, "لا نص مرئي في شريط سطر الهوك 1")
         n, min_x, max_x, cx = box
         self.assertGreater(n, 500)
@@ -213,7 +213,7 @@ class TestRenderedGeometry(unittest.TestCase):
     def test_phrase_rendered_centered_inside_safe_margin(self):
         # قديمًا: cx≈185 وحافة يسرى x=22 < هامش 36 — هنا
         # متمركزة داخل المنطقة الآمنة.
-        box = _bright_bbox(self.frames["hooktitle"], 1050, 1220)
+        box = _bright_bbox(self.frames["hooktitle"], 942, 1112)
         self.assertIsNotNone(box, "لا نص مرئي في شريط العبارة")
         n, min_x, max_x, cx = box
         self.assertGreater(n, 500)
@@ -224,7 +224,7 @@ class TestRenderedGeometry(unittest.TestCase):
     def test_default_hook_rendered_centered(self):
         # الهوك الافتراضي بالعنوان الكامل: قديمًا cx≈341
         # بهامشين غير متماثلين (26/63) — هنا متمركز.
-        box = _bright_bbox(self.frames["default"], 860, 1010)
+        box = _bright_bbox(self.frames["default"], 752, 902)
         self.assertIsNotNone(box, "لا نص مرئي في شريط الهوك")
         n, min_x, max_x, cx = box
         self.assertGreater(n, 1000)

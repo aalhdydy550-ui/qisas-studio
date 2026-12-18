@@ -63,12 +63,13 @@ DEFAULT_ASSETS_DIR = None
 BURN_OPACITY = 0.85
 GRAIN_OPACITY = 0.12
 
-# اشتقاق شريط الكابشن المحمي (من lib/whisper_captions.py:44-63):
+# اشتقاق شريط الكابشن المحمي (من lib/whisper_captions.py):
 # PlayResX 720 / PlayResY 1280، محاذاة 2 (أسفل الوسط)،
-# MarginV=64، خط 52. أسفل ~200 بكسل = 64 هامش سفلي +
-# سطران × 52 (سطران كحد أقصى للعبارة) + ظل/حدود ≈ 198 → 200
-# بهامش أمان صغير. أي تراكب يجب ألا يمس هذه المنطقة أبدًا.
-CAPTION_BAND_PX = 200
+# MarginV=190 (معتمد 2026-12-18 «احسن»)، خط 52. أسفل
+# ~310 بكسل = 190 هامش سفلي + سطران × 52 (سطران كحد
+# أقصى للعبارة) + ظل/حدود ≈ 308 → 310 بهامش أمان صغير.
+# أي تراكب يجب ألا يمس هذه المنطقة أبدًا.
+CAPTION_BAND_PX = 310
 
 SFX = {"whoosh": "sfx/whoosh-air-woosh.mp3",
        "whoosh-long": "sfx/whoosh-cinematic-transition.mp3",

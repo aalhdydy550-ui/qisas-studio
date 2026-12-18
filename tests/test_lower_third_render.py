@@ -58,10 +58,10 @@ class TestLowerThirdRender(unittest.TestCase):
             mlt_stage.format_timecode(2.0 + dwell - 1.0 / 30))
         x, y, w, h = (int(v) for v in
                       _prop(filt, "geometry").split())
-        # أسفل الصورة فوق صندوق العبارات (1050) بلا تداخل،
-        # وفي النصف السفلي، ومتمركز أفقيًا.
-        self.assertEqual((y, h), (1280 - 340, 90))
-        self.assertLess(y + h, 1280 - 230)
+        # أسفل الصورة فوق صندوق العبارات (942، اعتماد 2026-12-18)
+        # بلا تداخل، وفي النصف السفلي، ومتمركز أفقيًا.
+        self.assertEqual((y, h), (1280 - 448, 90))
+        self.assertLess(y + h, 1280 - 338)
         self.assertGreater(y, 1280 // 2)
         self.assertAlmostEqual(x + w / 2, 360, delta=1)
         self.assertEqual(_prop(filt, "size"),

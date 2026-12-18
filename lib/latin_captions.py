@@ -10,7 +10,7 @@ r"""كابشنات لاتينية LTR — مسار إنجليزي منفصل (EN
 مقسّمة ({\c}...{\r}) — النص سليم حرفيًا دائمًا.
 
 الموضع: **أسفل الصورة فقط** — نفس شريط الكابشن العربي حرفيًا:
-محاذاة ASS رقم 2 (أسفل الوسط)، MarginL/MarginR ‏40، MarginV ‏64،
+محاذاة ASS رقم 2 (أسفل الوسط)، MarginL/MarginR ‏40، MarginV ‏190،
 PlayRes ‏720×1280، وحجم الخط الافتراضي 52 — مطابقة لقيم
 ``lib.whisper_captions.ass_header`` التي يستخدمها المسار العربي.
 لا موضع وسط ولا أعلى أبدًا.
@@ -79,7 +79,7 @@ LATIN_FONT_SHA256 = (
 CAPTION_ALIGNMENT = 2   # أسفل الوسط في ASS (1=أسفل يسار، 3=أسفل يمين)
 CAPTION_MARGIN_L = 40
 CAPTION_MARGIN_R = 40
-CAPTION_MARGIN_V = 64   # ارتفاع الشريط عن أسفل الشاشة (64 = حد المنطقة الآمنة 5% عند ارتفاع 1280)
+CAPTION_MARGIN_V = 190  # معتمد 2026-12-18 «احسن»: خط أساس 85.16% عند 1280
 CAPTION_PLAYRES_X = 720
 CAPTION_PLAYRES_Y = 1280
 CAPTION_FONT_SIZE = 52

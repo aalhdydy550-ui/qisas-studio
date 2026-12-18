@@ -1640,14 +1640,15 @@ class TestMltStage(unittest.TestCase):
             # صندوق الهوك أسفل الشاشة فوق صندوق العبارات
             # (قاعدة دائمة 2026-11-22: لا نص أعلى أبدًا):
             # (v0.1.62) متمركز بالهندسة المقاسة — عرضه 264
-            # ("هوك صادم" بخط 58) وx=(w-264)//2 — وy=height-420
-            # وارتفاع 150.
+            # ("هوك صادم" بخط 58) وx=(w-264)//2 — وy متناسب مع
+            # الارتفاع (528 عند 1280، اعتماد 2026-12-18) وارتفاع 150.
             hook = ET.fromstring(xml_text).find(
                 "tractor/filter[@id='filter-hook']")
             geometry = hook.find(
                 "property[@name='geometry']").text.split()
             self.assertEqual(geometry, [str((w - 264) // 2),
-                                        str(h - 420), "264", "150"])
+                                        str(h - round(528 * h / 1280)),
+                                        "264", "150"])
 
 
 class TestEnsureEnvironment(unittest.TestCase):
