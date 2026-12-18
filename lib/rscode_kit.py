@@ -187,17 +187,51 @@ from urllib.parse import urlparse as _urlparse
 
 _SKIP_DIRS = {".git", "__pycache__", "node_modules", "build",
               ".gradle", "runs", "backups", ".ruff_cache",
-              ".venv", "venv", "dist", ".idea"}
+              ".venv", "venv", "dist", ".idea",
+              # كشفتها مخرجات 18 ديسمبر: كاش/مولّد/أوزان تبتلع
+              # digest مشاريع الفيديو (آلاف الثنائيات) بلا فائدة
+              ".next", ".nuxt", ".turbo", ".cache", "coverage",
+              "htmlcov", "target", ".tox", ".mypy_cache",
+              ".pytest_cache", ".parcel-cache", "checkpoints",
+              "weights", "tmp"}
 _BINARY_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4",
                ".mp3", ".wav", ".ogg", ".apk", ".zip", ".gz",
-               ".pyc", ".so", ".onnx", ".bin", ".pdf", ".ico"}
+               ".pyc", ".so", ".onnx", ".bin", ".pdf", ".ico",
+               ".mov", ".mkv", ".webm", ".flac", ".aac", ".m4a",
+               ".ttf", ".otf", ".woff", ".woff2", ".sqlite", ".db",
+               ".parquet", ".npy", ".npz", ".pt", ".pth",
+               ".safetensors", ".gguf", ".dex", ".dll", ".exe",
+               ".dylib", ".class", ".jar", ".aar", ".heic",
+               ".heif", ".tiff", ".tif", ".psd", ".blend", ".stl"}
+_GENERATED_NAME = {"package-lock.json", "yarn.lock",
+                   "pnpm-lock.yaml", "cargo.lock", "poetry.lock",
+                   "composer.lock", "gemfile.lock"}
 _SECRET_NAME = _re.compile(
-    r"(^\.env|credential|secret|\.pem$|\.key$|id_rsa|"
-    r"\.keystore$|\.jks$|^service\.json$|^auth\.json$|^\.netrc$)",
+    r"(^\.env|credential|secret|\.pem$|\.key$|id_rsa|id_ed25519|"
+    r"id_ecdsa|id_dsa|\.keystore$|\.jks$|\.p12$|\.pfx$|\.ovpn$|"
+    r"^service\.json$|^auth\.json$|^\.netrc$|^\.npmrc$|"
+    r"^\.pypirc$|^\.dockercfg$|^kubeconfig$|^wallet\.dat$|"
+    r"^(access_)?token\.json$)",
     _re.I)
 _SECRET_LINE = _re.compile(
-    r"(?i)(api[_-]?key|token|password|passwd|secret|authorization)"
+    r"(?i)(api[_-]?key|apikey|token|password|passwd|secret|"
+    r"private[_-]?key|cookie|session[_-]?id)"
     r"([\"']?\s*[:=]\s*[\"']?)(\S+?)((?=[\"',\s])|$)")
+# أشكال سرّية لا يلتقطها سطر مفتاح=قيمة: كشفتها مراجعة المخرجات
+# (Authorization: Bearer كان يحذف كلمة Bearer ويُبقي التوكن).
+_SECRET_SHAPES = [
+    _re.compile(r"(?i)(authorization\s*:\s*(?:bearer|basic)\s+)\S+"),
+    _re.compile(r"(?i)((?:set-)?cookie\s*:\s*).+"),
+    _re.compile(r"(://[^/\s:@]+:)[^@\s/]+(@)"),
+    _re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?"
+                r"-----END [A-Z ]*PRIVATE KEY-----", _re.S),
+    _re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    _re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    _re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    _re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    _re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
+                r"\.[A-Za-z0-9_-]{10,}\b"),
+]
 
 
 def github_url_variants(url):
@@ -241,7 +275,9 @@ def _walk_repo(root, max_files=4000):
     root = _Path(root).expanduser()
     if not root.is_dir():
         raise ValueError("مجلد مشروع غير موجود: %s" % root)
-    files, skipped = [], {"secret": 0, "binary": 0, "large": 0}
+    files = []
+    skipped = {"secret": 0, "binary": 0, "large": 0,
+               "generated": 0, "symlink": 0}
     for dirpath, dirnames, filenames in _os.walk(root):
         dirnames[:] = sorted(d for d in dirnames
                              if d not in _SKIP_DIRS
@@ -249,8 +285,15 @@ def _walk_repo(root, max_files=4000):
         for name in sorted(filenames):
             path = _Path(dirpath) / name
             rel = str(path.relative_to(root))
+            if path.is_symlink():
+                # رابط رمزي قد يهرب خارج جذر المشروع إلى سرّ
+                skipped["symlink"] += 1
+                continue
             if _SECRET_NAME.search(name):
                 skipped["secret"] += 1
+                continue
+            if name.lower() in _GENERATED_NAME:
+                skipped["generated"] += 1
                 continue
             if path.suffix.lower() in _BINARY_EXT:
                 skipped["binary"] += 1
@@ -264,53 +307,141 @@ def _walk_repo(root, max_files=4000):
                 continue
             files.append((rel, path, size))
             if len(files) >= max_files:
-                return root, files, skipped
-    return root, files, skipped
+                # اقتطاع صامت كشفته مخرجات studio/voicestudio
+                # (4000 بالضبط): يُعلن ولا يُقدَّم كمشروع كامل
+                return root, files, skipped, True
+    return root, files, skipped, False
 
 
-def _read_redacted(path):
+def _redact(text):
+    """تنقيح بلا قيم: يرجع (النص، عدد ما حُذف) للتدقيق فقط."""
+    count = 0
+    for shape in _SECRET_SHAPES:
+        text, n = shape.subn(
+            lambda m: (m.group(1) if m.lastindex else "")
+            + "[محذوف]"
+            + (m.group(2) if (m.lastindex or 0) >= 2 else ""), text)
+        count += n
+    text, n = _SECRET_LINE.subn(r"\1\2[محذوف]", text)
+    return text, count + n
+
+
+def _read_redacted(path, *, count=False):
     try:
         text = path.read_text(encoding="utf-8", errors="strict")
     except (OSError, UnicodeDecodeError):
-        return None
-    return _SECRET_LINE.sub(r"\1\2[محذوف]", text)
+        return (None, 0) if count else None
+    text, n = _redact(text)
+    return (text, n) if count else text
+
+
+_MANIFESTS = {"package.json", "pyproject.toml", "cargo.toml",
+              "requirements.txt", "makefile", "dockerfile",
+              "build.gradle", "build.gradle.kts", "pom.xml",
+              "go.mod", "composer.json", "gemfile", "setup.py"}
+_ENTRY_STEMS = {"main", "app", "index", "cli", "studio",
+                "__main__", "server", "manage"}
+
+
+def _digest_priority(item):
+    """أولوية محتوى digest: توثيق/بيانات/مداخل قبل الأبجدي.
+
+    مخرجات 18 ديسمبر: الترتيب الأبجدي أعطى studio ملفًا
+    واحدًا مقتطعًا وOmniRoute سبعة — غير ممثّل للمشروع.
+    """
+    rel, path, size = item
+    name = path.name.lower()
+    parts = rel.lower().split("/")
+    if len(parts) == 1 and name.startswith("readme"):
+        rank = 0
+    elif name in _MANIFESTS:
+        rank = 1
+    elif path.stem.lower() in _ENTRY_STEMS:
+        rank = 2
+    elif "test" in parts[0] or name.startswith("test_"):
+        rank = 5
+    elif path.suffix.lower() in (".py", ".ts", ".tsx", ".js",
+                                 ".jsx", ".mjs", ".kt", ".java",
+                                 ".sh", ".rs", ".go"):
+        rank = 3
+    elif path.suffix.lower() == ".md":
+        rank = 4
+    else:
+        rank = 6
+    return (rank, len(parts), size, rel)
 
 
 def repo_digest(root, max_chars=120000):
-    """gitingest محلي: شجرة + نص الملفات في نص واحد، بلا أسرار."""
+    """gitingest محلي: شجرة ملخصة + محتوى ذو أولوية، بلا أسرار.
+
+    السقف صارم: النص كله <= max_chars حتى لو الشجرة وحدها
+    أكبر منه (مخرج studio كان 336 ألفًا عند سقف 120 ألفًا).
+    """
     if isinstance(max_chars, bool) or not isinstance(max_chars, int) \
             or max_chars < 1000:
         raise ValueError("max_chars رقم صحيح >= 1000")
-    root, files, skipped = _walk_repo(root)
-    out = ["# Digest محلي: %s" % root.name,
-           "ملفات: %d | متخطاة: %s" % (len(files), skipped), "",
-           "## الشجرة"]
-    out += ["- %s (%dB)" % (rel, size) for rel, _, size in files]
-    out.append("\n## المحتوى")
-    used = sum(len(x) for x in out)
-    included = 0
-    for rel, path, _ in files:
-        text = _read_redacted(path)
+    root, files, skipped, walk_truncated = _walk_repo(root)
+    ordered = sorted(files, key=_digest_priority)
+    tops = {}
+    for rel, _, _ in files:
+        top = rel.split("/")[0] if "/" in rel else "(جذر)"
+        tops[top] = tops.get(top, 0) + 1
+    header = ["# Digest محلي: %s" % root.name,
+              "ملفات: %d | متخطاة: %s | مسح مقتطع: %s"
+              % (len(files), skipped, walk_truncated), "",
+              "## الشجرة (ملخص)",
+              "مجلدات عليا: %s" % dict(
+                  sorted(tops.items(), key=lambda x: -x[1])[:15])]
+    tree_budget = max(400, max_chars // 5)
+    used = sum(len(x) + 1 for x in header)
+    shown = 0
+    for rel, _, size in ordered:
+        line = "- %s (%dB)" % (rel, size)
+        if used + len(line) + 1 > tree_budget:
+            break
+        header.append(line)
+        used += len(line) + 1
+        shown += 1
+    if shown < len(files):
+        header.append("- … و%d ملفًا آخر في الشجرة"
+                      % (len(files) - shown))
+    header.append("\n## المحتوى (بأولوية)")
+    out = header
+    used = sum(len(x) + 1 for x in out)
+    per_file = max(1000, max_chars // 10)
+    included = truncated_files = redactions = 0
+    for rel, path, _ in ordered:
+        text, n = _read_redacted(path, count=True)
         if text is None:
             continue
-        chunk = "\n### %s\n%s" % (rel, text)
-        if used + len(chunk) > max_chars:
-            chunk = chunk[:max(0, max_chars - used)] + "\n[مقتطع عند السقف]"
-            out.append(chunk)
-            included += 1
+        redactions += n
+        room = max_chars - used
+        if room < 200:
             break
+        chunk = "\n### %s\n%s" % (rel, text)
+        limit = min(per_file, room)
+        if len(chunk) > limit:
+            marker = "\n[مقتطع: ملف أطول من حصته]"
+            chunk = chunk[:max(0, limit - len(marker))] + marker
+            truncated_files += 1
         out.append(chunk)
-        used += len(chunk)
+        used += len(chunk) + 1
         included += 1
+    text = "\n".join(out)[:max_chars]
     return {"project": root.name, "files": len(files),
-            "included": included, "skipped": skipped,
-            "chars": sum(len(x) for x in out),
-            "text": "\n".join(out)}
+            "included": included,
+            "omitted": len(files) - included,
+            "truncated_files": truncated_files,
+            "tree_shown": shown,
+            "walk_truncated": walk_truncated,
+            "redactions": redactions,
+            "skipped": skipped, "chars": len(text),
+            "text": text}
 
 
 def repo_diagram(root):
     """gitdiagram محلي: Mermaid من المجلدات واستيرادات بايثون."""
-    root, files, skipped = _walk_repo(root)
+    root, files, skipped, walk_truncated = _walk_repo(root)
     tops = {}
     modules = {}
     for rel, path, _ in files:
@@ -360,13 +491,17 @@ def repo_diagram(root):
     for src, dst in sorted(edges):
         lines.append("  %s -.-> %s" % (nid(src), nid(dst)))
     return {"project": root.name, "files": len(files),
+            "walk_truncated": walk_truncated,
             "top_dirs": tops, "import_edges": sorted(edges),
             "mermaid": "\n".join(lines)}
 
 
 def repo_docs(root, query=None, limit=30):
     """deepwiki محلي: فهرس عناوين/دوال وبحث بالكلمات، بلا نموذج خارجي."""
-    root, files, skipped = _walk_repo(root)
+    if isinstance(limit, bool) or not isinstance(limit, int) \
+            or limit < 1:
+        raise ValueError("limit رقم صحيح >= 1")
+    root, files, skipped, walk_truncated = _walk_repo(root)
     index = []
     for rel, path, _ in files:
         if path.suffix.lower() not in (".md", ".py", ".kt", ".java",
@@ -388,19 +523,27 @@ def repo_docs(root, query=None, limit=30):
     hits = []
     if query:
         terms = [t for t in _re.split(r"\s+", str(query).lower()) if t]
+        scored = []
         for e in index:
-            hay = (e["file"] + " " + e["title"]).lower()
+            title = e["title"].lower()
+            hay = (e["file"] + " " + title).lower()
             if all(t in hay for t in terms):
-                hits.append(e)
-        hits = hits[:limit]
+                # ترتيب: عنوان مطابق > عنوان يحوي > اسم ملف فقط
+                score = sum(3 if t == title else
+                            2 if t in title else 1 for t in terms)
+                scored.append((-score, e["file"], e["line"], e))
+        hits = [e for *_, e in sorted(scored)][:limit]
     return {"project": root.name, "index_entries": len(index),
-            "index": index[:500], "query": query, "hits": hits,
+            "index": index[:500],
+            "index_truncated": len(index) > 500,
+            "walk_truncated": walk_truncated,
+            "query": query, "hits": hits,
             "note": "بحث محلي في الفهرس فقط؛ لا إجابة مولّدة بلا مصدر"}
 
 
 def repo_reverse_prompt(root):
     """gitreverse محلي: برومبت بناء مشابه من الصفر من البنية فقط."""
-    root, files, skipped = _walk_repo(root)
+    root, files, skipped, walk_truncated = _walk_repo(root)
     diagram = repo_diagram(root)
     # عناوين README تُقرأ مباشرة: فهرس docs مقتطع عند 500
     # مدخل، وفي مشروع كبير قد يمتلئ قبل الوصول إلى README.
@@ -414,6 +557,14 @@ def repo_reverse_prompt(root):
     exts = {}
     for rel, path, _ in files:
         exts[path.suffix or "(بلا)"] = exts.get(path.suffix or "(بلا)", 0) + 1
+    manifests = sorted({rel for rel, path, _ in files
+                        if path.name.lower() in _MANIFESTS})[:10]
+    entrypoints = sorted(
+        {rel for rel, path, _ in files
+         if path.stem.lower() in _ENTRY_STEMS})[:10]
+    has_tests = any("test" in rel.lower().split("/")[0]
+                    or path.name.lower().startswith("test_")
+                    for rel, path, _ in files)
     prompt = "\n".join([
         "ابنِ من الصفر مشروعًا مشابهًا في الغرض لمشروع «%s» "
         "دون نسخ أي كود أو نص أو أصل منه." % root.name,
@@ -421,16 +572,24 @@ def repo_reverse_prompt(root):
         "أنواع الملفات: %s" % dict(sorted(exts.items(),
                                           key=lambda x: -x[1])[:8]),
         "عناوين توثيق مرصودة: %s" % (headings or "لا README"),
+        "بيانات بناء مرصودة: %s" % (manifests or "لا شيء"),
+        "نقاط دخول مرصودة: %s" % (entrypoints or "لا شيء"),
+        "اختبارات مرصودة: %s" % ("نعم" if has_tests else "لا"),
         "المطلوب: خطة وحدات، واجهات، اختبارات، وحدود أمان؛ "
         "أنماط عامة فقط، ترخيص واضح، ولا تشغيل خارجي ولا كوكيز.",
     ])
     return {"project": root.name, "files": len(files),
-            "prompt": prompt}
+            "walk_truncated": walk_truncated,
+            "manifests": manifests, "entrypoints": entrypoints,
+            "has_tests": has_tests, "prompt": prompt}
 
 
 def repo_browse(root, query=None, limit=50):
     """github1s محلي قراءة فقط: شجرة وبحث اسم/محتوى بلا تحرير."""
-    root, files, skipped = _walk_repo(root)
+    if isinstance(limit, bool) or not isinstance(limit, int) \
+            or limit < 1:
+        raise ValueError("limit رقم صحيح >= 1")
+    root, files, skipped, walk_truncated = _walk_repo(root)
     tree = [{"path": rel, "bytes": size} for rel, _, size in files]
     hits = []
     if query:
@@ -448,7 +607,9 @@ def repo_browse(root, query=None, limit=50):
             if len(hits) >= limit:
                 break
     return {"project": root.name, "files": len(files),
-            "tree": tree[:1000], "query": query,
+            "tree": tree[:1000],
+            "tree_truncated": len(tree) > 1000,
+            "walk_truncated": walk_truncated, "query": query,
             "hits": hits[:limit], "read_only": True,
             "note": "تصفح محلي؛ التحرير والكوميت بأدواتنا المحلية فقط"}
 

@@ -137,6 +137,68 @@ class TestRscodeKit(unittest.TestCase):
             self.assertIn("مشروع تجريبي",
                           rk.repo_reverse_prompt(d)["prompt"])
 
+    def test_digest_cap_priority_and_redaction_shapes(self):
+        # دروس مخرجات 18 ديسمبر: سقف صارم، أولوية ممثّلة،
+        # وأشكال أسرار لا يلتقطها مفتاح=قيمة وحده
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "aaa"))
+            os.makedirs(os.path.join(d, "lib"))
+            pathlib.Path(d, "README.md").write_text(
+                "# دليل المشروع\n", encoding="utf-8")
+            pathlib.Path(d, "package.json").write_text(
+                '{"name": "x"}\n', encoding="utf-8")
+            pathlib.Path(d, "package-lock.json").write_text(
+                "x" * 5000, encoding="utf-8")
+            pathlib.Path(d, "aaa", "big.py").write_text(
+                "# حشو\n" + "y = 1\n" * 3000, encoding="utf-8")
+            bearer = "BEARER_" + "SHOULD_NOT_LEAK"
+            cookie = "COOKIE_" + "SHOULD_NOT_LEAK"
+            urlpw = "URLPW_" + "SHOULD_NOT_LEAK"
+            gh = "ghp_" + "A" * 30
+            pathlib.Path(d, "lib", "core.py").write_text(
+                "Authorization: Bearer " + bearer + "\n"
+                "Cookie: session=" + cookie + "\n"
+                "u = 'https://user:" + urlpw + "@example.com/x'\n"
+                "t = '" + gh + "'\n"
+                "def run_story():\n    return 1\n",
+                encoding="utf-8")
+            pathlib.Path(d, "id_ed25519").write_text(
+                "KEY_" + "SHOULD_NOT_LEAK\n", encoding="utf-8")
+            try:
+                os.symlink(os.path.join(d, "id_ed25519"),
+                           os.path.join(d, "notes.txt"))
+            except OSError:
+                pass
+            digest = rk.repo_digest(d, max_chars=4000)
+            self.assertLessEqual(digest["chars"], 4000)
+            self.assertLessEqual(len(digest["text"]), 4000)
+            for fake in (bearer, cookie, urlpw, gh,
+                         "KEY_" + "SHOULD_NOT_LEAK"):
+                self.assertNotIn(fake, digest["text"])
+            self.assertGreaterEqual(digest["redactions"], 4)
+            self.assertEqual(digest["skipped"]["generated"], 1)
+            self.assertEqual(digest["skipped"]["secret"], 1)
+            # الأولوية: README وpackage.json قبل حشو aaa الأبجدي
+            self.assertLess(digest["text"].index("دليل المشروع"),
+                            digest["text"].index("حشو")
+                            if "حشو" in digest["text"] else 10 ** 9)
+            self.assertIn("package.json", digest["text"])
+            self.assertGreaterEqual(digest["included"], 3)
+            self.assertIn("omitted", digest)
+            self.assertFalse(digest["walk_truncated"])
+            docs = rk.repo_docs(d, query="run_story")
+            self.assertFalse(docs["index_truncated"])
+            browse = rk.repo_browse(d, query="core")
+            self.assertFalse(browse["tree_truncated"])
+            rev = rk.repo_reverse_prompt(d)
+            self.assertIn("package.json", rev["manifests"])
+            with self.assertRaises(ValueError):
+                rk.repo_docs(d, limit=0)
+            with self.assertRaises(ValueError):
+                rk.repo_browse(d, limit=True)
+
+
 import pathlib
 
 if __name__ == "__main__":
