@@ -1074,9 +1074,11 @@ def video_improvement_audit(segments, captions=None, scenes=None,
     holds = [s["duration_s"] for s in shots]
     # الحركة قد تُسجَّل effect/animation/camera لا motion فقط —
     # فحص مفتاح واحد كان يمرّر kenburns مسجلًا كـeffect.
+    # Seedance معتمدة في الخط اليومي (2026-12-18) داخل
+    # الكريدت المجاني؛ kenburns/بارالاكس/تحريك محلي ممنوع.
     _still_values = ("still", "none", "", "static", "cut",
                      "hard-cut", "hard_cut", "ثابت", "بدون",
-                     "قطع", "false", "0")
+                     "قطع", "false", "0", "seedance")
     motion = []
     for shot in shots:
         for key in ("motion", "effect", "animation", "camera"):
@@ -1119,8 +1121,8 @@ def video_improvement_audit(segments, captions=None, scenes=None,
         warn("static-hold",
              "أطول ثبات صورة %.2fث و%d خانة فوق 5ث"
              % (visual["longest_hold_s"], visual["holds_over_5s"]),
-             "قصّ ثابت عند حدود العبارات بصور/قصّات ثابتة مختلفة؛ "
-             "بلا زوم أو بان أو بارالاكس أو تحريك أشخاص")
+             "قصّ عند حدود العبارات بصور مختلفة أو مقطع Seedance؛ "
+             "بلا زوم/بان/بارالاكس محلي")
     if visual["repeated_slots"]:
         warn("image-reuse",
              "%d خانة مكررة من %d صورة فريدة"
@@ -1128,7 +1130,7 @@ def video_improvement_audit(segments, captions=None, scenes=None,
              "ولّد/اختر صورة ثابتة مميزة لكل خانة قدر الإمكان")
     if motion:
         warn("motion-forbidden", "حركة مسجلة: %s" % ", ".join(motion),
-             "أعد الريندر بصور ثابتة وقصّات صلبة فقط",
+             "أعد الريندر بصور ثابتة أو حركة Seedance المعتمدة فقط",
              severity="error")
     if scene_overlaps:
         warn("scene-overlap", "%d تداخل خانات مشاهد" % scene_overlaps,

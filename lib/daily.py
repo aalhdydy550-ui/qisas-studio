@@ -1263,13 +1263,62 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
         print("خطة Fouda لم تُجتز — لا نشر: %s"
               % "؛ ".join(_fouda.get("errors") or []))
         return 1, result
-    # إلغاء موضوع التحرك (قرار المستخدم 2026-12-17
-    # «الغي موضوع التحرك»): صور ثابتة في الخط اليومي —
-    # لا حركة كاميرا ولا بارالاكس ولا تحريك أشخاص.
-    result["steps"]["scene_motion"] = {
-        "mode": "still",
-        "detail_ar": "صور ثابتة — التحرك ملغي بقرار المستخدم"}
+    # حركة Seedance معتمدة (قرار المستخدم 2026-12-18
+    # «الحركة حلوة» واعتمادها في الخط اليومي، ينسخ إلغاء
+    # 2026-12-17): داخل الكريدت المجاني المشروع فقط
+    # (~120/يوم)، ورجوع تلقائي للصور الثابتة عند نفاد
+    # الكريدت أو فشل التوليد أو غياب المقطع — النشر لا
+    # يتوقف. kenburns/بارالاكس المحلي يبقى ممنوعًا.
+    try:
+        from lib import seedance_motion as _sm
+        _paths = cfg.get("paths") if isinstance(cfg, dict) else None
+        _ledger = (_paths.get("motion_ledger")
+                   if isinstance(_paths, dict) else None)
+        result["steps"]["scene_motion"] = _sm.plan_daily_motion(
+            cfg=cfg, clip_path=plan.get("motion_clip"),
+            generation_error=plan.get("motion_error"),
+            ledger_path=(os.path.expanduser(_ledger)
+                         if _ledger else None))
+    except Exception as e:  # الحركة لا تعطّل النشر أبدًا
+        result["steps"]["scene_motion"] = {
+            "mode": "still", "fallback": True,
+            "reason": "motion_plan_error",
+            "detail_ar": "صور ثابتة — تعذّرت خطة الحركة (%s) "
+                         "والرجوع تلقائي" % e}
     print("   %s" % result["steps"]["scene_motion"]["detail_ar"])
+    # نظام الحركة المجاني المشروع (2026-12-18): Flow أولًا
+    # لخط الربح، Dreamina تجربة لشروطه غير التجارية، HF Wan
+    # احتياطي، محلي عند GPU — الملتوي مرفوض بالاسم، والرجوع
+    # ثابت عند أي فشل فلا يتعطل النشر.
+    try:
+        from lib import free_motion as _fm
+        result["steps"]["free_motion"] = _fm.plan_free_motion(
+            cfg=cfg, clips_needed=3)
+    except Exception as e:
+        result["steps"]["free_motion"] = {
+            "mode": "still", "fallback": True, "paid": False,
+            "reason": "free_motion_plan_error",
+            "detail_ar": "صور ثابتة — تعذّرت خطة الحركة "
+                         "المجانية (%s) والرجوع تلقائي" % e}
+    print("   %s" % result["steps"]["free_motion"]["detail_ar"])
+    # أنماط بوت زكا المشروعة من الصفر (2026-12-18): ذاكرة
+    # أسلوب محلية من نص اليوم، بحث عميق باستشهاد، إدارة
+    # مجموعة بتأكيد، نقاط ضد الإساءة — «بلا قيود» وحصد
+    # نقاط الإحالة/الاشتراك والتسجيل بالنيابة مرفوضة،
+    # وفشلها لا يعطّل النشر.
+    try:
+        from lib import zaka_patterns as _zp
+        result["steps"]["zaka_patterns"] = _zp.plan_zaka_patterns(
+            cfg=cfg, texts=[plan.get("caption"),
+                            plan.get("hook"),
+                            plan.get("first_comment")])
+    except Exception as e:
+        result["steps"]["zaka_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "zaka_patterns_error",
+            "detail_ar": "تعذّرت أنماط زكا (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s" % result["steps"]["zaka_patterns"]["detail_ar"])
     # أنماط النمو في الفيديو اليومي (2026-12-17): قاموس
     # نطق على نص السرد، وسم قمع كتب/مدونة، سجل أنواع
     # جمل الافتتاح لربط الاحتفاظ لاحقًا، وبنك أسئلة فارغ
@@ -1338,7 +1387,9 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                 _segs, captions=_segs,
                 scenes=[{"start": s.get("start"),
                          "end": s.get("end"),
-                         "motion": "still"} for s in _segs],
+                         "motion": (result["steps"]["scene_motion"]
+                                    .get("mode") or "still")}
+                         for s in _segs],
                 probe=_probe,
                 voice=_voice,
                 caption_text=_caption_all)}
