@@ -379,7 +379,11 @@ DEFAULTS = {
     "headless": {"root": None, "editor": None},
     "openreel": {"root": None, "render": None},
     "video": {"width": 720, "height": 1280, "fps": 30,
-              "codec": "h264", "crf": 20, "image_clip_seconds": 5},
+              "codec": "h264", "crf": 20, "image_clip_seconds": 5,
+              # المظهر الموحد المعتمد 2026-12-18 «احسن»:
+              # درجة Match Look على كل فيديو إنتاج افتراضيًا؛
+              # إيقافه grade: null أو --grade none.
+              "grade": "match"},
     "paths": {"workspace": "~/workspace",
               "videos_dir": "~/workspace/videos",
               # ج5 — 2026-12-07: مسارات مشتقة من جذر النسخة
@@ -1457,6 +1461,17 @@ def _choose_opening_hook(title, story_text=None):
     return hook, score
 
 
+def _resolve_grade(cfg, grade):
+    """درجة الإنتاج الفعلية: صريحة إن مُرّرت، وإلا video.grade
+    من الإعدادات (الافتراضي match — المظهر الموحد المعتمد
+    2026-12-18 «احسن»). "none"/"" تعني بلا تدرج صراحة."""
+    if grade is None:
+        grade = (cfg.get("video") or {}).get("grade")
+    if grade in ("", "none"):
+        return None
+    return grade
+
+
 def cmd_assemble(cfg, run_dir, title, out_path, watermark_on=True,
                  cards_dir=None, grade=None, sfx_events=(),
                  overlays=(), assets_dir=None, no_title=False):
@@ -1504,8 +1519,7 @@ def cmd_assemble(cfg, run_dir, title, out_path, watermark_on=True,
         log_path)
     print("صُدّر الفيديو: %s (%.0f ثانية تصدير)"
           % (out, time.time() - t0))
-    if grade:
-        out = _apply_grade(out, grade)
+    out = _apply_grade(out, grade, cfg)
     out = _finish_video(out, watermark_on, cards_dir)
     if sfx_events or overlays:
         # أصول اختيارية (مؤثرات/طبقات) في المكان نفسه —
@@ -1682,7 +1696,7 @@ def cmd_assemble_headless(cfg, run_dir, title, out_path,
     print("صُدّر الفيديو عبر headless-editor: %s (%.0f ثانية ريندر، "
           "%.1f ميجا)" % (result["output"], result["seconds"],
                           result["size_bytes"] / (1024 * 1024)))
-    out = _apply_grade(result["output"], grade) if grade else result["output"]
+    out = _apply_grade(result["output"], grade, cfg)
     out = _finish_video(out, watermark_on, cards_dir)
     _write_assemble_manifest(cfg, run_dir, title, out, "headless")
     return out, result["seconds"]
@@ -1748,10 +1762,7 @@ def cmd_assemble_mlt(cfg, run_dir, title, out_path,
     print("صُدّر الفيديو عبر MLT/melt: %s (%.0f ثانية ريندر، %.1f ميجا)"
           % (result["output"], result["seconds"],
              result["size_bytes"] / (1024 * 1024)))
-    if grade:
-        out = _apply_grade(result["output"], grade)
-    else:
-        out = result["output"]
+    out = _apply_grade(result["output"], grade, cfg)
     out = _finish_video(out, watermark_on, cards_dir)
     _write_assemble_manifest(cfg, run_dir, burn_title, out, "mlt",
                              hook_score=hook_score,
@@ -1761,12 +1772,17 @@ def cmd_assemble_mlt(cfg, run_dir, title, out_path,
     return out, result["seconds"]
 
 
-def _apply_grade(out_path, grade):
+def _apply_grade(out_path, grade, cfg=None):
     """طبّق preset لونيًا بعد الريندر وقبل الشعار (الشعار لا يُدرَّج).
 
-    يُستدعى من كل خلفيات التجميع عند تمرير --grade؛ بلا grade
-    يُعاد المسار كما هو.
+    الدرجة تُحلّ بـ_resolve_grade: صريحة أو video.grade من
+    الإعدادات (الافتراضي match — المظهر الموحد المعتمد
+    2026-12-18 «احسن»)؛ "none" تعني بلا تدرج.
+    بلا درجة محلولة يُعاد المسار كما هو.
     """
+    grade = _resolve_grade(cfg or {}, grade)
+    if not grade:
+        return out_path
     result = lut_grade_lib.apply_lut(out_path, grade)
     print(lut_grade_lib.format_report(result))
     return result["output"]
@@ -1802,7 +1818,7 @@ def cmd_assemble_openreel(cfg, run_dir, title, out_path,
     print("صُدّر الفيديو عبر OpenReel: %s (%.0f ثانية ريندر، %.1f ميجا)"
           % (result["output"], result["seconds"],
              result["size_bytes"] / (1024 * 1024)))
-    out = _apply_grade(result["output"], grade) if grade else result["output"]
+    out = _apply_grade(result["output"], grade, cfg)
     out = _finish_video(out, watermark_on, cards_dir)
     _write_assemble_manifest(cfg, run_dir, title, out, "openreel")
     return out, result["seconds"]
@@ -13821,9 +13837,10 @@ def main():
                    choices=["concat", "headless", "mlt", "openreel"],
                    help="خلفية التجميع: concat (افتراضي) أو headless أو mlt "
                         "أو openreel (أبطأ ~3× بلا GPU)")
-    p.add_argument("--grade", choices=sorted(lut_grade_lib.PRESETS),
-                   help="تدرج لوني بعد الريندر وقبل الشعار: warm/vivid/"
-                        "cinematic/soft")
+    p.add_argument("--grade",
+                   choices=sorted(lut_grade_lib.PRESETS) + ["none"],
+                   help="تدرج لوني بعد الريندر وقبل الشعار (الافتراضي "
+                        "match من الإعدادات؛ none للإيقاف)")
     p.add_argument("--no-watermark", action="store_true",
                    help="تخطَّ شعار الصفحة (الشعار تلقائي افتراضيًا)")
     p.add_argument("--no-title", action="store_true",
@@ -13941,9 +13958,10 @@ def main():
                    choices=["concat", "headless", "mlt", "openreel"],
                    help="خلفية التجميع: concat (افتراضي) أو headless أو mlt "
                         "أو openreel (أبطأ ~3× بلا GPU)")
-    p.add_argument("--grade", choices=sorted(lut_grade_lib.PRESETS),
-                   help="تدرج لوني بعد الريندر وقبل الشعار: warm/vivid/"
-                        "cinematic/soft")
+    p.add_argument("--grade",
+                   choices=sorted(lut_grade_lib.PRESETS) + ["none"],
+                   help="تدرج لوني بعد الريندر وقبل الشعار (الافتراضي "
+                        "match من الإعدادات؛ none للإيقاف)")
     p.add_argument("--no-watermark", action="store_true",
                    help="تخطَّ شعار الصفحة (الشعار تلقائي افتراضيًا)")
     p.add_argument("--cards-dir",
@@ -14685,10 +14703,11 @@ def main():
                    default="concat",
                    help="خلفية التجميع عند الإنتاج (الافتراضي Concat) — "
                    "openreel: الوضع التلقائي لـOpenReel")
-    p.add_argument("--grade", choices=("warm", "vivid", "cinematic",
-                                       "soft"),
+    p.add_argument("--grade", choices=("match", "warm", "vivid",
+                                       "cinematic", "soft", "none"),
                    default=None,
-                   help="تدرج لوني LUT بعد الريندر وقبل الشعار")
+                   help="تدرج لوني بعد الريندر وقبل الشعار (الافتراضي "
+                        "match من الإعدادات؛ none للإيقاف)")
     p.add_argument("--ai", dest="use_ai", action="store_true",
                    default=None,
                    help="ولّد هوك وكابشن اليوم عبر studio-ai "
