@@ -6,16 +6,41 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: mirror-codeberg
+  cancel-in-progress: false
 jobs:
   mirror:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Push mirror to Codeberg
+      - name: Push mirror to Codeberg (retry transient failures)
         env:
           CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
         run: |
           git remote add codeberg "https://aalhdydy550:${CODEBERG_TOKEN}@codeberg.org/aalhdydy550/qisas-studio.git"
-          git push codeberg main --force
+          attempt=1
+          delay=15
+          while true; do
+            if git push codeberg main --force; then
+              break
+            fi
+            if [ "$attempt" -ge 4 ]; then
+              echo "::error::Codeberg mirror push failed after $attempt attempts"
+              exit 1
+            fi
+            echo "Mirror push attempt $attempt failed; retrying in ${delay}s"
+            sleep "$delay"
+            attempt=$((attempt + 1))
+            delay=$((delay * 2))
+          done
+          remote_head="$(git ls-remote codeberg refs/heads/main | cut -f1)"
+          echo "Codeberg main: $remote_head"
+          echo "GitHub  main: $GITHUB_SHA"
+          if [ "$remote_head" != "$GITHUB_SHA" ]; then
+            echo "::error::Codeberg mirror head does not match GitHub main"
+            exit 1
+          fi
