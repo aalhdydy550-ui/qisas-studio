@@ -32,10 +32,22 @@ LUT_DIR = os.path.join(
 
 # الاسم → الوصف العربي (يُعرض في --help و--list-presets).
 PRESETS = {
+    "match": "مظهر موحد معتمد 2026-12-18 «احسن» — درجة تجربة أدوات الـ24 على كل المشاهد",
     "warm": "دافئ ذهبي — هوية الصفحة: أحمر مرتفع وأزرق منخفض قليلًا",
     "vivid": "زاهٍ — تشبّع أعلى للألوان",
     "cinematic": "سينمائي — تباين منحنى S وتشبّع أقل قليلًا",
     "soft": "هادئ — ظلال مرفوعة وتباين مخفَّف",
+}
+
+# المظهر الموحد المعتمد (Match Look، حكم المستخدم «احسن»
+# 2026-12-18 على فيديو تجريبي أدوات الـ24): فلتر ffmpeg
+# حرفيًا كما في التجربة، يُطبَّق على الفيديو كله فتتوحد
+# درجة كل المشاهد. افتراضي الإنتاج اليومي (video.grade في
+# الإعدادات)؛ إيقافه --grade none أو grade: null.
+DEFAULT_GRADE = "match"
+FILTER_PRESETS = {
+    "match": ("eq=contrast=1.05:saturation=1.08,"
+              "colorbalance=rs=.03:gs=.01:bs=-.03"),
 }
 
 # المواصفة الرقمية لكل preset: scale/lift قبل الكسب، وكسب لكل
@@ -122,7 +134,7 @@ def generate_lut(preset, path=None):
 def ensure_presets():
     """ولّد أي ملفات .cube مفقودة. يرجع قائمة المسارات المولَّدة."""
     created = []
-    for preset in sorted(PRESETS):
+    for preset in sorted(LUT_SPECS):
         path = lut_path(preset)
         if not os.path.isfile(path):
             created.append(generate_lut(preset, path))
@@ -133,8 +145,11 @@ def list_presets():
     """قائمة الـpresets مع الوصف وحالة الملف."""
     ensure_presets()
     return [{"name": name, "description": PRESETS[name],
-             "file": lut_path(name),
-             "exists": os.path.isfile(lut_path(name))}
+             "file": (None if name in FILTER_PRESETS
+                      else lut_path(name)),
+             "filter": FILTER_PRESETS.get(name),
+             "exists": (name in FILTER_PRESETS
+                        or os.path.isfile(lut_path(name)))}
             for name in sorted(PRESETS)]
 
 
@@ -165,7 +180,8 @@ def apply_lut(video_path, preset, out_path=None, crf=20):
     if not os.path.isfile(video_path):
         raise LutError("ملف الفيديو غير موجود: %s" % video_path)
     ensure_presets()
-    lut_file = lut_path(preset)
+    lut_file = (None if preset in FILTER_PRESETS
+                else lut_path(preset))
     try:
         info = check_lib.probe(video_path)
     except check_lib.CheckError as e:
@@ -177,8 +193,10 @@ def apply_lut(video_path, preset, out_path=None, crf=20):
         raise LutError("مسار الإخراج هو نفسه ملف الفيديو — حدد --out مختلفًا")
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     tmp_out = out_path + ".tmp.mp4"
+    vf = (FILTER_PRESETS[preset] if preset in FILTER_PRESETS
+          else "lut3d=file=%s" % _escape_filter_path(lut_file))
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", video_path,
-           "-vf", "lut3d=file=%s" % _escape_filter_path(lut_file),
+           "-vf", vf,
            "-c:v", "libx264", "-crf", str(crf), "-pix_fmt", "yuv420p",
            "-c:a", "copy", "-movflags", "+faststart",
            "-t", "%.3f" % duration, tmp_out]
@@ -201,6 +219,7 @@ def apply_lut(video_path, preset, out_path=None, crf=20):
         raise LutError("تعذر قراءة الفيديو المدرَّج: %s" % e)
     return {"path": video_path, "output": out_path, "preset": preset,
             "lut_file": lut_file,
+            "filter": FILTER_PRESETS.get(preset),
             "duration_before": round(duration, 3),
             "duration_after": round(after_info["duration"], 3),
             "changed": True}
@@ -211,9 +230,11 @@ def format_report(result):
     return (
         "تدرج لوني (%s — %s): %s\n"
         "المدة: %.3f ث ← %.3f ث\n"
-        "ملف LUT: %s\n"
+        "%s: %s\n"
         "الناتج: %s\n"
         % (result["preset"], PRESETS[result["preset"]],
            result["path"], result["duration_before"],
-           result["duration_after"], result["lut_file"],
+           result["duration_after"],
+           "فلتر" if result.get("filter") else "ملف LUT",
+           result.get("filter") or result["lut_file"],
            result["output"]))

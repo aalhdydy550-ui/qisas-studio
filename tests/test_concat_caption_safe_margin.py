@@ -94,10 +94,15 @@ class TestCaptionOffsetFormula(unittest.TestCase):
             # هامش ≥5% دائمًا (حد فحص المنطقة الآمنة).
             self.assertGreaterEqual(1.0 - bottom, 0.05)
 
-    def test_short_captions_keep_legacy_offset(self):
-        self.assertEqual(concat_mcp.caption_offset_y(1), 0.35)
-        self.assertEqual(concat_mcp.caption_offset_y(2), 0.35)
-        self.assertLess(concat_mcp.caption_offset_y(5), 0.35)
+    def test_adopted_safe_zone_offset_all_lines(self):
+        # معتمد 2026-12-18 «احسن»: حافة سفلى 85.16% لكل
+        # عدد أسطر (هامش 190px عند 1280).
+        self.assertAlmostEqual(
+            concat_mcp.CAPTION_SAFE_BOTTOM_FRACTION,
+            1.0 - 190.0 / 1280.0)
+        self.assertEqual(concat_mcp.caption_offset_y(1), 0.3245)
+        self.assertEqual(concat_mcp.caption_offset_y(2), 0.2975)
+        self.assertEqual(concat_mcp.caption_offset_y(5), 0.2165)
 
     def test_failing_phrase_estimated_five_lines(self):
         # عبارة الفيديو الفاشل عند إطار 30ث — 5 أسطر فعلًا

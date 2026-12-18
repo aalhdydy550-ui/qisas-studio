@@ -547,7 +547,7 @@ class TestResolveOverlayTimings(unittest.TestCase):
         resolved2, _ = mlt_stage.resolve_overlay_timings(
             [{"kind": "glow", "text": "x", "start": 1.0}],
             self.WORDS_MS, height=1280)
-        self.assertEqual(resolved2[0]["y"], 1280 - 420)
+        self.assertEqual(resolved2[0]["y"], 1280 - 528)  # اعتماد 2026-12-18
 
     def test_unspoken_word_warns_and_skips(self):
         resolved, warnings = mlt_stage.resolve_overlay_timings(

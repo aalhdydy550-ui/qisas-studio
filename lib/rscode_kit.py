@@ -271,6 +271,14 @@ def github_url_variants(url):
     }
 
 
+def _generated_dir(name):
+    low = name.lower()
+    return (low in _SKIP_DIRS or low.startswith(".venv")
+            or low.startswith("venv-") or low.startswith("venv_")
+            or low.startswith("squashfs-root")
+            or low in ("site-packages", "dist-packages"))
+
+
 def _walk_repo(root, max_files=4000):
     root = _Path(root).expanduser()
     if not root.is_dir():
@@ -279,9 +287,18 @@ def _walk_repo(root, max_files=4000):
     skipped = {"secret": 0, "binary": 0, "large": 0,
                "generated": 0, "symlink": 0}
     for dirpath, dirnames, filenames in _os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames
-                             if d not in _SKIP_DIRS
-                             and not d.startswith(".git"))
+        # روابط المجلدات الرمزية لا تُتبع ولا تُحسب ملفات؛
+        # والبيئات/الحزم المولّدة (.venv*/squashfs-root*) كشفتها
+        # الروابط نفسها: مكتبات مجمّعة لا معمارية مشروع
+        kept = []
+        for d in sorted(dirnames):
+            if _generated_dir(d) or d.startswith(".git"):
+                continue
+            if (_Path(dirpath) / d).is_symlink():
+                skipped["symlink"] += 1
+                continue
+            kept.append(d)
+        dirnames[:] = kept
         for name in sorted(filenames):
             path = _Path(dirpath) / name
             rel = str(path.relative_to(root))
@@ -311,6 +328,189 @@ def _walk_repo(root, max_files=4000):
                 # (4000 بالضبط): يُعلن ولا يُقدَّم كمشروع كامل
                 return root, files, skipped, True
     return root, files, skipped, False
+
+
+def _link_tags(rel, target_rel, scope):
+    parts = [x.lower() for x in rel.split("/")]
+    name = parts[-1]
+    tags = []
+    if any(x.startswith(".venv") or x.startswith("venv")
+           or x in ("node_modules", "site-packages",
+                    "dist-packages") for x in parts):
+        tags.append("generated_environment")
+    if any(x.startswith("squashfs-root") for x in parts) \
+            or "/usr/lib/" in "/" + rel.lower() + "/" \
+            or "/ollama/lib/" in "/" + rel.lower() + "/":
+        tags.append("bundled_runtime")
+    if ".so" in name:
+        tags.append("versioned_library")
+    if name == "apprun" or (len(parts) > 1
+                            and parts[-2] in ("bin", ".bin")):
+        tags.append("entrypoint")
+    if name in ("latest", "current", "stable"):
+        tags.append("latest_pointer")
+    if name.endswith(".md"):
+        tags.append("docs_alias")
+    if _Path(name).suffix.lower() in _BINARY_EXT - {
+            ".so", ".dll", ".dylib", ".exe", ".bin", ".dex",
+            ".class", ".jar", ".aar"}:
+        tags.append("media_alias")
+    if _SECRET_NAME.search(name) or (
+            target_rel and _SECRET_NAME.search(
+                target_rel.rsplit("/", 1)[-1])):
+        tags.append("secret_named")
+    if scope != "internal":
+        tags.append("external_link")
+    if not tags:
+        tags.append("internal_alias")
+    return tags
+
+
+def repo_symlinks(root, max_links=500, max_entries=20000):
+    """تدقيق روابط رمزية بقراءة readlink فقط — بلا اتباع هدف.
+
+    المفيد المستخرج (18 ديسمبر): أغلب الروابط بيئات مولّدة
+    (python داخل .venv*) أو مكتبات مجمّعة بإصدارات وسلاسل
+    soname داخل squashfs/ollama، لا كود مشروع؛ وبعضها نقاط
+    دخول (AppRun) أو مؤشر latest أو أسماء بديلة لتوثيق/وسائط.
+    الهدف الخارجي لا يُعرض نصه أبدًا، والسرّي الاسم يُخفى،
+    والوجود/الكسر يُحكم معجميًا من مداخل المسح فقط.
+    """
+    for v, n in ((max_links, "max_links"),
+                 (max_entries, "max_entries")):
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            raise ValueError("%s رقم صحيح >= 1" % n)
+    root = _Path(root).expanduser()
+    if not root.is_dir():
+        raise ValueError("مجلد مشروع غير موجود: %s" % root)
+    import posixpath as _posix
+    entries = set()
+    links = []
+    scanned = 0
+    truncated = False
+    stack = [root]
+    while stack and not truncated:
+        current = stack.pop()
+        try:
+            with _os.scandir(current) as it:
+                children = sorted(it, key=lambda e: e.name)
+        except OSError:
+            continue
+        dirs = []
+        for entry in children:
+            scanned += 1
+            if scanned > max_entries:
+                truncated = True
+                break
+            rel = str(_Path(entry.path).relative_to(root))
+            entries.add(rel)
+            if entry.is_symlink():
+                if len(links) >= max_links:
+                    truncated = True
+                    break
+                try:
+                    raw = _os.readlink(entry.path)
+                except OSError:
+                    continue
+                if _os.path.isabs(raw):
+                    scope, target_rel = "external_absolute", None
+                else:
+                    parent = _posix.dirname(rel)
+                    norm = _posix.normpath(
+                        _posix.join(parent, raw)) if parent \
+                        else _posix.normpath(raw)
+                    if norm == ".." or norm.startswith("../"):
+                        scope, target_rel = "external_relative", None
+                    else:
+                        scope, target_rel = "internal", norm
+                tags = _link_tags(rel, target_rel, scope)
+                secret = "secret_named" in tags
+                links.append({
+                    "path": (rel.rsplit("/", 1)[0] + "/[سرّي]"
+                             if secret and "/" in rel
+                             else "[سرّي]" if secret else rel),
+                    "_rel": rel, "scope": scope,
+                    "target": (None if secret or scope != "internal"
+                               else target_rel),
+                    "_target_rel": target_rel, "tags": tags})
+            elif entry.is_dir(follow_symlinks=False):
+                if entry.name != ".git":
+                    dirs.append(_Path(entry.path))
+        stack.extend(reversed(dirs))
+    by_rel = {x["_rel"]: x for x in links}
+    categories = {}
+    scopes = {}
+    for x in links:
+        scopes[x["scope"]] = scopes.get(x["scope"], 0) + 1
+        for t in x["tags"]:
+            categories[t] = categories.get(t, 0) + 1
+    broken = []
+    if not truncated:
+        broken = [x["path"] for x in links
+                  if x["scope"] == "internal"
+                  and x["_target_rel"] not in entries
+                  and "secret_named" not in x["tags"]]
+    # سلاسل ودورات معجمية: lib.so -> lib.so.1 -> lib.so.1.0.0
+    max_chain = 0
+    cycles = 0
+    for x in links:
+        seen, cur, depth = set(), x, 0
+        while cur is not None and cur["_rel"] not in seen:
+            seen.add(cur["_rel"])
+            depth += 1
+            cur = by_rel.get(cur["_target_rel"] or "")
+        if cur is not None:
+            cycles += 1
+        max_chain = max(max_chain, depth)
+    targets = {}
+    for x in links:
+        if x["scope"] == "internal" and x["target"]:
+            targets[x["target"]] = targets.get(x["target"], 0) + 1
+    duplicate_targets = sum(1 for v in targets.values() if v > 1)
+    recommendations = []
+    if categories.get("generated_environment"):
+        recommendations.append(
+            "روابط بيئة مولّدة تُستبعد من المعمارية والتوثيق")
+    if categories.get("bundled_runtime") or \
+            categories.get("versioned_library"):
+        recommendations.append(
+            "مكتبات مجمّعة بإصدارات: تُوثَّق كحزمة تشغيل لا مصدر")
+    if scopes.get("external_absolute"):
+        recommendations.append(
+            "روابط مطلقة خارجية تكسر النقل بين الأجهزة")
+    if categories.get("secret_named"):
+        recommendations.append(
+            "روابط سرّية الاسم لا تُضمَّن ولا تُعرض أهدافها")
+    if broken:
+        recommendations.append("روابط داخلية مكسورة تحتاج إصلاحًا")
+    if cycles:
+        recommendations.append("دورات روابط تحتاج كسرًا")
+    if duplicate_targets:
+        recommendations.append(
+            "أسماء بديلة لنفس الهدف تُحسب مرة واحدة في digest")
+    examples = [{"path": x["path"], "scope": x["scope"],
+                 "target": x["target"], "tags": x["tags"]}
+                for x in links
+                if "secret_named" not in x["tags"]][:20]
+    return {"project": root.name, "total": len(links),
+            "scopes": scopes, "categories": categories,
+            "broken_internal": broken[:20],
+            "broken_unknown": truncated,
+            "max_chain": max_chain, "cycles": cycles,
+            "duplicate_targets": duplicate_targets,
+            "examples": examples, "scanned_entries": scanned,
+            "truncated": truncated,
+            "recommendations": recommendations,
+            "note": "readlink فقط؛ لم يُتبع أي هدف ولم يُقرأ محتواه"}
+
+
+def _symlink_summary(root):
+    a = repo_symlinks(root)
+    return {k: a[k] for k in (
+        "total", "scopes", "categories", "broken_internal",
+        "broken_unknown", "max_chain", "cycles",
+        "duplicate_targets", "truncated", "recommendations")}
+
 
 
 def _redact(text):
@@ -381,6 +581,7 @@ def repo_digest(root, max_chars=120000):
             or max_chars < 1000:
         raise ValueError("max_chars رقم صحيح >= 1000")
     root, files, skipped, walk_truncated = _walk_repo(root)
+    symlinks = _symlink_summary(root)
     ordered = sorted(files, key=_digest_priority)
     tops = {}
     for rel, _, _ in files:
@@ -389,6 +590,7 @@ def repo_digest(root, max_chars=120000):
     header = ["# Digest محلي: %s" % root.name,
               "ملفات: %d | متخطاة: %s | مسح مقتطع: %s"
               % (len(files), skipped, walk_truncated), "",
+              "روابط رمزية: %s" % symlinks,
               "## الشجرة (ملخص)",
               "مجلدات عليا: %s" % dict(
                   sorted(tops.items(), key=lambda x: -x[1])[:15])]
@@ -435,7 +637,8 @@ def repo_digest(root, max_chars=120000):
             "tree_shown": shown,
             "walk_truncated": walk_truncated,
             "redactions": redactions,
-            "skipped": skipped, "chars": len(text),
+            "skipped": skipped, "symlinks": symlinks,
+            "chars": len(text),
             "text": text}
 
 
@@ -565,6 +768,7 @@ def repo_reverse_prompt(root):
     has_tests = any("test" in rel.lower().split("/")[0]
                     or path.name.lower().startswith("test_")
                     for rel, path, _ in files)
+    symlinks = _symlink_summary(root)
     prompt = "\n".join([
         "ابنِ من الصفر مشروعًا مشابهًا في الغرض لمشروع «%s» "
         "دون نسخ أي كود أو نص أو أصل منه." % root.name,
@@ -575,13 +779,15 @@ def repo_reverse_prompt(root):
         "بيانات بناء مرصودة: %s" % (manifests or "لا شيء"),
         "نقاط دخول مرصودة: %s" % (entrypoints or "لا شيء"),
         "اختبارات مرصودة: %s" % ("نعم" if has_tests else "لا"),
+        "روابط رمزية مرصودة: %s" % symlinks,
         "المطلوب: خطة وحدات، واجهات، اختبارات، وحدود أمان؛ "
         "أنماط عامة فقط، ترخيص واضح، ولا تشغيل خارجي ولا كوكيز.",
     ])
     return {"project": root.name, "files": len(files),
             "walk_truncated": walk_truncated,
             "manifests": manifests, "entrypoints": entrypoints,
-            "has_tests": has_tests, "prompt": prompt}
+            "has_tests": has_tests, "symlinks": symlinks,
+            "prompt": prompt}
 
 
 def repo_browse(root, query=None, limit=50):
@@ -606,7 +812,14 @@ def repo_browse(root, query=None, limit=50):
                              "line": line})
             if len(hits) >= limit:
                 break
+    audit = repo_symlinks(root)
     return {"project": root.name, "files": len(files),
+            "symlinks": audit["examples"],
+            "symlink_summary": {k: audit[k] for k in (
+                "total", "scopes", "categories", "broken_internal",
+                "broken_unknown", "max_chain", "cycles",
+                "duplicate_targets", "truncated",
+                "recommendations")},
             "tree": tree[:1000],
             "tree_truncated": len(tree) > 1000,
             "walk_truncated": walk_truncated, "query": query,
@@ -642,6 +855,8 @@ def dispatch(args):
         return repo_docs(args.path, query=args.query or None)
     if args.action == "reverse":
         return repo_reverse_prompt(args.path)
+    if args.action == "links":
+        return repo_symlinks(args.path)
     if args.action == "browse":
         return repo_browse(args.path, query=args.query or None)
     raise ValueError("إجراء غير معروف: %s" % args.action)
@@ -665,10 +880,12 @@ def register(subparsers):
              "اعتماد محرر بديل، cost سجل تكلفة وكلاء "
              "بأسعار معلنة؛ urls روابط حيل GitHub بتحذير، "
              "digest/diagram/docs/reverse/browse بدائل محلية "
+             "وlinks تدقيق روابط رمزية بلا اتباع هدف؛ "
              "لgitingest/gitdiagram/deepwiki/gitreverse/github1s")
     p.add_argument("action",
                    choices=["saving", "telemetry", "gate", "cost", "urls",
-                 "digest", "diagram", "docs", "reverse", "browse"])
+                 "digest", "diagram", "docs", "reverse", "browse",
+                 "links"])
     p.add_argument("--baseline", type=float, default=0.0)
     p.add_argument("--candidate", type=float, default=0.0)
     p.add_argument("--telemetry", action="store_true")

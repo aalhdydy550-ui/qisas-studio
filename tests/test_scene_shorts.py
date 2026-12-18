@@ -219,7 +219,7 @@ class TestCutSceneShortsEndToEnd(unittest.TestCase):
         self.assertIn("فجأة طرق الباب", text)
         self.assertNotIn("وجاء العوض من الله", text)
         # محاذاة 2 = أسفل الشاشة فقط (نمط whisper_captions).
-        self.assertIn(",2,40,40,64,1", text)
+        self.assertIn(",2,40,40,190,1", text)
 
     def test_incomplete_part_not_cut_but_reported(self):
         scenes = [{"start": 0.0, "end": 90.0, "title": "أول"},

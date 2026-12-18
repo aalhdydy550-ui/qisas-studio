@@ -338,7 +338,7 @@ python3 studio.py llmfit-kit fit --ram 6 --params 1.5 --quant q4
 
 ## `rscode-kit`
 
-عدّة إعادة البناء الأصلية والقياس الصادق (أنماط RSCode من الصفر بلا تثبيت الأداة): saving نسبة توفير ذاكرة محسوبة من أساس ومرشح بنفس مقياس الذاكرة، وtelemetry تدقيق تتبع يرفض التتبع المفعّل افتراضيًا، وgate بوابة اعتماد محرر بديل (ترخيص واضح وبناء موقّع مستقر لا معاينة وسوق إضافات سليم وتجربة محلية أولًا)، وcost سجل تكلفة وكلاء بأسعار قائمة معلنة — تقدير لا فاتورة، وurls روابط حيل GitHub الست بتحذير خارجي، وdigest/diagram/docs/reverse/browse بدائل محلية من الصفر لgitingest/gitdiagram/deepwiki/gitreverse/github1s بلا أسرار ولا تشغيل خارجي
+عدّة إعادة البناء الأصلية والقياس الصادق (أنماط RSCode من الصفر بلا تثبيت الأداة): saving نسبة توفير ذاكرة محسوبة من أساس ومرشح بنفس مقياس الذاكرة، وtelemetry تدقيق تتبع يرفض التتبع المفعّل افتراضيًا، وgate بوابة اعتماد محرر بديل (ترخيص واضح وبناء موقّع مستقر لا معاينة وسوق إضافات سليم وتجربة محلية أولًا)، وcost سجل تكلفة وكلاء بأسعار قائمة معلنة — تقدير لا فاتورة، وurls روابط حيل GitHub الست بتحذير خارجي، وdigest/diagram/docs/reverse/browse بدائل محلية من الصفر لgitingest/gitdiagram/deepwiki/gitreverse/github1s، وlinks تدقيق روابط رمزية بقراءة readlink فقط بلا اتباع هدف ولا عرض خارجي/سرّي، بلا أسرار ولا تشغيل خارجي
 
 ```sh
 python3 studio.py rscode-kit saving --baseline 100 --candidate 54
@@ -794,7 +794,7 @@ python3 studio.py fix-audio --video ~/workspace/videos/out.mp4
 
 ## `grade`
 
-تدرج لوني على فيديو بـpreset جاهز عبر فلتر lut3d (الفيديو يُعاد ترميزه والصوت يُنسخ): warm دافئ ذهبي (هوية الصفحة) أو vivid أو cinematic أو soft — و--list-presets وحده يعرض المتاح (بلا --video)
+تدرج لوني على فيديو بـpreset جاهز (الفيديو يُعاد ترميزه والصوت يُنسخ): match المظهر الموحد المعتمد 2026-12-18 «احسن» وهو افتراضي الإنتاج اليومي (video.grade؛ --grade none للإيقاف) أو warm دافئ ذهبي أو vivid أو cinematic أو soft — و--list-presets وحده يعرض المتاح (بلا --video)
 
 ```sh
 python3 studio.py grade --video ~/workspace/videos/out.mp4 --preset warm

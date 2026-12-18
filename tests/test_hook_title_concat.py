@@ -243,8 +243,8 @@ class TestConcatGuard(unittest.TestCase):
         if _HAS_IMG:
             frame = os.path.join(cls.tmp, "frame-concat-only.png")
             check_lib.extract_frame(cls.concat, 1.5, frame)
-            # خط الأساس: عنوان Concat وحده في الشريط 711–827.
-            cls.concat_band = _bright_pixels(frame, 711, 827)
+            # خط الأساس: عنوان Concat وحده في الشريط 648–827.
+            cls.concat_band = _bright_pixels(frame, 648, 827)
 
     def _copy_concat(self, name):
         path = os.path.join(self.tmp, name)
@@ -320,7 +320,7 @@ class TestConcatGuard(unittest.TestCase):
     @unittest.skipUnless(_HAS_IMG, "PIL/numpy غير متاحتين")
     def test_force_doubling_is_measurable_in_same_band(self):
         # توصيف العيب نفسه: hook-title فوق عنوان Concat يضيف
-        # حبرًا في الشريط نفسه (711–827) لا في موضع آخر —
+        # حبرًا في الشريط نفسه (648–827) لا في موضع آخر —
         # والثلث العلوي يبقى نظيفًا في الحالتين.
         video = self._copy_concat("double.mp4")
         _write_manifest(video, TITLE, FULL_HOOK)
@@ -328,7 +328,7 @@ class TestConcatGuard(unittest.TestCase):
         hook_title.apply_hook_title(video, TITLE, out, force=True)
         frame = os.path.join(self.tmp, "frame-double.png")
         check_lib.extract_frame(out, 1.5, frame)
-        doubled = _bright_pixels(frame, 711, 827)
+        doubled = _bright_pixels(frame, 648, 827)
         self.assertGreater(doubled, int(self.concat_band * 1.2))
         self.assertEqual(_bright_pixels(frame, 0, 427), 0)
 
@@ -368,7 +368,7 @@ class TestBuildPathSingleTitle(unittest.TestCase):
         self.assertEqual(len(phrases), 2)
 
     def test_mlt_default_unchanged(self):
-        # الافتراضي: عنوان واحد أسفل (y=860، h=150) 0–4ث —
+        # الافتراضي: عنوان واحد أسفل (y=752، h=150) 0–4ث —
         # y وh والتوقيت بلا تغيير؛ و(v0.1.62) x وw متمركزان
         # بالهندسة المقاسة (halign يتجاهله MLT 7.22).
         xml_text = mlt_stage.build_mlt(MLT_MANIFEST, "هوك صادم",
@@ -379,7 +379,7 @@ class TestBuildPathSingleTitle(unittest.TestCase):
         self.assertEqual(len(hooks), 1)
         x, y, w, h = (int(v) for v in hooks[0].find(
             "property[@name='geometry']").text.split())
-        self.assertEqual((x, y, w, h), (228, 860, 264, 150))
+        self.assertEqual((x, y, w, h), (228, 752, 264, 150))
         self.assertEqual(hooks[0].find(
             "property[@name='out']").text, "00:00:03.967")
 

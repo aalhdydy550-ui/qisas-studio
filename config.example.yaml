@@ -84,6 +84,8 @@ video:
   crf: 20
   # مدة كل صورة ثابتة في فيديوهات الصور (ثوانٍ)
   image_clip_seconds: 5
+  # المظهر الموحد المعتمد 2026-12-18 «احسن» (Match Look)؛ null للإيقاف
+  grade: "match"
 
 paths:
   workspace: "~/workspace"

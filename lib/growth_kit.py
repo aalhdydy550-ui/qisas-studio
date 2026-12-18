@@ -766,7 +766,7 @@ VIDEO_AUDIT_TARGETS = {
     "caption_cps_max": 17.0,
     "caption_min_dwell_s": 0.83,
     "static_hold_max_s": 5.0,
-    "caption_baseline_pct": (60.0, 68.0),
+    "caption_baseline_pct": (82.0, 88.0),  # معتمد 2026-12-18: تجربة 85.16% حكمها المستخدم «احسن»
     "caption_side_margin_pct_min": 6.0,
     "piper_lufs": (-17.0, -15.0),
     "true_peak_max_dbtp": -1.0,
@@ -1060,8 +1060,8 @@ def video_improvement_audit(segments, captions=None, scenes=None,
             warn("caption-safe-zone",
                  "خط أساس الكابشن عند %.1f%% من الارتفاع"
                  % baseline_pct,
-                 "جرّب 60–68%% أسفل الوسط وقارن إطارًا بتراكب "
-                 "واجهات فيسبوك/يوتيوب/تيك توك قبل الاعتماد")
+                 "المعتمد 85.16%% (MarginV ‏190 عند 1280، حكم "
+                 "المستخدم «احسن» 2026-12-18) — اضبط الموضع عليه")
     if (side_pct is not None and side_pct <
             VIDEO_AUDIT_TARGETS["caption_side_margin_pct_min"]):
         warn("caption-side-margin",

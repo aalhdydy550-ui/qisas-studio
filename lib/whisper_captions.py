@@ -42,6 +42,13 @@ class WhisperError(Exception):
     pass
 
 
+# موضع الكابشن المعتمد 2026-12-18 بحكم المستخدم «احسن» على
+# فيديو تجريبي أدوات الـ24: MarginV ‏190 عند 720×1280
+# (خط أساس 85.16% من الارتفاع، بعيدًا عن واجهة المنصات)
+# بدل 64 (95%). نفس القيمة في كل مسارات الكابشن.
+CAPTION_MARGIN_V = 190
+
+
 # نفس نمط ملفات subs/ الحالية (Noto Naskh Arabic، محاذاة 2 — أسفل الوسط).
 def ass_header(font_size=52):
     return (
@@ -57,11 +64,11 @@ def ass_header(font_size=52):
         "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
         "Style: Default,Noto Naskh Arabic,%d,&H00FFFFFF,&H000000FF,"
-        "&H80000000,&H80000000,1,0,0,0,100,100,0,0,1,3,0,2,40,40,64,1\n"
+        "&H80000000,&H80000000,1,0,0,0,100,100,0,0,1,3,0,2,40,40,%d,1\n"
         "\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
-        "Effect, Text\n" % font_size
+        "Effect, Text\n" % (font_size, CAPTION_MARGIN_V)
     )
 
 

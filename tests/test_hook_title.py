@@ -54,9 +54,9 @@ class TestSpecGeometry(unittest.TestCase):
         # الثلث العلوي المحظور: 1280/3 (من lib.check.QA_TOP_FRACTION).
         self.assertAlmostEqual(spec["top_limit"], 1280.0 / 3.0,
                                places=2)
-        # منطقة الكابشنات: 1280 − MarginV ‏64 − سطرين × 52
-        # (من نمط lib.whisper_captions.ass_header).
-        self.assertEqual(spec["caption_zone_top"], 1112)
+        # منطقة الكابشنات: 1280 − MarginV ‏190 − سطرين × 52
+        # (الموضع المعتمد 2026-12-18 «احسن»).
+        self.assertEqual(spec["caption_zone_top"], 986)
         self.assertGreaterEqual(spec["y0"], spec["top_limit"])
         self.assertLessEqual(spec["y1"], spec["caption_zone_top"])
         self.assertEqual(spec["start"], 0.0)
@@ -86,7 +86,7 @@ class TestSpecGeometry(unittest.TestCase):
         spec = hook_title.hook_title_spec("فجأة مات الملك",
                                                width=1080, height=1920)
         self.assertAlmostEqual(spec["top_limit"], 640.0, places=2)
-        self.assertEqual(spec["caption_zone_top"], 1752)
+        self.assertEqual(spec["caption_zone_top"], 1626)
         self.assertGreaterEqual(spec["y0"], spec["top_limit"])
         self.assertLessEqual(spec["y1"], spec["caption_zone_top"])
         self.assertEqual(spec["max_chars_per_line"], 28)
@@ -468,7 +468,7 @@ class TestAutofitHookTitle(unittest.TestCase):
         # العلوي ومنطقة الكابشنات.
         self.assertGreaterEqual(spec["y0"], spec["top_limit"])
         self.assertLessEqual(spec["y1"], spec["caption_zone_top"])
-        self.assertEqual(spec["line_y"], [703, 747, 791])
+        self.assertEqual(spec["line_y"], [640, 684, 728])
 
     def test_full_title_lines_break_on_word_boundaries_only(self):
         spec = hook_title.autofit_hook_title_spec(FULL_TITLE)
