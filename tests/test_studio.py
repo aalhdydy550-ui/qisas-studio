@@ -683,9 +683,19 @@ class TestWhisperCaptions(unittest.TestCase):
     def test_transcribe_without_faster_whisper_errors_clearly(self):
         # في بيئة python3 النظامية faster-whisper غير مثبّت (في
         # .venv-whisper فقط) — يجب أن يكون الخطأ إرشاديًا لا غامضًا.
-        with mock.patch.dict("sys.modules", {"faster_whisper": None}):
-            with self.assertRaises(whisper_captions.WhisperError) as cm:
-                whisper_captions.transcribe_words("/tmp/x.wav")
+        # ملف حقيقي مؤقت: فحص المدخل (إصلاح CI #494) يرفض الملف
+        # المفقود قبل الاستيراد، فمسار وهمي مثل /tmp/x.wav يعطي
+        # «ملف الصوت غير موجود» لا رسالة .venv-whisper (CI #495).
+        # والتثبيت الكسول يُحاكى حتى لا يحاول CI تثبيت ~478M.
+        with tempfile.NamedTemporaryFile(suffix=".wav") as tmp:
+            with mock.patch.dict("sys.modules",
+                                 {"faster_whisper": None}), \
+                    mock.patch.object(
+                        whisper_captions.ensure_env, "ensure") as lazy:
+                with self.assertRaises(
+                        whisper_captions.WhisperError) as cm:
+                    whisper_captions.transcribe_words(tmp.name)
+        lazy.assert_called_once_with("whisper")
         self.assertIn(".venv-whisper", str(cm.exception))
 
 
