@@ -430,5 +430,36 @@ class TestMeasureTextWidthWarning(unittest.TestCase):
         self.assertIn("تعذّر قياس", err.getvalue())
 
 
+
+class TestMltPathContainment(unittest.TestCase):
+    """انحدار مسارات 2026-12-19: أسماء صور البيان في build_mlt
+    محصورة داخل مجلد الصور (كانت تُضم بلا تحقق)."""
+
+    def _manifest(self, sequence):
+        return {"project": "t", "sequence": sequence,
+                "image_clip_seconds": 5, "narration_duration": 0,
+                "phrases": []}
+
+    def test_sequence_traversal_and_absolute_rejected(self):
+        for bad in ("../escape.jpg", "/etc/passwd", "sub/scene.jpg"):
+            with self.assertRaises(mlt_stage.MltError, msg=bad):
+                mlt_stage.build_mlt(
+                    self._manifest([bad]), "هوك", "/tmp/assets",
+                    dict(VIDEO))
+
+    def test_sequence_symlink_escaping_images_dir_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            images = os.path.join(td, "assets", "images")
+            os.makedirs(images)
+            outside = os.path.join(td, "outside.jpg")
+            with open(outside, "wb") as fh:
+                fh.write(b"jpg")
+            os.symlink(outside, os.path.join(images, "scene1.jpg"))
+            with self.assertRaises(mlt_stage.MltError):
+                mlt_stage.build_mlt(
+                    self._manifest(["scene1.jpg"]), "هوك",
+                    os.path.join(td, "assets"), dict(VIDEO))
+
+
 if __name__ == "__main__":
     unittest.main()

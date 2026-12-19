@@ -239,5 +239,78 @@ class TestThumbnails(unittest.TestCase):
         self.assertIsNone(variants[(720, 1280, "avif")])
 
 
+
+class TestStageCachePathContainment(unittest.TestCase):
+    """انحدار مسارات 2026-12-19: حذف/نسخ/بحث لا يهرب من الجذر
+    ببادئة نصية أو رابط رمزي أو بيان مُلاعَب به."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cache = StageCache(os.path.join(self.tmp.name, "cache"))
+        self.work = os.path.join(self.tmp.name, "work")
+        os.makedirs(self.work)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_invalidate_and_prune_never_delete_outside_root(self):
+        victim = _write(self.work, "victim.txt", b"keep")
+        # مسار يبدأ نصيًا بالجذر لكنه يهرب بـ../.. — كان يُحذف.
+        escape = os.path.join(self.cache.root, "script", "..",
+                              "..", "work", "victim.txt")
+        key = stage_cache.stage_key("script", {"n": 1})
+        self.cache._entries[key] = {
+            "stage": "script", "output": escape, "stored": True,
+            "created_at": "2020-01-01T00:00:00", "size_bytes": 4}
+        self.assertEqual(
+            self.cache.invalidate("script", {"n": 1}), 1)
+        self.assertTrue(os.path.isfile(victim))
+        self.cache._entries[key] = {
+            "stage": "script", "output": victim, "stored": True,
+            "created_at": "2020-01-01T00:00:00", "size_bytes": 4}
+        self.cache.prune(max_age_seconds=0)
+        self.assertTrue(os.path.isfile(victim))
+
+    def test_lookup_stored_entry_outside_root_is_miss(self):
+        outside = _write(self.work, "outside.json", "{}")
+        key = stage_cache.stage_key("script", {"n": 2})
+        self.cache._entries[key] = {
+            "stage": "script", "output": outside, "stored": True,
+            "created_at": "2020-01-01T00:00:00", "size_bytes": 2}
+        self.assertIsNone(self.cache.lookup("script", {"n": 2}))
+
+    def test_store_into_symlinked_stage_dir_refused(self):
+        outside_dir = os.path.join(self.work, "outside")
+        os.makedirs(outside_dir)
+        os.symlink(outside_dir,
+                   os.path.join(self.cache.root, "script"))
+        src = _write(self.work, "s.json", "{}")
+        with self.assertRaises(StageCacheError):
+            self.cache.store("script", {"n": 3}, src)
+        self.assertEqual(os.listdir(outside_dir), [])
+
+    def test_thumbnail_filename_traversal_rejected(self):
+        for key, fmt in (("../../evil", "webp"), ("abc", "../evil")):
+            with self.assertRaises(StageCacheError):
+                stage_cache.thumbnail_filename(key, fmt)
+
+    def test_save_ignores_planted_tmp_symlink(self):
+        victim = _write(self.work, "victim.txt", "original")
+        os.symlink(victim, self.cache.manifest_path + ".tmp")
+        src = _write(self.work, "s.json", "{}")
+        self.cache.store("script", {"n": 4}, src)
+        with open(victim, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "original")
+
+    def test_clear_symlinked_stage_dir_keeps_target(self):
+        outside_dir = os.path.join(self.work, "outside")
+        os.makedirs(outside_dir)
+        keep = _write(outside_dir, "keep.txt", "keep")
+        os.symlink(outside_dir,
+                   os.path.join(self.cache.root, "audio"))
+        self.cache.clear()
+        self.assertTrue(os.path.isfile(keep))
+
+
 if __name__ == "__main__":
     unittest.main()

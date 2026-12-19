@@ -14,6 +14,7 @@
 
 بلا أي شبكة — كل الشبكة محاكاة تفشل عند استدعائها.
 """
+import contextlib
 import json
 import os
 import shutil
@@ -43,6 +44,31 @@ def _mp4(tmpdir, name="video.mp4", size=1024):
 def _probe(duration=45.0, width=720, height=1280, has_audio=True):
     return {"duration": duration, "width": width, "height": height,
             "has_audio": has_audio}
+
+
+@contextlib.contextmanager
+def _explicit_approval_env(tmp):
+    """إعداد موافقة صريح مؤقت لاختبار الحزمة وحده.
+
+    كتابة الحزمة تمرّ ببوابة الموافقة fail-closed في
+    `tiktok_publish` (بلا إعداد يُسأل ولا يمضي) — فيُوجَّه
+    الإعداد وسجل القرارات إلى مجلدين مؤقتين بمستوى full
+    (أرضية الأمان تبقى deny)، بلا إنشاء أو لمس إعداد حقيقي
+    في ~/.qisas-studio/approval.json.
+    """
+    adir = os.path.join(tmp, "approval")
+    rdir = os.path.join(tmp, "runs")
+    os.makedirs(adir)
+    os.makedirs(rdir)
+    with open(os.path.join(adir, "approval.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"level": "full", "custom": {}, "grants": [],
+                   "mode": "normal", "drafts": [],
+                   "settings_version": 1}, fh)
+    with mock.patch.dict(os.environ, {
+            "QISAS_APPROVAL_DIR": adir,
+            "QISAS_APPROVAL_RUNS_DIR": rdir}):
+        yield
 
 
 class TestLongTitle(unittest.TestCase):
@@ -267,7 +293,8 @@ class TestWriteLongBundle(unittest.TestCase):
                 return fake_merged
 
             with mock.patch.object(tl, "merge_long_version",
-                                   side_effect=_fake_merge):
+                                   side_effect=_fake_merge), \
+                    _explicit_approval_env(tmp):
                 result = tl.write_long_bundle(
                     bundle, a, b, "الأصمعي والأعرابي", "نص القصة.",
                     moral="رزقك مكتوب.",

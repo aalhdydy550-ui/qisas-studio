@@ -39,6 +39,7 @@
 Veo في المجاميع للشفافية لا للحد.
 """
 import json
+import math
 import os
 import time
 from datetime import datetime, timedelta
@@ -114,9 +115,36 @@ def _config_path(studio_root=None, config_path=None):
         os.path.join("~", ".qisas-studio", _CONFIG_FILENAME))
 
 
+def _is_bad_number(value):
+    """bool أو NaN أو Inf صريحًا (رقمًا أو نصًّا "nan"/"inf")؟
+
+    حدٌّ inf كان يلغي السقف فعليًا، وحدٌّ/مجموع NaN لا يحقق
+    أي مقارنة فيمرّ العمل صامتًا، وTrue يُقرأ 1. هذه القيم
+    تُرفض بخطأ واضح حيث تُعطى صراحةً (ملف/بيئة/وسائط)،
+    وتُسقط سطر الدفتر حيث ترد في بياناته.
+    """
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)):
+        return not math.isfinite(value)
+    if isinstance(value, str):
+        try:
+            return not math.isfinite(float(value.strip()))
+        except ValueError:
+            return False
+    return False
+
+
+def _reject_bad_number(value, what):
+    if _is_bad_number(value):
+        raise ValueError(
+            "%s غير صالح: %r (bool/NaN/Inf مرفوض صراحةً — "
+            "الحد رقم منتهٍ أو غائب)" % (what, value))
+
+
 def _to_number(value):
-    """حوّل قيمة إلى رقم — أو None إن لم تكن رقمًا صالحًا."""
-    if value is None or isinstance(value, bool):
+    """حوّل قيمة إلى رقم منتهٍ — أو None إن لم تكن رقمًا صالحًا."""
+    if value is None or _is_bad_number(value):
         return None
     if isinstance(value, (int, float)):
         return value
@@ -125,9 +153,10 @@ def _to_number(value):
             text = value.strip()
             if not text:
                 return None
-            return float(text) if "." in text else int(text)
+            number = float(text) if "." in text else int(text)
         except ValueError:
             return None
+        return number if math.isfinite(number) else None
     return None
 
 
@@ -135,7 +164,10 @@ def load_caps(studio_root=None, config_path=None, env=None):
     """حمّل الحدود: ملف ثم متغيرات بيئة تفوز حقلًا بحقلًا.
 
     ملف غائب أو تالف ← بلا حدود. قيمة بيئة ليست رقمًا
-    تُتجاهل. حد فارغ أو 0 أو سالب = بلا حد.
+    تُتجاهل. حد فارغ أو 0 أو سالب = بلا حد. أما حد صريح
+    bool/NaN/Inf (ملفًا أو بيئة، ومنه حرفيات NaN/Infinity
+    في JSON ونص "nan"/"inf") فيرفع ValueError واضحًا —
+    لا يُلغى السقف صامتًا بقيمة لا تُقارن.
     يرجع {"dailyUsd", "monthlyUsd", "dailyTokens",
     "monthlyTokens", "dailyCredits", "stops"}.
 
@@ -161,6 +193,8 @@ def load_caps(studio_root=None, config_path=None, env=None):
         for key in ("dailyUsd", "monthlyUsd",
                     "dailyTokens", "monthlyTokens",
                     "dailyCredits"):
+            _reject_bad_number(raw.get(key),
+                               "حد الاستخدام %s في الملف" % key)
             number = _to_number(raw.get(key))
             if number is not None and number > 0:
                 caps[key] = number
@@ -176,10 +210,20 @@ def load_caps(studio_root=None, config_path=None, env=None):
             if value.strip() in ("unattended", "everything"):
                 caps["stops"] = value.strip()
             continue
+        _reject_bad_number(value, "حد الاستخدام %s (%s)"
+                           % (key, var))
         number = _to_number(value)
         if number is not None and number > 0:
             caps[key] = number
     return caps
+
+
+def _raise_bad_constant(name):
+    raise ValueError("ثابت JSON غير صالح: %s" % name)
+
+
+_AMOUNT_FIELDS = ("usd", "dollars", "tokens", "prompt_tokens",
+                  "completion_tokens", "units")
 
 
 def _entry_amounts(entry):
@@ -237,7 +281,11 @@ def _read_appended(path, cache):
                 if not line:
                     continue
                 try:
-                    entry = json.loads(line)
+                    # حرفيات NaN/Infinity ليست JSON صالحًا —
+                    # السطر تالف يُتخطى كغيره ولا يسمّم المجاميع.
+                    entry = json.loads(
+                        line,
+                        parse_constant=_raise_bad_constant)
                 except ValueError:
                     continue
                 if isinstance(entry, dict):
@@ -300,6 +348,12 @@ def current_totals(studio_root=None, now=None, scope="studio",
                 continue
         day = _entry_date(entry)
         if day is None:
+            continue
+        if any(_is_bad_number(entry.get(field))
+               for field in _AMOUNT_FIELDS):
+            # مبلغ bool/NaN/Inf في سطر دفتر: السطر كله تالف
+            # يُتخطى — لا يُحسب صفرًا فيُخفي إنفاقًا ولا
+            # يسمّم المجموع بقيمة لا تُقارن.
             continue
         usd, tokens, units = _entry_amounts(entry)
         totals["entries"] += 1
@@ -425,6 +479,13 @@ def check(kind, scope="studio", studio_root=None, caps=None,
         stops = DEFAULT_STOPS
     usage = totals if isinstance(totals, dict) else current_totals(
         studio_root=studio_root, now=moment, scope=scope)
+    # حد/مجموع bool/NaN/Inf صريح خطأ واضح لا سماح صامت:
+    # NaN لا يبلغ أي حد بالمقارنة، وInf حدًّا يلغي السقف.
+    for cap_key, total_key, _period, _label in _CAP_FIELDS:
+        _reject_bad_number(caps.get(cap_key),
+                           "حد الاستخدام %s" % cap_key)
+        _reject_bad_number(usage.get(total_key),
+                           "مجموع الاستخدام %s" % total_key)
     period_label = {"daily": moment.strftime("%Y-%m-%d"),
                     "monthly": moment.strftime("%Y-%m")}
     blocked_by = None
@@ -519,6 +580,12 @@ def defer_one_shot(result):
 def format_caps(caps, usage=None):
     """نص عربي للحدود والمجاميع (لأمر `usage caps show` لاحقًا)."""
     caps = caps or {}
+    for cap_key, total_key, _period, _label in _CAP_FIELDS:
+        _reject_bad_number(caps.get(cap_key),
+                           "حد الاستخدام %s" % cap_key)
+        if isinstance(usage, dict):
+            _reject_bad_number(usage.get(total_key),
+                               "مجموع الاستخدام %s" % total_key)
     lines = ["حدود الاستخدام (stops=%s):"
              % (caps.get("stops") or DEFAULT_STOPS)]
     for cap_key, _total_key, _period, label in _CAP_FIELDS:

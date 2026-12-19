@@ -52,6 +52,43 @@ def _no_network():
         mock.patch.object(sp, "_http_json", failing)
 
 
+# بوابة الموافقة fail-closed: بلا ملف إعداد يُسأل ولا يمضي
+# النشر/الإنتاج صامتًا — فتوجَّه الاختبارات لإعداد مؤقت صريح
+# بمستوى full (أرضية الأمان تبقى deny) بدل الاعتماد على
+# غياب ~/.qisas-studio/approval.json في بيئة التشغيل.
+_APPROVAL_TMP = None
+_APPROVAL_ENV_SAVED = {}
+
+
+def setUpModule():
+    global _APPROVAL_TMP
+    _APPROVAL_TMP = tempfile.TemporaryDirectory()
+    adir = os.path.join(_APPROVAL_TMP.name, "approval")
+    rdir = os.path.join(_APPROVAL_TMP.name, "runs")
+    os.makedirs(adir)
+    os.makedirs(rdir)
+    with open(os.path.join(adir, "approval.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"level": "full", "custom": {}, "grants": [],
+                   "mode": "normal", "drafts": [],
+                   "settings_version": 1}, fh)
+    for key, value in (("QISAS_APPROVAL_DIR", adir),
+                       ("QISAS_APPROVAL_RUNS_DIR", rdir)):
+        _APPROVAL_ENV_SAVED[key] = os.environ.get(key)
+        os.environ[key] = value
+
+
+def tearDownModule():
+    for key, value in _APPROVAL_ENV_SAVED.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+    _APPROVAL_ENV_SAVED.clear()
+    if _APPROVAL_TMP is not None:
+        _APPROVAL_TMP.cleanup()
+
+
 class TestBuildCaption(unittest.TestCase):
     def test_exact_four_hashtags_last_line(self):
         text = tp.build_tiktok_caption("عنوان القصة", "نص القصة.")

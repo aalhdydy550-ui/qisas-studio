@@ -228,5 +228,31 @@ class TestAuditFixes20261218(unittest.TestCase):
                     "قصة أصلية واحدة.", out_path=tmp, pack_dir=tmp)
 
 
+
+class TestOmarMkstempDefault(unittest.TestCase):
+    """انحدار 2026-12-19: المخرج الافتراضي mkstemp لا mktemp."""
+
+    def test_default_output_is_created_safely(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _pack(tmp)
+            out = omar_voice.synthesize("قصة أصلية واحدة.",
+                                        pack_dir=tmp)
+            try:
+                self.assertTrue(os.path.isfile(out))
+                with open(src, "rb") as a, open(out, "rb") as b:
+                    self.assertEqual(a.read(), b.read())
+                self.assertEqual(
+                    os.stat(out).st_mode & 0o777, 0o600)
+            finally:
+                if os.path.isfile(out):
+                    os.unlink(out)
+
+    def test_no_mktemp_left_in_source(self):
+        path = os.path.join(os.path.dirname(__file__), "..",
+                            "lib", "omar_voice.py")
+        with open(path, encoding="utf-8") as fh:
+            self.assertNotIn("tempfile.mktemp", fh.read())
+
+
 if __name__ == "__main__":
     unittest.main()

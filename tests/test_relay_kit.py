@@ -3,7 +3,11 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """اختبارات relay-kit — أنماط مسح xsser/agx من الصفر."""
+import base64
+import hashlib
+import hmac
 import json
+import math
 import os
 import sys
 import tempfile
@@ -50,6 +54,53 @@ class TokenTest(unittest.TestCase):
             rk.mint_token(SECRET, ttl=rk.MAX_TTL + 1)
         with self.assertRaises(rk.RelayError):
             rk.mint_token("")
+
+
+def _forge(secret, payload):
+    """توكن موقّع يدويًا بحمولة اختيارية (لاختبار الحالات
+    التي يرفض mint_token إصدارها أصلًا)."""
+    body = base64.urlsafe_b64encode(
+        json.dumps(payload, sort_keys=True).encode()
+    ).rstrip(b"=").decode()
+    sig = hmac.new(secret.encode(), body.encode(),
+                   hashlib.sha256).digest()
+    return "rk1." + body + "." + base64.urlsafe_b64encode(
+        sig).rstrip(b"=").decode()
+
+
+class TokenFailClosedTest(unittest.TestCase):
+    """انحدار: سر فارغ وexp غير منتهٍ وttl bool لا تمر أبدًا."""
+
+    def test_verify_rejects_empty_secret_even_for_forged_token(self):
+        # توكن موقّع بالمفتاح الفارغ نفسه — كان يمر قبل الإصلاح.
+        forged = _forge("", {"scope": "write", "iat": 1000,
+                             "exp": 9999999999, "jti": "x"})
+        for empty in ("", None, 0, False):
+            self.assertFalse(
+                rk.verify_token(empty, forged, need="write",
+                                now=1100)["ok"], empty)
+        token, _ = rk.mint_token(SECRET, now=1000)
+        self.assertFalse(rk.verify_token("", token, now=1100)["ok"])
+        with self.assertRaises(rk.RelayError):
+            rk.mint_token(None)
+
+    def test_verify_rejects_non_finite_or_bool_exp(self):
+        for exp in (math.nan, math.inf, -math.inf, True, "9999",
+                    None):
+            forged = _forge(SECRET, {"scope": "readonly",
+                                     "iat": 1000, "exp": exp,
+                                     "jti": "x"})
+            self.assertFalse(
+                rk.verify_token(SECRET, forged, now=1100)["ok"], exp)
+        # exp عدد صحيح سليم ما زال يمر.
+        good = _forge(SECRET, {"scope": "readonly", "iat": 1000,
+                               "exp": 2000, "jti": "x"})
+        self.assertTrue(rk.verify_token(SECRET, good, now=1100)["ok"])
+
+    def test_mint_rejects_bool_ttl(self):
+        for ttl in (True, False, math.nan, math.inf, "60", None):
+            with self.assertRaises(rk.RelayError, msg=repr(ttl)):
+                rk.mint_token(SECRET, ttl=ttl, now=1000)
 
 
 class GuardTest(unittest.TestCase):

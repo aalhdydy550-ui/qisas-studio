@@ -295,3 +295,40 @@ class TestCodePatterns(unittest.TestCase):
             enc = hf.encode_chunks([td + "/a.mp4", td + "/b.mp4"],
                                    td + "/enc.mp4")
             self.assertEqual(enc["chunks"], 2)
+
+
+
+class TestApprovedCaptionBottom(unittest.TestCase):
+    """انحدار 2026-12-19: حد الكابشن 85.16% المعتمد لا 92%."""
+
+    def test_tokens_and_render_plan_use_approved_limit(self):
+        self.assertEqual(
+            hf.frame_tokens()["safe"]["caption_bottom_max_pct"],
+            85.16)
+        self.assertAlmostEqual(
+            hf.CAPTION_BOTTOM_MAX_FRACTION, 1.0 - 190.0 / 1280.0)
+        steps = " ".join(
+            hf.render_plan(hf.init_spec("عنوان", 55))["steps_ar"])
+        self.assertIn("85.16%", steps)
+        self.assertNotIn("92%", steps)
+
+    def test_frame_image_bottom_text_ends_at_approved_limit(self):
+        spec = hf.init_spec("عنوان", 10)
+        for e in spec["elements"]:
+            if e["id"] == "cap1":
+                e["text"] = "caption text here"
+                e["start"] = 0.0
+                e["duration"] = 5.0
+        img = hf._frame_image(spec, 1.0, 720, 1280)
+        # أبيض الكابشن في النصف السفلي: حافته عند 85.16%
+        # (نحو 1090) لا عند 92% القديمة (نحو 1177).
+        px = img.load()
+        white_ys = [y for y in range(800, 1280)
+                    for x in range(0, 720, 4)
+                    if px[x, y][0] > 240 and px[x, y][1] > 240
+                    and px[x, y][2] > 240]
+        self.assertTrue(white_ys)
+        self.assertLessEqual(max(white_ys),
+                             int(1280 * 0.8516) + 5)
+        self.assertGreater(max(white_ys), 1000)
+

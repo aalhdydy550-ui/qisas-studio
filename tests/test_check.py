@@ -107,7 +107,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 def _write_ass(path, alignment=2, margin_l=40, margin_r=40,
-               margin_v=70, dialogues=None):
+               margin_v=190, dialogues=None):
     """اكتب ملف ASS صغير بنمط Default واحد + عبارات."""
     if dialogues is None:
         dialogues = [("0:00:01.00", "0:00:03.00", "Default",
@@ -734,6 +734,51 @@ class TestResultTemplate(unittest.TestCase):
         self.assertEqual(issue["id"], "CAP-STORY-001")
         self.assertEqual(issue["severity"], "high")
         self.assertIn("رسائل الصفحة", issue["fix"])
+
+
+
+class TestApprovedCaptionMarginAndGoldPixels(unittest.TestCase):
+    """انحدار 2026-12-19: MarginV القديم 64 مرفوض والمعتمد
+    190 (85.16%) مقبول؛ وcount_gold_pixels بلا getdata."""
+
+    def _eval_margin_v(self, margin_v):
+        with tempfile.TemporaryDirectory() as td:
+            path = _write_ass(
+                os.path.join(td, "m.ass"), margin_v=margin_v,
+                dialogues=[("0:00:01.00", "0:00:03.00",
+                            "Default", "عبارة أسفل")])
+            parsed = check_lib.parse_ass_positions(path)
+            return check_lib.eval_ass_positions(
+                parsed["dialogues"], 720, 1280)
+
+    def test_old_margin_v_64_and_189_fail_190_passes(self):
+        for bad in (64, 70, 189):
+            ok, detail = self._eval_margin_v(bad)
+            self.assertFalse(ok, (bad, detail))
+            self.assertIn("85.16", detail)
+        ok, detail = self._eval_margin_v(190)
+        self.assertTrue(ok, detail)
+        self.assertAlmostEqual(
+            check_lib.QA_CAPTION_BOTTOM_FRACTION,
+            1.0 - 190.0 / 1280.0)
+
+    def test_count_gold_pixels_without_getdata(self):
+        import warnings
+        from PIL import Image, ImageDraw
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "frame.png")
+            img = Image.new("RGB", (720, 1280), (10, 10, 10))
+            ImageDraw.Draw(img).rectangle(
+                [600, 20, 700, 120], fill=(224, 175, 92))
+            img.save(path)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", DeprecationWarning)
+                gold = check_lib.count_gold_pixels(path, 720)
+            self.assertGreater(gold, 300)
+        src = os.path.join(os.path.dirname(__file__), "..",
+                           "lib", "check.py")
+        with open(src, encoding="utf-8") as fh:
+            self.assertNotIn(".getdata(", fh.read())
 
 
 if __name__ == "__main__":

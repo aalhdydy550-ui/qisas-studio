@@ -153,5 +153,27 @@ class TestManifest(unittest.TestCase):
         self.assertEqual(status, "ok")
 
 
+class TestIsLegacyFailClosed(unittest.TestCase):
+    """انحدار: تعذّر قراءة mtime ليس legacy (fail-closed) —
+    فيديو غائب/غير قابل للوصول لا يأخذ إعفاء البيان."""
+
+    def test_missing_video_is_not_legacy(self):
+        with tempfile.TemporaryDirectory() as td:
+            missing = os.path.join(td, "gone.mp4")
+            self.assertFalse(manifest_lib.is_legacy_video(missing))
+            status, issues = manifest_lib.verify_manifest(missing)
+            self.assertEqual(status, "missing")
+            self.assertTrue(issues)
+
+    def test_oserror_and_bad_path_are_not_legacy(self):
+        from unittest import mock
+        with mock.patch.object(
+                manifest_lib.os.path, "getmtime",
+                side_effect=OSError("permission denied")):
+            self.assertFalse(
+                manifest_lib.is_legacy_video("/any/video.mp4"))
+        self.assertFalse(manifest_lib.is_legacy_video(None))
+
+
 if __name__ == "__main__":
     unittest.main()

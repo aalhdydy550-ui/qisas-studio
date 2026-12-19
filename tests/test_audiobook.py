@@ -360,5 +360,66 @@ class TestBuildAudiobookRealPiper(unittest.TestCase):
                 abs(entry["rms_db_after"] - (-20.0)) <= 1.5, entry)
 
 
+
+class TestAudiobookPathContainment(unittest.TestCase):
+    """انحدار مسارات 2026-12-19: مانيفست/روابط لا تهرب من
+    out_dir، وكتابة JSON بلا اسم مؤقت متوقع."""
+
+    def test_resume_rejects_traversal_and_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = os.path.join(td, "book")
+            os.makedirs(out_dir)
+            outside = os.path.join(td, "outside.wav")
+            with open(outside, "wb") as fh:
+                fh.write(b"RIFF" + b"\x00" * 100)
+            state = {"status": "done"}
+            for name in ("../outside.wav", "/etc/passwd"):
+                entry = {"status": "done", "file": name,
+                         "duration_seconds": 1.0}
+                self.assertFalse(audiobook._is_resumable(
+                    state, entry, out_dir), name)
+            os.symlink(outside,
+                       os.path.join(out_dir, "chapter-01.wav"))
+            entry = {"status": "done", "file": "chapter-01.wav",
+                     "duration_seconds": 1.0}
+            self.assertFalse(audiobook._is_resumable(
+                state, entry, out_dir))
+
+    def test_atomic_json_ignores_planted_tmp_symlink(self):
+        with tempfile.TemporaryDirectory() as td:
+            target = os.path.join(td, "victim.txt")
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write("original")
+            path = os.path.join(td, "manifest.json")
+            os.symlink(target, path + ".tmp")
+            audiobook._atomic_write_json(path, {"ok": True})
+            with open(target, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "original")
+            with open(path, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh), {"ok": True})
+
+    def test_symlinked_manifest_outside_out_dir_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = os.path.join(td, "book")
+            os.makedirs(out_dir)
+            outside = os.path.join(td, "outside.json")
+            with open(outside, "w", encoding="utf-8") as fh:
+                fh.write("original")
+            os.symlink(outside, os.path.join(out_dir,
+                                             "manifest.json"))
+            with self.assertRaises(audiobook.AudiobookError):
+                audiobook.build_audiobook(
+                    [{"title": "الفصل الأول", "text": "نص."}],
+                    out_dir,
+                    synthesizer=lambda text, out: {"duration": 1.0})
+            with open(outside, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "original")
+
+    def test_negative_chapter_number_rejected(self):
+        with self.assertRaises(audiobook.AudiobookError):
+            audiobook._normalize_chapters(
+                [{"number": -1, "title": "ف", "text": "نص."}])
+
+
 if __name__ == "__main__":
     unittest.main()

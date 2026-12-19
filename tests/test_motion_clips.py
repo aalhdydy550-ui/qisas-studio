@@ -680,5 +680,59 @@ class TestRealManifest(unittest.TestCase):
         self.assertEqual(manifest["generation_seconds"], 5.04)
 
 
+
+class TestMotionPathContainment(unittest.TestCase):
+    """انحدار مسارات 2026-12-19: output_name/clip_id من بيانات
+    لا يهربان من motion_dir بـ../ أو مطلق أو رابط رمزي."""
+
+    def _manifest(self, output_name):
+        return {"generation_seconds": 5.0,
+                "clips": {"C1": {"generations": ["C1-a"],
+                                 "duration_needed_s": 5.0,
+                                 "coverage_note": ""}},
+                "generations": {"C1-a": {
+                    "clip_id": "C1", "output_name": output_name,
+                    "scene": "", "slice": "", "take": "a",
+                    "first_frame": ""}}}
+
+    def test_output_name_traversal_and_absolute_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            motion = os.path.join(td, "motion")
+            os.makedirs(motion)
+            outside = os.path.join(td, "outside.mp4")
+            _touch(outside)
+            for bad in ("../outside.mp4", outside, "sub/clip.mp4",
+                        "-flag.mp4"):
+                with self.assertRaises(motion_clips.MotionError,
+                                       msg=bad):
+                    motion_clips.plan_clip_segments(
+                        "C1", 5.0, self._manifest(bad), motion)
+
+    def test_output_symlink_escaping_motion_dir_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            motion = os.path.join(td, "motion")
+            os.makedirs(motion)
+            outside = os.path.join(td, "outside.mp4")
+            _touch(outside)
+            os.symlink(outside, os.path.join(motion, "C1-a.mp4"))
+            with self.assertRaises(motion_clips.MotionError):
+                motion_clips.plan_clip_segments(
+                    "C1", 5.0, self._manifest("C1-a.mp4"), motion)
+
+    def test_next_first_frame_clip_id_traversal_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            motion = os.path.join(td, "motion")
+            os.makedirs(motion)
+            _touch(os.path.join(motion, "C1-a.mp4"))
+            manifest = self._manifest("C1-a.mp4")
+            evil = "../../evil"
+            manifest["clips"][evil] = manifest["clips"].pop("C1")
+            with self.assertRaises(motion_clips.MotionError):
+                motion_clips.resolve_next_first_frame(
+                    evil, manifest, motion)
+            self.assertFalse(os.path.exists(
+                os.path.join(td, "evil-last-frame.jpg")))
+
+
 if __name__ == "__main__":
     unittest.main()

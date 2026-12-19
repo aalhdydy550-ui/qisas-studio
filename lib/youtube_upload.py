@@ -72,22 +72,54 @@ class ApprovalBlockedError(RuntimeError):
         super().__init__(message)
 
 
+# مرآة محلية لأرضية الأمان وأفعال القراءة في lib/approval.py —
+# تُستخدم فقط عند تعذّر استيراد البوابة أو تعطّلها، حتى لا يتحوّل
+# الفشل إلى allow (fail-closed). اختبار انحدار يطابقها بالأصل
+# حتى لا تنحرف عنه بصمت.
+_FALLBACK_SAFETY_FLOOR = frozenset({
+    "delete_published", "spend_money", "change_keys",
+    "delete_project_files",
+})
+_FALLBACK_READ_ACTIONS = frozenset({
+    "read", "read_file", "read_own_files", "list_files", "list",
+    "inspect", "check", "status",
+})
+
+
+def _fallback_approval_decision(action):
+    """قرار عند تعذّر بوابة الموافقة، على قواعد approval.py:
+    أرضية الأمان deny، والقراءة العادية allow، وما عداهما ask
+    (المستوى الافتراضي في approval.py هو ask) — لا allow أبدًا
+    لفعل مؤثر، وفعل فارغ/غير نصي deny."""
+    if not isinstance(action, str) or not action.strip():
+        return "deny"
+    action = action.strip()
+    if action in _FALLBACK_SAFETY_FLOOR:
+        return "deny"
+    if action in _FALLBACK_READ_ACTIONS:
+        return "allow"
+    return "ask"
+
+
 def _require_approval(action, scope="*"):
-    """افحص بوابة الموافقة قبل النشر على يوتيوب — قاعدة «بلا
-    تغيير سلوك افتراضي» (قرار المنسق الملزم).
+    """افحص بوابة الموافقة قبل النشر على يوتيوب — fail-closed.
 
     - بلا ملف إعداد (~/.qisas-studio/approval.json غائب):
-      allow فورًا بلا أي سؤال.
-    - أرضية الأمان: deny دائمًا حتى بلا إعداد.
+      لا سماح تلقائي؛ البوابة تقرأ الافتراضي في approval.py
+      (المستوى ask) فيُسأل عن النشر.
+    - أرضية الأمان: deny دائمًا حتى بلا إعداد وحتى عند
+      تعذّر استيراد البوابة.
     - allow ← يمضي؛ وdeny ← ApprovalBlockedError خروج 5؛
       وask + stdin طرفية ← سؤال تفاعلي؛ وask + بلا طرفية ←
       سؤال معلّق مسجَّل + خروج 3 — بلا تعليق أبدًا.
-    - أي عطل في وحدة الموافقة ← allow (fail-open).
+    - أي عطل في وحدة الموافقة (استيراد/قراءة/قرار مشوّه) ←
+      ask/deny على قواعد approval.py عبر
+      _fallback_approval_decision — لا allow أبدًا.
     ملاحظة: هذا الملف يُشغَّل سكربتًا مستقلًا أحيانًا
     (مفسّر .venv-youtube) فيفشل `from lib import approval`
     لأن مجلد lib نفسه على sys.path — فيُضاف جذر الاستوديو
-    (أب مجلد lib) إلى sys.path وتُعاد المحاولة قبل الاستسلام
-    للسماح.
+    (أب مجلد lib) إلى sys.path وتُعاد المحاولة قبل قرار
+    fail-closed الاحتياطي.
     """
     try:
         from lib import approval as approval_lib
@@ -98,22 +130,29 @@ def _require_approval(action, scope="*"):
             if root not in sys.path:
                 sys.path.insert(0, root)
             from lib import approval as approval_lib
-        except Exception:  # noqa: BLE001 — البوابة غائبة = يمضي
-            return "allow"
-    try:
-        if action in getattr(approval_lib, "SAFETY_FLOOR",
-                             frozenset()):
-            raise ApprovalBlockedError(
-                "أرضية الأمان: الفعل «%s» مرفوض دائمًا — لا "
-                "موافقة تسمح به" % action, exit_code=5)
-        if not os.path.isfile(approval_lib.config_path()):
-            return "allow"
-        gate = approval_lib.ApprovalGate()
-        decision = gate.check(action, scope=scope)
-    except ApprovalBlockedError:
-        raise
-    except Exception:  # noqa: BLE001 — فشل البوابة = يمضي
-        return "allow"
+        except Exception:  # noqa: BLE001 — بوابة غائبة = fail-closed
+            approval_lib = None
+    if approval_lib is None:
+        decision = _fallback_approval_decision(action)
+    else:
+        try:
+            # الأرضية المحلية تُدمج دائمًا: غياب SAFETY_FLOOR أو
+            # تشوّهه في الوحدة لا يتجاوز أرضية الأمان أبدًا.
+            floor = _FALLBACK_SAFETY_FLOOR | frozenset(
+                getattr(approval_lib, "SAFETY_FLOOR", None) or ())
+            if isinstance(action, str) \
+                    and action.strip() in floor:
+                raise ApprovalBlockedError(
+                    "أرضية الأمان: الفعل «%s» مرفوض دائمًا — لا "
+                    "موافقة تسمح به" % action, exit_code=5)
+            # غياب ملف الإعداد ليس سماحًا: البوابة تقرأ الافتراضي
+            # (ask) فيُسأل/يُرفض حسب approval.py.
+            gate = approval_lib.ApprovalGate()
+            decision = gate.check(action, scope=scope)
+        except ApprovalBlockedError:
+            raise
+        except Exception:  # noqa: BLE001 — فشل البوابة = fail-closed
+            decision = _fallback_approval_decision(action)
     if decision == "allow":
         return "allow"
     if decision == "deny":
@@ -245,7 +284,7 @@ def upload_video(service, video, title, description, tags,
     """ارفع فيديو (resumable) + صورة مصغرة اختيارية. يرجع dict النتيجة.
 
     بوابة الموافقة أولًا (جولة v0.1.63): بلا ملف إعداد
-    موافقة يمضي الرفع بلا سؤال؛ وdeny يرفع
+    موافقة يُسأل (ask الافتراضي)؛ وdeny يرفع
     ApprovalBlockedError خروج 5 قبل أي شبكة؛ وask غير
     التفاعلي يرفع خروج 3 (سؤال معلّق مسجَّل).
     """
