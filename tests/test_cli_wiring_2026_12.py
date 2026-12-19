@@ -66,12 +66,39 @@ HELP_FLAGS = {
 }
 
 
+def _approval_env():
+    """بيئة موافقة معزولة تسمح بالنشر (إصلاح CI #494).
+
+    بوابة الموافقة تقرأ ``~/.qisas-studio/approval.json``؛
+    محليًا مستوى المستخدم custom يسمح بـpublish_tiktok فيصل
+    tiktok-bundle إلى فحص الملف، أما في CI نظيف الـHOME
+    فالافتراضي ask فيُحجب الأمر قبل فحص «ملف الفيديو غير
+    موجود» ويفشل الاختبار. العزل هنا يجعل النتيجة واحدة في
+    البيئتين ولا يمس إعداد المستخدم الحقيقي.
+    """
+    approval_dir = tempfile.mkdtemp(prefix="cli-wiring-approval-")
+    with open(os.path.join(approval_dir, "approval.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"level": "custom",
+                   "custom": {"publish_tiktok": "allow",
+                              "publish_youtube": "allow",
+                              "publish_facebook": "allow",
+                              "publish": "allow"},
+                   "grants": [], "mode": "normal", "drafts": [],
+                   "settings_version": 1}, fh)
+    env = dict(os.environ)
+    env["QISAS_APPROVAL_DIR"] = approval_dir
+    env["QISAS_APPROVAL_RUNS_DIR"] = tempfile.mkdtemp(
+        prefix="cli-wiring-runs-")
+    return env
+
+
 def _run_cli(args, timeout=120):
     """شغّل نقطة دخول CLI الحقيقية، وارجع العملية الفرعية."""
     return subprocess.run(
         [sys.executable, STUDIO_PY] + list(args),
         cwd=STUDIO_ROOT, capture_output=True, text=True,
-        timeout=timeout)
+        timeout=timeout, env=_approval_env())
 
 
 def _combined(proc):
@@ -142,6 +169,27 @@ class TestCliWiringMissingArgs(unittest.TestCase):
                                  _combined(proc)[-500:])
                 self.assertIn("ينقص وسيط مطلوب", _combined(proc))
                 self.assertNotIn("Traceback", _combined(proc))
+
+
+class TestApprovalIsolation(unittest.TestCase):
+    """انحدار CI #494: بيئة الاختبار لا تعتمد على approval.json
+    المستخدم المحلي — المعزولة تسمح بالنشر، والفارغة (ask
+    الافتراضي في CI نظيف) تحجب قبل فحص الملف."""
+
+    def test_isolated_approval_env_allows_publish_tiktok(self):
+        from lib import approval as approval_lib
+        env = _approval_env()
+        gate = approval_lib.ApprovalGate(
+            config_dir=env["QISAS_APPROVAL_DIR"],
+            runs_directory=env["QISAS_APPROVAL_RUNS_DIR"])
+        self.assertEqual(gate.check("publish_tiktok"), "allow")
+
+    def test_empty_approval_dir_defaults_to_ask(self):
+        from lib import approval as approval_lib
+        with tempfile.TemporaryDirectory() as tmp:
+            gate = approval_lib.ApprovalGate(
+                config_dir=tmp, runs_directory=tmp)
+            self.assertEqual(gate.check("publish_tiktok"), "ask")
 
 
 class TestCliWiringSafeRuns(unittest.TestCase):

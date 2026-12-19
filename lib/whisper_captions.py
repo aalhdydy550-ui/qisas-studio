@@ -199,6 +199,12 @@ def transcribe_words(audio_path, model="small", language="ar",
 
     الكلمات قواميس {"w": ..., "start": ..., "end": ...} بالثواني.
     """
+    # فحص المدخل أولًا (إصلاح CI #494): ملف مفقود لا يجوز أن
+    # يطلق التثبيت الكسول (~478M) قبل أن يُرفض — في بيئة نظيفة
+    # (CI) كان karaoke-ass بملف مفقود يعلّق في إنشاء
+    # .venv-whisper وتثبيت faster-whisper حتى مهلة الاختبار.
+    if not os.path.isfile(audio_path):
+        raise WhisperError("ملف الصوت غير موجود: %s" % audio_path)
     try:
         from faster_whisper import WhisperModel
     except ImportError:
@@ -211,8 +217,6 @@ def transcribe_words(audio_path, model="small", language="ar",
             "الأمر من بيئة المشروع: "
             "~/workspace/studio/.venv-whisper/bin/python studio.py "
             "whisper-ass ... (التثبيت موثق في WHISPER-TEST.md)")
-    if not os.path.isfile(audio_path):
-        raise WhisperError("ملف الصوت غير موجود: %s" % audio_path)
     wav_path, _tmpdir = ensure_wav(audio_path)
     import numpy as np
     audio = np.asarray(load_wav_16k(wav_path), dtype=np.float32)

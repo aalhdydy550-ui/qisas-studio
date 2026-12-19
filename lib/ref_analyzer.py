@@ -115,6 +115,10 @@ def transcribe_via_venv(audio_path, model="small", timeout=600):
     يُستخدم حين يعمل studio من بايثون النظام (بلا faster-whisper).
     يرجع (كلمات، نص كامل) بنفس صيغة whisper_captions.
     """
+    # فحص المدخل قبل التثبيت الكسول (إصلاح CI #494): ملف مفقود
+    # يُرفض فورًا ولا يطلق إنشاء .venv-whisper (~478M).
+    if not os.path.isfile(audio_path):
+        raise RefError("ملف الصوت غير موجود: %s" % audio_path)
     # تثبيت كسول (جولة v0.1.41): ثبّت البيئة عند أول حاجة لها
     # بدل الفشل الفوري بغيابها.
     ensure_env.ensure("whisper")
