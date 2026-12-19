@@ -92,7 +92,13 @@ def plan_daily_motion(cfg=None, clip_path=None,
             "spent_today": spent, "remaining_today": remaining,
             "max_clips_per_day": daily_cap // cost if cost else 0,
             "paid": False}
-    if not enabled:
+    if motion_cfg.get("monetized_line", True) is not False:
+        # حكم 2026-12-19: Seedance أحدّ لكن علامته وشروطه غير
+        # التجارية تمنعانه من خط الربح — تجربة/مسودة فقط.
+        return dict(base, mode="still", fallback=True,
+                    reason="seedance_not_monetized",
+                    detail_ar="Seedance تجربة/مسودة فقط (علامة وشروط غير تجارية) — خط الربح Flow/Vids أو صور ثابتة")
+    if enabled is not True:
         return dict(base, mode="still", fallback=True,
                     reason="motion_disabled",
                     detail_ar="صور ثابتة — الحركة معطّلة في الإعداد")

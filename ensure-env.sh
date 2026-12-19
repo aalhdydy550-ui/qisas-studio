@@ -189,6 +189,7 @@ say() { # say <msg> — للتجربة فقط
 
 # تدوير السجلات (آخر 500 سطر) إن تجاوزت 1000 سطر — حتى لا تنمو بلا حد.
 for _log in "$LOG_FILE" "$BG_LOG"; do
+    [ "$TEMP_HOME" -eq 1 ] && break
     if [ -f "$_log" ] && [ "$(wc -l < "$_log")" -gt 1000 ]; then
         # L9: تدوير عبر mktemp — ملف .tmp متوقع في نفس المجلد كان قابلًا
         # للاستبدال برابط رمزي قبل الكتابة.
@@ -203,7 +204,7 @@ done
 #     تحذيرًا فقط (لا يمكن توليدهما تلقائيًا من العدم).
 # ترحيل لمرة واحدة: سجل الخلفية القديم في /tmp (قبل 2026-11-22) إلى موضعه
 # الجديد في الـworkspace إن وُجد ولم يكن الجديد موجودًا بعد.
-if [ ! -f "$BG_LOG" ] && [ -f /tmp/ensure-env-bg.log ] && [ ! -L /tmp/ensure-env-bg.log ]; then
+if [ "$TEMP_HOME" -eq 0 ] && [ ! -f "$BG_LOG" ] && [ -f /tmp/ensure-env-bg.log ] && [ ! -L /tmp/ensure-env-bg.log ]; then
     cp /tmp/ensure-env-bg.log "$BG_LOG" 2>/dev/null || true
 fi
 
@@ -321,6 +322,7 @@ LINK_TOOLS=(melt yt-dlp omniroute ollama piper zstd clamscan)
 
 melt_home_ok() { # نسخة home موجودة وتحمّل وحداتها بلا أخطاء dlopen (كما في setup-env.sh)
     [ -x "$HOME_DIR/opt/mlt/bin/melt" ] || return 1
+    [ "$TEMP_HOME" -eq 1 ] && return 0  # لا تنفيذ ثنائي من home مؤقت
     _melt_out="$("$HOME_DIR/opt/mlt/bin/melt" -version 2>&1)" || return 1
     case "$_melt_out" in
         *'failed to dlopen'*) return 1 ;;
@@ -476,7 +478,7 @@ done
 # lynis لا يعمل إلا من داخل مجلده (يرفض --version بـ"can't find
 # include directory" من خارجه) — فالفحص يعمل من داخل المجلد.
 lynis_missing=0
-if [ ! -x "$LYNIS_BIN" ] || ! (cd "$LYNIS_DIR" && ./lynis --version >/dev/null 2>&1); then
+if [ ! -x "$LYNIS_BIN" ] || { [ "$TEMP_HOME" -eq 0 ] && ! (cd "$LYNIS_DIR" && ./lynis --version >/dev/null 2>&1); }; then
     lynis_missing=1
 fi
 # 4) قاعدة بيانات ClamAV — فحص كل نمط على حدة: glob بلا مطابقات يبقى
@@ -491,7 +493,7 @@ done
 # الثنائي في الـhome فينجو من الريستارت أصلًا؛ الفحص هنا يكشف الحذف
 # العرضي أو التلف فقط.
 gitleaks_missing=0
-if [ ! -x "$GITLEAKS_BIN" ] || ! "$GITLEAKS_BIN" version >/dev/null 2>&1; then
+if [ ! -x "$GITLEAKS_BIN" ] || { [ "$TEMP_HOME" -eq 0 ] && ! "$GITLEAKS_BIN" version >/dev/null 2>&1; }; then
     gitleaks_missing=1
 fi
 missing_protect_scripts=()
@@ -527,7 +529,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     [ "$TEMP_HOME" -eq 0 ] && [ "$db_missing" -eq 1 ] && [ "${#missing_protect[@]}" -eq 0 ] \
         && say "WOULD: run update-clamav-db.sh (background)"
     [ "$TEMP_HOME" -eq 0 ] && [ "$gitleaks_missing" -eq 1 ] && say "WOULD: run restore-gitleaks.sh (background)"
-    [ "$server_down" -eq 1 ] && say "WOULD: start omniroute server (sync, loopback)"
+    [ "$TEMP_HOME" -eq 0 ] && [ "$server_down" -eq 1 ] && say "WOULD: start omniroute server (sync, loopback)"
     exit 0
 fi
 
@@ -621,7 +623,7 @@ for _cp in "${missing_clamav_paths[@]}"; do
 done
 
 # --- إصلاح سريع متزامن: خادم OmniRoute المتوقف ---
-if [ "$server_down" -eq 1 ] && [ "$FAST" -eq 0 ]; then
+if [ "$server_down" -eq 1 ] && [ "$FAST" -eq 0 ] && [ "$TEMP_HOME" -eq 0 ]; then
     # Race-safe (2026-12-01) + فورية (2026-12-15): الانتظار حتى 60ث بموعد نهائي (2026-12-16)
     # مبرر فقط إن كان شيء يستمع فعلًا (مُقلِع آخر يُهيِّئ والربط ظهر
     # قبل جاهزية HTTP — إطلاق ثانٍ عطّل الخادم ~دقيقتين في محاكاة

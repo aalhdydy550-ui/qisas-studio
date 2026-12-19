@@ -355,6 +355,10 @@ EVENT_RULES = {
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
+def _finite(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def validate_entry(entry):
     """أخطاء مخطط الكتالوج (قائمة فارغة = سليم). لا تتحقق من الرخصة
     تجاريًا — تلك بوابة ``check_license`` المنفصلة."""
@@ -367,11 +371,11 @@ def validate_entry(entry):
         errors.append("وصف (ما هو) غائب")
     if not entry.use_when:
         errors.append("use_when فارغ — متى يُستخدم غير موثق")
-    if not (0 < entry.duration_s <= 10):
+    if not _finite(entry.duration_s) or not (0 < entry.duration_s <= 10):
         errors.append(f"مدة غير صالحة: {entry.duration_s}")
-    if not (0 <= entry.sync_offset_s <= entry.duration_s):
+    if not _finite(entry.sync_offset_s) or not _finite(entry.duration_s) or not (0 <= entry.sync_offset_s <= entry.duration_s):
         errors.append("نقطة التزامن خارج مدة الملف")
-    if not (-60.0 <= entry.suggested_db <= 0.0):
+    if not _finite(entry.suggested_db) or not (-60.0 <= entry.suggested_db <= 0.0):
         errors.append(f"مستوى dB خارج النطاق: {entry.suggested_db}")
     if entry.sample_rate != SAMPLE_RATE or entry.bit_depth != BIT_DEPTH:
         errors.append("المواصفة المطلوبة WAV 48kHz/24-bit")
@@ -408,6 +412,11 @@ def check_license(entry, monetized=True):
 def _lavfi(entry):
     """(مصدر lavfi, سلسلة فلاتر) لوصفة المؤثر — توليد أصلي بالكامل."""
     p = entry.recipe_params or {}
+    if validate_entry(entry):
+        raise ValueError("invalid sfx entry: %s" % validate_entry(entry))
+    for _k, _v in p.items():
+        if isinstance(_v, (int, float)) and not _finite(_v):
+            raise ValueError("recipe param %s not finite" % _k)
     d = entry.duration_s
     recipe = entry.recipe or entry.category
     if recipe == "whoosh":
@@ -739,6 +748,10 @@ def plan_cue(entry, event_time_s, fps=DEFAULT_FPS,
     نقطة التزامن داخل الملف تقع على زمن الحدث؛ البداية تُكمّى
     لأقرب فريم وتُقص عند الصفر (مع علم clipped إن قصّت).
     """
+    if not _finite(event_time_s) or not _finite(fps) or fps <= 0 or not _finite(narrator_db):
+        raise ValueError("event_time_s/fps/narrator_db must be finite, fps positive")
+    if validate_entry(entry):
+        raise ValueError("invalid sfx entry")
     event_frame = int(round(event_time_s * fps))
     start_frame = event_frame - entry.sync_frame(fps)
     clipped = start_frame < 0
@@ -747,7 +760,7 @@ def plan_cue(entry, event_time_s, fps=DEFAULT_FPS,
     # الملف مطبّع على RMS الشدة؛ الكسب يوصل RMS الفعّال إلى
     # suggested_db أثناء الكلام، وأعلى بـ6dB في الوقفة، ويتحرك
     # مع مستوى الراوي الفعلي عن الافتراضي ‎-16dB.
-    effective = entry.suggested_db + (0.0 if during_speech else 6.0)
+    effective = entry.suggested_db + (0.0 if during_speech is True else 6.0)
     gain_db = (effective
                - INTENSITY_RMS_TARGET_DB[entry.intensity]
                + (narrator_db - DEFAULT_NARRATOR_DB))
@@ -767,7 +780,7 @@ def plan_cue(entry, event_time_s, fps=DEFAULT_FPS,
                                   + (narrator_db
                                      - DEFAULT_NARRATOR_DB), 1),
         "intensity": entry.intensity,
-        "during_speech": bool(during_speech),
+        "during_speech": during_speech is True,
         "clipped": clipped,
         "attribution_required":
             LICENSES.get(entry.license_id, {}).get("attribution", False),
@@ -788,9 +801,20 @@ def plan_sfx_mix(events, samples_dir, catalog=BUILTIN_CATALOG,
     """
     cues, skipped, input_files = [], [], []
     by_id = {e.id: e for e in catalog}
+    if not _finite(fps) or fps <= 0 or not _finite(narrator_db):
+        raise ValueError("fps/narrator_db must be finite, fps positive")
     for ev in events or ():
-        event = ev.get("event", "")
-        time_s = float(ev.get("time_s", 0.0))
+        if not isinstance(ev, dict):
+            skipped.append({"event": "", "time_s": 0.0,
+                            "reason_ar": "حدث غير صالح الشكل"})
+            continue
+        event = ev.get("event", "") if isinstance(ev.get("event", ""), str) else ""
+        _ts = ev.get("time_s", 0.0)
+        if not _finite(_ts):
+            skipped.append({"event": event, "time_s": 0.0,
+                            "reason_ar": "زمن حدث غير منتهٍ/غير رقمي"})
+            continue
+        time_s = float(_ts)
         if total_duration_s is not None and not (
                 0 <= time_s <= total_duration_s):
             skipped.append({"event": event, "time_s": time_s,
@@ -824,7 +848,16 @@ def plan_sfx_mix(events, samples_dir, catalog=BUILTIN_CATALOG,
                 skipped.append({"event": event, "time_s": time_s,
                                 "reason_ar": why})
                 continue
-        path = os.path.join(str(samples_dir), entry.file_name)
+        if validate_entry(entry):
+            skipped.append({"event": event, "time_s": time_s,
+                            "reason_ar": "مدخل كتالوج غير صالح: %s" % validate_entry(entry)})
+            continue
+        _base = os.path.realpath(str(samples_dir))
+        path = os.path.realpath(os.path.join(_base, entry.file_name))
+        if os.path.commonpath([_base, path]) != _base:
+            skipped.append({"event": event, "time_s": time_s,
+                            "reason_ar": "مسار مؤثر خارج مجلد العينات"})
+            continue
         if not os.path.isfile(path):
             skipped.append({"event": event, "time_s": time_s,
                             "reason_ar": f"ملف المؤثر غائب: {path} "
@@ -881,8 +914,10 @@ def plan_for_daily(cfg, events, samples_dir=None,
     نفسها لا تعطّل النشر عند الغياب)، samples_dir، fps،
     narrator_db، monetized (افتراضي True: خط الربح هو الأصل).
     """
-    sfx_cfg = (cfg or {}).get("sfx") or {}
-    if not sfx_cfg.get("enabled", True):
+    sfx_cfg = (cfg or {}).get("sfx") if isinstance(cfg, dict) else None
+    if not isinstance(sfx_cfg, dict):
+        sfx_cfg = {}
+    if sfx_cfg.get("enabled", True) is not True:
         return {"status": "disabled", "blocks_publishing": False,
                 "cues": [], "skipped": [], "input_files": [],
                 "filtergraph": "[0:a]anull[aout]",
@@ -891,10 +926,9 @@ def plan_for_daily(cfg, events, samples_dir=None,
         events,
         samples_dir or sfx_cfg.get(
             "samples_dir", "studio-work/sfx-kit/samples"),
-        fps=int(sfx_cfg.get("fps", DEFAULT_FPS)),
-        narrator_db=float(sfx_cfg.get("narrator_db",
-                                      DEFAULT_NARRATOR_DB)),
-        monetized=bool(sfx_cfg.get("monetized", True)),
+        fps=sfx_cfg.get("fps", DEFAULT_FPS) if _finite(sfx_cfg.get("fps", DEFAULT_FPS)) else DEFAULT_FPS,
+        narrator_db=sfx_cfg.get("narrator_db", DEFAULT_NARRATOR_DB) if _finite(sfx_cfg.get("narrator_db", DEFAULT_NARRATOR_DB)) else DEFAULT_NARRATOR_DB,
+        monetized=sfx_cfg.get("monetized", True) is True,
         total_duration_s=total_duration_s)
 
 

@@ -66,6 +66,7 @@ ALWAYS_TESTS = (
     "tests.test_wiring_alphacli",
     "tests.test_license_headers",
     "tests.test_help_ar",
+    "tests.test_doc_numbers",
 )
 
 # خريطة صريحة مكتبة←اختباراتها (تحسينات UX 2026-12-14):
@@ -637,9 +638,21 @@ def compare_with_remote(root, remote_shas):
             identical += 1
         else:
             changed.append(rel)
+    def _is_source(rel):
+        # كود مصدري في مجلدات الكود لا يخفيه نمط تجاهل عام
+        # أبدًا: درس 2026-12-19 — نمط ``*token*`` في
+        # .gitignore (مقصود به ملفات أسرار) ابتلع
+        # lib/token_claim_guard.py واختباره الجديدين ففاتا
+        # اكتشاف البوابة التلقائي وكادا لا يُدفعان. الأسرار
+        # ليست .py في lib/tests/scripts؛ وحارس الترويسات
+        # والأسرار يفحص المحتوى على أي حال.
+        return rel.endswith(".py") and rel.split("/")[0] in (
+            "lib", "tests", "scripts")
+
     new = [rel for rel in _local_files(root)
            if rel not in remote_shas
-           and not _gitignored(rel, patterns)]
+           and (_is_source(rel)
+                or not _gitignored(rel, patterns))]
     return {"changed": changed, "new": new,
             "missing_locally": missing, "identical": identical}
 

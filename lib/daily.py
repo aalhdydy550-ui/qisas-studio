@@ -1339,11 +1339,11 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
         _sfx_events = []
         if _segs:
             _sfx_events.append({
-                "kind": "hook_impact",
+                "event": "hook_hit",
                 "time_s": float(_segs[0].get("start") or 0)})
         if len(_segs) > 1:
             _sfx_events.append({
-                "kind": "scene_transition",
+                "event": "scene_transition",
                 "time_s": float(_segs[1].get("start") or 0)})
         _sfx_plan = _sfx.plan_for_daily(cfg, _sfx_events)
         _sfx_plan["detail_ar"] = (

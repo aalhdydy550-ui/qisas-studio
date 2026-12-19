@@ -29,6 +29,7 @@ FTS5 محلي فعلي، منسّق مهارات (stale/archive بلا حذف)،
 """
 
 import hashlib
+import math
 import re
 import sqlite3
 
@@ -50,7 +51,11 @@ REJECTED = (
 )
 
 _SECRET_RE = re.compile(
-    r"(?i)(api[_-]?key|token|secret|password|cookie|bearer)\s*[:=]")
+    r"(?i)(api[_-]?key|token|secret|password|cookie)\s*[:=]"
+    r"|(?i:\bbearer\s+\S+)"
+    r"|\b(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}"
+    r"|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})"
+    r"|(?i:(?:password|كلمة السر|كلمه السر)\s+(?:is|هي)\s+\S+)")
 
 
 def _slug(text):
@@ -61,14 +66,13 @@ def _slug(text):
 def learning_loop_plan(title, tool_calls=0, outcome="success",
                        correction=False, steps=None):
     """مهمة معقدة (5+ نداءات) أو تصحيح → مسودة مهارة للمراجعة."""
-    try:
+    if isinstance(tool_calls, bool) or not isinstance(
+            tool_calls, (int, float)) or not math.isfinite(tool_calls):
+        calls = 0
+    else:
         calls = int(tool_calls)
-    except (TypeError, ValueError):
-        calls = 0
-    if isinstance(tool_calls, bool):
-        calls = 0
     worthy = outcome == "success" and (calls >= SKILL_MIN_CALLS
-                                       or bool(correction))
+                                       or correction is True)
     draft = None
     if worthy:
         draft = {
@@ -127,6 +131,9 @@ class SessionIndex:
         return {"added": True, "fts5": self.fts5}
 
     def search(self, query, limit=5):
+        if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit):
+            limit = 5
+        limit = max(1, min(50, int(limit)))
         q = " ".join(re.findall(r"\w+", str(query or ""), re.UNICODE))
         if not q:
             return []
@@ -155,9 +162,9 @@ def skill_curator(skills):
             continue
         days = s.get("unused_days")
         days = days if isinstance(days, (int, float)) \
-            and not isinstance(days, bool) else 0
-        protected = bool(s.get("pinned") or s.get("cron_linked")
-                         or s.get("hub_installed"))
+            and not isinstance(days, bool) \
+            and math.isfinite(days) and days >= 0 else 0
+        protected = any(s.get(k) is True for k in ("pinned", "cron_linked", "hub_installed"))
         if protected:
             action = "keep_protected"
         elif days >= ARCHIVE_DAYS:
@@ -174,14 +181,17 @@ def skill_curator(skills):
 def terminal_backend_plan(untrusted=False, needs_gpu=False,
                           own_ssh_host=False, paid_approved=False):
     """محلي افتراضيًا؛ غير الموثوق معزول؛ المدفوع بموافقة مبلغ."""
-    if needs_gpu and not paid_approved:
+    if needs_gpu is True and paid_approved is not True:
         return {"backend": "local", "paid": False,
                 "blocked_ar": "GPU سحابي يحتاج موافقة مبلغ؛ "
                               "البديل المجاني المشروع أولًا"}
-    if untrusted:
+    if needs_gpu is True:
+        return {"backend": "local", "paid": False,
+                "blocked_ar": "لا خلفية GPU مهيأة هنا؛ البديل المجاني المشروع أولًا"}
+    if untrusted is True:
         return {"backend": "docker_isolated", "paid": False,
                 "network": "off_by_default"}
-    if own_ssh_host:
+    if own_ssh_host is True:
         return {"backend": "ssh_own_host", "paid": False,
                 "requires": "explicit_host_approval"}
     return {"backend": "local", "paid": False}
@@ -189,12 +199,12 @@ def terminal_backend_plan(untrusted=False, needs_gpu=False,
 
 def gateway_plan(channel, own_account=False, send_approved=False):
     """قنوات مراسلة: حسابه فقط، والإرسال بموافقة صريحة."""
-    allowed = bool(own_account)
+    allowed = own_account is True
     return {"channel": str(channel or ""), "read_plan": allowed,
-            "send": bool(allowed and send_approved),
+            "send": bool(allowed and send_approved is True),
             "cookies": False,
             "reason_ar": ("حسابه وبموافقة إرسال" if allowed
-                          and send_approved else
+                          and send_approved is True else
                           "لا إرسال باسمه بلا حسابه وموافقته")}
 
 
@@ -204,12 +214,12 @@ def model_router_plan(providers):
     for p in providers or []:
         if not isinstance(p, dict) or not p.get("name"):
             continue
-        paid = bool(p.get("paid"))
+        paid = p.get("paid") is True
         ranked.append({
             "name": str(p["name"]), "paid": paid,
-            "usable": bool(p.get("available"))
-            and (not paid or bool(p.get("amount_approved"))),
-            "local": bool(p.get("local"))})
+            "usable": p.get("available") is True
+            and (not paid or p.get("amount_approved") is True),
+            "local": p.get("local") is True})
     ranked.sort(key=lambda r: (not r["usable"], r["paid"],
                                not r["local"]))
     return {"ranked": ranked,
@@ -224,7 +234,7 @@ def rpc_workflow_plan(steps):
     for s in steps or []:
         if not isinstance(s, dict) or not s.get("tool"):
             continue
-        (gated if s.get("dangerous") or s.get("external_send")
+        (gated if s.get("dangerous") is True or s.get("external_send") is True
          else safe).append(str(s["tool"]))
     return {"one_turn_safe": safe, "needs_approval": gated,
             "context_saved_steps": len(safe),
@@ -239,10 +249,14 @@ def migration_preview(items):
             else str(it or "")
         if not name:
             continue
+        norm = name.strip().lower()
+        base = norm.rsplit("/", 1)[-1]
         if _SECRET_RE.search(name) or re.search(
-                r"(?i)(cookie|token|secret|password|api[_-]?key)",
-                name) or name.lower().endswith(
-                (".env", ".key", ".pem")):
+                r"(?i)(cookie|token|secret|password|api[_-]?key"
+                r"|credential|id_rsa|id_ed25519|\.env\b)",
+                norm) or base in ("id_rsa", "id_ed25519",
+                "credentials.json", ".env", ".netrc") or \
+                re.search(r"\.(?:env|key|pem)(?:\.|$)", norm):
             drop.append(name)
         else:
             keep.append(name)
@@ -252,11 +266,11 @@ def migration_preview(items):
 
 def trajectory_plan(consent=False, upload=False):
     """مسارات تدريب: محلي وبموافقة ومنقّحة فقط؛ لا رفع."""
-    return {"enabled": bool(consent) and not upload,
+    return {"enabled": consent is True and upload is not True,
             "local_only": True, "redact_secrets": True,
             "upload": False,
-            "reason_ar": ("محلي منقّح بموافقة" if consent
-                          and not upload else
+            "reason_ar": ("محلي منقّح بموافقة" if consent is True
+                          and upload is not True else
                           "لا مسارات بلا موافقة أو مع رفع خارجي")}
 
 

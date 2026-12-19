@@ -3,9 +3,17 @@
 <!-- Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md. -->
 # سجل التغييرات — studio
 
-## غير مُصدر بعد — بعد v0.2.1 (14–18 ديسمبر 2026)
+## غير مُصدر بعد — بعد v0.2.1 (14–20 ديسمبر 2026)
 
-الاستوديو الآن **212 أمرًا و7,316 اختبارًا** (كان 189 أمرًا و6,722
+جولات 19–20 ديسمبر: أنماط Google Vids وFreefall/SFX/AlphaCode
+وHermes وحارس ادعاءات التوكن من الصفر موصولة بالخط اليومي؛ اعتماد
+Piper صوتًا لكل الفيديوهات القادمة؛ حكم المؤثرات منخفضة تحت الراوي
+وSeedance تجربة/مسودة لا خط ربح؛ تدقيق عيوب ظاهرة ومخفية أصلح
+fail-open وtruthiness وNaN/bool وبوابة دفع كانت تبتلع ملفات
+token المصدرية بنمط .gitignore وحارس HOME المؤقت في ensure-env.
+
+
+الاستوديو الآن **212 أمرًا و7,491 اختبارًا** (كان 189 أمرًا و6,722
 اختبارًا عند إصدار v0.2.1 أدناه): جولات مساء 14–15 ديسمبر
 (apk-audit وscene-style وcheckin-plan/credit-ledger وrelay-kit
 وcontext-store وtoken-pool وgoal-loop — أنماط من الصفر والأدوات

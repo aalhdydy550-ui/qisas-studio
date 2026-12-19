@@ -29,6 +29,17 @@ apktool/jadx/androguard/MobSF/Ghidra لا تنطبق.
 
 CHECKED = "2026-12-19"
 
+import math
+
+
+def _num(value, name, positive=False):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError("%s must be a finite number" % name)
+    if positive and value <= 0:
+        raise ValueError("%s must be positive" % name)
+    return value
+
+
 SURFACES = {
     "google_vids": {
         "name_ar": "Google Vids — Gemini Omni Flash",
@@ -71,8 +82,8 @@ REJECTED = (
 
 def vids_quota_plan(clip_seconds=6, clips_wanted=3, promo=True):
     """كم مقطعًا يكفيه مجاني Vids شهريًا، بالعرض وبدونه."""
-    if clip_seconds <= 0:
-        raise ValueError("clip_seconds must be positive")
+    _num(clip_seconds, "clip_seconds", positive=True)
+    _num(clips_wanted, "clips_wanted")
     base_clips = SURFACES["google_vids"]["free_monthly_seconds"] // clip_seconds
     promo_clips = SURFACES["google_vids"]["promo_generations_monthly"] if promo else base_clips
     return {
@@ -116,8 +127,10 @@ def provenance_note(metadata_text=""):
 
 
 def export_gate(surface="google_vids", export_confirmed=False):
-    """بوابة اعتماد سطح لخط الربح قبل صرف الحصة."""
-    if surface == "google_vids" and not export_confirmed:
+    """بوابة اعتماد سطح لخط الربح قبل صرف الحصة — fail-closed."""
+    if surface not in SURFACES:
+        return {"ok": False, "reason_ar": "سطح غير معروف/مرفوض: لا اعتماد بلا قائمة سماح"}
+    if surface == "google_vids" and export_confirmed is not True:
         return {"ok": False, "reason_ar": SURFACES["google_vids"]["export_gate_ar"]}
     if surface in ("gemini_app", "gemini_api"):
         return {"ok": False, "reason_ar": SURFACES[surface]["note_ar"]}
@@ -138,8 +151,11 @@ def retry_policy(error_text=""):
 
 def session_manifest(prompt, surface="google_vids", clip_seconds=6, aspect="9:16"):
     """مانيفست جلسة قابل لإعادة الإنتاج قبل صرف أي حصة."""
-    if not prompt or not prompt.strip():
+    if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("prompt required")
+    if surface not in SURFACES:
+        raise ValueError("unknown surface")
+    _num(clip_seconds, "clip_seconds", positive=True)
     lo, hi = SURFACES["google_vids"]["clip_seconds"]
     return {
         "surface": surface, "prompt": prompt.strip(),

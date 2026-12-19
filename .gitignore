@@ -50,3 +50,8 @@ storage/
 runs/ensure-env-runs.log
 # لوحة محلية مولّدة (scripts/local_dashboard.py) — لقطة تشغيل لا مصدر
 dashboard.html
+# كود مصدري اسمه يحمل token — ليس سرًا، لا يبتلعه نمط *token* أعلاه
+!lib/token_claim_guard.py
+!lib/token_pool.py
+!tests/test_token_claim_guard.py
+!tests/test_token_pool.py

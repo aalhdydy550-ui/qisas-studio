@@ -108,6 +108,24 @@ class TestCompareWithRemote(unittest.TestCase):
                 b"queue/\n*.mp4\n*token*\n")})
         self.assertEqual(report["new"], ["real.py"])
 
+    def test_new_source_py_never_hidden_by_token_pattern(self):
+        # درس 2026-12-19: نمط *token* ابتلع ملفي حارس
+        # التوكنز الجديدين ففاتا اكتشاف البوابة التلقائي.
+        _write(os.path.join(self.td, ".gitignore"), "*token*\n")
+        _write(os.path.join(self.td, "lib", "token_guard.py"))
+        _write(os.path.join(self.td, "tests",
+                            "test_token_guard.py"))
+        _write(os.path.join(self.td, "scripts",
+                            "token_tool.py"))
+        _write(os.path.join(self.td, "api-token.txt"))
+        report = gate.compare_with_remote(
+            self.td, {".gitignore": gate.blob_sha_bytes(
+                b"*token*\n")})
+        self.assertEqual(report["new"], [
+            "lib/token_guard.py",
+            "scripts/token_tool.py",
+            "tests/test_token_guard.py"])
+
     def test_tracked_but_gitignored_still_compared(self):
         # موجود بالبعيد = متتبَّع فعليًا؛ التجاهل لا يخفي اختلافه.
         _write(os.path.join(self.td, ".gitignore"),

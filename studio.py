@@ -1023,8 +1023,10 @@ def _ensure_environment(read_only=False):
               os.path.join(home, "opt", "clamav", "usr", "bin")):
         if os.path.isdir(d) and d not in os.environ.get("PATH", ""):
             os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
-    _fast_restore_links()
-    if os.environ.get("STUDIO_ENV_RESTORED") != "1":
+    _restored = os.environ.get("STUDIO_ENV_RESTORED") == "1"
+    if not _restored:
+        _fast_restore_links()
+    if not _restored:
         missing = [t for t in _EXPECTED_TOOLS if shutil.which(t) is None]
         # مكتبتا بايثون النظاميتان (PyYAML/Pillow) — حزمتا apt قد تُمسحان
         # مع الريستارت ولا يغطيهما `command -v`؛ فحص الاستيراد يطلق
@@ -1104,7 +1106,9 @@ def _ensure_environment(read_only=False):
                                 close_fds=True)
                         except OSError:
                             pass
-    if read_only:
+    if read_only or _restored:
+        # STUDIO_ENV_RESTORED=1 (اختبارات/استدعاء متداخل): لا
+        # إصلاح خلفي ولا إقلاع خادم — كان يطلق ensure-env في CI.
         return
     _ensure_protection_tools()
     _ensure_omniroute_server()

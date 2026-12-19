@@ -322,15 +322,17 @@ def _load_gitignore_patterns(root):
 def _is_ignored(rel_path, patterns):
     """هل يطابق المسار النسبي أي نمط في .gitignore (تقريب fnmatch)."""
     name = os.path.basename(rel_path)
+    ignored = False
     for pat in patterns:
-        p = pat.lstrip("/").rstrip("/")
-        if fnmatch.fnmatch(rel_path, p) or fnmatch.fnmatch(name, p):
-            return True
-        if fnmatch.fnmatch(rel_path, p + "/*"):
-            return True
-        if "/" not in p and fnmatch.fnmatch(rel_path, "*/" + p):
-            return True
-    return False
+        negated = pat.startswith("!")
+        p = pat[1:] if negated else pat
+        p = p.lstrip("/").rstrip("/")
+        if fnmatch.fnmatch(rel_path, p) or fnmatch.fnmatch(name, p) \
+                or fnmatch.fnmatch(rel_path, p + "/*") \
+                or ("/" not in p
+                    and fnmatch.fnmatch(rel_path, "*/" + p)):
+            ignored = not negated
+    return ignored
 
 
 def _check_line(line, rel_path, lineno, findings):

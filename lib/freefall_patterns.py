@@ -27,6 +27,7 @@
 - تجاوز موافقات (approval_bypass)
 """
 import hashlib
+import math
 
 CHECKED = "2026-12-19"
 
@@ -124,11 +125,10 @@ def route_judgment(task_kind="classify", complexity=1, stakes="low",
     المهمة تخطيطًا متعدد الخطوات أو معقدًا عالي الرهان.
     """
     kind = _norm(task_kind) or "classify"
-    try:
-        complexity = max(1, int(complexity))
-        steps = max(1, int(steps))
-    except (TypeError, ValueError):
-        raise ValueError("complexity/steps must be integers")
+    for _v in (complexity, steps):
+        if isinstance(_v, bool) or not isinstance(_v, (int, float)) or not math.isfinite(_v):
+            raise ValueError("complexity/steps must be finite numbers")
+    complexity = max(1, int(complexity)); steps = max(1, int(steps))
     stakes = _norm(stakes) or "low"
     planning = (kind in ("plan", "planning", "multi_step")
                 or steps >= 3 or complexity >= 4
@@ -161,9 +161,9 @@ def select_model(task_kind="classify", sensitivity="normal",
     want_big = route["tier"] == "big_planner"
     secret = sensitivity in ("secret", "high", "sensitive")
     if secret:
-        if want_big and big_local_available:
+        if want_big and big_local_available is True:
             tier = "big_local"
-        elif local_available:
+        elif local_available is True:
             # تخطيط حساس بلا كبير محلي: سريع محلي للفرز،
             # والتخطيط الكبير ينتظر — لا يخرج السر.
             tier = "fast_local"
@@ -181,12 +181,14 @@ def select_model(task_kind="classify", sensitivity="normal",
             "rejected": list(REJECTED),
         }
     tier = route["tier"]
-    if tier == "fast_local" and not local_available:
+    if tier == "fast_local" and local_available is not True:
         tier = "fast_cloud"
+    if isinstance(budget_tier, bool) or not isinstance(budget_tier, (int, float)) or not math.isfinite(budget_tier):
+        raise ValueError("budget_tier must be a finite number")
     if MODEL_TIERS[tier]["cost_tier"] > max(0, int(budget_tier)):
         # فوق الميزانية: نزول للسريع المحلي/السحابي وتصغير
         # المهمة، لا تجاوز صامت للسقف.
-        tier = "fast_local" if local_available else "fast_cloud"
+        tier = "fast_local" if local_available is True else "fast_cloud"
         return {
             "ok": True, "tier": tier, "route": route,
             "privacy": MODEL_TIERS[tier]["privacy"],
@@ -249,16 +251,16 @@ def approval_gate(mode="assist", step=None, approved=False,
                     reason_ar="خطوة آمنة قابلة للتراجع: تبدأ مبكرًا حتى أثناء الكلام")
     # خطرة من هنا
     if info["kind"] in ("share_screen", "share_audio") \
-            and not external_consent:
+            and external_consent is not True:
         return dict(base, ok=False, decision="needs_external_consent",
                     reason_ar="مشاركة شاشة/صوت لخدمة خارجية بلا موافقة صريحة: مرفوضة")
-    if not input_complete:
+    if input_complete is not True:
         return dict(base, ok=False, decision="wait_input_complete",
                     reason_ar="خطوة خطرة أثناء إدخال غير مكتمل: تنتظر اكتمال الكلام/النص")
     if mode == "assist":
         return dict(base, ok=False, decision="needs_approval",
                     reason_ar="نمط مساعدة لا ينفّذ خطرة: تحتاج موافقة ونمط تنفيذ بموافقة")
-    if not approved:
+    if approved is not True:
         return dict(base, ok=False, decision="needs_approval",
                     reason_ar="خطوة خطرة بلا موافقة صريحة لهذه الخطوة: إيقاف fail-closed")
     return dict(base, ok=True, decision="approved_to_execute",
@@ -295,7 +297,7 @@ def streaming_execution_plan(steps, mode="assist", input_complete=False,
             blocked.append(entry)
     return {
         "mode": _norm(mode) or "assist",
-        "input_complete": bool(input_complete),
+        "input_complete": input_complete is True,
         "start_early": early,
         "wait_for_complete_or_approval": waiting,
         "blocked": blocked,
@@ -324,15 +326,15 @@ def session_manifest(session_label="daily", mode="assist",
     label = str(session_label or "daily").strip() or "daily"
     secret = (_norm(sensitivity) in ("secret", "high", "sensitive")
               or contains_secret_marker(transcript_text))
-    external = bool(screen or audio)
-    allowed_external = bool(external and external_consent
+    external = screen is True or audio is True
+    allowed_external = bool(external and external_consent is True
                             and not secret)
     return {
         "session_fingerprint": hashlib.sha256(
             label.encode("utf-8")).hexdigest()[:12],
         "mode": mode,
-        "screen_enabled": bool(screen),
-        "audio_enabled": bool(audio),
+        "screen_enabled": screen is True,
+        "audio_enabled": audio is True,
         "external_send_allowed": allowed_external,
         "external_blocked_reason_ar": (
             None if not external or allowed_external else
@@ -390,7 +392,7 @@ def plan_freefall_patterns(cfg=None, mode="assist",
         "mode": mode, "plan_target": target,
         "model": model, "stream": stream, "manifest": manifest,
         "sensitive_detected": bool(secret),
-        "input_complete": bool(input_complete),
+        "input_complete": input_complete is True,
         "rejected": list(REJECTED),
         "detail_ar": (
             "أنماط Freefall (%s): نموذج %s، %s؛ "

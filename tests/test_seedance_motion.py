@@ -20,11 +20,11 @@ class TestSeedanceMotion(unittest.TestCase):
     def test_no_clip_falls_back_still(self):
         r = sm.plan_daily_motion(today="2026-12-18")
         self.assertEqual(r["mode"], "still")
-        self.assertEqual(r["reason"], "no_motion_clip")
+        self.assertEqual(r["reason"], "seedance_not_monetized")
         self.assertFalse(r["paid"])
 
     def test_generation_failure_falls_back(self):
-        r = sm.plan_daily_motion(generation_error="unusual activity",
+        r = sm.plan_daily_motion(cfg={"motion": {"monetized_line": False}}, generation_error="unusual activity",
                                  today="2026-12-18")
         self.assertEqual((r["mode"], r["reason"]),
                          ("still", "generation_failed"))
@@ -37,9 +37,10 @@ class TestSeedanceMotion(unittest.TestCase):
                            "clips": []}, fh)
             clip = os.path.join(d, "clip.mp4")
             open(clip, "wb").write(b"x")
-            r = sm.plan_daily_motion(clip_path=clip,
-                                     today="2026-12-18",
-                                     ledger_path=ledger)
+            r = sm.plan_daily_motion(
+                cfg={"motion": {"monetized_line": False}},
+                clip_path=clip, today="2026-12-18",
+                ledger_path=ledger)
             self.assertEqual(r["reason"], "free_credits_exhausted")
 
     def test_clip_within_budget_approved_and_spend_capped(self):
@@ -47,9 +48,10 @@ class TestSeedanceMotion(unittest.TestCase):
             ledger = os.path.join(d, "ledger.json")
             clip = os.path.join(d, "clip.mp4")
             open(clip, "wb").write(b"x")
-            r = sm.plan_daily_motion(clip_path=clip,
-                                     today="2026-12-18",
-                                     ledger_path=ledger)
+            r = sm.plan_daily_motion(
+                cfg={"motion": {"monetized_line": False}},
+                clip_path=clip, today="2026-12-18",
+                ledger_path=ledger)
             self.assertEqual(r["mode"], "seedance")
             for _ in range(4):
                 self.assertTrue(sm.record_spend(

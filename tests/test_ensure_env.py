@@ -1122,6 +1122,9 @@ class TestMesaVulkanGuard20261207(unittest.TestCase):
         self.assertIn("mesa-vulkan: OK", r.stdout)
         self.assertNotIn("WOULD: restore mesa-vulkan", r.stdout)
 
+    @unittest.skipIf(
+        os.path.expanduser("~").startswith(("/tmp/", "/var/tmp/")),
+        "HOME مؤقت: الحارس يكتم سطور WOULD عمدًا")
     def test_dry_run_reports_mesa_missing_when_simulated(self):
         """غياب مُحاكى (بديل dpkg + ICD نظامي فارغ + منزلي فارغ):
         الفحص الجاف يبلغ MISSING + سطر WOULD — بلا تنفيذ فعلي."""

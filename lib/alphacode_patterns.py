@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import tempfile
 
@@ -71,7 +72,9 @@ class VerificationGateError(ValueError):
 
 def assert_defensive(action):
     """يرفض أي إجراء هجومي بالاسم؛ المسموح تدقيق مشروعنا فقط."""
-    text = str(action or "").lower()
+    if not isinstance(action, str) or not action.strip():
+        raise OffensiveActionRejected("نطاق فارغ/غير نصي — لا اعتماد")
+    text = action.lower()
     for marker in _REJECTED_MARKERS:
         if marker in text:
             raise OffensiveActionRejected(
@@ -142,7 +145,10 @@ def _check_category(category):
 # --- إدارة مخرجات الأدوات ----------------------------------------------
 def ingest_tool_output(name, text, max_chars=2000):
     """يلخّص مخرجات أداة: بصمة وعدد أسطر ومقتطف مقصوص، لا الخام كله."""
-    raw = str(text or "")
+    if isinstance(max_chars, bool) or not isinstance(max_chars, (int, float)) or not math.isfinite(max_chars) or max_chars < 0:
+        raise ValueError("max_chars must be finite and non-negative")
+    max_chars = int(max_chars)
+    raw = text if isinstance(text, str) else ""
     return {
         "tool": str(name),
         "sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16],
@@ -180,13 +186,13 @@ class AuditSession:
         if phase not in PHASES:
             raise ValueError(f"مرحلة غير معروفة: {phase!r}")
         for name, value in (("priority", priority), ("impact", impact)):
-            if not 1 <= int(value) <= 5:
-                raise ValueError(f"{name} بين 1 و5: {value!r}")
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 5:
+                raise ValueError(f"{name} عدد صحيح بين 1 و5: {value!r}")
         self.state["seq"] += 1
         item = {"id": self.state["seq"], "category": category,
                 "check": str(check), "priority": int(priority),
                 "impact": int(impact), "phase": phase,
-                "deps": [int(d) for d in deps]}
+                "deps": [d for d in deps if isinstance(d, int) and not isinstance(d, bool)]}
         self.state["worklist"].append(item)
         return item["id"]
 
@@ -386,8 +392,17 @@ class AuditSession:
     def load(cls, path):
         with open(path, encoding="utf-8") as handle:
             state = json.load(handle)
+        if not isinstance(state, dict):
+            raise ValueError("حالة جلسة غير صالحة")
+        for key in ("scope", "worklist", "results", "findings"):
+            if key not in state:
+                raise ValueError("حالة جلسة ناقصة: %s" % key)
+        for finding in state.get("findings") or []:
+            if not isinstance(finding, dict) or finding.get("confidence") not in CONFIDENCE:
+                raise ValueError("اكتشاف بثقة غير معروفة في الحالة المحملة")
         session = cls(state.get("scope", ""), state.get("target", "studio"))
-        session.state = state
+        merged = dict(session.state); merged.update(state)
+        session.state = merged
         return session
 
     # -- تقرير 9 أقسام يرفض الناقص --

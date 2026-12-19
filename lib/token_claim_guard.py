@@ -41,6 +41,11 @@ REJECTED = (
     "register_on_behalf",
 )
 
+ALLOWED = (
+    "official_subscription", "official_free_tier",
+    "wait_for_quota_reset", "reduce_daily_use",
+)
+
 _CLAIM_FLAGS = (
     ("unlimited_accounts", ("حسابات لا محدوده", "حسابات لا محدودة",
                             "unlimited accounts", "تكريت حسابات",
@@ -61,13 +66,16 @@ _CODE_ONLY = re.compile(r"^[A-Z0-9]{5,8}$")
 
 
 def reject_banned(method):
-    """حكم صريح: الطريقة المرفوضة لا تمرّ أبدًا."""
-    if method in REJECTED:
-        return {"allowed": False, "method": method,
-                "detail_ar": "مرفوض صريحًا: %s — لا يُنفَّذ"
-                             % method}
-    return {"allowed": True, "method": method,
-            "detail_ar": "طريقة مشروعة"}
+    """حكم صريح fail-closed: المجهول لا يُوصف بالمشروع."""
+    norm = method.strip().lower() if isinstance(method, str) else ""
+    if norm in REJECTED:
+        return {"allowed": False, "method": norm,
+                "detail_ar": "مرفوض صريحًا: %s — لا يُنفَّذ" % norm}
+    if norm in ALLOWED:
+        return {"allowed": True, "method": norm,
+                "detail_ar": "طريقة مشروعة معروفة"}
+    return {"allowed": False, "method": norm,
+            "detail_ar": "طريقة غير مصنّفة — لا اعتماد بلا قائمة سماح"}
 
 
 def audit_token_claim(text):
@@ -76,7 +84,7 @@ def audit_token_claim(text):
     حسابات لا محدودة أو تزويد توكنز أو كود دعوة = خطر
     عالٍ: تجاوز حصة وحصد، وبياناتك عند طرف ثالث مجهول.
     """
-    low = (text or "").lower()
+    low = text.lower() if isinstance(text, str) else ""
     flags = [name for name, needles in _CLAIM_FLAGS
              if any(n.lower() in low for n in needles)]
     high = {"unlimited_accounts", "auto_registration",
@@ -108,8 +116,8 @@ def comment_spam_triage(comments):
     """
     spam, genuine = [], []
     for c in comments or []:
-        text = c.get("text", "") if isinstance(c, dict) else str(c)
-        stripped = text.strip()
+        text = c.get("text", "") if isinstance(c, dict) else c
+        stripped = text.strip() if isinstance(text, str) else ""
         audit = audit_token_claim(stripped)
         if audit["risk"] == "high" or _CODE_ONLY.match(stripped):
             spam.append({"text": stripped[:80],
@@ -148,6 +156,8 @@ def legitimate_budget_plan(balance, daily_need, reserve_days=2):
         return {"days_left": None, "low": False,
                 "detail_ar": "لا استهلاك يومي — الرصيد لا ينفد"}
     days = bal / need
+    if not math.isfinite(days):
+        raise ValueError("days_left غير منتهٍ — مدخلات متطرفة")
     low = days <= reserve
     return {
         "days_left": round(days, 2), "low": low,
