@@ -26,7 +26,6 @@ apktool/jadx/androguard/MobSF/Ghidra لا تنطبق.
 لحصد الحصة، تغيير منطقة/VPN للالتفاف، إزالة SynthID/علامة،
 دفع بلا موافقة مبلغ.
 """
-import math
 
 CHECKED = "2026-12-19"
 

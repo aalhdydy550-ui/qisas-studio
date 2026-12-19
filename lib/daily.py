@@ -1316,6 +1316,69 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             "detail_ar": "تعذّرت خطة Google Vids (%s) "
                          "والنشر لا يتوقف" % e}
     print("   %s" % result["steps"]["google_vids"]["detail_ar"])
+    # منشورات 19 ديسمبر الثلاثة — أنماط مشروعة من الصفر:
+    # Freefall (سريع/كبير، تنفيذ متدفق آمن، أنماط تحكم
+    # بموافقة)، SFX Kit (مؤثرات أصلية CC0 بكتالوج بيانات
+    # وتزامن فريم تحت الراوي)، AlphaCode الدفاعي (worklist
+    # وتغطية وثقة أدلة وبوابة تحقق). المرفوض بالاسم في
+    # كل وحدة، وفشل أيٍّ منها لا يعطّل النشر.
+    try:
+        from lib import freefall_patterns as _ff
+        result["steps"]["freefall_patterns"] = (
+            _ff.plan_freefall_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["freefall_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "freefall_patterns_error",
+            "detail_ar": "تعذّرت أنماط Freefall (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["freefall_patterns"]["detail_ar"])
+    try:
+        from lib import sfx_kit as _sfx
+        _sfx_events = []
+        if _segs:
+            _sfx_events.append({
+                "kind": "hook_impact",
+                "time_s": float(_segs[0].get("start") or 0)})
+        if len(_segs) > 1:
+            _sfx_events.append({
+                "kind": "scene_transition",
+                "time_s": float(_segs[1].get("start") or 0)})
+        _sfx_plan = _sfx.plan_for_daily(cfg, _sfx_events)
+        _sfx_plan["detail_ar"] = (
+            "مؤثرات أصلية CC0: %d إشارة مخططة تحت الراوي "
+            "بتزامن فريم، وبوابة رخصة fail-closed، "
+            "وغيابها لا يعطّل النشر"
+            % len(_sfx_plan.get("cues") or []))
+        result["steps"]["sfx_kit"] = _sfx_plan
+    except Exception as e:
+        result["steps"]["sfx_kit"] = {
+            "paid": False, "network": False,
+            "reason": "sfx_kit_error",
+            "detail_ar": "تعذّرت خطة المؤثرات (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]["sfx_kit"]["detail_ar"])
+    try:
+        from lib import alphacode_patterns as _ac
+        _audit = _ac.daily_audit_plan(
+            slot=str(plan.get("slot") or ""),
+            title=str(plan.get("title") or ""))
+        _audit.pop("session", None)  # كائن حي لا يُحفظ JSON
+        _audit["detail_ar"] = (
+            "تدقيق دفاعي: %d مهمة مرتبة بالأولوية/الأثر "
+            "ومصفوفة تغطية 8 فئات وبوابة تحقق قبل تأكيد "
+            "أي عيب، وتقرير ناقص مرفوض"
+            % len(_audit.get("worklist") or []))
+        result["steps"]["alphacode_audit"] = _audit
+    except Exception as e:
+        result["steps"]["alphacode_audit"] = {
+            "paid": False, "network": False,
+            "reason": "alphacode_audit_error",
+            "detail_ar": "تعذّرت خطة التدقيق الدفاعي (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["alphacode_audit"]["detail_ar"])
     # أنماط بوت زكا المشروعة من الصفر (2026-12-18): ذاكرة
     # أسلوب محلية من نص اليوم، بحث عميق باستشهاد، إدارة
     # مجموعة بتأكيد، نقاط ضد الإساءة — «بلا قيود» وحصد
