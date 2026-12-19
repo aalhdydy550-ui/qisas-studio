@@ -131,6 +131,11 @@ COMPONENTS = {
               "track": 1, "animation": "fade",
               "desc_ar": "شريحة عرض بملاحظات متحدث"},
 }
+# موضع الكابشن المعتمد 2026-12-18 («احسن»): الحافة السفلى
+# عند 85.16% من الارتفاع (MarginV ‏190 عند 1280) — لا حد
+# 92% القديم الملاصق لواجهة المنصات.
+CAPTION_BOTTOM_MAX_FRACTION = 1.0 - 190.0 / 1280.0
+CAPTION_BOTTOM_MAX_PCT = 85.16
 SEEKABLE = {"none", "fade", "fade-scale", "grow", "slide", "zoom"}
 FORBIDDEN_ANIM = {"random", "physics", "time-based", "mouse"}
 ARABIC = re.compile(r"[\u0600-\u06FF]")
@@ -264,7 +269,7 @@ def render_plan(spec):
             "steps_ar": ["validate: فحص حتمية وRTL ومناطق",
                          "preview: معاينة إطارات مفتاحية",
                          "render: خط melt/Concat المحلي (لا تنفيذ هنا)",
-                         "qc: فحص كابشن أسفل ≤92% وشعار وغياب صيغة المعضلة"],
+                         "qc: فحص كابشن أسفل ≤85.16% وشعار وغياب صيغة المعضلة"],
             "dry_run": True}
 
 
@@ -302,7 +307,8 @@ MEDIA_KINDS = ["music-local", "sfx-local", "image", "icon", "logo",
 def frame_tokens(brand="قصص وعبر"):
     """frame.md من الصفر: رموز تصميم ويب تُقلب للكاميرا."""
     return {"brand": brand, "canvas": {"w": 720, "h": 1280},
-            "safe": {"caption_bottom_max_pct": 92, "top_text": False},
+            "safe": {"caption_bottom_max_pct":
+                     CAPTION_BOTTOM_MAX_PCT, "top_text": False},
             "type": {"hook_pt": [58, 44], "caption_pt": 34,
                      "dir": "rtl"},
             "color": {"ink": "#ffffff", "accent": "#f2c14e",
@@ -556,7 +562,7 @@ def _frame_image(spec, t, w, h):
         lh = int(size * 1.45)
         block = lh * len(lines)
         y0 = int(h * 0.42) - block // 2 if zone == "middle" \
-            else int(h * 0.92) - block
+            else int(h * CAPTION_BOTTOM_MAX_FRACTION) - block
         d.rounded_rectangle(
             [int(w * 0.04), y0 - int(14 * scale),
              int(w * 0.96), y0 + block + int(10 * scale)],

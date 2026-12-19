@@ -94,7 +94,9 @@ class UsageCapError(OmniRouteError):
 
     .status: 429 للعمل غير المراقب، و409 للرسالة المباشرة
     تحت stops=everything؛ و.retry_after: ثوانٍ حتى إعادة
-    الضبط؛ و.code: "spend_cap" دائمًا عند الرفض. الدور
+    الضبط؛ و.code: "spend_cap" عند بلوغ الحد،
+    و"caps_unavailable" عند تعذّر الفحص نفسه (fail-closed).
+    الدور
     الجاري لا يقطعه هذا الخطأ — المستدعي يفحص فقط قبل
     بدء عمل جديد.
     """
@@ -294,10 +296,11 @@ def _record_router_decision(state, decision):
         pass
 
 
-# ─── تجاوز فحص الحدود مسموعًا وموثقًا (جولة v0.1.68) ───
-# فحص السقف fail-open: أي عطل في وحدة الحدود يمضي العمل بلا
-# حد — لكن التجاوز يُبلَّغ فورًا (تحذير stderr صريح يسمّي
-# السبب والسياق) ويُسجَّل في سجل الحدود الدائم
+# ─── فشل فحص الحدود مسموعًا وموثقًا ومغلقًا ───
+# فحص السقف fail-closed: أي عطل في وحدة الحدود يوقف العمل
+# الجديد (UsageCapError برمز caps_unavailable) بدل مضيّه بلا
+# حد — ويُبلَّغ فورًا (تحذير stderr صريح يسمّي السبب والسياق)
+# ويُسجَّل في سجل الحدود الدائم
 # `runs/usage-caps.log` (نفس سجل تحذيرات 80% وبلوغ الحد في
 # lib/usage_caps.py)، فلا يمر صامتًا أبدًا. الدالة محلية هنا
 # عمدًا لا في lib/usage_caps.py: عند فشل استيراد وحدة
@@ -322,8 +325,8 @@ def _caps_log_stamp():
         return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _report_caps_fail_open(stage, kind, error):
-    """بلّغ عن تجاوز فحص حدود الاستخدام (fail-open) — لا يرفع أبدًا.
+def _report_caps_failure(stage, kind, error):
+    """بلّغ عن فشل فحص حدود الاستخدام (fail-closed) — لا يرفع أبدًا.
 
     stage: "استيراد" أو "قراءة" — أين تعطلت وحدة الحدود.
     kind: سياق الفحص ("unattended" أو "direct").
@@ -332,7 +335,7 @@ def _report_caps_fail_open(stage, kind, error):
     reason = "%s: %s" % (type(error).__name__, error)
     message = (
         "تحذير: فحص حدود الاستخدام تعطل (%s) — السياق %s — "
-        "يمضي العمل بلا حد (fail-open)؛ السبب: %s"
+        "أُوقف العمل الجديد (fail-closed)؛ السبب: %s"
         % (stage, kind, reason))
     try:
         print(message, file=sys.stderr)
@@ -341,8 +344,8 @@ def _report_caps_fail_open(stage, kind, error):
     try:
         path = _caps_log_path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        line = ("[%s] تجاوز فحص الحدود (%s) — السياق %s — "
-                "يمضي العمل بلا حد (fail-open)؛ السبب: %s\n"
+        line = ("[%s] فشل فحص الحدود (%s) — السياق %s — "
+                "أُوقف العمل الجديد (fail-closed)؛ السبب: %s\n"
                 % (_caps_log_stamp(), stage, kind, reason))
         data = line.encode("utf-8")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
@@ -361,23 +364,35 @@ def _check_usage_caps(kind="unattended"):
     يرفع UsageCapError (429 + Retry-After للعمل غير
     المراقب؛ 409 برمز spend_cap للرسالة المباشرة تحت
     stops=everything) عند الرفض. أي عطل في وحدة الحدود —
-    استيراد أو قراءة — يمضي العمل (fail-open للمسار
-    القديم)؛ والدور الجاري لا يفحص أبدًا (الفحص هنا فقط
-    قبل بناء المحاولات). التجاوز ليس صامتًا: يُطبع تحذير
-    stderr صريح ويُسجَّل في `runs/usage-caps.log` عبر
-    `_report_caps_fail_open`.
+    استيراد أو قراءة أو نتيجة مشوّهة — يوقف العمل الجديد
+    أيضًا (fail-closed، رمز caps_unavailable وبنفس حالة
+    الرفض 429/409 حسب السياق)؛ والدور الجاري لا يفحص أبدًا
+    (الفحص هنا فقط قبل بناء المحاولات). الفشل ليس صامتًا:
+    يُطبع تحذير stderr صريح ويُسجَّل في
+    `runs/usage-caps.log` عبر `_report_caps_failure`.
     """
+    def _unavailable(stage, exc):
+        _report_caps_failure(stage, kind, exc)
+        raise UsageCapError(
+            "فحص حدود الاستخدام غير متاح (%s) — أُوقف العمل "
+            "الجديد احتياطًا (fail-closed)؛ السبب: %s: %s"
+            % (stage, type(exc).__name__, exc),
+            status=409 if kind == "direct" else 429,
+            code="caps_unavailable")
+
     try:
         from lib import usage_caps as caps_lib
-    except Exception as exc:  # noqa: BLE001 — الحدود غائبة = بلا حد
-        _report_caps_fail_open("استيراد", kind, exc)
-        return None
+    except Exception as exc:  # noqa: BLE001 — حدود غائبة = إيقاف
+        _unavailable("استيراد", exc)
     try:
         result = caps_lib.check(kind)
-    except Exception as exc:  # noqa: BLE001 — فشل الفحص = بلا حد
-        _report_caps_fail_open("قراءة", kind, exc)
-        return None
-    if not isinstance(result, dict) or result.get("allowed"):
+    except Exception as exc:  # noqa: BLE001 — فشل الفحص = إيقاف
+        _unavailable("قراءة", exc)
+    if not isinstance(result, dict) \
+            or not isinstance(result.get("allowed"), bool):
+        _unavailable("قراءة", ValueError(
+            "نتيجة فحص حدود مشوّهة: %r" % (result,)))
+    if result["allowed"]:
         return result
     status = result.get("status") or (
         409 if kind == "direct" else 429)

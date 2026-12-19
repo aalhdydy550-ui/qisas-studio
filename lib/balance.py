@@ -26,6 +26,7 @@
 وتاريخ تجديد غير مضبوط يُعرض «غير مضبوط» بلا مقارنة معه.
 """
 import datetime
+import math
 
 DEFAULT_BALANCE = None
 DEFAULT_RENEWS = None
@@ -59,16 +60,39 @@ def _as_int(value, name):
     أو نصًا رقميًا كما قد يأتي من config.yaml مقتبسًا).
     يرفع ValueError برسالة عربية عند أي قيمة غير عددية."""
     if isinstance(value, bool):
-        raise ValueError("%s غير صالح: %s" % (name, value))
+        raise ValueError(
+            "%s غير صالح: %r (bool/NaN/Inf مرفوض صراحةً)"
+            % (name, value))
     if isinstance(value, int):
         return value
-    if isinstance(value, float) and value.is_integer():
+    if isinstance(value, float) and math.isfinite(value) \
+            and value.is_integer():
         return int(value)
     if isinstance(value, str):
         text = value.strip()
         if text.lstrip("-").isdigit():
             return int(text)
-    raise ValueError("%s غير صالح: %s" % (name, value))
+    raise ValueError(
+        "%s غير صالح: %r (bool/NaN/Inf وغير الرقمي مرفوض)"
+        % (name, value))
+
+
+def _finite_float(value, name):
+    """رقم منتهٍ غير bool — نسبة تنبيه True كانت تُقرأ 1.0
+    وNaN لا يحقق شرط المدى فيمرّ بلا تنبيه أبدًا."""
+    if isinstance(value, bool):
+        raise ValueError(
+            "%s غير صالح: %r (bool/NaN/Inf مرفوض صراحةً)"
+            % (name, value))
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("%s غير صالح: %r" % (name, value))
+    if not math.isfinite(number):
+        raise ValueError(
+            "%s غير صالح: %r (bool/NaN/Inf مرفوض صراحةً)"
+            % (name, value))
+    return number
 
 
 def _arabic_count(n, one, two, few, many):
@@ -203,6 +227,14 @@ def save_veo_value(key, value, config_path):
         if not value.strip() or "\n" in value or "\r" in value:
             raise ValueError("قيمة نصية غير صالحة للمفتاح %s" % key)
         rendered = value.strip()
+        if rendered.lower() in ("nan", "+nan", "-nan", ".nan",
+                                "inf", "+inf", "-inf", ".inf",
+                                "+.inf", "-.inf", "infinity",
+                                "+infinity", "-infinity"):
+            # نص يُكتب في YAML فيُقرأ لاحقًا NaN/Inf رقميًا.
+            raise ValueError(
+                "قيمة غير صالحة للمفتاح %s: %r "
+                "(bool/NaN/Inf مرفوض صراحةً)" % (key, value))
     else:
         rendered = str(value)
     line = "  %s: %s" % (key, rendered)
@@ -395,6 +427,7 @@ def is_balance_stale(updated_at, now=None,
                      stale_hours=VEO_STALE_HOURS):
     """هل الرصيد قديم (أقدم من stale_hours)؟ بلا تاريخ صالح:
     False — «غير معروف» ليس «قديمًا»."""
+    stale_hours = _finite_float(stale_hours, "حد قدم الرصيد")
     parsed = parse_updated_at(updated_at)
     if parsed is None:
         return False
@@ -433,6 +466,10 @@ def forecast(balance_units, renews, cost_min, cost_max,
     balance_units = _as_int(balance_units, "الرصيد")
     cost_min = _as_int(cost_min, "أقل تكلفة")
     cost_max = _as_int(cost_max, "أعلى تكلفة")
+    if cap_units is not None:
+        # كان يُحمل في النتيجة خامًا: cap=NaN/True يلوّث أي
+        # حالة JSON لاحقة ويُعرض كسقف وهمي.
+        cap_units = _as_int(cap_units, "سقف الإنفاق")
     if balance_units < 0:
         raise ValueError("الرصيد غير صالح: %s" % balance_units)
     if balance_units > MAX_BALANCE:
@@ -638,16 +675,14 @@ def check_budget(estimated_credits, daily_cap=None,
     per_task = (caps["per_task_cap"] if per_task_cap is None
                 else _as_int(per_task_cap, "سقف المهمة"))
     ratio = (caps["warn_ratio"] if warn_ratio is None
-             else float(warn_ratio))
+             else _finite_float(warn_ratio, "نسبة التنبيه"))
+    ratio = _finite_float(ratio, "نسبة التنبيه")
     if daily <= 0 or per_task <= 0:
         raise ValueError("سقوف الميزانية يجب أن تكون موجبة")
     if not 0 < ratio <= 1.0:
         raise ValueError("نسبة التنبيه يجب أن تكون بين 0 و1: %s"
                          % ratio)
-    try:
-        spent = int(spent_today)
-    except (TypeError, ValueError):
-        raise ValueError("الإنفاق اليوم غير صالح: %s" % spent_today)
+    spent = _as_int(spent_today, "الإنفاق اليوم")
     if spent < 0:
         raise ValueError("الإنفاق اليوم لا يكون سالبًا")
     if estimated > per_task:
@@ -694,7 +729,11 @@ def stored_balance(veo_cfg, now=None):
     veo_cfg = veo_cfg or {}
     label, hours, stale = balance_age(veo_cfg.get("updated_at"),
                                       now=now)
-    return {"balance_units": veo_cfg.get("balance_units"),
+    units = veo_cfg.get("balance_units")
+    if units is not None:
+        # لا يُمرَّر bool/NaN/Inf خامًا لمن يفحص قبل كل طلب.
+        units = _as_int(units, "الرصيد")
+    return {"balance_units": units,
             "updated_at": veo_cfg.get("updated_at"),
             "age_label": label,
             "age_hours": hours,

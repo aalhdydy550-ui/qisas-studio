@@ -341,40 +341,77 @@ class ApprovalBlockedError(SocialPublishError):
 
 # ─── توصيل الموجة ب (جولة v0.1.63): بوابة الموافقة + خطاف الفرز ───
 
+# مرآة محلية لأرضية الأمان وأفعال القراءة في lib/approval.py —
+# تُستخدم فقط عند تعذّر استيراد البوابة أو تعطّلها، حتى لا يتحوّل
+# الفشل إلى allow (fail-closed). اختبار انحدار يطابقها بالأصل
+# حتى لا تنحرف عنه بصمت.
+_FALLBACK_SAFETY_FLOOR = frozenset({
+    "delete_published", "spend_money", "change_keys",
+    "delete_project_files",
+})
+_FALLBACK_READ_ACTIONS = frozenset({
+    "read", "read_file", "read_own_files", "list_files", "list",
+    "inspect", "check", "status",
+})
+
+
+def _fallback_approval_decision(action):
+    """قرار عند تعذّر بوابة الموافقة، على قواعد approval.py:
+    أرضية الأمان deny، والقراءة العادية allow، وما عداهما ask
+    (المستوى الافتراضي في approval.py هو ask) — لا allow أبدًا
+    لفعل مؤثر، وفعل فارغ/غير نصي deny."""
+    if not isinstance(action, str) or not action.strip():
+        return "deny"
+    action = action.strip()
+    if action in _FALLBACK_SAFETY_FLOOR:
+        return "deny"
+    if action in _FALLBACK_READ_ACTIONS:
+        return "allow"
+    return "ask"
+
+
 def _require_approval(action, scope="*"):
-    """افحص بوابة الموافقة قبل أي نشر خارجي — قاعدة «بلا
-    تغيير سلوك افتراضي» (قرار المنسق الملزم).
+    """افحص بوابة الموافقة قبل أي نشر خارجي — fail-closed.
 
     - بلا ملف إعداد (~/.qisas-studio/approval.json غائب):
-      allow فورًا بلا أي سؤال — فيبقى سلوك أوامر النشر
-      الحالية (والكرونات) كما هو.
-    - أرضية الأمان: deny دائمًا حتى بلا إعداد.
+      لا سماح تلقائي؛ البوابة تقرأ الافتراضي في approval.py
+      (المستوى ask) فيُسأل عن النشر.
+    - أرضية الأمان: deny دائمًا حتى بلا إعداد وحتى عند
+      تعذّر استيراد البوابة.
     - allow ← يمضي النشر؛ وdeny ← ApprovalBlockedError
       خروج 5؛ وask + stdin طرفية ← سؤال تفاعلي؛ وask + بلا
       طرفية ← السؤال معلّق مسجَّل في
       runs/approval-decisions.jsonl (تسجله gate.check) +
       ApprovalBlockedError خروج 3 — بلا تعليق أبدًا.
-    - أي عطل في وحدة الموافقة ← allow (fail-open للمسار
-      القديم، ما عدا أرضية الأمان).
+    - أي عطل في وحدة الموافقة (استيراد/قراءة/قرار مشوّه) ←
+      ask/deny على قواعد approval.py عبر
+      _fallback_approval_decision — لا allow أبدًا.
     """
     try:
         from lib import approval as approval_lib
-    except Exception:  # noqa: BLE001 — البوابة غائبة = يمضي
-        return "allow"
-    try:
-        if action in getattr(approval_lib, "SAFETY_FLOOR",
-                             frozenset()):
-            raise ApprovalBlockedError(
-                "أرضية الأمان: الفعل «%s» مرفوض دائمًا — لا "
-                "موافقة تسمح به" % action, exit_code=5)
-        if not os.path.isfile(approval_lib.config_path()):
-            return "allow"
-        gate = approval_lib.ApprovalGate()
-        decision = gate.check(action, scope=scope)
-    except ApprovalBlockedError:
-        raise
-    except Exception:  # noqa: BLE001 — فشل البوابة = يمضي
-        return "allow"
+    except Exception:  # noqa: BLE001 — بوابة غائبة = fail-closed
+        approval_lib = None
+    if approval_lib is None:
+        decision = _fallback_approval_decision(action)
+    else:
+        try:
+            # الأرضية المحلية تُدمج دائمًا: غياب SAFETY_FLOOR أو
+            # تشوّهه في الوحدة لا يتجاوز أرضية الأمان أبدًا.
+            floor = _FALLBACK_SAFETY_FLOOR | frozenset(
+                getattr(approval_lib, "SAFETY_FLOOR", None) or ())
+            if isinstance(action, str) \
+                    and action.strip() in floor:
+                raise ApprovalBlockedError(
+                    "أرضية الأمان: الفعل «%s» مرفوض دائمًا — لا "
+                    "موافقة تسمح به" % action, exit_code=5)
+            # غياب ملف الإعداد ليس سماحًا: البوابة تقرأ الافتراضي
+            # (ask) فيُسأل/يُرفض حسب approval.py.
+            gate = approval_lib.ApprovalGate()
+            decision = gate.check(action, scope=scope)
+        except ApprovalBlockedError:
+            raise
+        except Exception:  # noqa: BLE001 — فشل البوابة = fail-closed
+            decision = _fallback_approval_decision(action)
     if decision == "allow":
         return "allow"
     if decision == "deny":
@@ -1151,7 +1188,7 @@ def upload_tiktok(video, title, caption, token, timeout=600):
     يرفع SocialPublishError إن أعاد فحص الحالة FAILED (كان
     الكود يرجع بنجاح ويطبع «رُفع» حتى عند الفشل).
     بوابة الموافقة أولًا (جولة v0.1.63): بلا ملف إعداد
-    موافقة يمضي الرفع بلا سؤال؛ وdeny يرفع
+    موافقة يُسأل (ask الافتراضي)؛ وdeny يرفع
     ApprovalBlockedError خروج 5 قبل أي شبكة؛ وask غير
     التفاعلي يرفع خروج 3 (سؤال معلّق مسجَّل).
     """
@@ -1204,7 +1241,7 @@ def upload_instagram(video, title, caption, ig_user_id, token,
     يُستدعى إلا عند وجود توكن ومعرّف حساب محفوظين.
     يرجع {"media_id": ...}.
     بوابة الموافقة أولًا (جولة v0.1.63): بلا ملف إعداد
-    موافقة يمضي الرفع بلا سؤال؛ وdeny يرفع
+    موافقة يُسأل (ask الافتراضي)؛ وdeny يرفع
     ApprovalBlockedError خروج 5 قبل أي شبكة؛ وask غير
     التفاعلي يرفع خروج 3 (سؤال معلّق مسجَّل).
     """

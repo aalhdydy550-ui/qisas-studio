@@ -27,6 +27,8 @@
 فالفشل فقط لحد يقع داخل كلمة (بسماحية 80ms من طرفيها)؛
 وقاعدة الصمت بديل فقط عند غياب توقيتات الكلمات.
 """
+import math
+
 from lib import check as check_lib
 
 BOUNDARY_TOLERANCE = 0.08   # 80ms — حد مشهد داخل كلمة منطوقة
@@ -35,14 +37,105 @@ COVERAGE_TAIL_MAX = 0.5     # آخر مشهد ينتهي قبل نهاية ال�
 COVERAGE_GAP_MAX = 0.5      # فجوة بين مشهدين أكبر من 0.5ث = محتوى مفقود
 
 
+def _is_bad_number(value):
+    """bool أو NaN أو Inf (رقمًا أو نصًّا مثل "nan"/"inf")؟
+
+    هذه القيم الصريحة لا تُتخطى ولا تمرّ: True كان يُقرأ
+    توقيتًا 1.0ث، وNaN لا يحقق أي مقارنة فيُسقط المشهد
+    صامتًا أو يُنجح التغطية، وInf يبلّط كل شيء وهميًا.
+    الغائب/غير الرقمي أصلًا ليس هنا — سلوكه القديم باقٍ
+    (تخطٍّ موثق عند غياب البيانات).
+    """
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)):
+        return not math.isfinite(value)
+    if isinstance(value, str):
+        try:
+            return not math.isfinite(float(value.strip()))
+        except ValueError:
+            return False
+    return False
+
+
+def _finite_float(value):
+    """float منتهٍ من قيمة رقمية/نص رقمي — أو None."""
+    if value is None or _is_bad_number(value):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _timing_problems(manifest, include_words=False,
+                     include_narration=False):
+    """توقيتات صريحة bool/NaN/Inf في البيان — أسماؤها وقيمها."""
+    problems = []
+    manifest = manifest or {}
+    for i, scene in enumerate(manifest.get("scenes") or []):
+        if not isinstance(scene, dict):
+            continue
+        for field in ("start", "end"):
+            if field in scene and _is_bad_number(scene[field]):
+                problems.append("scenes[%d].%s=%r" % (
+                    i, field, scene[field]))
+    if include_words:
+        for section in ("phrases", "scenes"):
+            for i, item in enumerate(manifest.get(section) or []):
+                if not isinstance(item, dict):
+                    continue
+                for j, word in enumerate(item.get("words") or []):
+                    if not isinstance(word, dict):
+                        continue
+                    for field in ("start", "end"):
+                        if field in word \
+                                and _is_bad_number(word[field]):
+                            problems.append(
+                                "%s[%d].words[%d].%s=%r" % (
+                                    section, i, j, field,
+                                    word[field]))
+    if include_narration:
+        narration = (manifest.get("narration") or {}).get(
+            "duration_seconds")
+        if narration is not None and _is_bad_number(narration):
+            problems.append("narration.duration_seconds=%r"
+                            % (narration,))
+    return problems
+
+
+def _silence_problems(silences):
+    """فواصل صمت بقيم bool/NaN/Inf صريحة — أسماؤها وقيمها."""
+    problems = []
+    for i, silence in enumerate(silences or []):
+        try:
+            values = tuple(silence)
+        except TypeError:
+            continue
+        for field, value in zip(("start", "end", "duration"),
+                                values):
+            if value is not None and _is_bad_number(value):
+                problems.append("silences[%d].%s=%r"
+                                % (i, field, value))
+    return problems
+
+
+def _bad_timing_result(problems):
+    return (False,
+            "توقيتات غير صالحة (bool/NaN/Inf مرفوض صراحةً): %s"
+            % "، ".join(problems), False)
+
+
 def _timed_scenes(manifest):
     """مشاهد البيان ذات التوقيتات الرقمية، مرتبة بالبداية."""
     scenes = []
     for s in (manifest or {}).get("scenes") or []:
-        try:
-            start = float(s["start"])
-            end = float(s["end"])
-        except (KeyError, TypeError, ValueError):
+        if not isinstance(s, dict):
+            continue
+        start = _finite_float(s.get("start"))
+        end = _finite_float(s.get("end"))
+        if start is None or end is None:
             continue
         if end > start:
             scenes.append({"start": start, "end": end,
@@ -55,16 +148,19 @@ def check_scene_coverage(manifest):
     """هل المشاهد تبلّط السرد كاملًا؟ يرجع (ok, detail, skipped).
 
     skipped=True إن بلا مشاهد موقَّتة أو بلا مدة سرد في البيان.
+    توقيت bool/NaN/Inf صريح فشلٌ واضح لا تخطٍّ ولا نجاح.
     """
+    problems = _timing_problems(manifest, include_narration=True)
+    if problems:
+        return _bad_timing_result(problems)
     scenes = _timed_scenes(manifest)
     narration = ((manifest or {}).get("narration") or {}).get(
         "duration_seconds")
     if not scenes or narration is None:
         return (True, "بلا مشاهد موقَّتة أو مدة سرد في البيان — "
                 "يُتخطى", True)
-    try:
-        narration = float(narration)
-    except (TypeError, ValueError):
+    narration = _finite_float(narration)
+    if narration is None:
         return (True, "مدة سرد غير رقمية في البيان — يُتخطى", True)
     problems = []
     if scenes[0]["start"] > COVERAGE_HEAD_MAX:
@@ -117,11 +213,14 @@ def _word_spans(manifest):
     for section in ((manifest or {}).get("phrases") or [],
                     (manifest or {}).get("scenes") or []):
         for item in section:
+            if not isinstance(item, dict):
+                continue
             for w in (item.get("words") or []):
-                try:
-                    start = float(w["start"])
-                    end = float(w["end"])
-                except (KeyError, TypeError, ValueError):
+                if not isinstance(w, dict):
+                    continue
+                start = _finite_float(w.get("start"))
+                end = _finite_float(w.get("end"))
+                if start is None or end is None:
                     continue
                 if end > start:
                     spans.append((start, end))
@@ -137,7 +236,12 @@ def check_scene_boundaries(manifest, silences):
     كلمات يُستخدم بديل الصمت (حد في صمت ≥0.3ث أو على بعد
     ≤80ms من حدوده)؛ وبلا كلمات وبلا صمت مكتشف أصلًا (سرد
     متصل بلا توقف) يُتخطى — لا يمكن الحكم بلا بيانات.
+    توقيت bool/NaN/Inf صريح (مشهد/كلمة/صمت) فشلٌ واضح.
     """
+    problems = _timing_problems(manifest, include_words=True) \
+        + _silence_problems(silences)
+    if problems:
+        return _bad_timing_result(problems)
     scenes = _timed_scenes(manifest)
     if len(scenes) < 2:
         return (True, "مشهد واحد أو بلا مشاهد — لا حدود تُفحص", True)
@@ -178,7 +282,12 @@ def check_phrase_audio(manifest, silences):
     """هل لكل عبارة صوت؟ عبارة واقعة بالكامل داخل صمت = بلا صوت.
 
     بلا فواصل صمت مكتشفة تُتخطى (كل العبارات لها صوت حتمًا).
+    توقيت bool/NaN/Inf صريح (مشهد/صمت) فشلٌ واضح لا تخطٍّ.
     """
+    problems = _timing_problems(manifest) \
+        + _silence_problems(silences)
+    if problems:
+        return _bad_timing_result(problems)
     scenes = _timed_scenes(manifest)
     if not scenes:
         return (True, "بلا عبارات موقَّتة — يُتخطى", True)

@@ -11,6 +11,7 @@
 في سطر الأوامر فهي مقصودة، لكن مدخلات ملفات البيانات تُحصَر
 دائمًا داخل مساحة العمل أو مجلد التشغيل.
 """
+import math
 import os
 
 WORKSPACE_ROOT = os.path.realpath(os.path.expanduser("~/workspace"))
@@ -64,7 +65,19 @@ def safe_component(name, what="اسم المكوّن"):
 
 
 def check_size(width, height, what="المقاس"):
-    """ارفض أبعادًا غير موجبة أو فوق 4K (استنفاد ذاكرة في الريندر)."""
+    """ارفض أبعادًا غير موجبة أو فوق 4K (استنفاد ذاكرة في الريندر).
+
+    bool وNaN وInf مرفوضة صراحةً قبل أي مقارنة: True كان
+    يمرّ كبُعد 1، وNaN لا يحقق أي مقارنة فيمرّ صامتًا،
+    وInf كان ينفجر في تنسيق %d برسالة غامضة.
+    """
+    for name, value in (("العرض", width), ("الارتفاع", height)):
+        if isinstance(value, bool) \
+                or not isinstance(value, (int, float)) \
+                or not math.isfinite(value):
+            raise ValueError(
+                "%s غير صالح: %s=%r (bool/NaN/Inf وغير الرقمي "
+                "مرفوض — البُعد رقم منتهٍ)" % (what, name, value))
     if width <= 0 or height <= 0:
         raise ValueError("%s يجب أن تكون أبعاده موجبة (وصل: %dx%d)"
                          % (what, width, height))

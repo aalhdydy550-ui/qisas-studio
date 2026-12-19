@@ -35,6 +35,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -67,11 +68,13 @@ def _unb64(text):
 def mint_token(secret, scope="readonly", ttl=1800, cidr=None,
                now=None, jti=None):
     """توكن ``rk1.<payload>.<hmac>`` مقيد النطاق والعمر والشبكة."""
-    if not secret:
+    if not isinstance(secret, str) or not secret:
         raise RelayError("سر التوقيع فارغ — مرّره من متغير بيئة أو ملف")
     if scope not in SCOPES:
         raise RelayError("النطاق يجب أن يكون readonly أو write")
-    if not 0 < ttl <= MAX_TTL:
+    # bool فرع من int في بايثون: ttl=True كان يمر كثانية واحدة.
+    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) \
+            or not math.isfinite(ttl) or not 0 < ttl <= MAX_TTL:
         raise RelayError("العمر بين ثانية و24 ساعة كحد أقصى")
     if cidr:
         ipaddress.ip_network(cidr, strict=False)  # يرفع عند الخطأ
@@ -92,14 +95,18 @@ def verify_token(secret, token, need="readonly", client_ip=None,
 
     التوكن في رابط مسموح فقط إن كان مقيدًا قصير العمر؛
     المفتاح الرئيسي (السر نفسه) في رابط مرفوض دائمًا.
+    سر فارغ/غير نصي مرفوض دائمًا: بلا سر يستطيع أي طرف تزوير
+    توكن موقّع بالمفتاح الفارغ نفسه.
     """
-    if in_url and secret and token == secret:
+    if not isinstance(secret, str) or not secret:
+        return {"ok": False, "reason": "سر التوقيع فارغ — التحقق مرفوض"}
+    if in_url and token == secret:
         return {"ok": False, "reason": "المفتاح الرئيسي ممنوع في الروابط"}
     parts = (token or "").split(".")
     if len(parts) != 3 or parts[0] != "rk1":
         return {"ok": False, "reason": "صيغة توكن غير معروفة"}
     body, sig = parts[1], parts[2]
-    expect = hmac.new((secret or "").encode(), body.encode(),
+    expect = hmac.new(secret.encode(), body.encode(),
                       hashlib.sha256).digest()
     try:
         given = _unb64(sig)
@@ -108,8 +115,16 @@ def verify_token(secret, token, need="readonly", client_ip=None,
         return {"ok": False, "reason": "توكن تالف"}
     if not hmac.compare_digest(expect, given):
         return {"ok": False, "reason": "توقيع غير صحيح"}
+    if not isinstance(payload, dict):
+        return {"ok": False, "reason": "توكن تالف"}
+    # exp يجب أن يكون عددًا منتهيًا: NaN يجعل مقارنة الانتهاء
+    # كاذبة دائمًا (توكن لا ينتهي أبدًا)، وinf/bool/نص مثله.
+    exp = payload.get("exp")
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)) \
+            or not math.isfinite(exp):
+        return {"ok": False, "reason": "توكن تالف: exp غير صالح"}
     now = int(time.time() if now is None else now)
-    if payload.get("exp", 0) <= now:
+    if exp <= now:
         return {"ok": False, "reason": "توكن منتهي العمر"}
     if payload.get("jti") in set(revoked or ()):
         return {"ok": False, "reason": "توكن ملغي"}

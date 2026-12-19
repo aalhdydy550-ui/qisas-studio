@@ -26,6 +26,7 @@ allow/ask/block، طلبات وصول تُراجع بشريًا، تدقيق ت�
 """
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -40,6 +41,48 @@ _SECRET_RE = re.compile(
 
 class GovernanceError(ValueError):
     pass
+
+
+def _finite_number(value, what):
+    """رقم منتهٍ صريح — bool/NaN/Inf وغير الرقمي خطأ واضح.
+
+    True كان يُقرأ مبلغًا/طابعًا 1، وNaN يسمّم المجاميع ولا
+    يبلغ أي حد، وInf حدًّا يلغي الفحص؛ وint(NaN/Inf) كان
+    ينفجر برسالة غامضة. النص الرقمي المنتهي يبقى مقبولًا
+    كما كان ("5")، ونص "nan"/"inf" مرفوض كقيمته.
+    """
+    if isinstance(value, bool):
+        raise GovernanceError(
+            "%s غير صالح: %r (bool/NaN/Inf مرفوض صراحةً)"
+            % (what, value))
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise GovernanceError("%s غير صالح: %r (رقم منتهٍ مطلوب)"
+                              % (what, value))
+    if not math.isfinite(number):
+        raise GovernanceError(
+            "%s غير صالح: %r (bool/NaN/Inf مرفوض صراحةً)"
+            % (what, value))
+    return number
+
+
+def _int_number(value, what):
+    """عدد صحيح من قيمة منتهية غير bool — خطأ واضح غير ذلك."""
+    return int(_finite_number(value, what))
+
+
+def _stamp(now, what="الطابع الزمني"):
+    """طابع epoch صحيح: now=None يعني الآن، وغيره يُتحقق منه."""
+    if now is None:
+        return int(time.time())
+    return _int_number(now, what)
+
+
+def _reject_constant(name):
+    raise GovernanceError(
+        "ثابت JSON غير صالح في ملف الحالة: %s "
+        "(NaN/Infinity مرفوض صراحةً)" % name)
 
 
 def _check_decision(value):
@@ -94,17 +137,37 @@ class AccessRequests:
         if not os.path.isfile(self.path):
             return {"requests": []}
         with open(self.path, encoding="utf-8") as fh:
-            data = json.load(fh)
+            data = json.load(fh, parse_constant=_reject_constant)
         if not isinstance(data.get("requests"), list):
             raise GovernanceError("ملف طلبات تالف")
+        for req in data["requests"]:
+            if not isinstance(req, dict):
+                raise GovernanceError("ملف طلبات تالف")
+            # أرقام حالة bool/NaN/Inf تفسد المقارنات صامتًا
+            # (expires_at=NaN لا ينتهي أبدًا) — تُرفض عند القراءة.
+            _int_number(req.get("id"), "رقم الطلب في ملف الحالة")
+            for field in ("created_at", "decided_at",
+                          "expires_at"):
+                if req.get(field) is not None:
+                    _int_number(req[field],
+                                "%s في ملف الحالة" % field)
         return data
 
     def _save(self, data):
         parent = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(parent, exist_ok=True)
         tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False, indent=1)
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, ensure_ascii=False, indent=1,
+                          allow_nan=False)
+        except ValueError as exc:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise GovernanceError(
+                "رفض كتابة حالة بقيمة NaN/Inf: %s" % exc)
         os.replace(tmp, self.path)
 
     def request(self, subject_kind, subject, tool, reason="",
@@ -118,8 +181,7 @@ class AccessRequests:
         req = {"id": len(data["requests"]) + 1,
                "subject_kind": subject_kind, "subject": subject,
                "tool": tool, "reason": reason, "status": "pending",
-               "created_at": int(now if now is not None
-                                 else time.time()),
+               "created_at": _stamp(now),
                "decided_by": None, "expires_at": None}
         data["requests"].append(req)
         self._save(data)
@@ -129,6 +191,12 @@ class AccessRequests:
                now=None):
         if not decided_by:
             raise GovernanceError("القرار يحتاج إنسانًا مسمّى")
+        # True كان يطابق الطلب رقم 1 (True == 1) — رقم الطلب
+        # ومدته وطابعه أرقام منتهية غير bool صراحةً.
+        req_id = _int_number(req_id, "رقم الطلب")
+        ttl = None if ttl_seconds is None else _int_number(
+            ttl_seconds, "مدة المنح ttl_seconds")
+        stamp = _stamp(now)
         data = self._load()
         for req in data["requests"]:
             if req["id"] == req_id:
@@ -137,12 +205,11 @@ class AccessRequests:
                     raise GovernanceError(
                         "الطلب %s محسوم أصلًا (حالته: %s)"
                         % (req_id, _su.status_label(req["status"])))
-                stamp = int(now if now is not None else time.time())
                 req["status"] = "approved" if approve else "denied"
                 req["decided_by"] = decided_by
                 req["decided_at"] = stamp
-                if approve and ttl_seconds:
-                    req["expires_at"] = stamp + int(ttl_seconds)
+                if approve and ttl:
+                    req["expires_at"] = stamp + ttl
                 self._save(data)
                 return req
         raise GovernanceError("لا طلب برقم %s" % (req_id,))
@@ -154,7 +221,7 @@ class AccessRequests:
         return reqs
 
     def granted(self, subject_kind, subject, tool, now=None):
-        stamp = int(now if now is not None else time.time())
+        stamp = _stamp(now)
         for req in self._load()["requests"]:
             if (req["status"] == "approved"
                     and req["subject_kind"] == subject_kind
@@ -171,14 +238,19 @@ def spend_report(entries, caps=None, now=None):
 
     entries: [{"ts","amount","bot","role","team","person"}]
     caps: {"day":x,"week":y,"month":z} — تجاوز يُعلَّم لا يُخفى.
+    مبلغ/طابع/حد bool/NaN/Inf خطأ واضح — لا مجموع مسموم
+    ولا حد لا يُبلغ أبدًا بالمقارنة.
     """
-    stamp = int(now if now is not None else time.time())
+    stamp = _stamp(now)
     windows = {"day": 86400, "week": 7 * 86400, "month": 30 * 86400}
     totals = {k: {} for k in SUBJECT_KINDS}
     window_totals = {w: 0.0 for w in windows}
-    for entry in entries or []:
-        amount = float(entry.get("amount", 0))
-        ts = int(entry.get("ts", 0))
+    for index, entry in enumerate(entries or []):
+        amount = _finite_number(
+            entry.get("amount", 0),
+            "مبلغ القيد entries[%d].amount" % index)
+        ts = _int_number(entry.get("ts", 0),
+                         "طابع القيد entries[%d].ts" % index)
         for kind in SUBJECT_KINDS:
             name = entry.get(kind)
             if name:
@@ -192,10 +264,11 @@ def spend_report(entries, caps=None, now=None):
         if window not in windows:
             raise GovernanceError("نافذة حد غير معروفة: %r"
                                   % (window,))
-        if window_totals[window] > float(cap):
+        cap = _finite_number(cap, "حد الإنفاق caps.%s" % window)
+        if window_totals[window] > cap:
             breaches.append({"window": window,
                              "spent": window_totals[window],
-                             "cap": float(cap)})
+                             "cap": cap})
     return {"totals": totals, "windows": window_totals,
             "breaches": breaches, "entries": len(entries or [])}
 
@@ -207,11 +280,12 @@ def _redact(text):
 def audit_export(events):
     """أحداث تدقيق إلى أسطر CEF مبسطة، الأسرار محجوبة."""
     lines = []
-    for event in events or []:
+    for index, event in enumerate(events or []):
         actor = _redact(event.get("actor", "?"))
         action = _redact(event.get("action", "?"))
         decision = event.get("decision", "")
-        ts = int(event.get("ts", 0))
+        ts = _int_number(event.get("ts", 0),
+                         "طابع الحدث events[%d].ts" % index)
         lines.append(
             "CEF:0|qisas-studio|governance|1|%s|%s|5|"
             "rt=%d suser=%s outcome=%s" % (
@@ -225,14 +299,20 @@ def retention_plan(files, max_age_days=None, person=None, now=None):
     """خطة احتفاظ جافة: ما سيُحذف لو قرر الإنسان — بلا حذف فعلي.
 
     files: [{"path","mtime","person"}]
+    عمر/طابع bool/NaN/Inf خطأ واضح — حد NaN كان يعني
+    «لا ملف أقدم أبدًا» بالمقارنة الصامتة.
     """
-    stamp = int(now if now is not None else time.time())
+    stamp = _stamp(now)
+    max_age = None if max_age_days is None else _int_number(
+        max_age_days, "حد العمر max_age_days")
     plan = []
-    for item in files or []:
+    for index, item in enumerate(files or []):
         reasons = []
-        if max_age_days is not None and \
-                stamp - int(item.get("mtime", stamp)) \
-                > int(max_age_days) * 86400:
+        if max_age is not None and \
+                stamp - _int_number(
+                    item.get("mtime", stamp),
+                    "طابع الملف files[%d].mtime" % index) \
+                > max_age * 86400:
             reasons.append("أقدم من %s يوم" % (max_age_days,))
         if person and item.get("person") == person:
             reasons.append("طلب حذف بيانات %s" % (person,))
@@ -259,12 +339,12 @@ def ai_label(path, generator, now=None):
     label = {"ai_generated": True, "generator": generator,
              "file": os.path.basename(path),
              "sha256": _sha256_file(path),
-             "labeled_at": int(now if now is not None
-                               else time.time()),
+             "labeled_at": _stamp(now),
              "disclosure": "محتوى مولّد بالذكاء الاصطناعي"}
     sidecar = path + ".ai-label.json"
     with open(sidecar, "w", encoding="utf-8") as fh:
-        json.dump(label, fh, ensure_ascii=False, indent=1)
+        json.dump(label, fh, ensure_ascii=False, indent=1,
+                  allow_nan=False)
     label["sidecar"] = sidecar
     return label
 
@@ -275,7 +355,9 @@ def verify_ai_label(path):
         return {"file": path, "labeled": False,
                 "reason": "لا بيان وسم جانبي"}
     with open(sidecar, encoding="utf-8") as fh:
-        label = json.load(fh)
+        label = json.load(fh, parse_constant=_reject_constant)
+    if label.get("labeled_at") is not None:
+        _int_number(label["labeled_at"], "labeled_at في بيان الوسم")
     matches = os.path.isfile(path) \
         and label.get("sha256") == _sha256_file(path)
     return {"file": path, "labeled": True, "matches_file": matches,
@@ -287,7 +369,9 @@ def skill_proposals(runs, min_repeats=3):
     """اقتراح مهارات من أنماط نجاح متكررة — اقتراح لا تفعيل.
 
     runs: [{"task","steps":[...],"ok":bool}]
+    min_repeats bool/NaN/Inf خطأ واضح (True كان يعني 1).
     """
+    min_repeats = _int_number(min_repeats, "min_repeats")
     patterns = {}
     for run in runs or []:
         if not run.get("ok"):
@@ -300,7 +384,7 @@ def skill_proposals(runs, min_repeats=3):
     proposals = []
     for (task, steps), count in sorted(
             patterns.items(), key=lambda kv: -kv[1]):
-        if count >= int(min_repeats):
+        if count >= min_repeats:
             proposals.append({
                 "task": task, "steps": list(steps),
                 "successes": count, "status": "proposed",

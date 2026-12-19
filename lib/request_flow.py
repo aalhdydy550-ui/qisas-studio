@@ -113,7 +113,8 @@ class UsageCapError(RequestFlowError):
 
     .status: 429 للعمل غير المراقب، و409 للرسالة المباشرة
     تحت stops=everything؛ و.retry_after: ثوانٍ حتى إعادة
-    الضبط؛ و.code: "spend_cap" دائمًا عند الرفض.
+    الضبط؛ و.code: "spend_cap" عند بلوغ الحد،
+    و"caps_unavailable" عند تعذّر الفحص نفسه (fail-closed).
     """
 
     def __init__(self, message, status=429, retry_after=None,
@@ -334,44 +335,81 @@ def _norm_ws(text):
 
 # ─── توصيل الموجة ب (جولة v0.1.63): بوابة الموافقة + حدود الاستخدام ───
 # الاستيرادات المتقاطعة كسولة داخل الدوال (بلا دورات)، وكل
-# فشل في وحدة جديدة يرجع للسلوك الحالي بلا كسر — ما عدا
-# أرضية الأمان فهي deny دائمًا.
+# فشل بوابة الموافقة fail-closed (ask/deny لا allow)؛
+# وأرضية الأمان deny دائمًا حتى عند غياب الوحدة.
+
+# مرآة محلية لأرضية الأمان وأفعال القراءة في lib/approval.py —
+# تُستخدم فقط عند تعذّر استيراد البوابة أو تعطّلها، حتى لا يتحوّل
+# الفشل إلى allow (fail-closed). اختبار انحدار يطابقها بالأصل
+# حتى لا تنحرف عنه بصمت.
+_FALLBACK_SAFETY_FLOOR = frozenset({
+    "delete_published", "spend_money", "change_keys",
+    "delete_project_files",
+})
+_FALLBACK_READ_ACTIONS = frozenset({
+    "read", "read_file", "read_own_files", "list_files", "list",
+    "inspect", "check", "status",
+})
+
+
+def _fallback_approval_decision(action):
+    """قرار عند تعذّر بوابة الموافقة، على قواعد approval.py:
+    أرضية الأمان deny، والقراءة العادية allow، وما عداهما ask
+    (المستوى الافتراضي في approval.py هو ask) — لا allow أبدًا
+    لفعل مؤثر، وفعل فارغ/غير نصي deny."""
+    if not isinstance(action, str) or not action.strip():
+        return "deny"
+    action = action.strip()
+    if action in _FALLBACK_SAFETY_FLOOR:
+        return "deny"
+    if action in _FALLBACK_READ_ACTIONS:
+        return "allow"
+    return "ask"
+
 
 def _require_approval(action, scope="*"):
-    """افحص بوابة الموافقة قبل تنفيذ فعل — قاعدة «بلا تغيير
-    سلوك افتراضي» (قرار المنسق الملزم).
+    """افحص بوابة الموافقة قبل تنفيذ فعل — fail-closed.
 
     - بلا ملف إعداد (~/.qisas-studio/approval.json غائب):
-      allow فورًا بلا أي سؤال — فيبقى سلوك الأوامر والكرونات
-      الحالية كما هو.
+      لا سماح تلقائي؛ البوابة تقرأ الافتراضي في approval.py
+      (المستوى ask) فيُسأل عن الفعل المؤثر.
     - أرضية الأمان (delete_published/spend_money/change_keys/
-      delete_project_files): deny دائمًا حتى بلا إعداد.
+      delete_project_files): deny دائمًا حتى بلا إعداد وحتى
+      عند تعذّر استيراد البوابة.
     - allow ← يمضي؛ وdeny ← ApprovalBlockedError خروج 5؛
     - ask + stdin طرفية ← سؤال تفاعلي (نعم يمضي، وغيرها
       رفض خروج 5)؛ وask + بلا طرفية ← السؤال معلّق مسجَّل
       في runs/approval-decisions.jsonl (تسجله gate.check)
       + ApprovalBlockedError خروج 3 — بلا تعليق أبدًا.
-    - أي عطل في وحدة الموافقة ← allow (fail-open للمسار
-      القديم، ما عدا أرضية الأمان).
+    - أي عطل في وحدة الموافقة (استيراد/قراءة/قرار مشوّه) ←
+      ask/deny على قواعد approval.py عبر
+      _fallback_approval_decision — لا allow أبدًا.
     """
     try:
         from lib import approval as approval_lib
-    except Exception:  # noqa: BLE001 — البوابة غائبة = يمضي
-        return "allow"
-    try:
-        if action in getattr(approval_lib, "SAFETY_FLOOR",
-                             frozenset()):
-            raise ApprovalBlockedError(
-                "أرضية الأمان: الفعل «%s» مرفوض دائمًا — لا "
-                "موافقة تسمح به" % action, exit_code=5)
-        if not os.path.isfile(approval_lib.config_path()):
-            return "allow"
-        gate = approval_lib.ApprovalGate()
-        decision = gate.check(action, scope=scope)
-    except ApprovalBlockedError:
-        raise
-    except Exception:  # noqa: BLE001 — فشل البوابة = يمضي
-        return "allow"
+    except Exception:  # noqa: BLE001 — بوابة غائبة = fail-closed
+        approval_lib = None
+    if approval_lib is None:
+        decision = _fallback_approval_decision(action)
+    else:
+        try:
+            # الأرضية المحلية تُدمج دائمًا: غياب SAFETY_FLOOR أو
+            # تشوّهه في الوحدة لا يتجاوز أرضية الأمان أبدًا.
+            floor = _FALLBACK_SAFETY_FLOOR | frozenset(
+                getattr(approval_lib, "SAFETY_FLOOR", None) or ())
+            if isinstance(action, str) \
+                    and action.strip() in floor:
+                raise ApprovalBlockedError(
+                    "أرضية الأمان: الفعل «%s» مرفوض دائمًا — لا "
+                    "موافقة تسمح به" % action, exit_code=5)
+            # غياب ملف الإعداد ليس سماحًا: البوابة تقرأ الافتراضي
+            # (ask) فيُسأل/يُرفض حسب approval.py.
+            gate = approval_lib.ApprovalGate()
+            decision = gate.check(action, scope=scope)
+        except ApprovalBlockedError:
+            raise
+        except Exception:  # noqa: BLE001 — فشل البوابة = fail-closed
+            decision = _fallback_approval_decision(action)
     if decision == "allow":
         return "allow"
     if decision == "deny":
@@ -409,12 +447,14 @@ def _require_approval(action, scope="*"):
         % action, exit_code=3)
 
 
-# ─── تجاوز فحص الحدود مسموعًا وموثقًا (جولة v0.1.68) ───
-# فحص السقف fail-open: أي عطل في وحدة الحدود يمضي العمل بلا
-# حد — لكن التجاوز يُبلَّغ فورًا (تحذير stderr صريح يسمّي
-# السبب والسياق) ويُسجَّل في سجل الحدود الدائم
-# `runs/usage-caps.log` (نفس سجل تحذيرات 80% وبلوغ الحد في
-# lib/usage_caps.py)، فلا يمر صامتًا أبدًا. الدالة محلية هنا
+# ─── فشل فحص الحدود مسموعًا وموثقًا ومغلقًا ───
+# فحص السقف fail-closed مثل lib/omniroute_client.py: أي عطل
+# في وحدة الحدود يوقف العمل الجديد (UsageCapError برمز
+# caps_unavailable) بدل مضيّه بلا حد — ويُبلَّغ فورًا
+# (تحذير stderr صريح يسمّي السبب والسياق) ويُسجَّل في سجل
+# الحدود الدائم `runs/usage-caps.log` (نفس سجل تحذيرات 80%
+# وبلوغ الحد في lib/usage_caps.py)، فلا يمر صامتًا أبدًا.
+# الدالة محلية هنا
 # عمدًا لا في lib/usage_caps.py: عند فشل استيراد وحدة
 # الحدود نفسها يستحيل استدعاء أي دالة منها — والمسار
 # المشترك الوحيد المتاح هو السجل نفسه.
@@ -437,8 +477,8 @@ def _caps_log_stamp():
         return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _report_caps_fail_open(stage, kind, error):
-    """بلّغ عن تجاوز فحص حدود الاستخدام (fail-open) — لا يرفع أبدًا.
+def _report_caps_failure(stage, kind, error):
+    """بلّغ عن فشل فحص حدود الاستخدام (fail-closed) — لا يرفع أبدًا.
 
     stage: "استيراد" أو "قراءة" — أين تعطلت وحدة الحدود.
     kind: سياق الفحص ("unattended" أو "direct").
@@ -447,7 +487,7 @@ def _report_caps_fail_open(stage, kind, error):
     reason = "%s: %s" % (type(error).__name__, error)
     message = (
         "تحذير: فحص حدود الاستخدام تعطل (%s) — السياق %s — "
-        "يمضي العمل بلا حد (fail-open)؛ السبب: %s"
+        "أُوقف العمل الجديد (fail-closed)؛ السبب: %s"
         % (stage, kind, reason))
     try:
         print(message, file=sys.stderr)
@@ -456,8 +496,8 @@ def _report_caps_fail_open(stage, kind, error):
     try:
         path = _caps_log_path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        line = ("[%s] تجاوز فحص الحدود (%s) — السياق %s — "
-                "يمضي العمل بلا حد (fail-open)؛ السبب: %s\n"
+        line = ("[%s] فشل فحص الحدود (%s) — السياق %s — "
+                "أُوقف العمل الجديد (fail-closed)؛ السبب: %s\n"
                 % (_caps_log_stamp(), stage, kind, reason))
         data = line.encode("utf-8")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
@@ -473,22 +513,37 @@ def _report_caps_fail_open(stage, kind, error):
 def _check_usage_caps(kind="direct"):
     """افحص حدود الاستخدام قبل بدء عمل جديد (عقد ع9).
 
-    يرفع UsageCapError (429/409 برمز spend_cap) عند الرفض.
-    أي عطل في وحدة الحدود ← يمضي العمل (fail-open) — لكن
-    التجاوز يُبلَّغ (تحذير stderr صريح) ويُسجَّل في
-    `runs/usage-caps.log` عبر `_report_caps_fail_open`.
+    يرفع UsageCapError (429 للعمل غير المراقب؛ 409 برمز
+    spend_cap للرسالة المباشرة تحت stops=everything) عند
+    الرفض. أي عطل في وحدة الحدود — استيراد أو قراءة أو
+    نتيجة مشوّهة — يوقف العمل الجديد أيضًا (fail-closed،
+    رمز caps_unavailable وبنفس حالة الرفض 429/409 حسب
+    السياق) مثل lib/omniroute_client.py. الفشل ليس صامتًا:
+    يُطبع تحذير stderr صريح ويُسجَّل في
+    `runs/usage-caps.log` عبر `_report_caps_failure`.
     """
+    def _unavailable(stage, exc):
+        _report_caps_failure(stage, kind, exc)
+        raise UsageCapError(
+            "فحص حدود الاستخدام غير متاح (%s) — أُوقف العمل "
+            "الجديد احتياطًا (fail-closed)؛ السبب: %s: %s"
+            % (stage, type(exc).__name__, exc),
+            status=409 if kind == "direct" else 429,
+            code="caps_unavailable")
+
     try:
         from lib import usage_caps as caps_lib
-    except Exception as exc:  # noqa: BLE001 — الحدود غائبة = بلا حد
-        _report_caps_fail_open("استيراد", kind, exc)
-        return None
+    except Exception as exc:  # noqa: BLE001 — حدود غائبة = إيقاف
+        _unavailable("استيراد", exc)
     try:
         result = caps_lib.check(kind)
-    except Exception as exc:  # noqa: BLE001 — فشل الفحص = بلا حد
-        _report_caps_fail_open("قراءة", kind, exc)
-        return None
-    if not isinstance(result, dict) or result.get("allowed"):
+    except Exception as exc:  # noqa: BLE001 — فشل الفحص = إيقاف
+        _unavailable("قراءة", exc)
+    if not isinstance(result, dict) \
+            or not isinstance(result.get("allowed"), bool):
+        _unavailable("قراءة", ValueError(
+            "نتيجة فحص حدود مشوّهة: %r" % (result,)))
+    if result["allowed"]:
         return result
     status = result.get("status") or (
         409 if kind == "direct" else 429)
@@ -497,7 +552,6 @@ def _check_usage_caps(kind="direct"):
         "بُلغ حد الاستخدام — %s" % reason,
         status=status, retry_after=result.get("retry_after"),
         code=result.get("code") or "spend_cap")
-
 
 def _word_count(text):
     return len(_norm_ws(text).split())
@@ -683,7 +737,7 @@ def request_to_run(cfg, text, chat_fn, out_path, run_fn=None,
     - print_fn: للحقن في الاختبارات (الافتراضي print).
     - approval_action: فعل بوابة الموافقة قبل تشغيل الإنتاج
       (الافتراضي "produce_video"؛ وNone يلغي البوابة).
-      بلا ملف إعداد موافقة يمضي الإنتاج بلا سؤال؛ وdeny
+      بلا ملف إعداد موافقة يُسأل (ask الافتراضي)؛ وdeny
       يرفع ApprovalBlockedError خروج 5 قبل أي إنتاج؛ وask
       غير التفاعلي يرفع خروج 3 (سؤال معلّق مسجَّل).
     - approval_scope: نطاق فعل الموافقة (الافتراضي "*").
@@ -761,7 +815,7 @@ def request_to_run(cfg, text, chat_fn, out_path, run_fn=None,
         return result
     # بوابة الموافقة قبل تنفيذ الإنتاج (الفعل المكلف) — بعد
     # حفظ القصة في الطابور (كالرفض عند غياب المشروع: القصة
-    # محفوظة ولا فيديو وهمي). بلا ملف إعداد يمضي بلا سؤال.
+    # محفوظة ولا فيديو وهمي). بلا ملف إعداد: ask افتراضي.
     if approval_action is not None:
         _require_approval(approval_action, scope=approval_scope)
     try:

@@ -95,6 +95,12 @@ LOGO_MIN_GOLD_PIXELS = 300
 # --- فحص النص والمنطقة الآمنة (qa_safe_area — جولة v0.1.39) ---
 QA_NAME = "النص والمنطقة الآمنة"
 QA_SAFE_MARGIN = 0.05      # هوامش المنطقة الآمنة من كل جهة
+# موضع الكابشن المعتمد 2026-12-18 («احسن»): الحافة السفلى
+# عند 85.16% من الارتفاع = MarginV ‏190 عند 1280. الحد
+# القديم 5% كان يقبل MarginV ‏64 (حافة عند 95% ملاصقة
+# لواجهة المنصات) — لم يعد مقبولًا.
+QA_CAPTION_BOTTOM_FRACTION = 1.0 - 190.0 / 1280.0
+QA_CAPTION_MIN_MARGIN_V_FRACTION = 190.0 / 1280.0
 QA_TOP_FRACTION = 1.0 / 3.0  # الثلث العلوي — بلا نص أبدًا
 QA_LOGO_CORNER = 160       # صندوق زاوية الشعار أعلى اليمين
 QA_MIN_BAND_HEIGHT = 10    # شريط نصي أقصر من هذا خط أفقي في المشهد
@@ -139,8 +145,9 @@ _CHECK_META = {
                     "اليمين في كل الإطارات."),
     QA_NAME: ("CHK-SAFE-006",
               "انقل الكتابة إلى أسفل الشاشة داخل هوامش 5% وأبعدها "
-              "عن الشارة، أو صحّح هوامش ASS (MarginL/MarginR/"
-              "MarginV) ثم أعد الفحص."),
+              "عن الشارة، أو صحّح هوامش ASS (MarginL/MarginR "
+              "وMarginV ‏190 عند 1280 — حافة سفلى 85.16%) ثم "
+              "أعد الفحص."),
 }
 
 
@@ -418,16 +425,12 @@ def count_gold_pixels(image_path, width):
     im = Image.open(image_path).convert("RGB")
     region = im.crop((width - LOGO_REGION, 0, width, LOGO_REGION))
     gold = 0
-    # الثلاثيتان بنفس الشكل في الطريقتين («مسطّحة» تعني
-    # الصفوف متتابعة لا القنوات) والمنطق الذهبي لم يتغيّر.
-    # Pillow 13+: get_flattened_data (getdata مهمل ويُزال في 14)؛
-    # والأقدم بلا flattened فيرجع لـgetdata — بنمط export_verify.
-    _flat = getattr(region, "get_flattened_data", None)
-    try:
-        _pixels = _flat() if _flat else region.getdata()
-    except AttributeError:
-        _pixels = region.getdata()
-    for r, g, b in _pixels:
+    # بايتات RGB الخام من tobytes دائمًا: متاحة في كل إصدارات
+    # Pillow (بلا getdata المهجورة وبلا get_flattened_data
+    # الغائبة قبل Pillow 13) — الثلاثيات نفسها والمنطق
+    # الذهبي لم يتغيّر.
+    raw = region.tobytes()
+    for r, g, b in zip(raw[0::3], raw[1::3], raw[2::3]):
         if r >= 150 and g >= 90 and b <= 130 and r - b >= 40:
             gold += 1
     return gold
@@ -834,13 +837,15 @@ def eval_ass_positions(dialogues, width, height):
     """قيّم مواضع عبارات ASS: (ناجح؟، تفصيل عربي).
 
     محاذاة علوية (7/8/9) = فشل؛ ولسفلية (1/2/3): MarginV
-    أقل من 5% من الارتفاع أو أكبر من ثلثي الارتفاع = فشل،
-    وMarginL/MarginR أقل من 5% من العرض = فشل. وسطية
+    أقل من الهامش المعتمد (190/1280 من الارتفاع — حافة
+    سفلى عند 85.16%؛ القديم 64 عند 1280 يفشل) أو أكبر
+    من ثلثي الارتفاع = فشل، وMarginL/MarginR أقل من 5%
+    من العرض = فشل. وسطية
     (4/5/6) تُفحص هوامشها الجانبية فقط — موضعها العمودي
     يفحصه الكشف البكسلي على الإطار الفعلي.
     """
     margin_x = QA_SAFE_MARGIN * width
-    margin_y = QA_SAFE_MARGIN * height
+    margin_y = QA_CAPTION_MIN_MARGIN_V_FRACTION * height
     problems = []
     for d in dialogues:
         tag = "سطر %d (%.1fث) «%s»" % (
@@ -853,9 +858,10 @@ def eval_ass_positions(dialogues, width, height):
         if d["alignment"] in (1, 2, 3):
             if d["margin_v"] < margin_y:
                 problems.append(
-                    "%s: MarginV ‏%d بكسل — أقرب من هامش 5%% "
-                    "(%.0f بكسل) للحافة السفلى"
-                    % (tag, d["margin_v"], margin_y))
+                    "%s: MarginV ‏%d بكسل — الحافة السفلى تحت "
+                    "الموضع المعتمد 85.16%% (يلزم MarginV ≥ %.0f "
+                    "بكسل عند ارتفاع %d؛ القديم 64 مرفوض)"
+                    % (tag, d["margin_v"], margin_y, height))
             elif d["margin_v"] > height * 2.0 / 3.0:
                 problems.append(
                     "%s: MarginV ‏%d بكسل — يدفع النص إلى الثلث "

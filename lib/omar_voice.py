@@ -24,6 +24,11 @@ import shutil
 import tempfile
 import unicodedata
 
+try:
+    from lib.paths import realpath
+except ImportError:  # استيراد نسبي داخل حزمة lib
+    from .paths import realpath
+
 PACK_DIR = os.path.expanduser(
     "~/workspace/studio-work/voice-clone/collab-omar")
 RECORDINGS_DIRNAME = "recordings"
@@ -185,13 +190,20 @@ def synthesize(text, out_path=None, timeout=None, pack_dir=PACK_DIR):
         except TypeError:
             raise OmarVoiceError(
                 "مسار مخرج صوت عمر محسن غير صالح: %r" % (out_path,))
-    out_path = out_path or tempfile.mktemp(
-        prefix="omar-original-", suffix=".wav")
-    out_path = os.path.abspath(os.path.expanduser(out_path))
+    # بلا out_path: mkstemp (يُنشئ الملف ذرّيًا بصلاحيات
+    # مقيدة) لا mktemp المهجور — اسمه متوقع وسباق روابط
+    # رمزية في مجلد مؤقت مشترك.
+    created_default = False
+    if not out_path:
+        fd, out_path = tempfile.mkstemp(
+            prefix="omar-original-", suffix=".wav")
+        os.close(fd)
+        created_default = True
+    out_path = realpath(out_path)
     if os.path.isdir(out_path):
         raise OmarVoiceError(
             "مسار مخرج صوت عمر محسن مجلد لا ملف: %s" % out_path)
-    if os.path.abspath(source) == out_path:
+    if realpath(source) == out_path:
         return out_path
     # نسخ ذري: ملف مؤقت بجوار الهدف ثم استبدال — فشل في
     # المنتصف لا يترك WAV مقطوعًا يبدو صالحًا.
@@ -211,6 +223,12 @@ def synthesize(text, out_path=None, timeout=None, pack_dir=PACK_DIR):
                 pass
             raise
     except OSError as e:
+        if created_default:
+            # لا نترك ملف mkstemp الفارغ يتظاهر بمخرج صالح.
+            try:
+                os.unlink(out_path)
+            except OSError:
+                pass
         raise OmarVoiceError(
             "تعذر نسخ تسجيل عمر محسن الأصلي إلى %s: %s"
             % (out_path, e))

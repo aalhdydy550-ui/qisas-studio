@@ -25,6 +25,7 @@ import tempfile
 
 from lib import check as check_lib
 from lib import long_narration
+from lib.paths import realpath, resolve_inside, safe_component
 
 # جهارة الهدف الافتراضية (RMS dB) والسماحية حولها.
 DEFAULT_TARGET_RMS_DB = -20.0
@@ -91,6 +92,7 @@ def split_book(text_or_path=None, chapter_files=None):
             raise AudiobookError("قائمة ملفات الفصول فارغة")
         chapters = []
         for path in chapter_files:
+            path = realpath(path)
             if not os.path.isfile(path):
                 raise AudiobookError(
                     "ملف الفصل غير موجود: %s" % path)
@@ -110,8 +112,8 @@ def split_book(text_or_path=None, chapter_files=None):
     if text_or_path is None:
         raise AudiobookError(
             "split_book يحتاج نص كتاب أو مسار ملف أو قائمة ملفات")
-    if os.path.isfile(text_or_path):
-        with open(text_or_path, encoding="utf-8") as fh:
+    if os.path.isfile(realpath(text_or_path)):
+        with open(realpath(text_or_path), encoding="utf-8") as fh:
             text = fh.read()
     else:
         text = text_or_path
@@ -183,6 +185,7 @@ def extract_book_title(text_or_path=None, chapter_files=None):
         # عنوان مشترك من سطر `## ...` ثانوي متكرر، وإلا اسم المجلد.
         subtitles = []
         for path in chapter_files:
+            path = realpath(path)
             if not os.path.isfile(path):
                 continue
             with open(path, encoding="utf-8") as fh:
@@ -194,14 +197,14 @@ def extract_book_title(text_or_path=None, chapter_files=None):
         if subtitles and len(set(subtitles)) == 1:
             return subtitles[0]
         return os.path.basename(
-            os.path.dirname(os.path.abspath(chapter_files[0]))) \
+            os.path.dirname(realpath(chapter_files[0]))) \
             or fallback
     if text_or_path is None:
         return fallback
-    if os.path.isfile(text_or_path):
+    if os.path.isfile(realpath(text_or_path)):
         fallback = os.path.splitext(
-            os.path.basename(text_or_path))[0]
-        with open(text_or_path, encoding="utf-8") as fh:
+            os.path.basename(realpath(text_or_path)))[0]
+        with open(realpath(text_or_path), encoding="utf-8") as fh:
             text = fh.read()
     else:
         text = text_or_path
@@ -234,6 +237,7 @@ def measure_rms_db(path):
     يرجع float، أو None إن كان الملف صامتًا/بلا صوت مقروء.
     يرفع AudiobookError عند غياب الملف أو فشل ffmpeg.
     """
+    path = realpath(path)
     if not os.path.isfile(path):
         raise AudiobookError("ملف الصوت غير موجود: %s" % path)
     try:
@@ -249,6 +253,8 @@ def apply_gain_db(path, gain_db, out_path):
     كسب ≈ 0 ينسخ الملف بدل إعادة الترميز. يرفع AudiobookError
     عند فشل ffmpeg أو غياب الناتج.
     """
+    path = realpath(path)
+    out_path = realpath(out_path)
     if abs(gain_db) < 0.01:
         shutil.copy2(path, out_path)
         return out_path
@@ -280,11 +286,24 @@ def _chapter_filename(number):
 
 
 def _atomic_write_json(path, data):
-    """اكتب JSON ذرّيًا (ملف مؤقت + استبدال) فلا يفسد عند انقطاع."""
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    """اكتب JSON ذرّيًا (ملف مؤقت + استبدال) فلا يفسد عند انقطاع.
+
+    المؤقت بـmkstemp في مجلد الهدف نفسه — لا اسم متوقع
+    «path.tmp» قد يكون رابطًا رمزيًا مزروعًا لملف آخر."""
+    path = realpath(path)
+    fd, tmp = tempfile.mkstemp(
+        prefix=".%s-" % os.path.basename(path), suffix=".tmp",
+        dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _load_json(path):
@@ -313,8 +332,16 @@ def _normalize_chapters(book_path_or_chapters):
                 text = (c.get("text") or "").strip()
                 if not text:
                     continue
+                try:
+                    number = int(c.get("number") or i)
+                except (TypeError, ValueError):
+                    raise AudiobookError(
+                        "رقم فصل غير صالح: %r" % (c.get("number"),))
+                if isinstance(c.get("number"), bool) or number < 1:
+                    raise AudiobookError(
+                        "رقم فصل غير صالح: %r" % (c.get("number"),))
                 chapters.append({
-                    "number": int(c.get("number") or i),
+                    "number": number,
                     "title": (c.get("title") or "الفصل").strip(),
                     "text": text})
             if not chapters:
@@ -335,7 +362,15 @@ def _is_resumable(state_entry, manifest_entry, out_dir):
     filename = manifest_entry.get("file")
     if not filename:
         return False
-    path = os.path.join(out_dir, filename)
+    # اسم الملف من مانيفست على القرص (بيانات): مكوّن واحد
+    # محصور داخل out_dir — «../» أو رابط رمزي خارجي لا يُستأنف.
+    try:
+        safe_component(filename, "اسم ملف الفصل")
+        path = resolve_inside(
+            out_dir, os.path.join(out_dir, filename),
+            "ملف الفصل المستأنف")
+    except ValueError:
+        return False
     if not os.path.isfile(path):
         return False
     if os.path.getsize(path) <= _MIN_WAV_BYTES:
@@ -382,13 +417,23 @@ def build_audiobook(book_path_or_chapters, out_dir, voice="piper",
             "صوت غير معروف: %s (المسموح: piper أو gtts أو "
             "supertonic-M1)" % voice)
     title, chapters = _normalize_chapters(book_path_or_chapters)
-    out_dir = os.path.abspath(os.path.expanduser(out_dir))
+    out_dir = realpath(out_dir)
     os.makedirs(out_dir, exist_ok=True)
-    if state_path is None:
-        state_path = os.path.join(out_dir, STATE_FILENAME)
-    else:
-        state_path = os.path.abspath(os.path.expanduser(state_path))
-    manifest_path = os.path.join(out_dir, MANIFEST_FILENAME)
+    # بعد الإنشاء: أعد الحل فأي رابط رمزي في الطريق يُحسم،
+    # والملفات الافتراضية محصورة داخل المجلد الحقيقي.
+    out_dir = realpath(out_dir)
+    try:
+        if state_path is None:
+            state_path = resolve_inside(
+                out_dir, os.path.join(out_dir, STATE_FILENAME),
+                "ملف حالة الكتاب الصوتي")
+        else:
+            state_path = realpath(state_path)
+        manifest_path = resolve_inside(
+            out_dir, os.path.join(out_dir, MANIFEST_FILENAME),
+            "مانيفست الكتاب الصوتي")
+    except ValueError as e:
+        raise AudiobookError(str(e))
     synth = synthesizer
     if synth is None:
         synth = (lambda text, out_wav:
@@ -423,7 +468,13 @@ def build_audiobook(book_path_or_chapters, out_dir, voice="piper",
         number = chapter["number"]
         key = str(number)
         filename = _chapter_filename(number)
-        out_wav = os.path.join(out_dir, filename)
+        try:
+            safe_component(filename, "اسم ملف الفصل")
+            out_wav = resolve_inside(
+                out_dir, os.path.join(out_dir, filename),
+                "ملف فصل الكتاب الصوتي")
+        except ValueError as e:
+            raise AudiobookError(str(e))
         state_entry = state["chapters"].get(key)
         manifest_entry = manifest_chapters.get(number)
         if _is_resumable(state_entry, manifest_entry, out_dir):

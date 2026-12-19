@@ -17,6 +17,11 @@ import os
 import re
 import subprocess
 
+try:
+    from lib.paths import realpath, resolve_inside, safe_component
+except ImportError:  # استيراد نسبي داخل حزمة lib
+    from .paths import realpath, resolve_inside, safe_component
+
 DEFAULT_GENERATION_SECONDS = 5.04
 IMAGE_CLIP_SECONDS = 5.0
 MAX_DURATION_SECONDS = 3600.0
@@ -72,6 +77,7 @@ def load_motion_manifest(path):
     """
     if not path or not isinstance(path, str):
         raise MotionError("مسار مانيفست الحركة غير صالح: %r" % (path,))
+    path = realpath(path)
     if not os.path.isfile(path):
         raise MotionError("ملف مانيفست الحركة غير موجود: %s" % path)
     ext = os.path.splitext(path)[1].lower()
@@ -239,7 +245,16 @@ def _gen_path(manifest, motion_dir, gen_id):
     if not output_name:
         raise MotionError(
             "التوليد %s في المانيفست بلا اسم ملف (output_name)" % gen_id)
-    return os.path.abspath(os.path.join(motion_dir, output_name))
+    # output_name قادم من ملف بيانات: اسم مكوّن واحد فقط،
+    # ومحصور داخل motion_dir بعد حل الروابط الرمزية —
+    # «../» أو مسار مطلق أو رابط رمزي خارجي يُرفض صراحة.
+    try:
+        safe_component(output_name, "اسم ملف التوليد")
+        return resolve_inside(
+            motion_dir, os.path.join(motion_dir, output_name),
+            "ملف التوليد %s" % gen_id)
+    except ValueError as e:
+        raise MotionError(str(e))
 
 
 def plan_clip_segments(clip_id, duration_needed, manifest, motion_dir,
@@ -315,9 +330,11 @@ def plan_clip_segments(clip_id, duration_needed, manifest, motion_dir,
 
 def extract_last_frame(video_path, out_path):
     """استخرج آخر إطار من فيديو عبر ffmpeg إلى صورة jpg."""
+    video_path = realpath(video_path)
+    out_path = realpath(out_path)
     if not os.path.isfile(video_path):
         raise MotionError("ملف الفيديو غير موجود: %s" % video_path)
-    parent = os.path.dirname(os.path.abspath(out_path))
+    parent = os.path.dirname(out_path)
     if parent:
         os.makedirs(parent, exist_ok=True)
     # مدة الفيديو بـffprobe ثم قفز قرب النهاية (أدق من -sseof وحده).
@@ -392,8 +409,16 @@ def resolve_next_first_frame(prev_clip_id, manifest, motion_dir,
         raise MotionError(
             "المقطع %s بلا مصدر لآخر مقطع" % prev_clip_id)
     if out_path is None:
-        out_path = os.path.join(
-            motion_dir, "%s-last-frame.jpg" % prev_clip_id)
+        # prev_clip_id قادم من بيانات: الاسم المشتق مكوّن واحد
+        # محصور داخل motion_dir (لا «../../» عبر معرّف مقطع).
+        name = "%s-last-frame.jpg" % prev_clip_id
+        try:
+            safe_component(name, "اسم إطار المقطع")
+            out_path = resolve_inside(
+                motion_dir, os.path.join(motion_dir, name),
+                "إطار المقطع %s" % prev_clip_id)
+        except ValueError as e:
+            raise MotionError(str(e))
     return extract_last_frame(src, out_path)
 
 

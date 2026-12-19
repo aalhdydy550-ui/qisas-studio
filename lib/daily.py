@@ -1301,6 +1301,21 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             "detail_ar": "صور ثابتة — تعذّرت خطة الحركة "
                          "المجانية (%s) والرجوع تلقائي" % e}
     print("   %s" % result["steps"]["free_motion"]["detail_ar"])
+    # أنماط Google Vids/Gemini المشروعة (2026-12-19): Flow
+    # الأساسي اليومي، Vids احتياطي شهري مؤكد التصدير فعليًا
+    # (توليد وتنزيل MP4 بحسابه)، Gemini بلا فيديو مجاني،
+    # SynthID لا تُزال، والملتوي مرفوض — فشلها لا يعطّل النشر.
+    try:
+        from lib import google_vids_patterns as _gv
+        result["steps"]["google_vids"] = _gv.plan_google_vids(
+            cfg=cfg, clips_needed=3)
+    except Exception as e:
+        result["steps"]["google_vids"] = {
+            "paid": False, "network": False,
+            "reason": "google_vids_plan_error",
+            "detail_ar": "تعذّرت خطة Google Vids (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]["google_vids"]["detail_ar"])
     # أنماط بوت زكا المشروعة من الصفر (2026-12-18): ذاكرة
     # أسلوب محلية من نص اليوم، بحث عميق باستشهاد، إدارة
     # مجموعة بتأكيد، نقاط ضد الإساءة — «بلا قيود» وحصد

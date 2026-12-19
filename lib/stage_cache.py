@@ -32,7 +32,15 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 import time
+
+try:
+    from lib.paths import (inside, realpath, resolve_inside,
+                           safe_component)
+except ImportError:  # استيراد نسبي داخل حزمة lib
+    from .paths import (inside, realpath, resolve_inside,
+                        safe_component)
 
 SCHEMA_VERSION = 1
 
@@ -80,7 +88,7 @@ def content_hash(value):
 def hash_file(path):
     """بصمة SHA-256 لمحتوى ملف (قراءة مجزأة — تصلح للفيديو)."""
     digest = hashlib.sha256()
-    with open(path, "rb") as fh:
+    with open(realpath(path), "rb") as fh:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -100,7 +108,7 @@ def _source_hash(source):
     if isinstance(source, bytes):
         return content_hash(source)
     text = str(source)
-    if os.path.isfile(text):
+    if os.path.isfile(realpath(text)):
         return hash_file(text)
     return content_hash(text)
 
@@ -124,13 +132,20 @@ def thumbnail_key(source, width, height, quality=DEFAULT_THUMBNAIL_QUALITY,
 
 
 def thumbnail_filename(key, fmt="webp"):
-    """اسم ملف حتمي لمصغّرة من مفتاحها (بلا مسارات)."""
-    return "%s.%s" % (key, str(fmt).lower())
+    """اسم ملف حتمي لمصغّرة من مفتاحها (بلا مسارات).
+
+    المفتاح والصيغة مكوّن واحد آمن — «../» في أيٍّ منهما
+    يُرفض بدل أن يتحول اسم الملف إلى مسار هارب."""
+    name = "%s.%s" % (key, str(fmt).lower())
+    try:
+        return safe_component(name, "اسم ملف المصغّرة")
+    except ValueError as e:
+        raise StageCacheError(str(e))
 
 
 def default_root():
     """جذر التخزين الافتراضي (خارج الشجرة — لا يُدفع معها)."""
-    return os.path.join(os.path.expanduser("~"), ".cache",
+    return os.path.join(realpath("~"), ".cache",
                         "qisas-studio", "stage-cache")
 
 
@@ -138,10 +153,15 @@ class StageCache:
     """بيان تخزين مؤقت لمراحل الخط والمصغّرات في مجلد جذر واحد."""
 
     def __init__(self, root=None):
-        self.root = os.path.abspath(os.path.expanduser(
-            root or default_root()))
-        self.manifest_path = os.path.join(self.root, _MANIFEST_NAME)
+        self.root = realpath(root or default_root())
         os.makedirs(self.root, exist_ok=True)
+        self.root = realpath(self.root)
+        try:
+            self.manifest_path = resolve_inside(
+                self.root, os.path.join(self.root, _MANIFEST_NAME),
+                "بيان التخزين المؤقت")
+        except ValueError as e:
+            raise StageCacheError(str(e))
         self._entries = self._load()
 
     # ---------------------------------------------------------- البيان
@@ -161,21 +181,92 @@ class StageCache:
     def _save(self):
         data = {"schema_version": SCHEMA_VERSION,
                 "entries": self._entries}
-        tmp = self.manifest_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False, indent=2,
-                      sort_keys=True)
-        os.replace(tmp, self.manifest_path)
+        # mkstemp لا اسم «.tmp» متوقع قد يكون رابطًا مزروعًا.
+        fd, tmp = tempfile.mkstemp(
+            prefix=".manifest-", suffix=".tmp", dir=self.root)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, ensure_ascii=False, indent=2,
+                          sort_keys=True)
+            os.replace(tmp, self.manifest_path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def _entry(self, key):
         entry = self._entries.get(key)
         if not entry:
             return None
         output = entry.get("output")
-        if not output or not os.path.isfile(output):
+        if not output or not isinstance(output, str):
+            return None
+        output = realpath(output)
+        if not os.path.isfile(output):
             # ناتج مسجّل لكن ملفه غائب (حُذف يدويًا) — إصابة باطلة.
             return None
+        # النسخ المخزّنة عندنا (store/مصغّرات) يجب أن تبقى داخل
+        # الجذر الحقيقي؛ بيان مُلاعَب به يشير خارجًا = إصابة
+        # باطلة. أما record فيسجّل في المكان قصدًا خارج الجذر.
+        if (entry.get("stored")
+                or entry.get("stage") == "thumbnails") \
+                and not inside(self.root, output):
+            return None
+        entry = dict(entry, output=output)
         return entry
+
+    def _inside_dest(self, *parts, what="ناتج التخزين المؤقت"):
+        """مسار وجهة محصور داخل الجذر الحقيقي (روابط محسومة)."""
+        try:
+            return resolve_inside(
+                self.root, os.path.join(self.root, *parts), what)
+        except ValueError as e:
+            raise StageCacheError(str(e))
+
+    def _is_stored_entry(self, entry):
+        """هل ناتج الإدخال نسخة مخزّنة عندنا (قابلة للحذف)؟
+
+        علم stored الجديد، أو مصغّرة، أو إدخال قديم بلا علم
+        ناتجه على نمط التخزين نفسه داخل الجذر
+        (root/<stage>/<key>/output<ext>) — غير ذلك record
+        في مكانه لا يُحذف ملفه أبدًا."""
+        if entry.get("stored") or entry.get("stage") == "thumbnails":
+            return True
+        if "stored" in entry:
+            return False
+        output = entry.get("output")
+        if not output or not isinstance(output, str):
+            return False
+        real = realpath(output)
+        if not inside(self.root, real):
+            return False
+        rel = os.path.relpath(real, self.root).split(os.sep)
+        return (len(rel) == 3 and rel[0] in STAGES
+                and rel[2].startswith("output"))
+
+    def _delete_stored(self, output):
+        """احذف ملفًا مخزّنًا فقط إن كان حقيقيًا داخل الجذر.
+
+        الفحص بالمسار الحقيقي لا ببادئة نصية: «root/stage/../../x»
+        يبدأ نصيًا بالجذر لكنه خارجه، ورابط رمزي داخل الجذر
+        يشير خارجًا لا يُحذف هدفه أبدًا."""
+        if not output or not isinstance(output, str):
+            return
+        real = realpath(output)
+        if real == self.root or not inside(self.root, real):
+            return
+        try:
+            os.remove(real)
+            parent = os.path.dirname(real)
+            if (parent != self.root
+                    and inside(self.root, parent)
+                    and os.path.isdir(parent)
+                    and not os.listdir(parent)):
+                os.rmdir(parent)
+        except OSError:
+            pass
 
     # ---------------------------------------------------------- المراحل
     def lookup(self, stage, inputs):
@@ -202,17 +293,23 @@ class StageCache:
         بدل النسخ.
         """
         key = stage_key(stage, inputs)
-        if not os.path.isfile(src_path):
+        if not os.path.isfile(realpath(src_path)):
             raise StageCacheError("ناتج المرحلة غير موجود: %s" % src_path)
         entry = self._entry(key)
         if entry:
             return entry["output"]
-        _ext = os.path.splitext(src_path)[1]
-        dest_dir = os.path.join(self.root, stage, key)
+        _ext = os.path.splitext(realpath(src_path))[1]
+        try:
+            safe_component("output" + _ext, "اسم ناتج المرحلة")
+        except ValueError as e:
+            raise StageCacheError(str(e))
+        # وجهة محصورة قبل الإنشاء: مجلد مرحلة/مفتاح رابط رمزي
+        # لخارج الجذر يُرفض بدل النسخ خارجه.
+        dest_dir = self._inside_dest(stage, key)
         os.makedirs(dest_dir, exist_ok=True)
-        dest = os.path.join(dest_dir, "output" + _ext)
-        shutil.copyfile(src_path, dest)
-        self._record(key, stage, inputs, dest, extra)
+        dest = self._inside_dest(stage, key, "output" + _ext)
+        shutil.copyfile(realpath(src_path), dest)
+        self._record(key, stage, inputs, dest, extra, stored=True)
         return dest
 
     def record(self, stage, inputs, output_path, extra=None):
@@ -222,14 +319,16 @@ class StageCache:
         الملف في مكانه.
         """
         key = stage_key(stage, inputs)
-        output_path = os.path.abspath(os.path.expanduser(output_path))
+        output_path = realpath(output_path)
         if not os.path.isfile(output_path):
             raise StageCacheError("ناتج المرحلة غير موجود: %s"
                                   % output_path)
-        self._record(key, stage, inputs, output_path, extra)
+        self._record(key, stage, inputs, output_path, extra,
+                     stored=False)
         return output_path
 
-    def _record(self, key, stage, inputs, output_path, extra=None):
+    def _record(self, key, stage, inputs, output_path, extra=None,
+                stored=False):
         try:
             size = os.path.getsize(output_path)
         except OSError:
@@ -238,6 +337,7 @@ class StageCache:
             "stage": stage,
             "inputs_hash": content_hash(inputs),
             "output": output_path,
+            "stored": bool(stored),
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "size_bytes": size,
             "extra": extra or {},
@@ -272,15 +372,10 @@ class StageCache:
             if entry is None:
                 continue
             removed += 1
-            output = entry.get("output") or ""
-            if output.startswith(os.path.join(self.root, stage) + os.sep):
-                try:
-                    os.remove(output)
-                    parent = os.path.dirname(output)
-                    if not os.listdir(parent):
-                        os.rmdir(parent)
-                except OSError:
-                    pass
+            # حذف المخزّن عندنا فقط وبمساره الحقيقي داخل الجذر؛
+            # المسجّل في مكانه (record) يبقى ملفه دائمًا.
+            if self._is_stored_entry(entry):
+                self._delete_stored(entry.get("output"))
         if removed:
             self._save()
         return removed
@@ -303,19 +398,22 @@ class StageCache:
         توليدها في كل تشغيل.
         """
         key = thumbnail_key(source, width, height, quality, fmt)
-        if not os.path.isfile(src_path):
+        if not os.path.isfile(realpath(src_path)):
             raise StageCacheError("ملف المصغّرة غير موجود: %s" % src_path)
         entry = self._entry(key)
         if entry:
             return entry["output"]
-        dest_dir = os.path.join(self.root, "thumbnails")
+        dest_dir = self._inside_dest("thumbnails")
         os.makedirs(dest_dir, exist_ok=True)
-        dest = os.path.join(dest_dir, thumbnail_filename(key, fmt))
-        shutil.copyfile(src_path, dest)
+        dest = self._inside_dest(
+            "thumbnails", thumbnail_filename(key, fmt),
+            what="ملف المصغّرة المخزّنة")
+        shutil.copyfile(realpath(src_path), dest)
         self._entries[key] = {
             "stage": "thumbnails",
             "inputs_hash": key,
             "output": dest,
+            "stored": True,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "size_bytes": os.path.getsize(dest),
             "extra": dict(extra or {}, width=width, height=height,
@@ -380,15 +478,8 @@ class StageCache:
             self._entries.pop(key, None)
             total -= entry.get("size_bytes") or 0
             removed.append(key)
-            output = entry.get("output") or ""
-            if output.startswith(self.root + os.sep):
-                try:
-                    os.remove(output)
-                    parent = os.path.dirname(output)
-                    if os.path.isdir(parent) and not os.listdir(parent):
-                        os.rmdir(parent)
-                except OSError:
-                    pass
+            if self._is_stored_entry(entry):
+                self._delete_stored(entry.get("output"))
         if removed:
             self._save()
         return removed
@@ -400,8 +491,17 @@ class StageCache:
             self._entries = {}
             self._save()
             for name in STAGES + ("thumbnails",):
-                shutil.rmtree(os.path.join(self.root, name),
-                              ignore_errors=True)
+                # مجلد مرحلة رابط رمزي لخارج الجذر لا يُمسح هدفه.
+                target = os.path.join(self.root, name)
+                if os.path.islink(target):
+                    continue
+                try:
+                    target = resolve_inside(
+                        self.root, target, "مجلد مرحلة التخزين")
+                except ValueError:
+                    continue
+                if target != self.root:
+                    shutil.rmtree(target, ignore_errors=True)
             return count
         return self.invalidate(stage)
 

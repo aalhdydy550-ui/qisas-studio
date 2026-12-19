@@ -11,8 +11,61 @@
 عند القراءة ولا تُسقط السجل كله.
 """
 import json
+import math
 import os
 import time
+
+
+def _is_bad_number(value):
+    """bool أو NaN أو Inf صريحًا (رقمًا أو نصًّا "nan"/"inf")."""
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)):
+        return not math.isfinite(value)
+    if isinstance(value, str):
+        try:
+            return not math.isfinite(float(value.strip()))
+        except ValueError:
+            return False
+    return False
+
+
+def _int_value(value, what):
+    """عدد صحيح من قيمة منتهية غير bool — خطأ واضح غير ذلك.
+
+    True كان يُسجَّل وحدةً واحدة، وint(Inf) ينفجر
+    OverflowError غامضًا خارج except ValueError.
+    """
+    if _is_bad_number(value):
+        raise ValueError(
+            "%s غير صالح: %r (bool/NaN/Inf مرفوض صراحةً)"
+            % (what, value))
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("%s يجب أن يكون رقمًا صحيحًا: %r"
+                         % (what, value))
+
+
+def _float_value(value, what):
+    """رقم منتهٍ غير bool — خطأ واضح غير ذلك."""
+    if _is_bad_number(value):
+        raise ValueError(
+            "%s غير صالح: %r (bool/NaN/Inf مرفوض صراحةً)"
+            % (what, value))
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("%s يجب أن يكون رقمًا: %r" % (what, value))
+    if not math.isfinite(number):
+        raise ValueError(
+            "%s غير صالح: %r (bool/NaN/Inf مرفوض صراحةً)"
+            % (what, value))
+    return number
+
+
+def _raise_bad_constant(name):
+    raise ValueError("ثابت JSON غير صالح: %s" % name)
 
 
 def ledger_path(studio_root):
@@ -23,17 +76,11 @@ def record(studio_root, units, video, clips=None, when=None):
     """سجّل إنفاقًا فعليًا. يرجع القيد. يرفع ValueError لقيم غير صالحة."""
     if not (video or "").strip():
         raise ValueError("اسم الفيديو مطلوب: --video NAME")
-    try:
-        units = int(units)
-    except (TypeError, ValueError):
-        raise ValueError("عدد الوحدات يجب أن يكون رقمًا صحيحًا")
+    units = _int_value(units, "عدد الوحدات")
     if units <= 0:
         raise ValueError("عدد الوحدات يجب أن يكون أكبر من صفر")
     if clips is not None:
-        try:
-            clips = int(clips)
-        except (TypeError, ValueError):
-            raise ValueError("عدد المقاطع يجب أن يكون رقمًا صحيحًا")
+        clips = _int_value(clips, "عدد المقاطع")
         if clips <= 0:
             raise ValueError("عدد المقاطع يجب أن يكون أكبر من صفر")
     entry = {"date": when or time.strftime("%Y-%m-%d %H:%M"),
@@ -42,7 +89,8 @@ def record(studio_root, units, video, clips=None, when=None):
              "units": units}
     path = ledger_path(studio_root)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+    line = (json.dumps(entry, ensure_ascii=False,
+                       allow_nan=False) + "\n").encode("utf-8")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
         os.write(fd, line)
@@ -63,24 +111,47 @@ def history(studio_root):
             if not line:
                 continue
             try:
-                entry = json.loads(line)
+                # حرفيات NaN/Infinity ليست JSON صالحًا — سطر
+                # تالف يُتخطى كغيره ولا يسمّم المجاميع.
+                entry = json.loads(
+                    line, parse_constant=_raise_bad_constant)
             except ValueError:
                 continue
             if isinstance(entry, dict) and "units" in entry:
+                if _is_bad_number(entry.get("units")) or (
+                        entry.get("clips") is not None
+                        and _is_bad_number(entry.get("clips"))):
+                    # وحدات/مقاطع bool في سطر: السطر تالف
+                    # يُتخطى — لا يُحسب 1 ولا صفرًا صامتًا.
+                    continue
                 entries.append(entry)
     return entries
 
 
 def totals(entries):
-    """مجاميع السجل: عدد القيود والوحدات والمقاطع."""
-    return {"entries": len(entries),
-            "units": sum(int(e.get("units") or 0) for e in entries),
-            "clips": sum(int(e.get("clips") or 0) for e in entries
-                         if e.get("clips") is not None)}
+    """مجاميع السجل: عدد القيود والوحدات والمقاطع.
+
+    وحدات/مقاطع bool/NaN/Inf في قيود مُعطاة صراحةً خطأ
+    واضح — لا مجموع مسموم ولا True بوحدة واحدة.
+    """
+    units = 0
+    clips = 0
+    for index, entry in enumerate(entries):
+        if entry.get("units") is not None:
+            units += _int_value(
+                entry["units"],
+                "وحدات القيد entries[%d].units" % index)
+        if entry.get("clips") is not None:
+            clips += _int_value(
+                entry["clips"],
+                "مقاطع القيد entries[%d].clips" % index)
+    return {"entries": len(entries), "units": units,
+            "clips": clips}
 
 
 def format_history(entries):
-    """نص عربي للسجل + المجاميع."""
+    """نص عربي للسجل + المجاميع (bool/NaN/Inf خطأ واضح)."""
+    totals(entries)  # تحقق صريح قبل أي تنسيق %d
     if not entries:
         return ("لا قيود إنفاق مسجلة بعد — سجّل أول توليد:\n"
                 "  studio.py balance --record 120 "
@@ -257,11 +328,10 @@ def load_budget_config(path=None):
                          "قاموسًا): %s" % path)
     for key in ("daily_cap_credits", "per_task_cap_credits"):
         if raw.get(key) is not None:
-            try:
-                value = int(raw[key])
-            except (TypeError, ValueError):
-                raise ValueError("قيمة غير صالحة في ملف الميزانية "
-                                 "%s: %s" % (key, raw[key]))
+            # bool/NaN/Inf (ومنه YAML true/.nan/.inf) مرفوض
+            # صراحةً: سقف inf يلغي البوابة، وTrue سقفٌ 1.
+            value = _int_value(
+                raw[key], "قيمة ملف الميزانية %s" % key)
             if value <= 0:
                 raise ValueError("قيمة غير صالحة في ملف الميزانية "
                                  "%s: %s (يجب أن تكون موجبة)"
@@ -270,12 +340,8 @@ def load_budget_config(path=None):
     for key in ("warn_ratio", "hard_stop_ratio",
                 "cloud_usd_per_clip_8s", "credit_usd_rate"):
         if raw.get(key) is not None:
-            try:
-                value = float(raw[key])
-            except (TypeError, ValueError):
-                raise ValueError("قيمة غير صالحة في ملف الميزانية "
-                                 "%s: %s" % (key, raw[key]))
-            config[key] = value
+            config[key] = _float_value(
+                raw[key], "قيمة ملف الميزانية %s" % key)
     if not 0 < config["warn_ratio"] <= 1.0:
         raise ValueError("قيمة غير صالحة في ملف الميزانية "
                          "warn_ratio: %s (بين 0 و1)"
@@ -293,12 +359,9 @@ def load_budget_config(path=None):
             for field in ("per_clip", "per_second",
                           "per_second_360p"):
                 if spec.get(field) is not None:
-                    try:
-                        merged[field] = int(spec[field])
-                    except (TypeError, ValueError):
-                        raise ValueError(
-                            "سعر غير صالح للنموذج %s (%s: %s)"
-                            % (model, field, spec[field]))
+                    merged[field] = _int_value(
+                        spec[field],
+                        "سعر النموذج %s (%s)" % (model, field))
             if spec.get("retires") is not None:
                 merged["retires"] = str(spec["retires"])
             config["prices"][key] = merged
@@ -338,11 +401,7 @@ def estimate_generation_cost(model, duration_seconds, quality="720p",
     من veo-budget.yaml.
     """
     key = normalize_model_name(model)
-    try:
-        duration = float(duration_seconds)
-    except (TypeError, ValueError):
-        raise ValueError("مدة الكليب غير صالحة: %s"
-                         % (duration_seconds,))
+    duration = _float_value(duration_seconds, "مدة الكليب")
     if duration not in (4, 6, 8, 10):
         raise ValueError("مدة الكليب غير مدعومة: %s ثانية "
                          "(المدعوم: 4/6/8/10 ثوانٍ)"
@@ -359,12 +418,14 @@ def estimate_generation_cost(model, duration_seconds, quality="720p",
         raise ValueError("لا يوجد سعر للنموذج %s في جدول الأسعار"
                          % key)
     if "per_clip" in spec:
-        return int(spec["per_clip"])
+        return _int_value(spec["per_clip"],
+                          "سعر %s (per_clip)" % key)
     if "per_second" in spec:
         rate = spec["per_second"]
         if quality == "360p":
             rate = spec.get("per_second_360p", rate)
-        return int(math.ceil(float(rate) * duration))
+        rate = _float_value(rate, "سعر %s للثانية" % key)
+        return int(math.ceil(rate * duration))
     raise ValueError("سعر غير صالح للنموذج %s في جدول الأسعار" % key)
 
 
@@ -375,12 +436,9 @@ def credits_to_usd(credits, usd_per_credit=None):
     veo-budget.yaml عبر credit_usd_rate) — تقديري لا سعر
     رسمي. يرجع float مقربًا لخانتين.
     """
-    try:
-        credits = int(credits)
-    except (TypeError, ValueError):
-        raise ValueError("عدد الكريدت غير صالح: %s" % (credits,))
+    credits = _int_value(credits, "عدد الكريدت")
     rate = (DEFAULT_CREDIT_USD_RATE if usd_per_credit is None
-            else float(usd_per_credit))
+            else _float_value(usd_per_credit, "معامل تحويل الكريدت"))
     return round(credits * rate, 2)
 
 
@@ -404,31 +462,26 @@ def record_generation_cost(studio_root, video, credits_before,
     """
     if not (video or "").strip():
         raise ValueError("اسم الفيديو مطلوب")
-    try:
-        before = int(credits_before)
-    except (TypeError, ValueError):
-        raise ValueError("الرصيد قبل التوليد غير صالح: %s"
-                         % (credits_before,))
+    # bool/NaN/Inf في أي رقم هنا خطأ واضح قبل أي كتابة —
+    # duration_seconds كان يُكتب حرفيًا NaN/Infinity في JSONL.
+    before = _int_value(credits_before, "الرصيد قبل التوليد")
     if before < 0:
         raise ValueError("الرصيد قبل التوليد لا يكون سالبًا")
     after = None
     if credits_after is not None:
-        try:
-            after = int(credits_after)
-        except (TypeError, ValueError):
-            raise ValueError("الرصيد بعد التوليد غير صالح: %s"
-                             % (credits_after,))
+        after = _int_value(credits_after, "الرصيد بعد التوليد")
         if after < 0:
             raise ValueError("الرصيد بعد التوليد لا يكون سالبًا")
     cost = None
     if credits_cost is not None:
-        try:
-            cost = int(credits_cost)
-        except (TypeError, ValueError):
-            raise ValueError("قيمة الخصم غير صالحة: %s"
-                             % (credits_cost,))
+        cost = _int_value(credits_cost, "قيمة الخصم")
         if cost <= 0:
             raise ValueError("قيمة الخصم يجب أن تكون أكبر من صفر")
+    if duration_seconds is not None:
+        duration_seconds = _float_value(duration_seconds,
+                                        "مدة الكليب")
+        if duration_seconds == int(duration_seconds):
+            duration_seconds = int(duration_seconds)
     if after is not None:
         used = before - after
         if used < 0:
@@ -457,7 +510,8 @@ def record_generation_cost(studio_root, video, credits_before,
              "duration_seconds": duration_seconds}
     path = ledger_path(studio_root)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+    line = (json.dumps(entry, ensure_ascii=False,
+                       allow_nan=False) + "\n").encode("utf-8")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
         os.write(fd, line)

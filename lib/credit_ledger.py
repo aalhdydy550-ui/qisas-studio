@@ -15,6 +15,7 @@ epoch) في كل عملية — لا قراءة ساعة حائط هنا، فا�
 يحسب محليًا فقط.
 """
 import json
+import math
 import os
 
 WEEK_SECONDS = 7 * 24 * 3600
@@ -29,12 +30,44 @@ class CreditError(ValueError):
 
 def _amount(value, what):
     if isinstance(value, bool) \
-            or not isinstance(value, (int, float)):
-        raise CreditError("%s رقم موجب: %r" % (what, value))
+            or not isinstance(value, (int, float)) \
+            or not math.isfinite(value):
+        raise CreditError(
+            "%s رقم موجب منتهٍ: %r (bool/NaN/Inf مرفوض صراحةً)"
+            % (what, value))
     amount = float(value)
     if amount <= 0:
         raise CreditError("%s رقم موجب: %r" % (what, value))
     return int(amount) if amount == int(amount) else round(amount, 6)
+
+
+def _now(value):
+    """وقت epoch محقون منتهٍ غير bool — NaN كان يجمّد
+    الانتهاء/المنح بالمقارنات ويُكتب في الحالة حرفيًا."""
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)) \
+            or not math.isfinite(value):
+        raise CreditError(
+            "الوقت now رقم منتهٍ: %r (bool/NaN/Inf مرفوض صراحةً)"
+            % (value,))
+    return float(value)
+
+
+def _reject_constant(name):
+    raise CreditError(
+        "ثابت JSON غير صالح في ملف الحالة: %s "
+        "(NaN/Infinity مرفوض صراحةً)" % name)
+
+
+def _check_state_number(value, what, allow_none=False):
+    if value is None and allow_none:
+        return
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)) \
+            or not math.isfinite(value):
+        raise CreditError(
+            "%s في ملف الحالة غير صالح: %r "
+            "(bool/NaN/Inf مرفوض صراحةً)" % (what, value))
 
 
 class CreditLedger:
@@ -53,26 +86,61 @@ class CreditLedger:
         }
         if os.path.isfile(self.path):
             with open(self.path, encoding="utf-8") as fh:
-                loaded = json.load(fh)
+                loaded = json.load(fh,
+                                   parse_constant=_reject_constant)
             if isinstance(loaded, dict):
                 for key in self.data:
                     if key in loaded:
                         self.data[key] = loaded[key]
+                self._validate_state()
         if weekly_amount is not None:
             # تغيير مبلغ المنح يسري على المنح التالي، لا بأثر رجعي.
             self.data["weekly_amount"] = _amount(
                 weekly_amount, "مبلغ المنح الأسبوعي")
 
+    def _validate_state(self):
+        """أرقام الحالة المحمّلة منتهية غير bool — رصيد NaN
+        لا ينتهي ولا يُخصم منه أبدًا بالمقارنات الصامتة."""
+        for key in ("weekly_amount", "balance", "total_granted",
+                    "total_spent_credit", "total_spent_plan",
+                    "total_expired"):
+            _check_state_number(self.data[key], key)
+        for key in ("last_grant_at", "grant_expires_at"):
+            _check_state_number(self.data[key], key,
+                                allow_none=True)
+        if not isinstance(self.data["history"], list):
+            raise CreditError("history في ملف الحالة ليست قائمة")
+        for index, entry in enumerate(self.data["history"]):
+            if not isinstance(entry, dict):
+                raise CreditError(
+                    "history[%d] في ملف الحالة ليست قاموسًا"
+                    % index)
+            for key in ("at", "amount", "from_credit",
+                        "from_plan", "expired"):
+                if key in entry:
+                    _check_state_number(
+                        entry[key],
+                        "history[%d].%s" % (index, key))
+
     def _save(self):
         parent = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(parent, exist_ok=True)
         tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self.data, fh, ensure_ascii=False, indent=1)
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(self.data, fh, ensure_ascii=False,
+                          indent=1, allow_nan=False)
+        except ValueError as exc:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise CreditError(
+                "رفض كتابة حالة بقيمة NaN/Inf: %s" % exc)
         os.replace(tmp, self.path)
 
     def _log(self, now, event, **fields):
-        entry = {"at": float(now), "event": event}
+        entry = {"at": _now(now), "event": event}
         entry.update(fields)
         self.data["history"] = (
             self.data["history"] + [entry])[-MAX_HISTORY:]
@@ -114,7 +182,7 @@ class CreditLedger:
 
     def grant(self, now, force=False):
         """منح أسبوعي: عند الاستحقاق (أو أول مرة)؛ force قرار صريح."""
-        now = float(now)
+        now = _now(now)
         if not force and not self._grant_due(now):
             expired = self._expire(now)
             self._save()
@@ -138,12 +206,17 @@ class CreditLedger:
         """
         amount = _amount(amount, "مبلغ الاستهلاك")
         if plan_remaining is not None:
+            # NaN/Inf هنا كانا يتجاوزان فحص الكفاية صامتًا
+            # (from_plan > NaN كاذبة دائمًا، وInf يكفي كل شيء).
             if isinstance(plan_remaining, bool) or not isinstance(
                     plan_remaining, (int, float)) \
+                    or not math.isfinite(plan_remaining) \
                     or plan_remaining < 0:
                 raise CreditError(
-                    "متبقي الخطة رقم ≥ 0: %r" % (plan_remaining,))
-        now = float(now)
+                    "متبقي الخطة رقم منتهٍ ≥ 0: %r "
+                    "(bool/NaN/Inf مرفوض صراحةً)"
+                    % (plan_remaining,))
+        now = _now(now)
         expired = 0
         granted = 0
         if self._grant_due(now):
@@ -181,7 +254,7 @@ class CreditLedger:
         التقرير يطبّق الانتهاء المستحق (ويحفظه) لكنه لا يمنح
         تلقائيًا — المنح فعلٌ صريح أو يسبق أول استهلاك مستحق.
         """
-        now = float(now)
+        now = _now(now)
         expired = self._expire(now)
         if expired:
             self._save()

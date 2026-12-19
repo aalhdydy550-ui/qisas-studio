@@ -125,12 +125,17 @@ def load_manifest(video_path):
 
 
 def is_legacy_video(video_path):
-    """هل الفيديو من عصر ما قبل البيان (mtime قبل الحد الفاصل)؟"""
+    """هل الفيديو من عصر ما قبل البيان (mtime قبل الحد الفاصل)؟
+
+    تعذّر قراءة mtime (ملف غائب/غير قابل للوصول/مسار مشوّه)
+    ليس legacy أبدًا — fail-closed: فيديو لا نعرف عمره لا يأخذ
+    إعفاء «تحذير فقط» من البيان، فيعامله verify_manifest
+    كجديد بلا بيان (missing) ويُرفض نشره."""
     try:
         mtime = os.path.getmtime(
             os.path.abspath(os.path.expanduser(video_path)))
-    except OSError:
-        return True
+    except (OSError, TypeError, ValueError):
+        return False
     return (datetime.fromtimestamp(mtime, tz=timezone.utc)
             < LEGACY_CUTOFF)
 

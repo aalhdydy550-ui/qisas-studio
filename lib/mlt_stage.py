@@ -29,6 +29,11 @@ from math import gcd
 
 from lib import home_vulkan
 
+try:
+    from lib.paths import realpath, resolve_inside, safe_component
+except ImportError:  # استيراد نسبي داخل حزمة lib
+    from .paths import realpath, resolve_inside, safe_component
+
 
 class MltError(Exception):
     """خطأ في بناء مشروع MLT أو الريندر (رسالته عربية)."""
@@ -715,9 +720,11 @@ def prepare_fill_images(manifest, assets_dir, out_dir, width, height):
     seq = list(manifest.get("sequence") or [])
     if not seq:
         raise MltError("لا صور في البيان — لا شيء يُقصّ لـMLT")
+    assets_dir = realpath(assets_dir)
+    out_dir = realpath(out_dir)
     os.makedirs(out_dir, exist_ok=True)
+    out_dir = realpath(out_dir)
     out_paths = {}
-    from lib.paths import resolve_inside, safe_component
     images_dir = os.path.join(assets_dir, "images")
     for name in seq:
         # إصلاح اختبار اختراق 2026-11-21: اسم من البيان بلا تحقق
@@ -883,8 +890,17 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
                            % type(moments).__name__)
     for i, (name, dur) in enumerate(segments):
         clip_end_tc = format_timecode(dur - 1.0 / fps)
-        img_path = (os.path.join(images_dir, name) if images_dir
-                    else os.path.join(assets_dir, "images", name))
+        # اسم الصورة من البيان (بيانات): مكوّن واحد محصور داخل
+        # مجلد الصور بعد حل الروابط — «../»/مطلق/رابط خارجي
+        # يُرفض بدل أن يدخل موردًا في XML يشير خارج المشروع.
+        base_dir = (images_dir if images_dir
+                    else os.path.join(assets_dir, "images"))
+        try:
+            safe_component(name, "اسم الصورة")
+            img_path = resolve_inside(
+                base_dir, os.path.join(base_dir, name), "صورة MLT")
+        except ValueError as e:
+            raise MltError(str(e))
         prod = _image_producer(
             root, "img%d" % i, img_path,
             int(round(dur * fps)),
@@ -906,7 +922,14 @@ def build_mlt(manifest, title, assets_dir, video_cfg, images_dir=None,
                                format_timecode(0), clip_end_tc)
     # السرد
     if duration > 0:
-        narration = os.path.join(assets_dir, "audio", "narration-full.wav")
+        try:
+            narration = resolve_inside(
+                assets_dir,
+                os.path.join(assets_dir, "audio",
+                             "narration-full.wav"),
+                "سرد MLT")
+        except ValueError as e:
+            raise MltError(str(e))
         prod = ET.SubElement(root, "producer",
                              {"id": "narration",
                               "in": format_timecode(0),
@@ -1127,6 +1150,8 @@ def render_mlt(mlt_path, out_path, timeout=900):
     X جديد) قبل اعتباره فشلًا — عيب 2026-11-28: ريندر علّق
     900ث مرة واحدة أثناء المجموعة الكاملة تحت ضغط.
     """
+    mlt_path = realpath(mlt_path)
+    out_path_real = realpath(out_path)
     if not os.path.isfile(mlt_path):
         raise MltError("ملف مشروع MLT غير موجود: %s" % mlt_path)
     melt = find_melt()
@@ -1136,10 +1161,10 @@ def render_mlt(mlt_path, out_path, timeout=900):
     if xvfb:
         cmd += [xvfb, "-a"]
     cmd += [melt, mlt_path, "-consumer",
-            "avformat:%s" % out_path,
+            "avformat:%s" % out_path_real,
             "vcodec=libx264", "preset=veryfast", "crf=20",
             "acodec=aac"]
-    out_dir = os.path.dirname(os.path.abspath(out_path))
+    out_dir = os.path.dirname(out_path_real)
     os.makedirs(out_dir, exist_ok=True)
     t0 = time.time()
     # Popen في جلسة عمليات خاصة: عند انتهاء المهلة يجب قتل
@@ -1172,7 +1197,7 @@ def render_mlt(mlt_path, out_path, timeout=900):
             if attempt == 1:
                 # ملف خرج جزئي محتمل — أزله قبل إعادة المحاولة.
                 try:
-                    os.remove(out_path)
+                    os.remove(out_path_real)
                 except OSError:
                     pass
                 continue
@@ -1185,9 +1210,9 @@ def render_mlt(mlt_path, out_path, timeout=900):
         tail = ((stderr or "") + (stdout or ""))[-1200:]
         raise MltError("فشل ريندر melt (رمز الخروج %d):\n%s"
                        % (proc.returncode, tail))
-    if not os.path.isfile(out_path):
+    if not os.path.isfile(out_path_real):
         raise MltError("انتهى ريندر melt دون إنشاء ملف الخرج: %s"
                        % out_path)
     return {"output": out_path,
             "seconds": round(time.time() - t0, 1),
-            "size_bytes": os.path.getsize(out_path)}
+            "size_bytes": os.path.getsize(out_path_real)}
