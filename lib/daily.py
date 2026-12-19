@@ -1397,6 +1397,39 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             "detail_ar": "تعذّرت أنماط زكا (%s) والنشر "
                          "لا يتوقف" % e}
     print("   %s" % result["steps"]["zaka_patterns"]["detail_ar"])
+    # أنماط Hermes Agent المشروعة من الصفر (2026-12-19):
+    # حلقة تعلّم بمسودة مهارة للمراجعة، ذاكرة لقطة بسقوف،
+    # بحث جلسات FTS5 محلي، منسّق مهارات بلا حذف — بلا وكيل
+    # خارجي بحساباته/كوكيز وبلا تعديل ذاتي صامت، وفشلها
+    # لا يعطّل النشر.
+    try:
+        from lib import hermes_patterns as _hp
+        result["steps"]["hermes_patterns"] = (
+            _hp.plan_hermes_patterns(
+                cfg=cfg, title=str(plan.get("title") or "")))
+    except Exception as e:
+        result["steps"]["hermes_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "hermes_patterns_error",
+            "detail_ar": "تعذّرت أنماط Hermes (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s" % result["steps"]["hermes_patterns"]["detail_ar"])
+    # حارس ادعاءات التوكن والحسابات (2026-12-19): تدقيق
+    # ادعاءات «حسابات لا محدودة/مليارات توكنز»، فرز سبام
+    # أكواد التعليقات، ميزانية رصيد شرعي — الحصد والتسجيل
+    # التلقائي وأكواد الدعوة مرفوضة، وفشله لا يعطّل النشر.
+    try:
+        from lib import token_claim_guard as _tg
+        result["steps"]["token_claim_guard"] = (
+            _tg.plan_token_claim_guard(cfg=cfg))
+    except Exception as e:
+        result["steps"]["token_claim_guard"] = {
+            "paid": False, "network": False,
+            "reason": "token_claim_guard_error",
+            "detail_ar": "تعذّر حارس ادعاءات التوكن (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["token_claim_guard"]["detail_ar"])
     # أنماط النمو في الفيديو اليومي (2026-12-17): قاموس
     # نطق على نص السرد، وسم قمع كتب/مدونة، سجل أنواع
     # جمل الافتتاح لربط الاحتفاظ لاحقًا، وبنك أسئلة فارغ

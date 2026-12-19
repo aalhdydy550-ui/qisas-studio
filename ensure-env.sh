@@ -44,6 +44,16 @@
 # يعتمد على روابط /usr/local أصلًا. الكرون كل 30 دقيقة شبكة أمان
 # أخيرة فقط، لا خط الاستعادة الأول.
 #
+# (2026-12-19 — HOME مؤقت لا يكتب روابط النظام): محاكاة CI/اختبار
+# بـHOME نظيف تحت /tmp كانت تعيد كتابة روابط /usr/local/bin
+# ومسارات ClamAV لتشير إلى الـhome المؤقت (أُثبت حيًا: الروابط
+# صارت /tmp/clean-home-push/...) فتكسر البيئة الحقيقية. عند HOME
+# مؤقت الحارس فحص فقط بالنسبة للنظام: لا روابط ولا ملف خدمة ولا
+# إصلاح خلفي (setup-env.sh نفسه يكتب روابط). التعريف بالمسار
+# (/tmp و/var/tmp و$TMPDIR، بعد حل الروابط الرمزية) لا بـpasswd:
+# التشغيل الحقيقي هنا root مع HOME=/home/hatch، فمقارنة passwd
+# كانت ستكسر الإصلاح الحقيقي نفسه.
+#
 # --- الحل الدائم (جولة env-permanence-round، 2026-11-29) ---
 # كل ما يحتاجه الاستوديو يعيش الآن في الـhome (الذي ينجو من الريستارت):
 # إغلاق melt الكامل في ~/opt/mlt، وحدة piper في venv منزلي
@@ -98,7 +108,7 @@
 #     أدلة التشخيص) إلى ~/workspace/ensure-env-bg.log مع تدوير (آخر 500 سطر).
 set -u
 
-HOME_DIR="$HOME"
+HOME_DIR="${HOME:-}"
 WORKSPACE="$HOME_DIR/workspace"
 UNIT_SRC="$WORKSPACE/studio-env-restore.service"
 UNIT_DST="/etc/systemd/system/studio-env-restore.service"
@@ -145,9 +155,31 @@ done
 
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo -n"; fi
 
+# HOME مؤقت؟ (انظر ترويسة 2026-12-19) — فارغ أو تحت /tmp أو
+# /var/tmp أو $TMPDIR، بالمسار كما هو وبعد حل الروابط الرمزية
+# (رابط في الـhome الحقيقي يشير إلى /tmp مؤقت أيضًا).
+TEMP_HOME=0
+[ -z "$HOME_DIR" ] && TEMP_HOME=1
+_home_real="$(cd "$HOME_DIR" 2>/dev/null && pwd -P)" || _home_real=""
+_tmpdir="${TMPDIR:-}"
+_tmpdir="${_tmpdir%/}"
+for _candidate in "$HOME_DIR" "$_home_real"; do
+    [ -n "$_candidate" ] || continue
+    case "$_candidate" in
+        /tmp|/tmp/*|/var/tmp|/var/tmp/*) TEMP_HOME=1 ;;
+    esac
+    if [ "${#_tmpdir}" -gt 1 ]; then
+        case "$_candidate" in
+            "$_tmpdir"|"$_tmpdir"/*) TEMP_HOME=1 ;;
+        esac
+    fi
+done
+
 log() { # log <msg> — يسجل في ملف الـhome فقط عند اتخاذ إجراء فعلي
     if [ "$DRY_RUN" -eq 0 ]; then
-        printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG_FILE"
+        # fail-soft: مجلد workspace قد لا يوجد أصلًا عند HOME مؤقت،
+        # فلا ضجيج stderr من سجل لا مكان له.
+        printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG_FILE" 2>/dev/null || true
     fi
 }
 
@@ -484,17 +516,34 @@ if [ "$DRY_RUN" -eq 1 ]; then
     say "protect-scripts missing: ${missing_protect_scripts[*]:-none}"
     say "integrity-baseline: $([ "$baseline_missing" -eq 1 ] && echo MISSING || echo OK)"
     say "server: $([ "$server_down" -eq 1 ] && echo DOWN || echo OK)"
-    [ "$unit_missing" -eq 1 ] && say "WOULD: restore unit file (sync)"
-    { [ "${#missing_home[@]}" -gt 0 ] \
+    say "temp-home: $([ "$TEMP_HOME" -eq 1 ] && echo 'YES (system link writes skipped)' || echo no)"
+    [ "$TEMP_HOME" -eq 1 ] && say "WOULD: skip system link writes (temporary HOME)"
+    [ "$TEMP_HOME" -eq 0 ] && [ "$unit_missing" -eq 1 ] && say "WOULD: restore unit file (sync)"
+    [ "$TEMP_HOME" -eq 0 ] && { [ "${#missing_home[@]}" -gt 0 ] \
         || [ "$fclist_missing" -eq 1 ] || [ "$py_missing" -eq 1 ]; } \
         && say "WOULD: run setup-env.sh (background)"
-    [ "$mesa_missing" -eq 1 ] && say "WOULD: restore mesa-vulkan to ~/opt/mesa (background, apt download)"
-    [ "$lynis_missing" -eq 1 ] && say "WOULD: run restore-lynis.sh (background)"
-    [ "$db_missing" -eq 1 ] && [ "${#missing_protect[@]}" -eq 0 ] \
+    [ "$TEMP_HOME" -eq 0 ] && [ "$mesa_missing" -eq 1 ] && say "WOULD: restore mesa-vulkan to ~/opt/mesa (background, apt download)"
+    [ "$TEMP_HOME" -eq 0 ] && [ "$lynis_missing" -eq 1 ] && say "WOULD: run restore-lynis.sh (background)"
+    [ "$TEMP_HOME" -eq 0 ] && [ "$db_missing" -eq 1 ] && [ "${#missing_protect[@]}" -eq 0 ] \
         && say "WOULD: run update-clamav-db.sh (background)"
-    [ "$gitleaks_missing" -eq 1 ] && say "WOULD: run restore-gitleaks.sh (background)"
+    [ "$TEMP_HOME" -eq 0 ] && [ "$gitleaks_missing" -eq 1 ] && say "WOULD: run restore-gitleaks.sh (background)"
     [ "$server_down" -eq 1 ] && say "WOULD: start omniroute server (sync, loopback)"
     exit 0
+fi
+
+# --- HOME مؤقت: لا كتابة روابط نظام ولا ملف خدمة (2026-12-19) ---
+# الفحص أعلاه يبقى صادقًا (الروابط «غائبة/خاطئة» نسبةً إلى الـhome
+# المؤقت)، لكن الإصلاح يُلغى هنا قبل أي كتابة نظامية، والإصلاح
+# الخلفي مبوّب بـTEMP_HOME عند إطلاقه أدناه.
+if [ "$TEMP_HOME" -eq 1 ]; then
+    if [ "${#missing_links[@]}" -gt 0 ] \
+        || [ "${#missing_clamav_paths[@]}" -gt 0 ] \
+        || [ "$unit_missing" -eq 1 ]; then
+        log "temp-home: HOME مؤقت ($HOME_DIR) — تُتخطى كتابة روابط النظام وملف الخدمة (روابط: ${missing_links[*]:-لا} | مسارات ClamAV: ${#missing_clamav_paths[@]} | خدمة غائبة: $unit_missing)"
+    fi
+    missing_links=()
+    missing_clamav_paths=()
+    unit_missing=0
 fi
 
 # --- إصلاح سريع متزامن: ملف الخدمة ---
@@ -528,7 +577,7 @@ done
 # فلا يدخل missing_clamav_paths، لكن الإصلاح القديم ترك فيه رابطًا
 # زائدًا certs/certs (صُنع بـ`ln -sfn` على مجلد موجود) — يُحذف هنا
 # (رابط فقط، لا ملفات)، ويُقبل المجلد نفسه بلا رابط.
-if [ -d /etc/clamav/certs ] && [ ! -L /etc/clamav/certs ] \
+if [ "$TEMP_HOME" -eq 0 ] && [ -d /etc/clamav/certs ] && [ ! -L /etc/clamav/certs ] \
     && [ -f /etc/clamav/certs/clamav.crt ] && [ -L /etc/clamav/certs/certs ]; then
     if $SUDO rm /etc/clamav/certs/certs 2>/dev/null; then
         log "clamav-paths: حُذف الرابط المتداخل الزائد /etc/clamav/certs/certs (المجلد الحقيقي فيه clamav.crt يُقبل بلا رابط)"
@@ -648,7 +697,7 @@ fi
 NEED_MESA=0
 [ "$mesa_missing" -eq 1 ] && NEED_MESA=1
 
-if [ "$FAST" -eq 0 ] && { [ "${#NEED[@]}" -gt 0 ] || [ "$NEED_MESA" -eq 1 ]; }; then
+if [ "$FAST" -eq 0 ] && [ "$TEMP_HOME" -eq 0 ] && { [ "${#NEED[@]}" -gt 0 ] || [ "$NEED_MESA" -eq 1 ]; }; then
     (
         _repair_lockdir="/tmp/ensure-env.lock.d"
         if ! mkdir "$_repair_lockdir" 2>/dev/null; then

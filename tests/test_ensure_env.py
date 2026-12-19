@@ -1176,8 +1176,10 @@ class TestEnvWipePermanentFix(unittest.TestCase):
         self.assertIn("--fast) FAST=1", src)
         self.assertIn('[ "$server_down" -eq 1 ] && [ "$FAST" -eq 0 ]',
                       src)
-        self.assertIn('[ "$FAST" -eq 0 ] && { [ "${#NEED[@]}" -gt 0 ]',
-                      src)
+        # بوابة الخلفية صارت تشمل TEMP_HOME أيضًا (2026-12-19):
+        # HOME مؤقت لا يطلق إصلاحًا خلفيًا يكتب روابط النظام.
+        self.assertIn('[ "$FAST" -eq 0 ] && [ "$TEMP_HOME" -eq 0 ] '
+                      '&& { [ "${#NEED[@]}" -gt 0 ]', src)
 
     def test_studio_fast_restore_and_home_path(self):
         """studio.py: استعادة فورية عند كل أمر (حتى القراءة فقط)
@@ -1189,6 +1191,94 @@ class TestEnvWipePermanentFix(unittest.TestCase):
         for d in ('"opt", "mlt", "bin"', '"opt", "ollama", "bin"',
                   '"opt", "clamav", "usr", "bin"'):
             self.assertIn(d, src)
+
+
+class TestTempHomeGuard20261219(unittest.TestCase):
+    """HOME مؤقت لا يكتب روابط النظام (2026-12-19): محاكاة CI
+    بـHOME نظيف تحت /tmp أعادت كتابة روابط /usr/local/bin ومسارات
+    ClamAV لتشير إلى الـhome المؤقت فكسرت البيئة الحقيقية."""
+
+    _SYSTEM_LINKS = (
+        ["/usr/local/bin/" + t for t in
+         ("melt", "yt-dlp", "omniroute", "ollama", "piper", "zstd",
+          "clamscan")]
+        + ["/var/lib/clamav", "/etc/clamav/certs"])
+
+    def _snapshot(self):
+        snap = {}
+        for path in self._SYSTEM_LINKS:
+            snap[path] = os.readlink(path) if os.path.islink(path) else None
+        unit = "/etc/systemd/system/studio-env-restore.service"
+        snap[unit] = _read(unit) if os.path.isfile(unit) else None
+        return snap
+
+    def test_temp_home_detection_and_gates_in_source(self):
+        src = _read(GUARD)
+        self.assertIn("TEMP_HOME=0", src)
+        self.assertIn("/tmp|/tmp/*|/var/tmp|/var/tmp/*", src)
+        self.assertIn('pwd -P', src)
+        # الإصلاح يُلغى قبل أي كتابة نظامية، والخلفية مبوّبة أيضًا.
+        self.assertIn("missing_links=()", src)
+        self.assertIn("missing_clamav_paths=()", src)
+        self.assertIn('[ "$TEMP_HOME" -eq 0 ] && { [ "${#NEED[@]}" -gt 0 ]',
+                      src)
+        self.assertIn("temp-home: ", src)
+        self.assertIn("WOULD: skip system link writes (temporary HOME)",
+                      src)
+
+    def test_temp_home_fast_run_writes_no_system_links(self):
+        before = self._snapshot()
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, PATH=FULL_PATH, HOME=home)
+            r = subprocess.run(["/bin/bash", GUARD, "--fast"],
+                               capture_output=True, text=True, env=env,
+                               timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(before, self._snapshot(),
+                         "HOME مؤقت غيّر روابط النظام أو ملف الخدمة")
+
+    def test_temp_home_dry_run_reports_skip(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, PATH=FULL_PATH, HOME=home)
+            r = subprocess.run(["/bin/bash", GUARD, "--dry-run"],
+                               capture_output=True, text=True, env=env,
+                               timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("temp-home: YES (system link writes skipped)",
+                      r.stdout)
+        self.assertIn("WOULD: skip system link writes (temporary HOME)",
+                      r.stdout)
+        self.assertNotIn("WOULD: restore unit file", r.stdout)
+        self.assertNotIn("WOULD: run setup-env.sh", r.stdout)
+
+    def test_symlink_to_tmp_home_is_temp(self):
+        """رابط في مكان حقيقي يشير إلى /tmp مؤقت أيضًا (pwd -P)."""
+        with tempfile.TemporaryDirectory() as target:
+            link = os.path.join(WORKSPACE, ".temp-home-link-test")
+            try:
+                os.symlink(target, link)
+            except OSError as e:
+                self.skipTest("تعذّر إنشاء رابط اختبار: %s" % e)
+            try:
+                env = dict(os.environ, PATH=FULL_PATH, HOME=link)
+                r = subprocess.run(["/bin/bash", GUARD, "--dry-run"],
+                                   capture_output=True, text=True, env=env,
+                                   timeout=60)
+            finally:
+                os.unlink(link)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("temp-home: YES", r.stdout)
+
+    def test_real_home_is_not_temp(self):
+        home = os.path.expanduser("~")
+        if home.startswith(("/tmp/", "/var/tmp/")):
+            self.skipTest("HOME الحقيقي نفسه تحت /tmp في هذه البيئة")
+        env = dict(os.environ, PATH=FULL_PATH, HOME=home)
+        r = subprocess.run(["/bin/bash", GUARD, "--dry-run"],
+                           capture_output=True, text=True, env=env,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("temp-home: no", r.stdout)
 
 
 if __name__ == "__main__":
