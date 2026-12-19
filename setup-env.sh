@@ -42,6 +42,15 @@ done
 # فقط — لا تشغّله على أي جهاز آخر؛ المثبّت هو setup.sh. يتحقق
 # من ملف علامة ~/.studio-owner-vm، ويرفض بلا أي تغيير إن غاب
 # (الملف موجود على VM المالك؛ ويُستدعى السكربت من ensure-env.sh).
+# حارس HOME مؤقت (2026-12-20، حل دائم): محاكاة HOME نظيف
+# تحت /tmp كانت تقلب روابط النظام إلى الـhome المؤقت عبر
+# ensure-env.sh؛ رُقّع الحارس، ويُغلق الباب نفسه هنا صراحة
+# حتى لو وُجدت علامة المالك منسوخة في الـhome المؤقت.
+case "${HOME:-}" in
+    ""|/tmp|/tmp/*|/var/tmp|/var/tmp/*)
+        echo "setup-env: HOME مؤقت (${HOME:-فارغ}) — رفض بلا أي تغيير" >&2
+        exit 2 ;;
+esac
 if [ ! -f "${HOME:-}/.studio-owner-vm" ]; then
     echo "هذا السكربت خاص باستعادة VM المالك فقط — لا تشغّله. المثبّت هو setup.sh"
     echo "This script restores the owner's VM only — do not run it. The installer is setup.sh"

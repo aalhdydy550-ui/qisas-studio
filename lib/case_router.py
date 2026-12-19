@@ -100,7 +100,7 @@ def scope_check(case):
     if not isinstance(case, dict):
         raise ValueError("الحالة قاموس JSON")
     problems = []
-    if not case.get("authorized"):
+    if case.get("authorized") is not True:  # "false" ليست تفويضًا
         problems.append("لا تفويض صريح")
     if case.get("ownership") not in ("own", "consented", "open-source"):
         problems.append("ملكية غير مثبتة (own/consented/open-source)")

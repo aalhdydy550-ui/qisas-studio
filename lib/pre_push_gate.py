@@ -67,6 +67,11 @@ ALWAYS_TESTS = (
     "tests.test_license_headers",
     "tests.test_help_ar",
     "tests.test_doc_numbers",
+    # حواجز دائمة (2026-12-20): راتشت فئات العيوب وحارس
+    # التوصيل يعملان في كل دفعة مهما كانت الملفات.
+    "tests.test_defect_ratchet",
+    "tests.test_wiring_guard",
+    "tests.test_permanent_guards",
 )
 
 # خريطة صريحة مكتبة←اختباراتها (تحسينات UX 2026-12-14):
@@ -646,8 +651,12 @@ def compare_with_remote(root, remote_shas):
         # اكتشاف البوابة التلقائي وكادا لا يُدفعان. الأسرار
         # ليست .py في lib/tests/scripts؛ وحارس الترويسات
         # والأسرار يفحص المحتوى على أي حال.
-        return rel.endswith(".py") and rel.split("/")[0] in (
-            "lib", "tests", "scripts")
+        if rel.endswith(".py") and rel.split("/")[0] in (
+                "lib", "tests", "scripts"):
+            return True
+        # أصول مصدرية (شعار/موسيقى/خطوط) لا يخفيها *.png/*.mp3
+        # العام — نفس درس *token* (حل دائم 2026-12-20).
+        return rel.split("/")[0] == "assets"
 
     new = [rel for rel in _local_files(root)
            if rel not in remote_shas

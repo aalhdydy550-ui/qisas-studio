@@ -55,3 +55,7 @@ dashboard.html
 !lib/token_pool.py
 !tests/test_token_claim_guard.py
 !tests/test_token_pool.py
+# أصول مصدرية — لا يبتلعها *.png/*.mp3 أعلاه (حل دائم 2026-12-20)
+!assets/qisas-logo-badge.png
+!assets/music/*.mp3
+!assets/music/LICENSE.md

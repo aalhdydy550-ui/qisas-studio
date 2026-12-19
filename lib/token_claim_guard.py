@@ -26,6 +26,8 @@
 import math
 import re
 
+from lib import strict as _strict
+
 CHECKED = "2026-12-19"
 
 REJECTED = (
@@ -135,11 +137,9 @@ def comment_spam_triage(comments):
 
 
 def _finite_nonneg(value, name):
-    if isinstance(value, bool) or not isinstance(
-            value, (int, float)) or not math.isfinite(value) \
-            or value < 0:
-        raise ValueError("%s غير صالح" % name)
-    return float(value)
+    # حارس موحد lib/strict.py (حل دائم 2026-12-20): رفض
+    # bool/NaN/Inf/السالب من مكان واحد لا نسخة محلية.
+    return _strict.require_number(value, name, min=0)
 
 
 def legitimate_budget_plan(balance, daily_need, reserve_days=2):
