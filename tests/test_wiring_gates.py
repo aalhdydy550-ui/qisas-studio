@@ -4,8 +4,10 @@
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """اختبارات توصيل الموجة ب (جولة v0.1.63 — W11a).
 
-قاعدة «بلا تغيير سلوك افتراضي»: النشر يعمل بلا ملف إعداد
-موافقة؛ والرفض عند مستوى custom/أرضية الأمان (خروج 5)؛
+بوابة الموافقة fail-closed: بلا ملف إعداد يُسأل (ask
+الافتراضي في approval.py) ولا يُنشر صامتًا، وفشل استيراد
+البوابة/تعطّلها ask/deny لا allow؛ وبإعداد صريح يمضي
+النشر؛ والرفض عند مستوى custom/أرضية الأمان (خروج 5)؛
 وask غير التفاعلي يرجع خروج 3 بلا تعليق مع سؤال معلّق
 مسجَّل؛ والموجّه fail-open عند موجّه يرمي؛ وترجمة خطأ
 مزوّد إلى رمز مكتوب؛ ورفض حدود الاستخدام 429/409؛ وحفظ
@@ -26,6 +28,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from lib import approval as approval_lib
 from lib import llm_state as state_lib
 from lib import omniroute_client as oc
 from lib import request_flow
@@ -72,6 +75,11 @@ def _custom_config(**actions):
             "settings_version": 1}
 
 
+def _full_config():
+    return {"level": "full", "custom": {}, "grants": [],
+            "mode": "normal", "drafts": [], "settings_version": 1}
+
+
 def _ask_config():
     return {"level": "ask", "custom": {}, "grants": [],
             "mode": "normal", "drafts": [], "settings_version": 1}
@@ -104,14 +112,14 @@ class _NonInteractiveStdin:
         return False
 
 
-# ─── 1. النشر يعمل بلا إعداد موافقة ───
+# ─── 1. النشر يمضي بإعداد موافقة صريح ───
 
-class TestPublishWithoutApprovalConfig(unittest.TestCase):
-    def test_tiktok_upload_allows_without_config(self):
+class TestPublishWithApprovalConfig(unittest.TestCase):
+    def test_tiktok_upload_allows_with_full_config(self):
         with tempfile.TemporaryDirectory() as td:
             video = _mp4(td)
             calls = []
-            with _approval_env(td):
+            with _approval_env(td, _full_config()):
                 def fake_http(method, url, body=None, token=None,
                               headers=None, timeout=300, **kw):
                     calls.append((method, url))
@@ -139,10 +147,10 @@ class TestPublishWithoutApprovalConfig(unittest.TestCase):
             self.assertEqual(res["publish_id"], "pid-1")
             self.assertEqual(len(calls), 2)
 
-    def test_instagram_upload_allows_without_config(self):
+    def test_instagram_upload_allows_with_full_config(self):
         with tempfile.TemporaryDirectory() as td:
             video = _mp4(td)
-            with _approval_env(td):
+            with _approval_env(td, _full_config()):
                 def fake_http(method, url, body=None, token=None,
                               headers=None, timeout=300, **kw):
                     if method == "POST" and url.endswith("/media"):
@@ -167,7 +175,7 @@ class TestPublishWithoutApprovalConfig(unittest.TestCase):
                         "test-token-abcdef")
             self.assertEqual(res["media_id"], "18000000000000000")
 
-    def test_youtube_upload_allows_without_config(self):
+    def test_youtube_upload_allows_with_full_config(self):
         with tempfile.TemporaryDirectory() as td:
             video = _mp4(td)
 
@@ -195,7 +203,7 @@ class TestPublishWithoutApprovalConfig(unittest.TestCase):
                     return self._videos
 
             service = _FakeService()
-            with _approval_env(td):
+            with _approval_env(td, _full_config()):
                 with mock.patch.object(
                         yu, "_import_google",
                         lambda: (None, None, None, None,
@@ -205,11 +213,11 @@ class TestPublishWithoutApprovalConfig(unittest.TestCase):
             self.assertEqual(res["video_id"], "yt-123")
             self.assertIn("yt-123", res["url"])
 
-    def test_tiktok_bundle_allows_without_config(self):
+    def test_tiktok_bundle_allows_with_full_config(self):
         with tempfile.TemporaryDirectory() as td:
             video = _mp4(td)
             bundle = os.path.join(td, "bundle")
-            with _approval_env(td):
+            with _approval_env(td, _full_config()):
                 tp.write_tiktok_bundle(
                     bundle, video, "عنوان القصة", "نص القصة.",
                     probe_info=_probe())
@@ -218,7 +226,7 @@ class TestPublishWithoutApprovalConfig(unittest.TestCase):
             self.assertTrue(os.path.isfile(
                 os.path.join(bundle, "caption.txt")))
 
-    def test_request_flow_allows_without_config(self):
+    def test_request_flow_allows_with_full_config(self):
         with tempfile.TemporaryDirectory() as td:
             runs = []
 
@@ -237,7 +245,7 @@ class TestPublishWithoutApprovalConfig(unittest.TestCase):
                      "بابه، فعرف الجميع أن الدنيا دوّارة وأن "
                      "العبرة في النهاية، وأن من يرحم يُرحم، "
                      "فهل كنت ستفتح الباب؟")
-            with _approval_env(td):
+            with _approval_env(td, _full_config()):
                 result = request_flow.request_to_run(
                     {"paths": {"queue_file": "~/queue.md"}},
                     "الأمانة", lambda p: story, "/tmp/out.mp4",
@@ -245,6 +253,144 @@ class TestPublishWithoutApprovalConfig(unittest.TestCase):
                     print_fn=lambda *a: None)
             self.assertEqual(result["status"], "done")
             self.assertEqual(runs, [result["title"]])
+
+
+# ─── 1ب. انحدار: بوابة الموافقة fail-closed ───
+
+@contextlib.contextmanager
+def _broken_approval_import():
+    """محاكاة فشل استيراد lib.approval (حذف سمة الحزمة + None
+    في sys.modules، كمحاكاة usage_caps في test_usage_caps)."""
+    import lib as lib_pkg
+    saved = lib_pkg.approval
+    try:
+        del lib_pkg.approval
+        with mock.patch.dict(sys.modules, {"lib.approval": None}):
+            yield
+    finally:
+        lib_pkg.approval = saved
+
+
+_GATE_MODULES = (
+    ("request_flow", request_flow, "produce_video"),
+    ("social_publish", sp, "publish_tiktok"),
+    ("tiktok_publish", tp, "publish_tiktok"),
+    ("youtube_upload", yu, "publish_youtube"),
+)
+
+
+class TestApprovalFailClosed(unittest.TestCase):
+    """غياب الإعداد/فشل الاستيراد/تعطّل البوابة لا يرجع allow
+    أبدًا: فعل مؤثر ask (خروج 3 غير تفاعلي)، وأرضية الأمان
+    deny (خروج 5)، والقراءة allow — حسب approval.py."""
+
+    def test_fallback_mirrors_approval_constants(self):
+        for _name, module, _action in _GATE_MODULES:
+            self.assertEqual(module._FALLBACK_SAFETY_FLOOR,
+                             approval_lib.SAFETY_FLOOR)
+            self.assertEqual(module._FALLBACK_READ_ACTIONS,
+                             approval_lib.READ_ACTIONS)
+
+    def test_missing_config_asks_not_allows(self):
+        with tempfile.TemporaryDirectory() as td:
+            with _approval_env(td):  # بلا approval.json أصلًا
+                with _NonInteractiveStdin():
+                    for _name, module, action in _GATE_MODULES:
+                        with self.assertRaises(
+                                module.ApprovalBlockedError) as ctx:
+                            module._require_approval(action)
+                        self.assertEqual(ctx.exception.exit_code, 3,
+                                         _name)
+                    # القراءة وحدها allow بالافتراضي.
+                    self.assertEqual(
+                        sp._require_approval("read"), "allow")
+
+    def test_missing_config_floor_denies(self):
+        with tempfile.TemporaryDirectory() as td:
+            with _approval_env(td):
+                with _NonInteractiveStdin():
+                    for _name, module, _action in _GATE_MODULES:
+                        for floor_action in (
+                                "delete_published", "spend_money",
+                                "change_keys",
+                                "delete_project_files"):
+                            with self.assertRaises(
+                                    module.ApprovalBlockedError) \
+                                    as ctx:
+                                module._require_approval(floor_action)
+                            self.assertEqual(
+                                ctx.exception.exit_code, 5,
+                                (_name, floor_action))
+
+    def test_import_failure_asks_and_floor_denies(self):
+        with _NonInteractiveStdin():
+            with _broken_approval_import():
+                for _name, module, action in _GATE_MODULES:
+                    with self.assertRaises(
+                            module.ApprovalBlockedError) as ctx:
+                        module._require_approval(action)
+                    self.assertEqual(ctx.exception.exit_code, 3, _name)
+                    with self.assertRaises(
+                            module.ApprovalBlockedError) as ctx:
+                        module._require_approval("spend_money")
+                    self.assertEqual(ctx.exception.exit_code, 5, _name)
+                    self.assertEqual(
+                        module._require_approval("read"), "allow")
+
+    def test_gate_failure_asks_and_floor_denies(self):
+        with tempfile.TemporaryDirectory() as td:
+            with _approval_env(td, _full_config()):
+                with _NonInteractiveStdin():
+                    with mock.patch.object(
+                            approval_lib, "ApprovalGate",
+                            side_effect=RuntimeError("بوابة معطوبة")):
+                        for _name, module, action in _GATE_MODULES:
+                            with self.assertRaises(
+                                    module.ApprovalBlockedError) \
+                                    as ctx:
+                                module._require_approval(action)
+                            self.assertEqual(
+                                ctx.exception.exit_code, 3, _name)
+                            with self.assertRaises(
+                                    module.ApprovalBlockedError) \
+                                    as ctx:
+                                module._require_approval(
+                                    "delete_published")
+                            self.assertEqual(
+                                ctx.exception.exit_code, 5, _name)
+
+    def test_missing_safety_floor_attr_still_denies(self):
+        # وحدة موافقة بلا SAFETY_FLOOR (أو فارغة) لا تتجاوز
+        # الأرضية المحلية حتى تحت مستوى full.
+        with tempfile.TemporaryDirectory() as td:
+            with _approval_env(td, _full_config()):
+                with _NonInteractiveStdin():
+                    with mock.patch.object(
+                            approval_lib, "SAFETY_FLOOR",
+                            frozenset()):
+                        for _name, module, _action in _GATE_MODULES:
+                            with self.assertRaises(
+                                    module.ApprovalBlockedError) \
+                                    as ctx:
+                                module._require_approval(
+                                    "change_keys")
+                            self.assertEqual(
+                                ctx.exception.exit_code, 5, _name)
+
+    def test_missing_config_interactive_yes_allows(self):
+        # ask حقيقي لا deny مقنّع: «نعم» تفاعليًا تمضي.
+        class _Tty(io.StringIO):
+            def isatty(self):
+                return True
+
+        with tempfile.TemporaryDirectory() as td:
+            with _approval_env(td):
+                with mock.patch.object(sys, "stdin", _Tty()):
+                    with mock.patch("builtins.input",
+                                    return_value="نعم"):
+                        self.assertEqual(
+                            sp._require_approval("publish_tiktok"),
+                            "allow")
 
 
 # ─── 2. الرفض عند مستوى deny / أرضية الأمان ───

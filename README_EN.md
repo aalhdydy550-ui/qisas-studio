@@ -13,7 +13,7 @@ the three tools and does not modify them.
 - Latest release: **0.2.1** (2026-12-14); counts below are the
   unreleased tree after it
 - Commands: 212 top-level commands
-- Automated tests: **7309/7309 green**
+- Automated tests: **7380/7380 green**
 - Doctor: **40** checks (pass/warn/fail reported honestly)
 
 ## Recent rounds
@@ -21,9 +21,22 @@ the three tools and does not modify them.
 - **Unreleased (after v0.2.1)** — `reach-kit`, `html-frame` and
   `visual-plan` commands (patterns rebuilt from scratch, surveyed
   tools rejected), a pre-push gate that compares local blob hashes
-  against the GitHub remote itself, a hook/dilemma gate in the daily
-  line, and a fixed daily metrics snapshot. Full detail in
-  [`CHANGELOG.md`](CHANGELOG.md).
+  against the GitHub remote itself, and a fixed daily metrics snapshot.
+- **17–18 Dec 2026 format decisions** — the «اكتب 1 أو 2» dilemma
+  format was removed from all platforms (measured zero answers,
+  fail-closed gate; first comment is an open story-specific question);
+  motion default is **still images** (`--motion still`; Ken Burns /
+  parallax / local animation banned in the daily line, `kenburns` an
+  explicit legacy opt-in only, `--motion clips` explicit opt-in);
+  **Seedance** generated motion approved for the daily line within
+  legitimate free credit only (~120/day, 6 s clip = 30, max 4/day,
+  automatic fallback to stills, no payment or credit tricks), with
+  Flow/Veo Lite first for the monetised line and Dreamina/Seedance as
+  trial/draft (non-commercial free terms, visible watermark); caption
+  bottom edge approved at **85.16% of frame height** (190 px bottom
+  margin at 720×1280), below the picture only; narrator is Omar
+  Mohsen's original recording first, Piper as explicit fallback.
+  Full detail in [`CHANGELOG.md`](CHANGELOG.md).
 - **0.2.1** — UX round (`today` one-screen board, progress indicator,
   quality-check fingerprint cache and `check --quick`, unified state
   sources, Arabic subcommand errors, grouped summary help, lazy

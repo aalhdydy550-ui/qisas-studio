@@ -348,12 +348,13 @@ class TestReset(UsageCapsTestCase):
         self.assertIn("3 دولار اليوم", text)
 
 
-class TestFailOpenReporting(UsageCapsTestCase):
-    """تجاوز فحص الحدود مسموع وموثق (جولة v0.1.68).
+class TestCapsFailClosedReporting(UsageCapsTestCase):
+    """فشل فحص الحدود مسموع وموثق ومغلق.
 
-    وحدة حدود ترفع استثناءً عند الاستيراد أو القراءة ←
-    يمضي العمل (None) مع تحذير stderr صريح وسطر في سجل
-    الحدود — في الموضعين معًا (omniroute_client وrequest_flow).
+    omniroute_client وrequest_flow كلاهما fail-closed: وحدة
+    حدود ترفع استثناءً عند الاستيراد أو القراءة (أو نتيجة
+    مشوّهة) ← UsageCapError برمز caps_unavailable مع تحذير
+    stderr وسطر في سجل الحدود، ولا يمضي العمل بلا حد.
     """
 
     def _log_path(self):
@@ -386,60 +387,141 @@ class TestFailOpenReporting(UsageCapsTestCase):
             lib_pkg.usage_caps = saved
 
     def _check_reports(self, module, kind, stage):
-        """شغّل _check_usage_caps والتقط stderr والسجل."""
-        err = io.StringIO()
-        with mock.patch.object(
-                module, "_caps_log_path",
-                return_value=self._log_path()):
-            with contextlib.redirect_stderr(err):
-                if stage == "استيراد":
-                    with self._broken_import():
-                        result = module._check_usage_caps(kind)
-                else:
-                    with mock.patch.object(
-                            uc, "check",
-                            side_effect=RuntimeError(
-                                "تعطلت قراءة الحدود")):
-                        result = module._check_usage_caps(kind)
-        return result, err.getvalue(), self._read_log()
+        """شغّل _check_usage_caps والتقط stderr والسجل.
 
-    def test_omniroute_import_failure_reports_and_logs(self):
-        result, stderr, log = self._check_reports(
-            omniroute_client, "unattended", "استيراد")
-        self.assertIsNone(result)
+        عند الرفض (fail-closed) ينتشر الاستثناء، وتبقى
+        stderr/السجل في self._last_stderr/_last_log للفحص."""
+        err = io.StringIO()
+        try:
+            with mock.patch.object(
+                    module, "_caps_log_path",
+                    return_value=self._log_path()):
+                with contextlib.redirect_stderr(err):
+                    if stage == "استيراد":
+                        with self._broken_import():
+                            result = module._check_usage_caps(kind)
+                    else:
+                        with mock.patch.object(
+                                uc, "check",
+                                side_effect=RuntimeError(
+                                    "تعطلت قراءة الحدود")):
+                            result = module._check_usage_caps(kind)
+        finally:
+            self._last_stderr = err.getvalue()
+            self._last_log = self._read_log()
+        return result, self._last_stderr, self._last_log
+
+    def test_omniroute_import_failure_fails_closed(self):
+        with self.assertRaises(
+                omniroute_client.UsageCapError) as ctx:
+            self._check_reports(
+                omniroute_client, "unattended", "استيراد")
+        stderr, log = self._last_stderr, self._last_log
+        self.assertEqual(ctx.exception.code, "caps_unavailable")
+        self.assertEqual(ctx.exception.status, 429)
         self.assertIn("استيراد", stderr)
         self.assertIn("unattended", stderr)
-        self.assertIn("fail-open", stderr)
+        self.assertIn("fail-closed", stderr)
         self.assertIn("ModuleNotFoundError", stderr)
         self.assertIn("استيراد", log)
         self.assertIn("unattended", log)
-        self.assertIn("fail-open", log)
+        self.assertIn("fail-closed", log)
 
-    def test_omniroute_check_failure_reports_and_logs(self):
-        result, stderr, log = self._check_reports(
-            omniroute_client, "direct", "قراءة")
-        self.assertIsNone(result)
+    def test_omniroute_check_failure_fails_closed(self):
+        with self.assertRaises(
+                omniroute_client.UsageCapError) as ctx:
+            self._check_reports(
+                omniroute_client, "direct", "قراءة")
+        stderr, log = self._last_stderr, self._last_log
+        self.assertEqual(ctx.exception.code, "caps_unavailable")
+        self.assertEqual(ctx.exception.status, 409)
         self.assertIn("قراءة", stderr)
         self.assertIn("direct", stderr)
         self.assertIn("RuntimeError", stderr)
         self.assertIn("قراءة", log)
         self.assertIn("direct", log)
 
-    def test_request_flow_import_failure_reports_and_logs(self):
-        result, stderr, log = self._check_reports(
-            request_flow, "direct", "استيراد")
-        self.assertIsNone(result)
+    def test_omniroute_malformed_result_fails_closed(self):
+        for bad in (None, "allowed", {}, {"allowed": "yes"},
+                    {"allowed": 1}):
+            err = io.StringIO()
+            with mock.patch.object(uc, "check", return_value=bad):
+                with mock.patch.object(
+                        omniroute_client, "_caps_log_path",
+                        return_value=self._log_path()):
+                    with contextlib.redirect_stderr(err):
+                        with self.assertRaises(
+                                omniroute_client.UsageCapError,
+                                msg=repr(bad)) as ctx:
+                            omniroute_client._check_usage_caps(
+                                "unattended")
+            self.assertEqual(ctx.exception.code, "caps_unavailable")
+
+    def test_request_flow_import_failure_fails_closed(self):
+        with self.assertRaises(
+                request_flow.UsageCapError) as ctx:
+            self._check_reports(
+                request_flow, "direct", "استيراد")
+        stderr, log = self._last_stderr, self._last_log
+        self.assertEqual(ctx.exception.code, "caps_unavailable")
+        self.assertEqual(ctx.exception.status, 409)
         self.assertIn("استيراد", stderr)
         self.assertIn("direct", stderr)
+        self.assertIn("fail-closed", stderr)
+        self.assertIn("ModuleNotFoundError", stderr)
         self.assertIn("استيراد", log)
+        self.assertIn("direct", log)
+        self.assertIn("fail-closed", log)
 
-    def test_request_flow_check_failure_reports_and_logs(self):
-        result, stderr, log = self._check_reports(
-            request_flow, "unattended", "قراءة")
-        self.assertIsNone(result)
+    def test_request_flow_check_failure_fails_closed(self):
+        with self.assertRaises(
+                request_flow.UsageCapError) as ctx:
+            self._check_reports(
+                request_flow, "unattended", "قراءة")
+        stderr, log = self._last_stderr, self._last_log
+        self.assertEqual(ctx.exception.code, "caps_unavailable")
+        self.assertEqual(ctx.exception.status, 429)
         self.assertIn("قراءة", stderr)
         self.assertIn("unattended", stderr)
+        self.assertIn("fail-closed", stderr)
+        self.assertIn("RuntimeError", stderr)
         self.assertIn("قراءة", log)
+        self.assertIn("unattended", log)
+        self.assertIn("fail-closed", log)
+
+    def test_request_flow_malformed_result_fails_closed(self):
+        for bad in (None, "allowed", {}, {"allowed": "yes"},
+                    {"allowed": 1}):
+            err = io.StringIO()
+            with mock.patch.object(uc, "check", return_value=bad):
+                with mock.patch.object(
+                        request_flow, "_caps_log_path",
+                        return_value=self._log_path()):
+                    with contextlib.redirect_stderr(err):
+                        with self.assertRaises(
+                                request_flow.UsageCapError,
+                                msg=repr(bad)) as ctx:
+                            request_flow._check_usage_caps(
+                                "direct")
+            self.assertEqual(ctx.exception.code, "caps_unavailable")
+            self.assertEqual(ctx.exception.status, 409)
+            self.assertIn("fail-closed", err.getvalue())
+        self.assertIn("fail-closed", self._read_log())
+
+    def test_request_flow_log_failure_never_masks_fail_closed(self):
+        # تعطل السجل نفسه لا يكتم التحذير ولا يحوّل الرفض سماحًا.
+        err = io.StringIO()
+        with mock.patch.object(
+                request_flow, "_caps_log_path",
+                side_effect=OSError("القرص ممتلئ")):
+            with contextlib.redirect_stderr(err):
+                with self._broken_import():
+                    with self.assertRaises(
+                            request_flow.UsageCapError) as ctx:
+                        request_flow._check_usage_caps("direct")
+        self.assertEqual(ctx.exception.code, "caps_unavailable")
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertIn("استيراد", err.getvalue())
 
     def test_healthy_check_is_silent(self):
         # الفحص السليم لا تحذير فيه ولا سطر سجل.
@@ -464,17 +546,19 @@ class TestFailOpenReporting(UsageCapsTestCase):
         self.assertEqual(err.getvalue(), "")
         self.assertFalse(os.path.isfile(self._log_path()))
 
-    def test_log_failure_never_breaks_fail_open(self):
-        # تعطل السجل نفسه لا يكسر العمل ولا يكتم التحذير.
+    def test_log_failure_never_masks_fail_closed(self):
+        # تعطل السجل نفسه لا يكتم التحذير ولا يحوّل الرفض سماحًا.
         err = io.StringIO()
         with mock.patch.object(
                 omniroute_client, "_caps_log_path",
                 side_effect=OSError("القرص ممتلئ")):
             with contextlib.redirect_stderr(err):
                 with self._broken_import():
-                    result = omniroute_client._check_usage_caps(
-                        "unattended")
-        self.assertIsNone(result)
+                    with self.assertRaises(
+                            omniroute_client.UsageCapError) as ctx:
+                        omniroute_client._check_usage_caps(
+                            "unattended")
+        self.assertEqual(ctx.exception.code, "caps_unavailable")
         self.assertIn("استيراد", err.getvalue())
 
 

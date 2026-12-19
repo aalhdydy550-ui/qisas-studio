@@ -73,9 +73,29 @@ snapshot with restore test.
   with an automatic fallback chain:
   `ddgw/gpt-5.4-mini` → `groq/openai/gpt-oss-120b` → `gemini-3.1-flash-lite` →
   `gemini-3-flash-preview` → `ollama/qwen2.5:7b` — see `llm-status`.
-- Arabic narration in a fixed male voice (Piper, `ar_JO-kareem-medium`),
-  with on-screen writing synced phrase-by-phrase to the speech (ASS files),
-  **always below the picture — never at the top**.
+- Arabic narration in a fixed male voice — Omar Mohsen's original
+  recording first, exactly as recorded (no generation/cloning/editing),
+  with Piper (`ar_JO-kareem-medium`) as the explicit fallback when no
+  matching recording exists, so publishing never stops. On-screen writing
+  is synced phrase-by-phrase to the speech (ASS files), **always below
+  the picture — never at the top**, with the caption's bottom edge at
+  **85.16% of frame height** (190 px bottom margin at 720×1280,
+  approved 2026-12-18) so it clears platform UI.
+- Motion: **still images are the default** (`--motion still`; Ken Burns /
+  parallax / local animation are banned in the daily line since
+  2026-12-17 and `kenburns` is an explicit legacy opt-in only).
+  Generated motion is **Seedance** (approved for the daily line
+  2026-12-18, `lib/seedance_motion.py`): legitimate free credit only
+  (~120/day, Mini 5 credits/s, a 6 s clip = 30, max 4 clips/day), no
+  payment and no credit tricks, with automatic fallback to stills when
+  credit runs out, generation fails, or a clip is missing. For the
+  monetised line the free-motion system (`lib/free_motion.py`) puts
+  Google Flow / Veo Lite (50 credits/day) first; Dreamina/Seedance is
+  trial/draft because its free terms are non-commercial with a visible
+  watermark.
+- No «اكتب 1 أو 2» dilemma format on any platform (removed 2026-12-17
+  after a measured zero answers; the gate is fail-closed) — the first
+  comment carries an open, story-specific question after the moral.
 - A thumbnail for every video (hook text + page logo), 3 quote cards per
   story, and a weekly long video (8–12 min, horizontal 1280×720) built
   automatically from the week's published stories — no Veo credits.
@@ -93,7 +113,7 @@ snapshot with restore test.
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **7309/7309 automated tests green** (current tree, unreleased after v0.2.1) and CI on GitHub.
+- **7380/7380 automated tests green** (current tree, unreleased after v0.2.1) and CI on GitHub.
   `doctor` runs 40 checks; on a fresh machine expect honest
   FAIL/warn lines naming
   each missing tool until `setup.sh` installs it. That is the point:
@@ -233,7 +253,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 7309 automated tests (standard library only)
+├── tests/               # 7380 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -371,9 +391,11 @@ the title becomes a short story in the studio's format (one-sentence
 shocking hook + moral + puzzling closing question) via the LLM chain,
 or a built-in template story with `--allow-fallback` when the LLM is
 unavailable; male Piper narrator; phrase-synced captions below the
-picture only; still images with light Ken Burns motion through
-`build_fast_draft` — no GPU wait. Generated motion is an explicit
-upgrade: re-run with `--motion clips` (or `--improve-motion`) when GPU
+picture only; still images by default (`--motion still`, no Ken Burns)
+through `build_fast_draft` — no GPU wait. Generated motion is an
+explicit upgrade: Seedance in the daily line within legitimate free
+credit (see Highlights), or re-run with `--motion clips` (or
+`--improve-motion`) when GPU
 quota is available; the fast draft prints «الفيديو السريع جاهز الآن؛
 الحركة المولّدة تحتاج حصة GPU ووقتًا — أعد التشغيل بـ`--motion clips`
 لاحقًا». No publishing by default — publish later with `publish`, or
@@ -401,9 +423,11 @@ explicit only).
 
 ### Real motion in long videos
 
-`long-video` moves its scenes with still images and light Ken Burns
-by default since v0.1.53 (the fast path — no GPU wait): `--motion
-kenburns` is the default. `--motion clips` is now an explicit opt-in
+`long-video` uses still images by default (`--motion still`, the fast
+path — no GPU wait; motion was cancelled 2026-12-17 and only Seedance
+generated motion was re-approved for the daily line on 2026-12-18).
+`--motion kenburns` is an explicit legacy opt-in only, never the
+default. `--motion clips` is an explicit opt-in
 that takes real generated motion clips from a manifest
 (`--motion-manifest manifest.json|csv`, `--motion-dir dir/` with the
 generated mp4s) — take `a` first, then the opening of take `b` (takes
@@ -443,8 +467,8 @@ the real manifest does not apply the rule yet (59 warnings on chapters
 
 `assemble` accepts opt-in audio/visual assets from a local assets
 folder — sound effects at chosen timestamps, and film overlays that
-never touch the caption band (the bottom 200 px at 720×1280 stay
-structurally untouched):
+never touch the caption band (caption bottom edge at 85.16% of height,
+190 px bottom margin at 720×1280, stays structurally untouched):
 
 ```
 python3 studio.py assemble --run <RUN_ID> --out out.mp4 \
@@ -521,6 +545,6 @@ the counts above are the unreleased tree after it.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **7309/7309**; `doctor` 40 checks (a fresh
+Full test suite **7380/7380**; `doctor` 40 checks (a fresh
 machine reports its missing tools instead of passing them). The tool has **212
 top-level commands** (verified with `python3 studio.py --help`).
