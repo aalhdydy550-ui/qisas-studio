@@ -59,3 +59,4 @@ dashboard.html
 !assets/qisas-logo-badge.png
 !assets/music/*.mp3
 !assets/music/LICENSE.md
+.ruff_cache/

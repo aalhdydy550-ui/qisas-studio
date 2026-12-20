@@ -48,7 +48,7 @@ def _is_bad_number(value):
     """
     if isinstance(value, bool):
         return True
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         return not math.isfinite(value)
     if isinstance(value, str):
         try:

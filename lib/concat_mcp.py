@@ -172,7 +172,7 @@ class MCP:
                 return
         try:
             self.log.write(json.dumps({"tool": tool, "res": data},
-                                      ensure_ascii=False, default=str) + "\n")
+                                      ensure_ascii=False, default=str, allow_nan=False) + "\n")
             self.log.flush()
         except Exception:
             pass
@@ -553,7 +553,7 @@ async def _assemble_async(concat_bin, projects_root, project_name, assets_dir,
                       "التصدير على المشروع المحفوظ نفسه"
                       % state.get("state"))
         if state.get("state") != "done":
-            raise ConcatError("التصدير لم يكتمل: %s" % json.dumps(state)[:400])
+            raise ConcatError("التصدير لم يكتمل: %s" % json.dumps(state, allow_nan=False)[:400])
         if not os.path.isfile(out_path):
             raise ConcatError("انتهى التصدير لكن ملف الخرج غير موجود: %s"
                               % out_path)

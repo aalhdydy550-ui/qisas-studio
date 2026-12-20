@@ -564,7 +564,7 @@ def merge_metadata(*metas):
 def sse_encode(events):
     """إطارات SSE: حدث JSON واحد لكل إطار."""
     return "".join("data: %s\n\n" % json.dumps(
-        ev, ensure_ascii=False) for ev in events)
+        ev, ensure_ascii=False, allow_nan=False) for ev in events)
 
 
 def sse_decode(text):

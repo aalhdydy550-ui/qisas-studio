@@ -299,7 +299,7 @@ def run_demo(cfg, out_path, studio_dir=None, runs_dir=None,
     project, info = build_demo_project(cfg, work_dir)
     project_path = os.path.join(work_dir, "demo-project.json")
     with open(project_path, "w", encoding="utf-8") as f:
-        json.dump(project, f, ensure_ascii=False, indent=2)
+        json.dump(project, f, ensure_ascii=False, indent=2, allow_nan=False)
     editor = (cfg.get("headless") or {}).get("editor")
     editor_path = os.path.expanduser(editor) if editor else None
     out_dir = os.path.dirname(os.path.abspath(out_path))
@@ -323,7 +323,7 @@ def run_demo(cfg, out_path, studio_dir=None, runs_dir=None,
            "seconds": result["seconds"]}
     with open(os.path.join(work_dir, "demo.json"), "w",
               encoding="utf-8") as f:
-        json.dump(log, f, ensure_ascii=False, indent=2)
+        json.dump(log, f, ensure_ascii=False, indent=2, allow_nan=False)
     return {"output": out_path, "duration": info["duration"],
             "run_dir": work_dir, "run_id": run_id,
             "seconds": result["seconds"],

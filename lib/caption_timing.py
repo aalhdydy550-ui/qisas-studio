@@ -542,8 +542,8 @@ def _phrase_word_span(entry):
             "كلمة بلا توقيت (تحتاج start/end أو startMs/endMs): "
             "%r" % (entry,))
     if isinstance(s, bool) or isinstance(e, bool) \
-            or not isinstance(s, (int, float)) \
-            or not isinstance(e, (int, float)):
+            or type(s) not in (int, float) \
+            or type(e) not in (int, float):
         raise ValueError(
             "توقيت غير رقمي للكلمة «%s»: %r–%r"
             % (entry.get("word"), s, e))

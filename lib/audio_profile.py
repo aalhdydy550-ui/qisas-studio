@@ -230,7 +230,7 @@ def build_profile(audio_path, phrases=None):
 def save_profile(profile, path):
     """اكتب ملف أداء JSON؛ ارجع المسار."""
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump(profile, fh, ensure_ascii=False, indent=2)
+        json.dump(profile, fh, ensure_ascii=False, indent=2, allow_nan=False)
     return path
 
 

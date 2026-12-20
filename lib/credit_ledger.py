@@ -30,7 +30,7 @@ class CreditError(ValueError):
 
 def _amount(value, what):
     if isinstance(value, bool) \
-            or not isinstance(value, (int, float)) \
+            or type(value) not in (int, float) \
             or not math.isfinite(value):
         raise CreditError(
             "%s رقم موجب منتهٍ: %r (bool/NaN/Inf مرفوض صراحةً)"
@@ -45,7 +45,7 @@ def _now(value):
     """وقت epoch محقون منتهٍ غير bool — NaN كان يجمّد
     الانتهاء/المنح بالمقارنات ويُكتب في الحالة حرفيًا."""
     if isinstance(value, bool) \
-            or not isinstance(value, (int, float)) \
+            or type(value) not in (int, float) \
             or not math.isfinite(value):
         raise CreditError(
             "الوقت now رقم منتهٍ: %r (bool/NaN/Inf مرفوض صراحةً)"
@@ -63,7 +63,7 @@ def _check_state_number(value, what, allow_none=False):
     if value is None and allow_none:
         return
     if isinstance(value, bool) \
-            or not isinstance(value, (int, float)) \
+            or type(value) not in (int, float) \
             or not math.isfinite(value):
         raise CreditError(
             "%s في ملف الحالة غير صالح: %r "
@@ -208,8 +208,7 @@ class CreditLedger:
         if plan_remaining is not None:
             # NaN/Inf هنا كانا يتجاوزان فحص الكفاية صامتًا
             # (from_plan > NaN كاذبة دائمًا، وInf يكفي كل شيء).
-            if isinstance(plan_remaining, bool) or not isinstance(
-                    plan_remaining, (int, float)) \
+            if isinstance(plan_remaining, bool) or type(plan_remaining) not in (int, float) \
                     or not math.isfinite(plan_remaining) \
                     or plan_remaining < 0:
                 raise CreditError(

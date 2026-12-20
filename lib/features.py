@@ -178,7 +178,7 @@ def _write_config(path, data):
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, ensure_ascii=False, indent=2)
+            json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
             handle.write("\n")
         os.chmod(tmp_path, 0o600)
         os.replace(tmp_path, path)

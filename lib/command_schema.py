@@ -228,4 +228,4 @@ def schema_to_json(parser, version):
     بلا هروب ``\\uXXXX``، و``indent=2`` لقراءة بشرية.
     """
     return json.dumps(export_schema(parser, version),
-                      ensure_ascii=False, indent=2)
+                      ensure_ascii=False, indent=2, allow_nan=False)

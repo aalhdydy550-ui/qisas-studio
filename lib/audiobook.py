@@ -296,7 +296,7 @@ def _atomic_write_json(path, data):
         dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False, indent=2)
+            json.dump(data, fh, ensure_ascii=False, indent=2, allow_nan=False)
         os.replace(tmp, path)
     except BaseException:
         try:

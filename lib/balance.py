@@ -65,7 +65,7 @@ def _as_int(value, name):
             % (name, value))
     if isinstance(value, int):
         return value
-    if isinstance(value, float) and math.isfinite(value) \
+    if type(value) is float and math.isfinite(value) \
             and value.is_integer():
         return int(value)
     if isinstance(value, str):

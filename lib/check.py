@@ -553,14 +553,14 @@ def guard_duration(total_seconds, limit=60.0, allow_long=False):
     خط الإنتاج بعد الصوت وقبل الصور.
     """
     if isinstance(total_seconds, bool) \
-            or not isinstance(total_seconds, (int, float)):
+            or type(total_seconds) not in (int, float):
         raise CheckError("المدة يجب أن تكون رقمًا (وصل: %r)"
                          % (total_seconds,))
     if total_seconds < 0:
         raise CheckError("المدة لا تكون سالبة (وصل: %s)"
                          % (total_seconds,))
     if isinstance(limit, bool) \
-            or not isinstance(limit, (int, float)) or limit <= 0:
+            or type(limit) not in (int, float) or limit <= 0:
         raise CheckError("الحد يجب أن يكون رقمًا موجبًا (وصل: %r)"
                          % (limit,))
     if total_seconds > limit and not allow_long:
@@ -641,7 +641,7 @@ def eval_pacing(cut_times, duration, cuts_per_10s=None):
     تحذير في التفصيل لا فشل.
     """
     if isinstance(duration, bool) \
-            or not isinstance(duration, (int, float)) \
+            or type(duration) not in (int, float) \
             or duration <= 0:
         raise CheckError("مدة الفيديو يجب أن تكون رقمًا موجبًا")
     cuts = sorted(float(t) for t in (cut_times or []))

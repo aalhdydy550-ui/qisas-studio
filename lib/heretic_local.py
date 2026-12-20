@@ -852,11 +852,11 @@ def self_test():
 def _print(obj, as_json):
     """طباعة عربية مقروءة أو JSON عند الطلب."""
     if as_json or not isinstance(obj, dict):
-        print(json.dumps(obj, ensure_ascii=False, indent=2))
+        print(json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False))
         return
     for key, value in obj.items():
         if isinstance(value, (dict, list)):
-            print("%s: %s" % (key, json.dumps(value, ensure_ascii=False)))
+            print("%s: %s" % (key, json.dumps(value, ensure_ascii=False, allow_nan=False)))
         else:
             print("%s: %s" % (key, value))
 

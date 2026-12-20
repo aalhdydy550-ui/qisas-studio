@@ -230,7 +230,7 @@ def fetch_youtube_comments(video_ids, client_path=None, run=None,
             with tempfile.NamedTemporaryFile(
                     mode="w", suffix=".json", delete=False,
                     encoding="utf-8") as tmp:
-                json.dump(args, tmp, ensure_ascii=False)
+                json.dump(args, tmp, ensure_ascii=False, allow_nan=False)
                 tmp_path = tmp.name
             proc = runner([client, "call-tool",
                            "--name", YT_LIST_COMMENTS_TOOL,
@@ -315,7 +315,7 @@ def save_seen(path, seen_ids):
         os.makedirs(directory, exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
         json.dump({"seen_ids": sorted(str(i) for i in seen_ids)},
-                  handle, ensure_ascii=False, indent=2)
+                  handle, ensure_ascii=False, indent=2, allow_nan=False)
         handle.write("\n")
 
 

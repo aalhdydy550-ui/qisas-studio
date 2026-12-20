@@ -440,7 +440,7 @@ def save_graph(graph, path):
     if parent:
         os.makedirs(parent, exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump(graph, fh, ensure_ascii=False, indent=2, sort_keys=True)
+        json.dump(graph, fh, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
         fh.write("\n")
     return path
 

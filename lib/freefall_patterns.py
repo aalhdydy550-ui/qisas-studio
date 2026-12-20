@@ -126,7 +126,7 @@ def route_judgment(task_kind="classify", complexity=1, stakes="low",
     """
     kind = _norm(task_kind) or "classify"
     for _v in (complexity, steps):
-        if isinstance(_v, bool) or not isinstance(_v, (int, float)) or not math.isfinite(_v):
+        if isinstance(_v, bool) or type(_v) not in (int, float) or not math.isfinite(_v):
             raise ValueError("complexity/steps must be finite numbers")
     complexity = max(1, int(complexity)); steps = max(1, int(steps))
     stakes = _norm(stakes) or "low"
@@ -183,7 +183,7 @@ def select_model(task_kind="classify", sensitivity="normal",
     tier = route["tier"]
     if tier == "fast_local" and local_available is not True:
         tier = "fast_cloud"
-    if isinstance(budget_tier, bool) or not isinstance(budget_tier, (int, float)) or not math.isfinite(budget_tier):
+    if isinstance(budget_tier, bool) or type(budget_tier) not in (int, float) or not math.isfinite(budget_tier):
         raise ValueError("budget_tier must be a finite number")
     if MODEL_TIERS[tier]["cost_tier"] > max(0, int(budget_tier)):
         # فوق الميزانية: نزول للسريع المحلي/السحابي وتصغير

@@ -538,7 +538,7 @@ def main(argv=None):
         return 2
     report = audit_apk(args.apk)
     if args.json_out:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
+        print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
     else:
         print(render_report(report))
     levels = {f["level"] for f in report["findings"]}

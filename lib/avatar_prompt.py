@@ -161,7 +161,7 @@ def build_motion_prompt(scene, duration_seconds=8, hero_mark=None):
         raise AvatarPromptError(
             "وصف الحركة فارغ — لا يُبنى برومبت حركة")
     if isinstance(duration_seconds, bool) \
-            or not isinstance(duration_seconds, (int, float)) \
+            or type(duration_seconds) not in (int, float) \
             or duration_seconds <= 0 or duration_seconds > 8:
         raise AvatarPromptError(
             "مدة اللقطة يجب أن تكون بين 1 و8 ثوانٍ (وصلت: %s)"

@@ -141,7 +141,7 @@ def save_rules(rules, directory=None):
         pass
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"rules": cleaned}, fh, ensure_ascii=False, indent=2)
+        json.dump({"rules": cleaned}, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     try:
         os.chmod(tmp, 0o600)

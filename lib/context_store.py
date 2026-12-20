@@ -266,7 +266,7 @@ def snapshot(session, state, db_path=None):
     if not str(session or "").strip():
         raise ContextStoreError("يلزم اسم جلسة للحفظ")
     try:
-        payload = json.dumps(state, ensure_ascii=False)
+        payload = json.dumps(state, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError) as exc:
         raise ContextStoreError(
             "حالة الجلسة ليست JSON صالحًا: %s" % exc)

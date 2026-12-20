@@ -159,7 +159,7 @@ def error_document(message, hint=None, code=EXIT_FAILURE):
 
 def _print_json(payload, stream):
     """اطبع وثيقة JSON واحدة في سطر واحد (بلا أسطر إضافية)."""
-    print(json.dumps(payload, ensure_ascii=False), file=stream)
+    print(json.dumps(payload, ensure_ascii=False, allow_nan=False), file=stream)
 
 
 class Output:

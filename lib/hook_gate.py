@@ -505,7 +505,7 @@ def evaluate_opening(hook, sentences, timed_segments=None,
                              "start": start})
     segments.sort(key=lambda s: s["start"])
     wpm = None
-    if isinstance(narration_wpm, (int, float)) \
+    if type(narration_wpm) in (int, float) \
             and not isinstance(narration_wpm, bool) \
             and narration_wpm > 0:
         wpm = float(narration_wpm)

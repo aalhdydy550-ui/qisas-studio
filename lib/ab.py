@@ -525,7 +525,7 @@ def best_hook(title, story_text=None, chat_fn=None, margin=2):
     عند chat_fn=None (البديل المحلي في suggest_hooks_n).
     يرفع ValueError برسالة عربية عند عنوان فارغ أو هامش سالب.
     """
-    if isinstance(margin, bool) or not isinstance(margin, (int, float)) \
+    if isinstance(margin, bool) or type(margin) not in (int, float) \
             or margin < 0:
         raise ValueError("هامش التفوق يجب أن يكون رقمًا ≥ 0 "
                          "(وصل: %s)" % (margin,))
@@ -684,7 +684,7 @@ def create_ab_variants(video, hooks, out_dir, title=None,
     }
     record_path = os.path.join(ab_dir, "ab-%s.json" % ts)
     with open(record_path, "w", encoding="utf-8") as f:
-        json.dump(record, f, ensure_ascii=False, indent=2)
+        json.dump(record, f, ensure_ascii=False, indent=2, allow_nan=False)
     record["record_path"] = record_path
     return record
 
@@ -776,7 +776,7 @@ def create_ab(video, hook_a, hook_b, out_dir, title=None,
     }
     record_path = os.path.join(ab_dir, "ab-%s.json" % ts)
     with open(record_path, "w", encoding="utf-8") as f:
-        json.dump(record, f, ensure_ascii=False, indent=2)
+        json.dump(record, f, ensure_ascii=False, indent=2, allow_nan=False)
     record["record_path"] = record_path
     return record
 
@@ -865,7 +865,7 @@ def compare_ab(record, fb_entries, yt_entries):
         fb_views = fb.get("views") if fb else None
         yt_views = yt.get("views") if yt else None
         total = sum(v for v in (fb_views, yt_views)
-                    if isinstance(v, (int, float)))
+                    if type(v) in (int, float))
         result["variants"][key] = {
             "hook": record["hook_a" if key == "a" else "hook_b"],
             "facebook_views": fb_views,

@@ -137,7 +137,7 @@ def route(clips_needed=3, monetized=True, gpu_vram_gb=0,
     يُغطّى بصور ثابتة صراحة — لا دفع ولا التفاف.
     """
     if isinstance(clips_needed, bool) \
-            or not isinstance(clips_needed, (int, float)) \
+            or type(clips_needed) not in (int, float) \
             or not math.isfinite(clips_needed) or clips_needed < 0:
         raise ValueError("عدد المقاطع رقم غير سالب")
     clips_needed = int(clips_needed)

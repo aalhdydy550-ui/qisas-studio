@@ -202,7 +202,7 @@ def _author_of(comment):
 def _text_of(comment):
     if isinstance(comment, str):
         return comment
-    if isinstance(comment, (int, float)):
+    if type(comment) in (int, float):
         return str(comment)
     if isinstance(comment, dict):
         for field in ("text", "message", "body", "comment"):
@@ -393,7 +393,7 @@ def _write_state(path, record):
     os.makedirs(directory, exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh, ensure_ascii=False, indent=2)
+        json.dump(record, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     os.replace(tmp, path)
 

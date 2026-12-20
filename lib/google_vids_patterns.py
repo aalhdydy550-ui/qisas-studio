@@ -33,7 +33,7 @@ import math
 
 
 def _num(value, name, positive=False):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or type(value) not in (int, float) or not math.isfinite(value):
         raise ValueError("%s must be a finite number" % name)
     if positive and value <= 0:
         raise ValueError("%s must be positive" % name)

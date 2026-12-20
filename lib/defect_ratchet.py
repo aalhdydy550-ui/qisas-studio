@@ -52,8 +52,14 @@ BASELINE_DATE = "2026-12-20"
 BASELINE = {
     "except_pass": 144,
     "tmp_files": 53,
-    "isinstance_float": 110,  # خُفض 20 ديسمبر بهجرة token_claim_guard إلى lib/strict.py
-    "json_no_allow_nan": 242,
+    # خُفض 20 ديسمبر من 110: استُبدل فحص النوع الرقمي بـtype()
+    # في كل النطاق؛ الباقي 2 موضعا فحص قيمة قياسية
+    # (str, int, float, bool) في command_schema وstudio.py
+    # يقبلان bool قصدًا كقيمة قياسية لا كرقم.
+    "isinstance_float": 2,
+    # خُفض 20 ديسمبر من 242 إلى صفر بإضافة allow_nan=False
+    # لكل json.dump/dumps في النطاق كله.
+    "json_no_allow_nan": 0,
 }
 
 ZERO_TOLERANCE_CATEGORIES = (

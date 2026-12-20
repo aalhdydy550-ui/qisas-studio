@@ -20,7 +20,7 @@ def _is_bad_number(value):
     """bool أو NaN أو Inf صريحًا (رقمًا أو نصًّا "nan"/"inf")."""
     if isinstance(value, bool):
         return True
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         return not math.isfinite(value)
     if isinstance(value, str):
         try:

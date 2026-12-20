@@ -179,8 +179,7 @@ def validate_ui_spec(spec, catalog=None):
                 and not 2 <= len(props["options"]) <= 4:
             errors.append({"index": i,
                            "error": "choice يحتاج 2-4 خيارات"})
-        if comp == "progress" and isinstance(props.get("percent"),
-                                             (int, float)) \
+        if comp == "progress" and type(props.get("percent")) in (int, float) \
                 and not 0 <= props["percent"] <= 100:
             errors.append({"index": i, "error": "percent خارج 0-100"})
     return {"ok": not errors, "nodes": len(nodes), "errors": errors}
@@ -221,7 +220,7 @@ def trajectory_skill_proposals(trajectories, min_support=3):
         seq = tuple(traj.get("tools") or [])
         if not seq:
             continue
-        key = hashlib.sha256(json.dumps(seq).encode()).hexdigest()[:12]
+        key = hashlib.sha256(json.dumps(seq, allow_nan=False).encode()).hexdigest()[:12]
         g = groups.setdefault(key, {"tools": list(seq), "support": 0,
                                     "evidence": []})
         g["support"] += 1

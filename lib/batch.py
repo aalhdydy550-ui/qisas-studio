@@ -1431,6 +1431,6 @@ def execute_batch(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     out_path = os.path.join(
         runs_dir, "batch-%s.json" % time.strftime("%Y%m%d-%H%M%S"))
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, indent=2)
+        json.dump(result, f, ensure_ascii=False, indent=2, allow_nan=False)
     print("سُجّلت نتائج الدفعة في: %s" % out_path)
     return overall, result

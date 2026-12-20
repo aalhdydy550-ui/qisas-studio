@@ -310,7 +310,7 @@ def _human(result):
         return "نتائج: %d" % result["count"]
     if "json_ld" in result:
         return result["title"] + " — " + result["canonical"]
-    return _json.dumps(result, ensure_ascii=False)
+    return _json.dumps(result, ensure_ascii=False, allow_nan=False)
 
 
 def register(subparsers):

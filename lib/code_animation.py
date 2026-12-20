@@ -159,7 +159,7 @@ _DEFAULT_PROP_ANCHOR = (360.0, 640.0)
 # ---------------------------------------------------------------- أدوات
 
 def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) \
+    return type(value) in (int, float) and not isinstance(value, bool) \
         and math.isfinite(value)
 
 

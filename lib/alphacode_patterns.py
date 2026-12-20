@@ -145,7 +145,7 @@ def _check_category(category):
 # --- إدارة مخرجات الأدوات ----------------------------------------------
 def ingest_tool_output(name, text, max_chars=2000):
     """يلخّص مخرجات أداة: بصمة وعدد أسطر ومقتطف مقصوص، لا الخام كله."""
-    if isinstance(max_chars, bool) or not isinstance(max_chars, (int, float)) or not math.isfinite(max_chars) or max_chars < 0:
+    if isinstance(max_chars, bool) or type(max_chars) not in (int, float) or not math.isfinite(max_chars) or max_chars < 0:
         raise ValueError("max_chars must be finite and non-negative")
     max_chars = int(max_chars)
     raw = text if isinstance(text, str) else ""
@@ -380,7 +380,7 @@ class AuditSession:
         fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(self.state, handle, ensure_ascii=False, indent=1)
+                json.dump(self.state, handle, ensure_ascii=False, indent=1, allow_nan=False)
             os.replace(tmp, path)  # ذرّي: لا حالة نصف مكتوبة
         except BaseException:
             if os.path.exists(tmp):

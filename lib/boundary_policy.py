@@ -213,7 +213,7 @@ def audit_line(verdict, context, secret_length=None):
            "reason": verdict.get("reason")}
     if secret_length is not None:
         row["secret_length"] = int(secret_length)
-    return json.dumps(row, ensure_ascii=False, sort_keys=True)
+    return json.dumps(row, ensure_ascii=False, sort_keys=True, allow_nan=False)
 
 
 def load_rules(path):

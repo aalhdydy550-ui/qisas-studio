@@ -167,8 +167,8 @@ def usage_report(accounts, now=None):
             raise ValueError("كل حساب يحتاج name")
         used, limit = a.get("used"), a.get("limit")
         if isinstance(used, bool) or isinstance(limit, bool) \
-                or not isinstance(used, (int, float)) \
-                or not isinstance(limit, (int, float)) \
+                or type(used) not in (int, float) \
+                or type(limit) not in (int, float) \
                 or not math.isfinite(used) \
                 or not math.isfinite(limit) or limit <= 0:
             raise ValueError("used/limit رقميان وlimit موجب في %s"

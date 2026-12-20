@@ -392,7 +392,7 @@ def to_json(result):
     """سلسل نتيجة ``optimize_content`` إلى JSON عربي (بلا ASCII هارب)."""
     if not isinstance(result, dict):
         raise ValueError("نتيجة المحسِّن يجب أن تكون قاموسًا من optimize_content.")
-    return json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    return json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
 def format_report(result):

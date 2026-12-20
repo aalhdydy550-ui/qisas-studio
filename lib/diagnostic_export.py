@@ -199,7 +199,7 @@ def export_job(job, out_dir, sources=None, max_files=MAX_FILES_DEFAULT,
     # ─── بناء المحتوى المنقح كاملًا في الذاكرة أولًا ───
     planned = {}  # name -> bytes
     job_bytes = json.dumps(
-        redact_for_export(job), ensure_ascii=False, indent=2
+        redact_for_export(job), ensure_ascii=False, indent=2, allow_nan=False
     ).encode("utf-8") + b"\n"
     planned[JOB_FILENAME] = job_bytes
 
@@ -261,6 +261,6 @@ def export_job(job, out_dir, sources=None, max_files=MAX_FILES_DEFAULT,
     manifest_path = os.path.join(out_dir, MANIFEST_FILENAME)
     with open(manifest_path, "wb") as handle:
         handle.write(json.dumps(
-            manifest, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
+            manifest, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8") + b"\n")
     os.chmod(manifest_path, FILE_MODE)
     return manifest

@@ -444,7 +444,7 @@ def build_verdict(hook_score, cuts, silence_ok, density,
     else:
         lines.append("كثافة السرد: غير مقاسة (لا ملفات ASS متاحة).")
     known = [v for v in (fb_views, yt_views)
-             if isinstance(v, (int, float))]
+             if type(v) in (int, float)]
     if known:
         total = sum(known)
         lines.append("المشاهدات الحقيقية: فيسبوك %s — يوتيوب %s"
@@ -1017,5 +1017,5 @@ def save_report(dna, runs_dir):
     ts = time.strftime("%Y%m%d-%H%M%S")
     path = os.path.join(runs_dir, "dna-%s.json" % ts)
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(dna, f, ensure_ascii=False, indent=2)
+        json.dump(dna, f, ensure_ascii=False, indent=2, allow_nan=False)
     return path

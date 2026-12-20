@@ -66,8 +66,7 @@ def _slug(text):
 def learning_loop_plan(title, tool_calls=0, outcome="success",
                        correction=False, steps=None):
     """مهمة معقدة (5+ نداءات) أو تصحيح → مسودة مهارة للمراجعة."""
-    if isinstance(tool_calls, bool) or not isinstance(
-            tool_calls, (int, float)) or not math.isfinite(tool_calls):
+    if isinstance(tool_calls, bool) or type(tool_calls) not in (int, float) or not math.isfinite(tool_calls):
         calls = 0
     else:
         calls = int(tool_calls)
@@ -131,7 +130,7 @@ class SessionIndex:
         return {"added": True, "fts5": self.fts5}
 
     def search(self, query, limit=5):
-        if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit):
+        if isinstance(limit, bool) or type(limit) not in (int, float) or not math.isfinite(limit):
             limit = 5
         limit = max(1, min(50, int(limit)))
         q = " ".join(re.findall(r"\w+", str(query or ""), re.UNICODE))
@@ -161,7 +160,7 @@ def skill_curator(skills):
         if not isinstance(s, dict):
             continue
         days = s.get("unused_days")
-        days = days if isinstance(days, (int, float)) \
+        days = days if type(days) in (int, float) \
             and not isinstance(days, bool) \
             and math.isfinite(days) and days >= 0 else 0
         protected = any(s.get(k) is True for k in ("pinned", "cron_linked", "hub_installed"))

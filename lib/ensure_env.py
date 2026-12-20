@@ -835,7 +835,7 @@ def main(argv=None):
     if cmd == "check":
         statuses = check_all(root)
         if opts["json"]:
-            print(json.dumps(statuses, ensure_ascii=False, indent=2))
+            print(json.dumps(statuses, ensure_ascii=False, indent=2, allow_nan=False))
         else:
             for line in format_status(statuses):
                 print(line)

@@ -84,7 +84,7 @@ def build_first_last_frame_spec(first_prompt, last_prompt,
     duration_seconds, aspect_ratio, size, transition}.
     """
     if isinstance(duration_seconds, bool) \
-            or not isinstance(duration_seconds, (int, float)) \
+            or type(duration_seconds) not in (int, float) \
             or duration_seconds != FIRST_FRAME_SECONDS:
         raise FirstFrameError(
             "انتقال الإطار الأول/الأخير 8 ثوانٍ بالضبط "

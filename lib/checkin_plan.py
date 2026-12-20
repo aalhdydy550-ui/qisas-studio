@@ -56,7 +56,7 @@ def _parse_deadline(value):
         return None
     if isinstance(value, bool):
         raise CheckinError("موعد نهائي غير صالح: %r" % (value,))
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         return float(value)
     if isinstance(value, str):
         text = value.strip()
@@ -85,8 +85,7 @@ def _validate_item(item, index):
     raw_urgency = _pick(item, "urgency")
     if raw_urgency is None:
         urgency = 0
-    elif isinstance(raw_urgency, bool) or not isinstance(
-            raw_urgency, (int, float)) or int(raw_urgency) != raw_urgency:
+    elif isinstance(raw_urgency, bool) or type(raw_urgency) not in (int, float) or int(raw_urgency) != raw_urgency:
         raise CheckinError(
             "إلحاح «%s» ليس عددًا صحيحًا 0–3" % title)
     else:

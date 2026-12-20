@@ -185,7 +185,7 @@ class ControlFixture:
         }
         path = os.path.join(self.data_dir, "fake-engine.json")
         with open(path, "w", encoding="utf-8") as handle:
-            json.dump(recipe, handle, ensure_ascii=False, indent=2)
+            json.dump(recipe, handle, ensure_ascii=False, indent=2, allow_nan=False)
         return path
 
     def target(self, label=None):

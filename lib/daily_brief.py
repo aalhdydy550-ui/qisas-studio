@@ -233,7 +233,7 @@ def save_state(runs_dir, state):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(state, fh, ensure_ascii=False, indent=2)
+        json.dump(state, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)

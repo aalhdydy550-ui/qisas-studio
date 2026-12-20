@@ -225,7 +225,7 @@ def _atomic_write_json(path, payload):
         pass
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
+        json.dump(payload, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     try:
         os.chmod(tmp, 0o600)
@@ -252,7 +252,7 @@ def _settings_fingerprint(config):
     raw = json.dumps({"level": config.get("level"),
                       "custom": config.get("custom", {}),
                       "settings_version": config.get("settings_version", 1)},
-                     ensure_ascii=False, sort_keys=True)
+                     ensure_ascii=False, sort_keys=True, allow_nan=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -689,7 +689,7 @@ class ApprovalGate:
             os.makedirs(self.runs_directory, exist_ok=True)
             path = os.path.join(self.runs_directory, DECISIONS_FILENAME)
             with open(path, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+                fh.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
         except OSError:
             pass  # فشل السجل لا يسقط القرار نفسه
 

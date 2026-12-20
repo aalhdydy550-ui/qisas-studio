@@ -35,7 +35,7 @@ class GoalError(ValueError):
 
 
 def _num(value, what):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or type(value) not in (int, float):
         raise GoalError("%s رقم: %r" % (what, value))
     return float(value)
 
@@ -106,7 +106,7 @@ class GoalLoop:
         os.makedirs(parent, exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self.data, fh, ensure_ascii=False, indent=1)
+            json.dump(self.data, fh, ensure_ascii=False, indent=1, allow_nan=False)
         os.replace(tmp, self.path)
 
     def _fingerprint(self):
@@ -116,7 +116,7 @@ class GoalLoop:
              "max_attempts": self.data["max_attempts"],
              "plateau": self.data["plateau"],
              "deadline": self.data["deadline"]},
-            ensure_ascii=False, sort_keys=True)
+            ensure_ascii=False, sort_keys=True, allow_nan=False)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
     # -- Plan ----------------------------------------------------

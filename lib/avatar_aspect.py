@@ -197,7 +197,7 @@ def _even_floor(n):
 
 def _validate_focus(focus_x):
     """تحقق من نقطة التركيز: عدد بين 0 و1."""
-    if isinstance(focus_x, bool) or not isinstance(focus_x, (int, float)):
+    if isinstance(focus_x, bool) or type(focus_x) not in (int, float):
         raise ReframeError(
             "نقطة التركيز يجب أن تكون عددًا بين 0 و1 (القيمة: %s)"
             % (focus_x,))

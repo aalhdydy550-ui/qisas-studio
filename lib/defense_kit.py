@@ -157,7 +157,7 @@ def _human(result):
                      % (result["tool"],
                         "؛ ".join(result["blockers"]),
                         result["fallback"]))
-    return _json.dumps(result, ensure_ascii=False)
+    return _json.dumps(result, ensure_ascii=False, allow_nan=False)
 
 
 def register(subparsers):

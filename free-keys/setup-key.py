@@ -21,7 +21,6 @@
 
 import argparse
 import getpass
-import json
 import os
 import sys
 import urllib.error

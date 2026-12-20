@@ -885,7 +885,7 @@ def rate_clip(metrics_path, manual=None):
     score, detail = _score_pacing_point(pacing)
     _add("الإيقاع", "craft", score, detail)
     char_score = manual.get("character_consistency")
-    if isinstance(char_score, (int, float)) \
+    if type(char_score) in (int, float) \
             and not isinstance(char_score, bool) \
             and 0 <= char_score <= 10:
         _add("ثبات الشخصيات", "craft", int(char_score),
@@ -961,7 +961,7 @@ def format_rater_report(result):
 
 def to_json(result):
     """JSON خالص (للعقد الموحد — `--json` في الأمر)."""
-    return json.dumps(result, ensure_ascii=False, indent=2)
+    return json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
 
 
 __all__ = [

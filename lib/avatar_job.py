@@ -205,7 +205,7 @@ def save_job(job, path):
     """اكتب وظيفة (مُتحقق منها) JSON؛ ارجع المسار."""
     job = validate_job(job)
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump(job, fh, ensure_ascii=False, indent=2)
+        json.dump(job, fh, ensure_ascii=False, indent=2, allow_nan=False)
     return path
 
 

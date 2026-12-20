@@ -142,7 +142,7 @@ def fingerprint(video_path, ass_path=None, options=None):
 
 def cache_key(fp):
     """مفتاح ملف الكاش من بصمة: sha256 لصيغتها القانونية."""
-    raw = json.dumps(fp, sort_keys=True, ensure_ascii=False)
+    raw = json.dumps(fp, sort_keys=True, ensure_ascii=False, allow_nan=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -216,7 +216,7 @@ def put(fp, result, explicit_dir=None, environ=None):
         fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(entry, f, ensure_ascii=False)
+                json.dump(entry, f, ensure_ascii=False, allow_nan=False)
             os.replace(tmp, _entry_path(fp, explicit_dir, environ))
         except BaseException:
             try:

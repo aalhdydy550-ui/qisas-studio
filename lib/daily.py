@@ -57,6 +57,7 @@ import time
 from lib import idempotency as idempotency_lib
 from lib import publish
 from lib import scene_plan as scene_plan_lib
+from lib import wiring_guard as wiring_guard_lib
 
 
 def next_step_text(state):
@@ -446,8 +447,7 @@ def daily_ai_pieces(cfg, story, slot, moral="", question="",
         # مقارنة الحد، والنصية/الغائبة كانتا تمرّان بلا فحص
         # جودة أصلًا — كلها الآن مرفوضة عند حد موجب.
         score_value = (float(raw_score)
-                       if isinstance(raw_score, (int, float))
-                       and not isinstance(raw_score, bool)
+                       if type(raw_score) in (int, float)
                        and math.isfinite(raw_score) else None)
         clean = (_clean_ai_hook(outcome.get("text"))
                  if task == "hook"
@@ -828,7 +828,7 @@ def format_plan(plan):
     if plan["yt_payload"]:
         lines.append("-- حمولة يوتيوب --")
         lines.append(json.dumps(plan["yt_payload"], ensure_ascii=False,
-                                indent=2))
+                                indent=2, allow_nan=False))
         lines.append("")
     if plan["path"] == "veo" and not plan["video_ready"]:
         lines.append("تنبيه: مسار Veo — أنتج المشاهد في Google Flow "
@@ -903,7 +903,8 @@ def _save_daily_result(result, runs_dir, slot, story_number):
             prefix=".daily-", suffix=".json", dir=runs_dir)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(result, f, ensure_ascii=False, indent=2)
+                json.dump(result, f, ensure_ascii=False, indent=2,
+                          allow_nan=False)
             os.replace(tmp, out_path)
         except BaseException:
             try:
@@ -940,6 +941,18 @@ def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             ((plan or {}).get("story") or {}).get("number")
             or "unknown")
         raise
+    # عقد شكل قيم steps (حادثة SFX): انتهاك الشكل يُسجَّل في
+    # النتيجة خارج steps ويُطبع تحذيرًا قبل الحفظ، ولا يوقف
+    # النشر أبدًا — حتى فشل المدقق نفسه تحذير مسجّل لا حجب.
+    try:
+        _violations = wiring_guard_lib.validate_steps_shape(
+            result.get("steps"))
+    except Exception as e:
+        _violations = ["تعذّر فحص شكل steps: %s" % e]
+    if _violations:
+        result["steps_shape_violations"] = _violations
+        for _violation in _violations:
+            print("⚠️ شكل steps مخالف للمخطط: %s" % _violation)
     result["exit_code"] = rc
     saved = _save_daily_result(
         result, runs_dir, plan.get("slot") or "unknown",
@@ -1430,6 +1443,53 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s" % result["steps"]
           ["token_claim_guard"]["detail_ar"])
+    # فحص يومي وإصلاح آمن (2026-12-20): أنماط Renovate/
+    # Dependabot/Semgrep/Ruff من الصفر — فحص مجدول مجمّع،
+    # ميكانيكي آمن تلقائيًا، عيب كود مسودة بCI أخضر،
+    # ومحجوب لقراره. بلا بوت خارجي وبلا دمج تلقائي،
+    # وفشله لا يعطّل النشر.
+    try:
+        from lib import daily_health as _dh
+        result["steps"]["daily_health"] = (
+            _dh.plan_daily_health(cfg=cfg))
+    except Exception as e:
+        result["steps"]["daily_health"] = {
+            "paid": False, "network": False,
+            "reason": "daily_health_error",
+            "detail_ar": "تعذّر الفحص اليومي (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s" % result["steps"]["daily_health"]["detail_ar"])
+    # جسر مشاريع صناعة الفيديو (2026-12-20): سجل شامل
+    # بكل فئات المشاريع، كل مشروع بمسار مشروع ومستهلك
+    # فعلي، واختيار أساسي/احتياطي لكل احتياج يومي —
+    # بلا كوكيز وبلا مدفوع بلا موافقة، وفشله لا يعطّل
+    # النشر.
+    try:
+        from lib import video_projects_bridge as _vpb
+        result["steps"]["video_projects_bridge"] = (
+            _vpb.plan_video_projects_bridge(cfg=cfg))
+    except Exception as e:
+        result["steps"]["video_projects_bridge"] = {
+            "paid": False, "network": False,
+            "reason": "video_projects_bridge_error",
+            "detail_ar": "تعذّر جسر مشاريع الفيديو (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["video_projects_bridge"]["detail_ar"])
+    # ربط Gemini بـMuse (2026-12-20): موصّل رسمي بمفتاح
+    # خزنة أصلًا، 7 قدرات بموجّه وبوابة مبلغ — بلا لصق
+    # مفتاح وبلا أكواد إحالة، وفشله لا يعطّل النشر.
+    try:
+        from lib import gemini_bridge_patterns as _gb
+        result["steps"]["gemini_bridge"] = (
+            _gb.plan_gemini_bridge(cfg=cfg))
+    except Exception as e:
+        result["steps"]["gemini_bridge"] = {
+            "paid": False, "network": False,
+            "reason": "gemini_bridge_error",
+            "detail_ar": "تعذّر ربط Gemini (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s" % result["steps"]["gemini_bridge"]["detail_ar"])
     # أنماط النمو في الفيديو اليومي (2026-12-17): قاموس
     # نطق على نص السرد، وسم قمع كتب/مدونة، سجل أنواع
     # جمل الافتتاح لربط الاحتفاظ لاحقًا، وبنك أسئلة فارغ

@@ -123,7 +123,7 @@ def _positive_int(value, what):
         number = int(value)
     except (TypeError, ValueError):
         raise GrowthKitError("%s عدد صحيح ≥1" % what)
-    if number < 1 or number != value and isinstance(value, float):
+    if number < 1 or number != value and type(value) is float:
         raise GrowthKitError("%s عدد صحيح ≥1" % what)
     return number
 
@@ -220,7 +220,7 @@ def make_thumb_variants(video, title, out_dir, count=3,
     manifest = os.path.join(os.path.expanduser(out_dir),
                             "thumb-ab.json")
     with open(manifest, "w", encoding="utf-8") as f:
-        json.dump(record, f, ensure_ascii=False, indent=2)
+        json.dump(record, f, ensure_ascii=False, indent=2, allow_nan=False)
     record["manifest"] = manifest
     _append_jsonl(log_path or DEFAULT_THUMB_LOG,
                   {"event": "created", **record})
@@ -268,7 +268,7 @@ def _append_jsonl(path, entry):
     path = os.path.expanduser(path)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        f.write(json.dumps(entry, ensure_ascii=False, allow_nan=False) + "\n")
 
 
 def series_add(series, part, platform, url=None, status="published",
@@ -509,7 +509,7 @@ def pronounce_add(word, say, path=None):
     data[word] = say
     os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
     with open(target, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+        json.dump(data, f, ensure_ascii=False, indent=2, allow_nan=False)
     return {"word": word, "say": say, "dictionary_size":
             len(load_pronunciation(target)), "path": target}
 
