@@ -354,7 +354,7 @@ def cmd_version(as_json=False):
     state = version_info.read_sync_state(SYNC_LOG_PATH)
     if as_json:
         print(json.dumps(version_info.version_dict(VERSION, state),
-                         ensure_ascii=False))
+                         ensure_ascii=False, allow_nan=False))
         return 0
     print(version_info.format_version(VERSION, state))
     return 0
@@ -444,7 +444,7 @@ def load_config():
     # المتغير يُستخدم config.yaml بجانب studio.py كما قبل.
     # (عيب CI #363: سلوك يعتمد على config.yaml الخاص بالمالك
     # لا يمكن اختباره في نسخة جديدة بلا هذا التجاوز.)
-    cfg = json.loads(json.dumps(DEFAULTS))  # نسخة عميقة
+    cfg = json.loads(json.dumps(DEFAULTS, allow_nan=False))  # نسخة عميقة
     here = os.path.dirname(os.path.abspath(__file__))
     override = os.environ.get("STUDIO_CONFIG")
     if override:
@@ -475,7 +475,7 @@ def load_config():
         if not isinstance(cfg.get(section), dict):
             print("تحذير: قسم %s في الإعداد بنوع خاطئ — يُستخدم الافتراضي"
                   % section, file=sys.stderr)
-            cfg[section] = json.loads(json.dumps(default))
+            cfg[section] = json.loads(json.dumps(default, allow_nan=False))
     return cfg
 
 
@@ -564,7 +564,7 @@ def new_run(runs_dir, story):
 def write_log(run_dir, log):
     with open(os.path.join(run_dir, "run-log.json"), "w",
               encoding="utf-8") as f:
-        json.dump(log, f, ensure_ascii=False, indent=2)
+        json.dump(log, f, ensure_ascii=False, indent=2, allow_nan=False)
 
 
 # ---------------------------------------------------------------- status
@@ -688,7 +688,7 @@ def cmd_status(cfg, lang="ar", as_json=False):
         print(json.dumps({"ok": ok, "verdict": verdict,
                           "missing": missing, "warnings": warnings,
                           "lines": lines},
-                         ensure_ascii=False))
+                         ensure_ascii=False, allow_nan=False))
     else:
         print(verdict)
         for ln in lines:
@@ -1349,7 +1349,7 @@ def cmd_script(cfg, story, allow_fallback, run_dir=None, lang="ar"):
     if run_dir:
         with open(os.path.join(run_dir, "script-ai.json"), "w",
                   encoding="utf-8") as f:
-            json.dump(result, f, ensure_ascii=False, indent=2)
+            json.dump(result, f, ensure_ascii=False, indent=2, allow_nan=False)
     return result, result
 
 
@@ -1692,7 +1692,7 @@ def cmd_assemble_headless(cfg, run_dir, title, out_path,
     project = headless_stage.build_project(manifest, title, assets_dir,
                                            cfg["video"])
     with open(project_path, "w", encoding="utf-8") as f:
-        json.dump(project, f, ensure_ascii=False, indent=2)
+        json.dump(project, f, ensure_ascii=False, indent=2, allow_nan=False)
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
     result = headless_stage.render_project(editor_path, project_path,
@@ -1814,7 +1814,7 @@ def cmd_assemble_openreel(cfg, run_dir, title, out_path,
     project = openreel_lib.build_project(manifest, title, assets_dir,
                                          cfg["video"])
     with open(project_path, "w", encoding="utf-8") as f:
-        json.dump(project, f, ensure_ascii=False, indent=2)
+        json.dump(project, f, ensure_ascii=False, indent=2, allow_nan=False)
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
     result = openreel_lib.render_project(render_path, project_path,
@@ -2185,7 +2185,7 @@ def cmd_run(cfg, story, project, out_path, allow_fallback, dry_run=False,
                                 run_dir, "script-ai.json"),
                                 "w", encoding="utf-8") as _sf:
                             json.dump(result, _sf, ensure_ascii=False,
-                                      indent=2)
+                                      indent=2, allow_nan=False)
                         print("استُخدم السيناريو المخزّن (ذاكرة المراحل)")
                     except Exception:
                         _cached_path = None
@@ -2656,7 +2656,7 @@ def cmd_quick(cfg, title, lang="ar", voice=None, out_path=None,
                              "captions_ass": ass_path})
         with open(os.path.join(run_dir, "quick-story.json"), "w",
                   encoding="utf-8") as f:
-            json.dump(story_record, f, ensure_ascii=False, indent=2)
+            json.dump(story_record, f, ensure_ascii=False, indent=2, allow_nan=False)
         log["status"] = "done"
         log["output"] = video
         log["duration"] = result["duration"]
@@ -2915,7 +2915,7 @@ def cmd_avatar_job(cfg, args):
         print(json.dumps(
             avatar_job_lib.job_template(
                 scene_type=args.scene_type or "narration"),
-            ensure_ascii=False, indent=2))
+            ensure_ascii=False, indent=2, allow_nan=False))
         return 0
     if args.validate:
         try:
@@ -3541,8 +3541,8 @@ def cmd_caption_edit(args, out):
                         or not isinstance(p.get("text"), str)
                         or isinstance(p.get("start"), bool)
                         or isinstance(p.get("end"), bool)
-                        or not isinstance(p.get("start"), (int, float))
-                        or not isinstance(p.get("end"), (int, float))):
+                        or type(p.get("start")) not in (int, float)
+                        or type(p.get("end")) not in (int, float)):
                     raise _ce.CaptionEditError(
                         "العبارة %d مشوّهة: يلزم text نصي وstart/end "
                         "رقميان" % i)
@@ -3597,7 +3597,7 @@ def cmd_caption_edit(args, out):
                 payload = _ce.phrases_to_srt(result)
             else:
                 payload = _json.dumps(result, ensure_ascii=False,
-                                      indent=2) + "\n"
+                                      indent=2, allow_nan=False) + "\n"
             with open(args.out, "w", encoding="utf-8") as fh:
                 fh.write(payload)
             report["written"] = args.out
@@ -4361,7 +4361,7 @@ def _tool_result_text(result):
         for key in ("status", "state", "job_id", "id"):
             if result.get(key) is not None:
                 return "%s=%s" % (key, result[key])
-        return json.dumps(result, ensure_ascii=False)
+        return json.dumps(result, ensure_ascii=False, allow_nan=False)
     if result is None:
         return "لا نتيجة"
     return str(result)
@@ -4482,7 +4482,7 @@ def cmd_rank_ideas(ideas_file=None, ideas=None, out=None):
     lines = ["الأفكار مرتبة (الأفضل أولًا):"]
     for i, idea in enumerate(_json_safe(ranked), 1):
         text = (idea if isinstance(idea, str)
-                else json.dumps(idea, ensure_ascii=False))
+                else json.dumps(idea, ensure_ascii=False, allow_nan=False))
         lines.append("%d) %s" % (i, text))
     doc = {"ok": True, "tool": "rank-ideas",
            "result": _json_safe(ranked)}
@@ -4800,7 +4800,7 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                 yt_title, yt_desc, tags, privacy, schedule,
                 thumbnail=thumb)
             print(i18n_lib.t("publish_yt_payload", lang))
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
         if "tiktok" in platforms:
             try:
                 res = social_lib.dry_run_summary(
@@ -4812,7 +4812,7 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                     code=1)
             print(i18n_lib.t("publish_tiktok_header", lang))
             print("   " + res["summary"])
-            print(json.dumps(res["payload"], ensure_ascii=False, indent=2))
+            print(json.dumps(res["payload"], ensure_ascii=False, indent=2, allow_nan=False))
             print(i18n_lib.t("publish_tiktok_unverified", lang))
         if "instagram" in platforms:
             ig_user_id = (cfg.get("publish") or {}).get(
@@ -4828,7 +4828,7 @@ def cmd_publish(cfg, video, title, caption, thumbnail=None,
                     code=1)
             print(i18n_lib.t("publish_ig_header", lang))
             print("   " + res["summary"])
-            print(json.dumps(res["payload"], ensure_ascii=False, indent=2))
+            print(json.dumps(res["payload"], ensure_ascii=False, indent=2, allow_nan=False))
             print(i18n_lib.t("publish_ig_unverified", lang))
         return _emit_ok(out, {"dry_run": True, "video": video,
                               "platforms": list(platforms),
@@ -5836,7 +5836,7 @@ def cmd_long_video(cfg, args, lang="ar"):
                     track["src"] = music
         project_path = os.path.join(run_dir, "long-project.json")
         with open(project_path, "w", encoding="utf-8") as f:
-            json.dump(project, f, ensure_ascii=False, indent=2)
+            json.dump(project, f, ensure_ascii=False, indent=2, allow_nan=False)
         out_path = expand(args.out)
         os.makedirs(os.path.dirname(os.path.abspath(out_path)),
                     exist_ok=True)
@@ -6074,7 +6074,7 @@ def cmd_run_queue(cfg, limit=None, continue_on_error=False, dry_run=False,
                       "للمتابعة بعد الفشل")
                 break
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, ensure_ascii=False, indent=2)
+        json.dump(results, f, ensure_ascii=False, indent=2, allow_nan=False)
     print("سُجّلت نتائج الدفعة في: %s" % out_path)
     # خلاصة بتاريخ اليوم تُلحق بملف الطابور (سجل زمني مثل باقي أقسامه)
     try:
@@ -6355,7 +6355,7 @@ def cmd_analyze(cfg, page_id=None, channel_id=None, dna=False,
                    "facebook": fb, "facebook_note": fb_note,
                    "youtube": yt, "youtube_note": yt_note,
                    "suggestions": _suggestions},
-                  f, ensure_ascii=False, indent=2)
+                  f, ensure_ascii=False, indent=2, allow_nan=False)
     _bar.done()
     print("حُفظ التحليل في: %s" % out_path)
     print("حُفظت اللقطة الخام في: %s" % _snapshot_path)
@@ -6379,7 +6379,7 @@ def cmd_analyze_ref(cfg, url, model="small"):
     vid = result["video"].get("id") or "unknown"
     out_path = os.path.join(runs_dir, "ref-%s.json" % vid)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, indent=2)
+        json.dump(result, f, ensure_ascii=False, indent=2, allow_nan=False)
     v = result["video"]
     print("الفيديو: %s" % v.get("title"))
     print("المدة: %s ثانية — المشاهدات: %s — الناشر: %s"
@@ -6469,7 +6469,7 @@ def cmd_analyze_snapshot(cfg):
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump({"seed": data.get("seed"),
                    "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-                   "results": results}, f, ensure_ascii=False, indent=2)
+                   "results": results}, f, ensure_ascii=False, indent=2, allow_nan=False)
     print("حُفظت اللقطة في: %s" % out_path)
     return 1 if any_change else 0
 
@@ -6536,7 +6536,7 @@ def cmd_ab_eval_set(cfg, variants=3, cost_per_video=0):
                    "created": time.strftime("%Y-%m-%d %H:%M:%S"),
                    "llm_model": _eval_llm.get("model"),
                    "llm_via": _eval_llm.get("via"),
-                   "results": results}, f, ensure_ascii=False, indent=2)
+                   "results": results}, f, ensure_ascii=False, indent=2, allow_nan=False)
     print("سُجّل في: %s" % out_path)
     if _eval_llm.get("model"):
         print("النموذج المستخدم: %s (عبر %s)"
@@ -8063,7 +8063,7 @@ def cmd_expand_motion_prompts(cfg, prompts_path, out_path,
     try:
         os.makedirs(parent, exist_ok=True)
         with open(out_file, "w", encoding="utf-8") as f:
-            json.dump(out_items, f, ensure_ascii=False, indent=2)
+            json.dump(out_items, f, ensure_ascii=False, indent=2, allow_nan=False)
     except OSError as e:
         print("تعذّرت كتابة الناتج في %s: %s" % (out_file, e))
         return 1
@@ -8100,7 +8100,7 @@ def _read_growth_text_file(path, what):
 
 def _print_json(payload):
     """اطبع حمولة JSON خالصة (سطر واحد) — بلا أي نص قبلها."""
-    print(json.dumps(payload, ensure_ascii=False))
+    print(json.dumps(payload, ensure_ascii=False, allow_nan=False))
 
 
 def cmd_seo_check(cfg, title, description, tags, story_file=None,
@@ -8664,7 +8664,7 @@ def _write_mapping_json(mapping, path, what):
     """اكتب mapping في ملف JSON؛ True عند النجاح."""
     try:
         with open(expand(path), "w", encoding="utf-8") as f:
-            json.dump(mapping, f, ensure_ascii=False, indent=2)
+            json.dump(mapping, f, ensure_ascii=False, indent=2, allow_nan=False)
             f.write("\n")
     except OSError as e:
         print("تعذّرت كتابة %s %s: %s" % (what, expand(path), e))
@@ -9317,7 +9317,7 @@ def _json_capture(out):
                 {"ok": False,
                  "error": "internal: missing result document",
                  "hint": "أبلغ عن هذا الخطأ مع اسم الأمر",
-                 "exitCode": 1}, ensure_ascii=False)
+                 "exitCode": 1}, ensure_ascii=False, allow_nan=False)
         print(doc)
 
 
@@ -9416,7 +9416,7 @@ def _save_team_state(cfg, state):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(state, fh, ensure_ascii=False, indent=2)
+        json.dump(state, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     try:
         os.chmod(tmp, 0o600)
@@ -9453,7 +9453,7 @@ def _save_usage_caps(updates):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(raw, fh, ensure_ascii=False, indent=2)
+        json.dump(raw, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     try:
         os.chmod(tmp, 0o600)
@@ -10120,7 +10120,7 @@ def cmd_read_log(cfg, args, out):
         code = 7 if ("غير موجود" in message or "لا يوجد" in message) \
             else 1
         return out.error(message, code=code)
-    lines = [json.dumps(e, ensure_ascii=False) for e in entries]
+    lines = [json.dumps(e, ensure_ascii=False, allow_nan=False) for e in entries]
     out.result({"path": path, "entries": entries,
                 "count": len(entries)},
                human_lines=lines or ["السجل فارغ"])
@@ -10140,7 +10140,7 @@ def cmd_search_log(cfg, args, out):
         code = 7 if ("غير موجود" in message or "لا يوجد" in message) \
             else 1
         return out.error(message, code=code)
-    lines = [json.dumps(e, ensure_ascii=False) for e in matches]
+    lines = [json.dumps(e, ensure_ascii=False, allow_nan=False) for e in matches]
     out.result({"path": path, "query": args.query, "matches": matches,
                 "count": len(matches)},
                human_lines=lines or ["لا مطابقات"])
@@ -10274,7 +10274,7 @@ def cmd_events(cfg, args, out):
     events = _log_reader.read_job_events(runs_dir, args.job_id,
                                          limit=args.limit)
     resumed = _log_reader.events_resumed(events)
-    lines = [json.dumps(e, ensure_ascii=False) for e in events]
+    lines = [json.dumps(e, ensure_ascii=False, allow_nan=False) for e in events]
     out.result({"job_id": args.job_id, "events": events,
                 "count": len(events), "resumed": resumed},
                human_lines=lines or ["لا أحداث لهذه المهمة"])
@@ -10542,7 +10542,7 @@ def cmd_webhook(cfg, args, out):
             print(json.dumps(
                 {"ok": True, "token": token, "token_path": path,
                  "note": "يُعرض مرة واحدة — احفظه الآن"},
-                ensure_ascii=False))
+                ensure_ascii=False, allow_nan=False))
         else:
             print("رمز webhook (يُعرض مرة واحدة — احفظه الآن):")
             print(token)
@@ -11292,7 +11292,7 @@ def cmd_studio_ai(args, out):
                     continue
                 when = (item.get("ts") or item.get("time")
                         or item.get("date") or "")
-                if isinstance(when, (int, float)) and when > 1e9:
+                if type(when) in (int, float) and when > 1e9:
                     when = time.strftime(
                         "%Y-%m-%d %H:%M", time.localtime(when))
                 what = (item.get("why_ar")
@@ -11932,7 +11932,7 @@ def cmd_board(args, out):
     except _tb.BoardError as e:
         return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
-        result, ensure_ascii=False))
+        result, ensure_ascii=False, allow_nan=False))
 
 
 def cmd_run_policy(args, out):
@@ -11984,7 +11984,7 @@ def cmd_run_policy(args, out):
     except (ValueError, OSError) as e:
         return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
-        result, ensure_ascii=False))
+        result, ensure_ascii=False, allow_nan=False))
 
 
 def cmd_mcp_kit(args, out, parser=None):
@@ -12027,7 +12027,7 @@ def cmd_mcp_kit(args, out, parser=None):
     except (_mp.MCPError, ValueError, OSError, TypeError) as e:
         return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
-        result, ensure_ascii=False))
+        result, ensure_ascii=False, allow_nan=False))
 
 
 def cmd_agent_ui(args, out):
@@ -12116,7 +12116,7 @@ def cmd_agent_ui(args, out):
             TypeError) as e:
         return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
-        result, ensure_ascii=False))
+        result, ensure_ascii=False, allow_nan=False))
 
 
 def cmd_flow_graph(args, out):
@@ -12149,7 +12149,7 @@ def cmd_flow_graph(args, out):
     except (ValueError, OSError) as e:
         return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
-        result, ensure_ascii=False))
+        result, ensure_ascii=False, allow_nan=False))
 
 
 def cmd_governance(args, out):
@@ -12216,7 +12216,7 @@ def cmd_governance(args, out):
     except (ValueError, OSError) as e:
         return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
-        result, ensure_ascii=False))
+        result, ensure_ascii=False, allow_nan=False))
 
 
 def cmd_boundary(args, out):
@@ -12248,7 +12248,7 @@ def cmd_boundary(args, out):
     except (ValueError, OSError) as e:
         return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
-        result, ensure_ascii=False))
+        result, ensure_ascii=False, allow_nan=False))
 
 
 def cmd_routine_guard(args, out):
@@ -12270,7 +12270,7 @@ def cmd_routine_guard(args, out):
     except (ValueError, OSError) as e:
         return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
-        result, ensure_ascii=False))
+        result, ensure_ascii=False, allow_nan=False))
 
 
 def _parse_now_arg(text):
@@ -12657,7 +12657,7 @@ def cmd_teach(args, out):
     except (ValueError, OSError) as e:
         return _emit_err(out, _friendly_error(e), code=2)
     return _emit_ok(out, result, human=json.dumps(
-        result, ensure_ascii=False))
+        result, ensure_ascii=False, allow_nan=False))
 
 
 def cmd_settings(cfg, args, out):
@@ -12803,7 +12803,7 @@ def cmd_context_store(args, out):
         elif args.ctx_cmd == "resume":
             result = _cs.resume(args.session, db_path=args.db)
             human = json.dumps(result["state"],
-                               ensure_ascii=False)
+                               ensure_ascii=False, allow_nan=False)
         elif args.ctx_cmd == "stats":
             result = _cs.stats(db_path=args.db)
             human = ("المصادر %d، القطع %d، الخام %d بايت، "
@@ -12851,7 +12851,7 @@ def cmd_puppet(args, out):
     qa = result["qa"]
     with open(os.path.join(out_dir, "qa.json"), "w",
               encoding="utf-8") as fh:
-        json.dump(qa, fh, ensure_ascii=False, indent=1, default=str)
+        json.dump(qa, fh, ensure_ascii=False, indent=1, default=str, allow_nan=False)
     doc = {"out_dir": out_dir, "frame_count": result["frame_count"],
            "fps": result["fps"], "size": list(result["size"]),
            "qa": qa}
@@ -12923,13 +12923,13 @@ def cmd_stage_gate(args, out):
         os.makedirs(os.path.dirname(state_path) or ".",
                     exist_ok=True)
         with open(state_path, "w", encoding="utf-8") as fh:
-            json.dump(gate.to_dict(), fh, ensure_ascii=False)
+            json.dump(gate.to_dict(), fh, ensure_ascii=False, allow_nan=False)
         return _emit_err(out, str(e),
                          hint="stage-gate status لعرض الحالة",
                          code=1)
     os.makedirs(os.path.dirname(state_path) or ".", exist_ok=True)
     with open(state_path, "w", encoding="utf-8") as fh:
-        json.dump(gate.to_dict(), fh, ensure_ascii=False)
+        json.dump(gate.to_dict(), fh, ensure_ascii=False, allow_nan=False)
     report = gate.report()
     return _emit_ok(out, report,
                     human="الحالة الآن: %s" % report["state"])
