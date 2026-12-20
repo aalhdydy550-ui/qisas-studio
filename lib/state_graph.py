@@ -181,7 +181,7 @@ class CheckpointStore:
     def append(self, thread, record):
         os.makedirs(self.root, exist_ok=True)
         with open(self._path(thread), "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+            fh.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
 
     def history(self, thread):
         path = self._path(thread)

@@ -245,7 +245,7 @@ def main(argv=None):
     action = args.action or "catalog"
     try:
         if action == "catalog":
-            print(json.dumps(catalog(), ensure_ascii=False, indent=2)
+            print(json.dumps(catalog(), ensure_ascii=False, indent=2, allow_nan=False)
                   if getattr(args, "json", False)
                   else format_catalog())
             return 0
@@ -257,7 +257,7 @@ def main(argv=None):
     except ValueError as exc:
         print("خطأ: %s" % exc, file=sys.stderr)
         return 2
-    print(json.dumps(report, ensure_ascii=False, indent=2)
+    print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
           if args.json else format_report(report))
     return 0 if report["fits_free_pool"] else 1
 

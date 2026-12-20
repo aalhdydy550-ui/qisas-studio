@@ -286,7 +286,7 @@ def write_long_bundle(bundle_dir, video_a, video_b, title, caption,
             for s in merged["sources"]],
     }
     with open(long_path, "w", encoding="utf-8") as f:
-        json.dump(long_info, f, ensure_ascii=False, indent=2)
+        json.dump(long_info, f, ensure_ascii=False, indent=2, allow_nan=False)
     result["long_path"] = long_path
     result["video_info"] = merged
     result["sources"] = merged["sources"]

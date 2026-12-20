@@ -229,7 +229,7 @@ def _human(result):
         return ("الحواف نظيفة" if result["clean"]
                 else "%d حافة معلّمة تحتاج سماعًا"
                      % len(result["flagged"]))
-    return json.dumps(result, ensure_ascii=False)
+    return json.dumps(result, ensure_ascii=False, allow_nan=False)
 
 
 def register(subparsers):

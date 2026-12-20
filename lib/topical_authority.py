@@ -350,7 +350,7 @@ def to_json(result):
     if not isinstance(result, dict):
         raise ValueError("نتيجة السلطة الموضوعية يجب أن تكون قاموسًا "
                          "من topical_authority.")
-    return json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    return json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
 def format_report(result):

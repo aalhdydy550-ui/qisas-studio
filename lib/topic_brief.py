@@ -141,8 +141,7 @@ def _validate_candidates(candidates):
         score = raw.get("score")
         if score is None:
             clean["score"] = None
-        elif isinstance(score, bool) or not isinstance(
-                score, (int, float)):
+        elif isinstance(score, bool) or type(score) not in (int, float):
             raise BriefError(
                 "درجة المرشح «%s» يجب أن تكون رقمًا (وصل: %s)"
                 % (title, score))
@@ -252,7 +251,7 @@ def _score_text(score):
     """صياغة الدرجة: رقم كما هو، أو «غير مقاس» بلا اختراع."""
     if score is None:
         return NOT_MEASURED
-    if isinstance(score, float) and score.is_integer():
+    if type(score) is float and score.is_integer():
         return str(int(score))
     return str(score)
 
@@ -405,7 +404,7 @@ def main(argv=None):
     except (ValueError, OSError) as exc:
         print("خطأ في قراءة المدخل: %s" % exc, file=sys.stderr)
         return 2
-    print(json.dumps(brief, ensure_ascii=False, indent=2))
+    print(json.dumps(brief, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

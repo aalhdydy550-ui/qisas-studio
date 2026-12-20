@@ -1190,7 +1190,7 @@ def write_dashboard(dashboard, runs_dir):
     html_path = os.path.join(
         runs_dir, "stock-dashboard-%s.html" % stamp)
     with open(json_path, "w", encoding="utf-8") as fh:
-        json.dump(dashboard, fh, ensure_ascii=False, indent=2)
+        json.dump(dashboard, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     with open(html_path, "w", encoding="utf-8") as fh:
         fh.write(render_html(dashboard))

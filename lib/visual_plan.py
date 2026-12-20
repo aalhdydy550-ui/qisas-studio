@@ -1335,7 +1335,7 @@ def _human(result):
         lines += ["  ✗ " + e for e in result["errors"]]
         lines += ["  ⚠ " + w for w in result.get("warnings", [])]
         return "\n".join(lines)
-    return json.dumps(result, ensure_ascii=False, indent=1)
+    return json.dumps(result, ensure_ascii=False, indent=1, allow_nan=False)
 
 
 _NAME_RE = re.compile(

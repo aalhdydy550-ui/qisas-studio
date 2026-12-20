@@ -216,7 +216,7 @@ class ToolLoop:
         deadline = None
         if timeout is not None:
             if isinstance(timeout, bool) \
-                    or not isinstance(timeout, (int, float)) \
+                    or type(timeout) not in (int, float) \
                     or timeout < 0:
                 raise ToolLoopError(
                     "مهلة الدفعة يجب أن تكون عددًا 0 أو أكثر "

@@ -495,7 +495,7 @@ def save_token(platform, token, studio_dir=None):
             "token": token.strip(),
             "saved": time.strftime("%Y-%m-%d %H:%M:%S")}
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+        json.dump(data, f, ensure_ascii=False, indent=2, allow_nan=False)
     os.chmod(path, 0o600)
     return path
 
@@ -1046,7 +1046,7 @@ def _http_json(method, url, body=None, token=None, headers=None,
     data = None
     hdrs = dict(headers or {})
     if body is not None:
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        data = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
         hdrs["Content-Type"] = "application/json; charset=UTF-8"
     if token:
         hdrs["Authorization"] = "Bearer %s" % token
@@ -1300,7 +1300,7 @@ def write_social_bundle(bundle_dir, platform, video, title, caption,
                    "video": os.path.abspath(video),
                    "title": title, "caption": caption,
                    "payload": payload},
-                  f, ensure_ascii=False, indent=2)
+                  f, ensure_ascii=False, indent=2, allow_nan=False)
     steps = setup_steps(platform)
     steps += ("\nالملف: %s\nالحمولة الكاملة في metadata.json.\n"
               % os.path.abspath(video))

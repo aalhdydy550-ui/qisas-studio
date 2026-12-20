@@ -345,7 +345,7 @@ def check_tiktok(title, caption, hook=None, moral="",
 
 def to_json_dict(report):
     """نسخة من التقرير جاهزة لـ JSON (قابلة للتسلسل)."""
-    return json.loads(json.dumps(report, ensure_ascii=False))
+    return json.loads(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 
 def format_report(report):
@@ -449,7 +449,7 @@ def cmd_tiktok_check(cfg, title, caption, hook=None, moral="",
         print("مدخل فحص TikTok غير صالح: %s" % e)
         return 2
     if as_json:
-        print(json.dumps(to_json_dict(report), ensure_ascii=False))
+        print(json.dumps(to_json_dict(report), ensure_ascii=False, allow_nan=False))
     else:
         print(format_report(report))
     return 0 if report["ok"] else 1

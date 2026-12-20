@@ -28,7 +28,7 @@ MAX_CLIPS_PER_DAY = DAILY_FREE_CREDITS // (
 
 def clip_cost(seconds=CLIP_SECONDS):
     if isinstance(seconds, bool) \
-            or not isinstance(seconds, (int, float)) \
+            or type(seconds) not in (int, float) \
             or not math.isfinite(seconds) or seconds <= 0:
         raise ValueError("مدة المقطع رقم موجب: %r" % (seconds,))
     return int(math.ceil(CREDIT_PER_SECOND * seconds))
@@ -44,7 +44,7 @@ def _load_ledger(path, today):
             loaded = None
         if isinstance(loaded, dict) and loaded.get("date") == today:
             spent = loaded.get("spent")
-            if isinstance(spent, (int, float)) \
+            if type(spent) in (int, float) \
                     and not isinstance(spent, bool) \
                     and math.isfinite(spent) and spent >= 0:
                 data["spent"] = int(spent)
@@ -58,7 +58,7 @@ def _save_ledger(path, data):
     os.makedirs(parent, exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=1)
+        json.dump(data, fh, ensure_ascii=False, indent=1, allow_nan=False)
     os.replace(tmp, path)
 
 
@@ -75,7 +75,7 @@ def plan_daily_motion(cfg=None, clip_path=None,
     daily_cap = motion_cfg.get("daily_free_credits",
                                DAILY_FREE_CREDITS)
     if isinstance(daily_cap, bool) \
-            or not isinstance(daily_cap, (int, float)) \
+            or type(daily_cap) not in (int, float) \
             or not math.isfinite(daily_cap) or daily_cap < 0:
         daily_cap = DAILY_FREE_CREDITS
     daily_cap = int(daily_cap)

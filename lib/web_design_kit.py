@@ -816,7 +816,7 @@ def _parse_fields(items):
 
 
 def _emit(result, human, as_json):
-    print(json.dumps(result, ensure_ascii=False, indent=2)
+    print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
           if as_json else human)
     return result
 

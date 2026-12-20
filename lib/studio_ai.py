@@ -242,7 +242,7 @@ def record_usage(entry, path=None):
     try:
         os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
         with open(target, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            fh.write(json.dumps(entry, ensure_ascii=False, allow_nan=False) + "\n")
     except OSError:
         pass  # السجل لا يكسر التوليد
     return target
@@ -343,7 +343,7 @@ def save_context(data, path=None):
     try:
         os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
         with open(target, "w", encoding="utf-8") as fh:
-            json.dump(merged, fh, ensure_ascii=False, indent=2)
+            json.dump(merged, fh, ensure_ascii=False, indent=2, allow_nan=False)
             fh.write("\n")
     except OSError as exc:
         raise StudioAIError(
@@ -399,7 +399,7 @@ def _cache_store(key, entry, path=None):
         data[key] = entry
         os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
         with open(target, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False)
+            json.dump(data, fh, ensure_ascii=False, allow_nan=False)
     except OSError:
         pass  # الكاش لا يكسر التوليد
 
@@ -439,7 +439,7 @@ def quota_status(path=None, now=None):
         if entry.get("cached"):
             continue
         ts = entry.get("ts")
-        if not isinstance(ts, (int, float)):
+        if type(ts) not in (int, float):
             continue
         if datetime.datetime.fromtimestamp(ts).date() != today:
             continue

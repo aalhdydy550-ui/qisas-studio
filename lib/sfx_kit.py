@@ -356,7 +356,7 @@ _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 def _finite(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return type(value) in (int, float) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def validate_entry(entry):
@@ -415,7 +415,7 @@ def _lavfi(entry):
     if validate_entry(entry):
         raise ValueError("invalid sfx entry: %s" % validate_entry(entry))
     for _k, _v in p.items():
-        if isinstance(_v, (int, float)) and not _finite(_v):
+        if type(_v) in (int, float) and not _finite(_v):
             raise ValueError("recipe param %s not finite" % _k)
     d = entry.duration_s
     recipe = entry.recipe or entry.category
@@ -695,7 +695,7 @@ def generate_catalog(out_dir, entries=BUILTIN_CATALOG, ffmpeg="ffmpeg"):
     catalog_path = os.path.join(out_dir, "catalog.json")
     with open(catalog_path, "w", encoding="utf-8") as fh:
         json.dump(catalog_to_dict(measured_entries), fh,
-                  ensure_ascii=False, indent=2)
+                  ensure_ascii=False, indent=2, allow_nan=False)
     return {"out_dir": str(out_dir), "catalog_path": catalog_path,
             "generated": generated, "failed": failed,
             "total": len(entries)}

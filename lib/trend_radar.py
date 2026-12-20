@@ -254,7 +254,7 @@ def _number_of(value):
     """عدد غير سالب أو None — يقبل الأرقام والنصوص الرقمية."""
     if value is None or isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         return value if value >= 0 else None
     if isinstance(value, str):
         text = value.strip().replace(",", "")
@@ -377,7 +377,7 @@ def _call_client(arguments, runner=None):
         with tempfile.NamedTemporaryFile(
                 mode="w", suffix=".json", delete=False,
                 encoding="utf-8") as handle:
-            json.dump(arguments, handle, ensure_ascii=False)
+            json.dump(arguments, handle, ensure_ascii=False, allow_nan=False)
             args_path = handle.name
         proc = run([CLIENT_PATH, "call-tool", "--name",
                     "youtube_search", "--arguments-file", args_path])
@@ -507,7 +507,7 @@ def save_seen(seen, path=None):
     if directory:
         os.makedirs(directory, exist_ok=True)
     with open(seen_path, "w", encoding="utf-8") as handle:
-        json.dump(sorted(seen), handle, ensure_ascii=False, indent=2)
+        json.dump(sorted(seen), handle, ensure_ascii=False, indent=2, allow_nan=False)
         handle.write("\n")
 
 
@@ -638,7 +638,7 @@ def priority_score(idea):
         impact = 0.0
     multiplier = idea.get("multiplier")
     if multiplier is not None and not isinstance(multiplier, bool) \
-            and isinstance(multiplier, (int, float)) \
+            and type(multiplier) in (int, float) \
             and multiplier == float("inf"):
         reachability = 1.0
     else:
@@ -1085,7 +1085,7 @@ def to_json(result):
     if not isinstance(result, dict):
         raise ValueError("نتيجة الرادار يجب أن تكون قاموسًا من run_radar.")
     return json.dumps(result, ensure_ascii=False, indent=2,
-                      default=str) + "\n"
+                      default=str, allow_nan=False) + "\n"
 
 
 def format_report(result):
@@ -1120,7 +1120,7 @@ def format_report(result):
         lines.append("لا مرشحين — القائمة فارغة.")
     for i, entry in enumerate(candidates, 1):
         views = entry.get("views")
-        views_text = f"{views:,}" if isinstance(views, (int, float)) \
+        views_text = f"{views:,}" if type(views) in (int, float) \
             else "غير مقاس"
         published = entry.get("published_at") or "غير معروف"
         lines.append(f"{i}. «{entry['title']}» — {entry['channel']}")

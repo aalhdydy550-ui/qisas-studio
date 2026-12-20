@@ -63,7 +63,7 @@ def _canonical(value):
     """تسلسل قانوني لقيمة مدخلات (قواميس مرتبة المفاتيح)."""
     try:
         return json.dumps(value, sort_keys=True, ensure_ascii=False,
-                          separators=(",", ":")).encode("utf-8")
+                          separators=(",", ":"), allow_nan=False).encode("utf-8")
     except (TypeError, ValueError) as e:
         raise StageCacheError(
             "مدخلات المرحلة غير قابلة للتسلسل القانوني: %s" % e)
@@ -187,7 +187,7 @@ class StageCache:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(data, fh, ensure_ascii=False, indent=2,
-                          sort_keys=True)
+                          sort_keys=True, allow_nan=False)
             os.replace(tmp, self.manifest_path)
         except BaseException:
             try:

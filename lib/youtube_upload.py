@@ -372,7 +372,7 @@ def create_resumable_session(creds, body, video_size, http_post=None):
     }
     try:
         response = http_post(UPLOAD_SESSION_URL, headers=headers,
-                             data=json.dumps(body, ensure_ascii=False))
+                             data=json.dumps(body, ensure_ascii=False, allow_nan=False))
     except Exception as e:
         if _is_ssl_error(e):
             raise PreflightError(SSL_MANUAL_UPLOAD_MESSAGE)
@@ -493,7 +493,7 @@ def main(argv=None):
     except RuntimeError as e:
         print("فشل الرفع: %s" % e, file=sys.stderr)
         return 1
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(result, ensure_ascii=False, allow_nan=False))
     return 0
 
 

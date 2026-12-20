@@ -167,7 +167,7 @@ def inventory(root=DEFAULT_ROOT, older_than_days=14,
     for _name, _value in (("older_than_days", older_than_days),
                           ("min_size_mb", min_size_mb)):
         if isinstance(_value, bool) \
-                or not isinstance(_value, (int, float)) \
+                or type(_value) not in (int, float) \
                 or not math.isfinite(_value) or _value < 0:
             raise VideoArchiveError(
                 "%s يجب أن يكون رقمًا منتهيًا غير سالب: %r"
@@ -300,7 +300,7 @@ def archive_candidates(report, archive_root=DEFAULT_ARCHIVE,
                 with open(manifest, "x", encoding="utf-8") as f:
                     json.dump({"moved": moved,
                                "refused": refused},
-                              f, ensure_ascii=False, indent=2)
+                              f, ensure_ascii=False, indent=2, allow_nan=False)
                 break
             except FileExistsError:
                 manifest = os.path.join(

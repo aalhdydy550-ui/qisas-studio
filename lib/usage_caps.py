@@ -125,7 +125,7 @@ def _is_bad_number(value):
     """
     if isinstance(value, bool):
         return True
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         return not math.isfinite(value)
     if isinstance(value, str):
         try:
@@ -146,7 +146,7 @@ def _to_number(value):
     """حوّل قيمة إلى رقم منتهٍ — أو None إن لم تكن رقمًا صالحًا."""
     if value is None or _is_bad_number(value):
         return None
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         return value
     if isinstance(value, str):
         try:

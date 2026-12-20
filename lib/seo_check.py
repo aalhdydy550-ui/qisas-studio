@@ -337,7 +337,7 @@ def check_seo(title, description, tags, story_text=None):
 
 def to_json_dict(report):
     """نسخة من التقرير جاهزة لـ JSON (قابلة للتسلسل)."""
-    return json.loads(json.dumps(report, ensure_ascii=False))
+    return json.loads(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 
 def format_report(report):

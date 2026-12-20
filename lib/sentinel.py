@@ -335,7 +335,7 @@ def _atomic_write_json(path, payload):
     """اكتب JSON ذريًا بصلاحيات 0600."""
     tmp = "%s.tmp.%d" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        json.dump(payload, handle, ensure_ascii=False, indent=2, allow_nan=False)
         handle.write("\n")
     os.chmod(tmp, STATE_FILE_MODE)
     os.replace(tmp, path)
@@ -367,7 +367,7 @@ def _write_issues(out_dir, issues):
     tmp = "%s.tmp.%d" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as handle:
         for sig in sorted(issues):
-            handle.write(json.dumps(issues[sig], ensure_ascii=False) + "\n")
+            handle.write(json.dumps(issues[sig], ensure_ascii=False, allow_nan=False) + "\n")
     os.chmod(tmp, STATE_FILE_MODE)
     os.replace(tmp, path)
 

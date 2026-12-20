@@ -440,7 +440,7 @@ def write_tiktok_bundle(bundle_dir, video, title, caption, moral="",
         "tiktok_variant": variant_info,
     }
     with open(metadata_path, "w", encoding="utf-8") as f:
-        json.dump(metadata, f, ensure_ascii=False, indent=2)
+        json.dump(metadata, f, ensure_ascii=False, indent=2, allow_nan=False)
     with open(caption_path, "w", encoding="utf-8") as f:
         f.write(text)
     with open(steps_path, "w", encoding="utf-8") as f:

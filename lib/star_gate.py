@@ -134,7 +134,7 @@ def _save_cache(username):
                "checked_at": datetime.now(timezone.utc).isoformat(),
                "repo": REPO}
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
+        json.dump(payload, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     try:
         os.chmod(tmp, 0o600)

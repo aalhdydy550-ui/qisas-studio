@@ -466,7 +466,7 @@ class PostStateStore:
             os.makedirs(directory, exist_ok=True)
         tmp_path = "%s.tmp-%d" % (self.path, os.getpid())
         with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(self._data, f, ensure_ascii=False, indent=2)
+            json.dump(self._data, f, ensure_ascii=False, indent=2, allow_nan=False)
         os.replace(tmp_path, self.path)
 
     def get_state(self, slug):

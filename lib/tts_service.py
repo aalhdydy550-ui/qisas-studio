@@ -110,7 +110,7 @@ def _validate_speech_args(text, voice, lang, response_format, speed):
         raise TtsServiceError(
             "صيغة غير معروفة: %s (المسموح: wav أو mp3)"
             % response_format)
-    if not isinstance(speed, (int, float)) or isinstance(speed, bool):
+    if type(speed) not in (int, float) or isinstance(speed, bool):
         raise TtsServiceError("السرعة (speed) يجب أن تكون رقمًا")
     if not MIN_SPEED <= float(speed) <= MAX_SPEED:
         raise TtsServiceError(
@@ -188,7 +188,7 @@ class _TtsHandler(BaseHTTPRequestHandler):
 
     # -- أدوات رد --------------------------------------------------
     def _send_json(self, status, obj):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type",
                          "application/json; charset=utf-8")
@@ -430,13 +430,13 @@ def run_mcp(in_stream=None, out_stream=None):
         except ValueError:
             resp = _mcp_error(None, -32700,
                               "سطر الإدخال ليس JSON صالحًا")
-            out_stream.write(json.dumps(resp, ensure_ascii=False)
+            out_stream.write(json.dumps(resp, ensure_ascii=False, allow_nan=False)
                              + "\n")
             out_stream.flush()
             continue
         resp = handle_mcp_request(req)
         if resp is not None:
-            out_stream.write(json.dumps(resp, ensure_ascii=False)
+            out_stream.write(json.dumps(resp, ensure_ascii=False, allow_nan=False)
                              + "\n")
             out_stream.flush()
     return 0

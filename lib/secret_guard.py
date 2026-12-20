@@ -660,7 +660,7 @@ def _save_store(store, directory=None):
     tmp = path + ".tmp"
     payload = {"keys": store["keys"]}
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
+        json.dump(payload, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     try:
         os.chmod(tmp, 0o600)

@@ -62,7 +62,7 @@ class TaskBoard:
                     exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self.data, fh, ensure_ascii=False, indent=1)
+            json.dump(self.data, fh, ensure_ascii=False, indent=1, allow_nan=False)
         os.replace(tmp, self.path)
 
     def _item(self, item_id):
@@ -133,7 +133,7 @@ class TaskBoard:
         out, used = [], 0
         rest = [c for c in it["comments"] if c["seq"] > int(after_seq)]
         for c in rest[:limit]:
-            size = len(json.dumps(c, ensure_ascii=False))
+            size = len(json.dumps(c, ensure_ascii=False, allow_nan=False))
             if used + size > budget and out:
                 break
             if size > budget:

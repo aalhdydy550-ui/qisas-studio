@@ -61,6 +61,14 @@ class SyntheticTree(unittest.TestCase):
                "def check(result):\n"
                "    assert result['steps']['alpha']['status']\n"
                "    assert 'initial' in result['steps']\n")
+        self.shapes = {
+            "alpha": wg._dict_shape({"status": "str"}),
+            "beta": wg._dict_shape({}),
+            "gamma": {"type": "list"},
+            "delta": wg._dict_shape({}),
+            "epsilon": wg._dict_shape({}),
+            "initial": wg._dict_shape({}),
+        }
 
     def test_unwired_detection_forms(self):
         # موصول: استيراد صريح + سلسلة تحميل كسول + اسم ملف بالمسار.
@@ -95,7 +103,8 @@ class SyntheticTree(unittest.TestCase):
     def test_steps_contract_forms(self):
         contract = wg.steps_contract(
             self.root,
-            exceptions={"beta": "سبب", "gamma": "سبب"})
+            exceptions={"beta": "سبب", "gamma": "سبب"},
+            shapes=self.shapes)
         self.assertEqual(
             sorted(contract["written"]),
             ["alpha", "beta", "delta", "epsilon", "gamma",
@@ -115,7 +124,8 @@ class SyntheticTree(unittest.TestCase):
             self.root,
             exceptions={"beta": "سبب", "gamma": "سبب",
                         "epsilon": "سبب", "alpha": "سبب قديم",
-                        "never_written": "سبب قديم"})
+                        "never_written": "سبب قديم"},
+            shapes=self.shapes)
         self.assertEqual(contract["new_unconsumed"], [])
         self.assertEqual(contract["exception_now_consumed"], ["alpha"])
         self.assertEqual(contract["exception_not_written"],
@@ -126,8 +136,185 @@ class SyntheticTree(unittest.TestCase):
         contract = wg.steps_contract(
             self.root,
             exceptions={"beta": "سبب", "gamma": "سبب",
-                        "epsilon": "سبب"})
+                        "epsilon": "سبب"},
+            shapes=self.shapes)
         self.assertTrue(contract["ok"], contract["problems"])
+
+
+class StaticShapeGate(unittest.TestCase):
+    def setUp(self):
+        SyntheticTree.setUp(self)
+
+    def _contract(self, daily_text, shapes):
+        _write(self.root, "lib/daily.py", daily_text)
+        return wg.steps_contract(
+            self.root,
+            exceptions={"alpha": "سبب", "beta": "سبب",
+                        "gamma": "سبب"},
+            shapes=shapes)
+
+    def test_literal_unknown_and_missing_required(self):
+        # حادثة SFX ساكنًا: مفتاح داخلي خارج المخطط وكتابة
+        # حرفية ناقصة مطلوبًا يُكشفان معًا.
+        contract = self._contract(
+            "def run(result):\n"
+            "    result['steps']['alpha'] = {'kind': 'x'}\n"
+            "    result['steps']['beta'] = {}\n"
+            "    result['steps']['gamma'] = []\n",
+            {"alpha": wg._dict_shape({"status": "str"}),
+             "beta": wg._dict_shape({"detail_ar": "str"}),
+             "gamma": {"type": "list"}})
+        self.assertFalse(contract["ok"])
+        joined = "\n".join(contract["shape_violations"])
+        self.assertIn("'kind'", joined)
+        self.assertIn("ناقصة مطلوبًا 'status'", joined)
+        self.assertIn("ناقصة مطلوبًا 'detail_ar'", joined)
+
+    def test_nested_and_append_item_literals(self):
+        contract = self._contract(
+            "def run(result):\n"
+            "    result['steps']['alpha'] = {'status': 'x'}\n"
+            "    result['steps']['alpha']['bogus'] = 1\n"
+            "    result['steps'].setdefault('gamma', [])"
+            ".append({'kind': 'hook_impact'})\n",
+            {"alpha": wg._dict_shape({"status": "str"}),
+             "gamma": {"type": "list",
+                       "items": wg._item_shape(
+                           {"event": "str"})}})
+        joined = "\n".join(contract["shape_violations"])
+        self.assertIn("متداخلة", joined)
+        self.assertIn("'bogus'", joined)
+        self.assertIn("مفتاح عنصر خارج المخطط 'kind'", joined)
+        self.assertIn("عنصر حرفي ناقص مطلوبًا 'event'", joined)
+
+    def test_shape_ratchet_both_ways(self):
+        # مكتوب بلا مخطط + مخطط لم يعد يُكتب = مشكلتان.
+        contract = self._contract(
+            "def run(result):\n"
+            "    result['steps']['alpha'] = {'status': 'x'}\n"
+            "    result['steps']['beta'] = {}\n",
+            {"alpha": wg._dict_shape({"status": "str"}),
+             "stale_key": wg._dict_shape({})})
+        self.assertEqual(contract["steps_without_shape"],
+                         ["beta"])
+        self.assertEqual(contract["shapes_not_written"],
+                         ["stale_key"])
+        self.assertFalse(contract["ok"])
+
+    def test_literal_wrong_value_type(self):
+        contract = self._contract(
+            "def run(result):\n"
+            "    result['steps']['alpha'] = 'نص'\n",
+            {"alpha": wg._dict_shape({"status": "str"})})
+        self.assertIn("كتابة حرفية بنوع str والمخطط dict",
+                      "\n".join(contract["shape_violations"]))
+
+
+class RuntimeShape(unittest.TestCase):
+    def test_sfx_wrong_shape_detected(self):
+        # شكل حادثة SFX: kind/hook_impact بدل event/hook_hit
+        # في قيمة الخطوة نفسها — مجهولان ومطلوب مفقود.
+        violations = wg.validate_steps_shape(
+            {"sfx_kit": {"kind": "hook_impact", "time_s": 0.0}})
+        joined = "\n".join(violations)
+        self.assertIn("مفتاح داخلي مجهول 'kind'", joined)
+        self.assertIn("مطلوب مفقود 'detail_ar'", joined)
+
+    def test_sfx_cue_item_wrong_shape_detected(self):
+        # والعنصر نفسه: cue بـkind بدل event يُكشف في items.
+        violations = wg.validate_steps_shape({"sfx_kit": {
+            "detail_ar": "خطة",
+            "cues": [{"kind": "hook_impact"}],
+            "skipped": [{"event": "hook_hit", "time_s": 0.0,
+                         "reason_ar": "غائب"}]}})
+        joined = "\n".join(violations)
+        self.assertIn("steps.sfx_kit.cues[0]", joined)
+        self.assertIn("مفتاح داخلي مجهول 'kind'", joined)
+        self.assertIn("مطلوب مفقود 'event'", joined)
+        self.assertNotIn("skipped", joined)
+
+    def test_valid_shapes_pass(self):
+        self.assertEqual(wg.validate_steps_shape({
+            "produce": {"status": "done", "video": "v.mp4"},
+            "check": {"passed": True, "checks": []},
+            "probe_error": "خطأ",
+            "post_state_warnings": [
+                {"target": "final", "error": "x"}],
+            "sfx_kit": {"paid": False, "network": False,
+                        "reason": "sfx_kit_error",
+                        "detail_ar": "تعذّرت"},
+        }), [])
+
+    def test_type_and_unknown_step_detected(self):
+        violations = wg.validate_steps_shape({
+            "check": {"passed": "نعم", "checks": []},
+            "scene_plan": {"path": "p", "total_units": True},
+            "mystery_step": {},
+            "probe_error": {"error": "x"},
+        })
+        joined = "\n".join(violations)
+        # bool لا يُحسب number، وstr لا يُحسب bool.
+        self.assertIn("steps.check.passed: نوع bool", joined)
+        self.assertIn("steps.scene_plan.total_units: نوع "
+                      "number متوقع، وجد bool", joined)
+        self.assertIn("mystery_step: مفتاح خطوة بلا مخطط",
+                      joined)
+        self.assertIn("steps.probe_error: نوع str", joined)
+
+    def test_non_dict_steps_reported_not_raised(self):
+        self.assertTrue(wg.validate_steps_shape(None))
+        self.assertTrue(wg.validate_steps_shape([1, 2]))
+
+
+class DailyShapeWiring(unittest.TestCase):
+    def test_violations_recorded_outside_steps_and_saved(self):
+        # توصيل daily: الانتهاك يُسجَّل في result خارج steps
+        # ويُحفظ، ورمز الخروج لا يتغير (لا حجب نشر).
+        import json
+        from unittest import mock
+        from lib import daily
+        tmp = tempfile.mkdtemp(prefix="daily-shape-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        plan = {"slot": "morning",
+                "story": {"number": 1},
+                "path": "veo", "video": os.path.join(tmp, "v.mp4"),
+                "video_ready": False,
+                "path_reason": "اختبار", "slug": "s1"}
+        fns = (lambda *a: 0,) * 4
+        with mock.patch.object(
+                wg, "validate_steps_shape",
+                return_value=["steps.x: انتهاك تجريبي"]):
+            rc, result = daily.execute_daily(
+                {}, plan, *fns, runs_dir=tmp,
+                idempotency_store=False)
+        self.assertEqual(rc, 1)  # needs-flow كما هو
+        self.assertEqual(result["steps_shape_violations"],
+                         ["steps.x: انتهاك تجريبي"])
+        self.assertNotIn("steps_shape_violations",
+                         result["steps"])
+        saved = [f for f in os.listdir(tmp)
+                 if f.startswith("daily-")]
+        self.assertEqual(len(saved), 1)
+        with open(os.path.join(tmp, saved[0]),
+                  encoding="utf-8") as fh:
+            self.assertEqual(
+                json.load(fh)["steps_shape_violations"],
+                ["steps.x: انتهاك تجريبي"])
+
+    def test_clean_steps_record_nothing(self):
+        from lib import daily
+        tmp = tempfile.mkdtemp(prefix="daily-shape-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        plan = {"slot": "morning",
+                "story": {"number": 1},
+                "path": "veo", "video": os.path.join(tmp, "v.mp4"),
+                "video_ready": False,
+                "path_reason": "اختبار", "slug": "s1"}
+        rc, result = daily.execute_daily(
+            {}, plan, *(lambda *a: 0,) * 4, runs_dir=tmp,
+            idempotency_store=False)
+        self.assertEqual(rc, 1)
+        self.assertNotIn("steps_shape_violations", result)
 
 
 class LiveStudio(unittest.TestCase):
@@ -154,6 +341,13 @@ class LiveStudio(unittest.TestCase):
                          sorted(wg.STEPS_EXCEPTIONS))
         for key, reason in wg.STEPS_EXCEPTIONS.items():
             self.assertTrue(reason.strip(), key)
+        # مخطط الشكل يغطي كل مكتوب تمامًا، بلا زيادة ولا نقص،
+        # ولا انتهاك حرفي في daily الحالي.
+        self.assertEqual(sorted(wg.STEP_SHAPES),
+                         sorted(contract["written"]))
+        self.assertEqual(contract["shape_violations"], [])
+        self.assertEqual(contract["steps_without_shape"], [])
+        self.assertEqual(contract["shapes_not_written"], [])
 
 
 if __name__ == "__main__":

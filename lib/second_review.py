@@ -527,6 +527,6 @@ def prepare_rate_package(video_path, out_dir, transcribe_fn=None,
         fh.write("\n".join(lines) + "\n")
     with open(_os.path.join(out, "metrics.json"), "w",
               encoding="utf-8") as fh:
-        _json.dump(metrics, fh, ensure_ascii=False, indent=2)
+        _json.dump(metrics, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     return dict(metrics)

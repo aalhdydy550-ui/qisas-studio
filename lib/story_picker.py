@@ -130,7 +130,7 @@ def save_ranking(ranked, path):
     with open(path, "w", encoding="utf-8") as fh:
         json.dump({"ideas": ranked, "count": len(ranked),
                    "max_total": MAX_TOTAL},
-                  fh, ensure_ascii=False, indent=2)
+                  fh, ensure_ascii=False, indent=2, allow_nan=False)
     return path
 
 

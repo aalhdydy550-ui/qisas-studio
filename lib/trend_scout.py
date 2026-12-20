@@ -158,7 +158,7 @@ def _check_number(value, name):
     """تحقّق أن القيمة عدد حقيقي منتهٍ غير سالب (بلا bool) أو None."""
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or type(value) not in (int, float):
         raise ValueError(f"«{name}» يجب أن تكون رقمًا — وصلت قيمة غير رقمية.")
     if not math.isfinite(value):
         raise ValueError(f"«{name}» يجب أن تكون رقمًا منتهيًا.")
@@ -404,7 +404,7 @@ def scout_trends(videos, top_n=5, min_videos=4):
 
 def _jsonable(value):
     """حوّل نتيجة لصيغة JSON صالحة (inf ← «∞»)."""
-    if isinstance(value, float) and value == float("inf"):
+    if type(value) is float and value == float("inf"):
         return "∞"
     if isinstance(value, dict):
         return {key: _jsonable(item) for key, item in value.items()}
@@ -417,7 +417,7 @@ def to_json(result):
     """سلسل نتيجة ``scout_trends`` إلى JSON عربي (بلا ASCII هارب)."""
     if not isinstance(result, dict):
         raise ValueError("نتيجة الكشّاف يجب أن تكون قاموسًا من scout_trends.")
-    return json.dumps(_jsonable(result), ensure_ascii=False, indent=2) + "\n"
+    return json.dumps(_jsonable(result), ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
 def format_report(result):

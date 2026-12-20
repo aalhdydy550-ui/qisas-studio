@@ -391,7 +391,7 @@ class TestEnglishExplicitArabicDefaults(unittest.TestCase):
         self.assertEqual(long_video.FAST_MOTION_DEFAULT, "still")
         # المسار العربي الافتراضي (صوت kareem + خط عربي +
         # ثوابت عربية) لم يتغيّر.
-        self.assertEqual(i18n_lib.voice_model_for_lang(), 
+        self.assertEqual(i18n_lib.voice_model_for_lang(),
                          "ar_JO-kareem-medium")
         self.assertEqual(capite_captions.ASS_FONT_FAMILY,
                          "Noto Naskh Arabic")

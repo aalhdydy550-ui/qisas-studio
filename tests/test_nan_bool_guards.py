@@ -156,8 +156,9 @@ class TestUsageCapsBadNumbers(unittest.TestCase):
     def test_ledger_bad_amount_line_not_counted(self):
         runs = os.path.join(self.root, "runs")
         os.makedirs(runs)
-        import datetime
-        today = datetime.date.today().isoformat()
+        # نفس مصدر تاريخ الكود (Africa/Cairo) لا تاريخ الجهاز:
+        # بين 22:00 و24:00 UTC يختلف اليومان فيسقط الاختبار على CI.
+        today = uc._cairo_now().date().isoformat()
         with open(os.path.join(runs, "cost-ledger.jsonl"), "w",
                   encoding="utf-8") as fh:
             fh.write(json.dumps(

@@ -96,7 +96,7 @@ def classify_title_format(title):
 
 def _check_number(value, name):
     """تحقّق أن القيمة عدد حقيقي منتهٍ غير سالب (بلا bool)."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or type(value) not in (int, float):
         raise ValueError(f"«{name}» يجب أن تكون رقمًا — وصلت قيمة غير رقمية.")
     if not math.isfinite(value):
         raise ValueError(f"«{name}» يجب أن تكون رقمًا منتهيًا.")

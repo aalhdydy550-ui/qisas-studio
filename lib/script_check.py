@@ -331,7 +331,7 @@ def _parse_time(value):
     if isinstance(value, bool):
         raise ScriptCheckError("زمن غير صالح في العبارات الموقوتة: %r"
                                % (value,))
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         return float(value)
     if _is_str(value):
         text = value.strip()
@@ -430,7 +430,7 @@ def estimate_duration(script, timed_phrases=None, narration_audio=None,
         else script.get("narration_duration_seconds")
     if duration is not None:
         if isinstance(duration, bool) \
-                or not isinstance(duration, (int, float)) \
+                or type(duration) not in (int, float) \
                 or duration <= 0:
             raise ScriptCheckError(
                 "مدة السرد المقاسة يجب أن تكون رقمًا موجبًا")
@@ -450,7 +450,7 @@ def estimate_duration(script, timed_phrases=None, narration_audio=None,
     wpm = narration_wpm if narration_wpm is not None \
         else script.get("narration_wpm")
     if wpm is not None:
-        if isinstance(wpm, bool) or not isinstance(wpm, (int, float)) \
+        if isinstance(wpm, bool) or type(wpm) not in (int, float) \
                 or wpm <= 0:
             raise ScriptCheckError(
                 "معدل السرد يجب أن يكون رقمًا موجبًا (كلمة/دقيقة)")
@@ -541,14 +541,14 @@ def validate_script(script):
     fraction = script.get("twist_fraction")
     if fraction is not None:
         if isinstance(fraction, bool) \
-                or not isinstance(fraction, (int, float)) \
+                or type(fraction) not in (int, float) \
                 or fraction < 0 or fraction > 1:
             raise ScriptCheckError(
                 "حقل twist_fraction يجب أن يكون رقمًا بين 0 و1")
     twist_at = script.get("twist_at_seconds")
     if twist_at is not None:
         if isinstance(twist_at, bool) \
-                or not isinstance(twist_at, (int, float)) \
+                or type(twist_at) not in (int, float) \
                 or twist_at < 0:
             raise ScriptCheckError(
                 "حقل twist_at_seconds يجب أن يكون رقمًا موجبًا")
@@ -681,10 +681,10 @@ def check_story_checklist(script):
     if fraction is None and script.get("twist_at_seconds") is not None:
         duration, _src = estimate_duration(script)
         at = script.get("twist_at_seconds")
-        if (isinstance(at, (int, float)) and not isinstance(at, bool)
+        if (type(at) in (int, float) and not isinstance(at, bool)
                 and duration):
             fraction = at / duration
-    if isinstance(fraction, (int, float)) \
+    if type(fraction) in (int, float) \
             and not isinstance(fraction, bool):
         if _TWIST_MIN_FRACTION <= fraction <= _TWIST_MAX_FRACTION:
             items.append(_story_item(
@@ -1047,7 +1047,7 @@ def _gate_wpm(script, narration_wpm):
     wpm = narration_wpm if narration_wpm is not None \
         else script.get("narration_wpm")
     if isinstance(wpm, bool) \
-            or not isinstance(wpm, (int, float)) or wpm <= 0:
+            or type(wpm) not in (int, float) or wpm <= 0:
         return None
     return float(wpm)
 
@@ -1410,7 +1410,7 @@ def load_script_file(path):
 
 def to_json(result):
     """JSON خالص للتقرير (بلا أي سطر نصي قبله — درس v0.1.56)."""
-    return json.dumps(result, ensure_ascii=False, indent=2)
+    return json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
 
 
 def cmd_script_check(args):
@@ -1441,14 +1441,14 @@ def cmd_script_check(args):
     except ScriptCheckError as e:
         if as_json:
             print(json.dumps({"ok": False, "error": str(e)},
-                             ensure_ascii=False, indent=2))
+                             ensure_ascii=False, indent=2, allow_nan=False))
         else:
             print("خطأ في المدخل: %s" % e)
         return 2
     except (OSError, ValueError) as e:
         if as_json:
             print(json.dumps({"ok": False, "error": str(e)},
-                             ensure_ascii=False, indent=2))
+                             ensure_ascii=False, indent=2, allow_nan=False))
         else:
             print("خطأ في المدخل: %s" % e)
         return 2

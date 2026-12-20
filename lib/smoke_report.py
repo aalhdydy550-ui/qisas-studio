@@ -149,7 +149,7 @@ def render_junit(results, suite_name="studio-api-smoke"):
                              item.get("endpoint", ""))
         elapsed = item.get("elapsed_ms")
         seconds = ("%.3f" % (elapsed / 1000.0)
-                   if isinstance(elapsed, (int, float)) else "0.000")
+                   if type(elapsed) in (int, float) else "0.000")
         lines.append('  <testcase classname=%s name=%s time=%s>'
                      % (quoteattr(suite_name), quoteattr(name),
                         quoteattr(seconds)))

@@ -62,7 +62,7 @@ def _check_bound(bound: object, name: str, label: str) -> float | None:
     """الحد نفسه يُتحقق منه: حد NaN/bool يجعل المقارنة fail-open."""
     if bound is None:
         return None
-    if isinstance(bound, bool) or not isinstance(bound, (int, float)):
+    if isinstance(bound, bool) or type(bound) not in (int, float):
         raise ValueError(
             f"{_field(name)}: حد {label} غير رقمي صالح: {bound!r}"
         )
@@ -92,7 +92,7 @@ def require_number(
         raise ValueError(
             f"{_field(name)}: الحد الأدنى {lo} أكبر من الحد الأقصى {hi}"
         )
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or type(value) not in (int, float):
         raise ValueError(
             f"{_field(name)}: يلزم رقم، ووصل {value!r} "
             f"({type(value).__name__})"
@@ -127,12 +127,12 @@ def require_int(
         raise ValueError(
             f"{_field(name)}: الحد الأدنى {lo} أكبر من الحد الأقصى {hi}"
         )
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or type(value) not in (int, float):
         raise ValueError(
             f"{_field(name)}: يلزم عدد صحيح، ووصل {value!r} "
             f"({type(value).__name__})"
         )
-    if isinstance(value, float):
+    if type(value) is float:
         if not math.isfinite(value):
             raise ValueError(
                 f"{_field(name)}: عدد غير منتهٍ مرفوض (NaN/Inf): {value!r}"

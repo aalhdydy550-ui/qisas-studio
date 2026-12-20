@@ -91,10 +91,10 @@ def queue_titles(queue_text):
 
 def _score(video):
     views = video.get("views")
-    if not isinstance(views, (int, float)) or views < 0:
+    if type(views) not in (int, float) or views < 0:
         return 0.0
     age_hours = video.get("age_hours")
-    if isinstance(age_hours, (int, float)) and age_hours > 0:
+    if type(age_hours) in (int, float) and age_hours > 0:
         return views / age_hours
     return float(views)
 
