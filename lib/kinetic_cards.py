@@ -190,7 +190,7 @@ def map_word_timings(segment, moral_text=MORAL_TEXT, fps=FPS,
     if not isinstance(segment, dict):
         raise KineticCardError("المقطع يجب أن يكون قاموسًا")
     duration = segment.get("duration")
-    if (isinstance(duration, bool) or not isinstance(duration, (int, float))
+    if (isinstance(duration, bool) or type(duration) not in (int, float)
             or not math.isfinite(float(duration)) or float(duration) <= 0):
         raise KineticCardError("مدة المقطع غير صالحة: %r" % (duration,))
     duration = float(duration)
@@ -200,7 +200,7 @@ def map_word_timings(segment, moral_text=MORAL_TEXT, fps=FPS,
         raise KineticCardError("fps خارج النطاق 1..120: %s" % fps)
     for name, value in (("lead_seconds", lead_seconds),
                         ("hold_seconds", hold_seconds)):
-        if (isinstance(value, bool) or not isinstance(value, (int, float))
+        if (isinstance(value, bool) or type(value) not in (int, float)
                 or not math.isfinite(float(value)) or float(value) < 0):
             raise KineticCardError("%s غير صالح: %r" % (name, value))
     lead_seconds = float(lead_seconds)
@@ -847,7 +847,7 @@ def main(argv=None):
     result = render_kinetic_card(
         args.timing, args.out, work_dir=args.work_dir,
         backend=args.backend, segment_key=args.segment_key)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

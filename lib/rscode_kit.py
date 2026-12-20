@@ -51,7 +51,7 @@ MEMORY_METRICS = ("rss", "footprint", "pss")
 def _num(value, name, *, positive=False):
     """رقم منتهٍ صالح؛ NaN كان يمرّ صامتًا في الوسيط والنسب."""
     if isinstance(value, bool) \
-            or not isinstance(value, (int, float)) \
+            or type(value) not in (int, float) \
             or not math.isfinite(value) \
             or value < 0 or (positive and value == 0):
         raise ValueError("رقم غير صالح لـ%s: %r" % (name, value))
@@ -868,7 +868,7 @@ def _human(result):
     if "reasons" in result:
         return ("بوابة الاعتماد: " + ("مقبول" if not result["reasons"]
                 else "؛ ".join(result["reasons"])))
-    return _json.dumps(result, ensure_ascii=False)
+    return _json.dumps(result, ensure_ascii=False, allow_nan=False)
 
 
 def register(subparsers):

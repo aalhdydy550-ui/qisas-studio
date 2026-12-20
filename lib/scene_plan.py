@@ -213,7 +213,7 @@ def save_plan(plan, runs_dir):
     path = os.path.join(
         runs_dir, "scene-plan-%s-%s.json" % (plan["slug"], ts))
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(plan, f, ensure_ascii=False, indent=2)
+        json.dump(plan, f, ensure_ascii=False, indent=2, allow_nan=False)
     return path
 
 
@@ -426,7 +426,7 @@ def build_storyboard(brief, target_seconds=50):
     if not text:
         raise ValueError("موجز القصة فارغ — اكتب موجزًا نصيًا غير فارغ")
     if isinstance(target_seconds, bool) \
-            or not isinstance(target_seconds, (int, float)) \
+            or type(target_seconds) not in (int, float) \
             or target_seconds < 1 or target_seconds > 120:
         raise ValueError(
             "طول الفيديو المستهدف يجب أن يكون بين 1 و120 ثانية "
@@ -533,7 +533,7 @@ def _shot_label(shot, index=None):
 
 def _is_number(value):
     """عدد حقيقي (int/float) — بلا bool."""
-    return isinstance(value, (int, float)) \
+    return type(value) in (int, float) \
         and not isinstance(value, bool)
 
 

@@ -103,7 +103,7 @@ class PersonaVideoKit:
         os.makedirs(parent, exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self.data, fh, ensure_ascii=False, indent=1)
+            json.dump(self.data, fh, ensure_ascii=False, indent=1, allow_nan=False)
         os.replace(tmp, self.path)
 
     def _source_titles(self):
@@ -231,7 +231,7 @@ class PersonaVideoKit:
             "setting": _text(setting, "المشهد الأساسي"),
         }
         blob = json.dumps(continuity, ensure_ascii=False,
-                          sort_keys=True)
+                          sort_keys=True, allow_nan=False)
         self.data["plan"] = {
             "title": _text(title, "عنوان الفيديو"),
             "total_seconds": total, "continuity": continuity,

@@ -102,7 +102,7 @@ def _write_locked(path, store):
                                prefix=".notify-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(store, fh, ensure_ascii=False, indent=2)
+            json.dump(store, fh, ensure_ascii=False, indent=2, allow_nan=False)
             fh.write("\n")
         try:
             os.chmod(tmp, 0o600)

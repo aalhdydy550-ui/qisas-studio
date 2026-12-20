@@ -126,7 +126,7 @@ def dispatch(args):
         if args.out:
             path = os.path.expanduser(args.out)
             with open(path, "w", encoding="utf-8") as fh:
-                json.dump(proj, fh, ensure_ascii=False, indent=1)
+                json.dump(proj, fh, ensure_ascii=False, indent=1, allow_nan=False)
             proj = {**proj, "written": path}
         return {"action": "project", **proj}
     if args.action == "export-plan":

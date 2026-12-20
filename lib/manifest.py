@@ -110,7 +110,7 @@ def write_manifest(video_path, manifest):
     """اكتب البيان الجانبي؛ ارجع مساره."""
     path = manifest_path_for(video_path)
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump(manifest, fh, ensure_ascii=False, indent=2)
+        json.dump(manifest, fh, ensure_ascii=False, indent=2, allow_nan=False)
     return path
 
 

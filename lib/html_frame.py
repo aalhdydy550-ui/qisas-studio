@@ -176,7 +176,7 @@ def add_component(spec, name, text="", start=0.0, eid=None):
     if name not in COMPONENTS:
         raise ValueError("مكوّن غير معروف: %s (المتاح: %s)"
                          % (name, "، ".join(sorted(COMPONENTS))))
-    spec = json.loads(json.dumps(spec))
+    spec = json.loads(json.dumps(spec, allow_nan=False))
     eid = eid or "%s-%d" % (name, len(spec.get("elements", [])) + 1)
     if any(e.get("id") == eid for e in spec.get("elements", [])):
         raise ValueError("معرّف مكرر: %s" % eid)
@@ -261,7 +261,7 @@ def render_plan(spec):
     v = validate(spec)
     fps = int(spec.get("fps") or 30)
     digest = hashlib.sha256(json.dumps(
-        spec, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        spec, ensure_ascii=False, sort_keys=True, allow_nan=False).encode()).hexdigest()
     return {"ok": v["ok"], "errors": v["errors"],
             "frames": int(round(float(spec.get("duration") or 0)
                                 * fps)),
@@ -358,7 +358,7 @@ def kinetic_captions(phrases):
 
 def timeline_edit(spec, op, eid, value=0.0):
     """تحرير خط زمني: نقل/تقصير/حذف عنصر مع إعادة فحص."""
-    spec = json.loads(json.dumps(spec))
+    spec = json.loads(json.dumps(spec, allow_nan=False))
     els = spec.get("elements", [])
     hit = [e for e in els if e.get("id") == eid]
     if not hit:
@@ -457,7 +457,7 @@ _FONT_CANDIDATES = [
 
 def _spec_digest(spec):
     return hashlib.sha256(json.dumps(
-        spec, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        spec, ensure_ascii=False, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 def doctor():
@@ -492,14 +492,14 @@ def scaffold(title, out_dir, duration=55.0):
     spec = init_spec(title, duration)
     spec_path = os.path.join(out_dir, "spec.json")
     with open(spec_path, "w", encoding="utf-8") as f:
-        json.dump(spec, f, ensure_ascii=False, indent=1)
+        json.dump(spec, f, ensure_ascii=False, indent=1, allow_nan=False)
     manifest = {"title": title, "spec_file": "spec.json",
                 "assets_dir": "assets", "spec_sha256":
                 _spec_digest(spec)[:16],
                 "next_ar": ["validate", "preview", "render"]}
     with open(os.path.join(out_dir, "project.json"), "w",
               encoding="utf-8") as f:
-        json.dump(manifest, f, ensure_ascii=False, indent=1)
+        json.dump(manifest, f, ensure_ascii=False, indent=1, allow_nan=False)
     return {"project": out_dir, "spec": spec_path, **manifest}
 
 
@@ -665,7 +665,7 @@ def render(spec, out_path, preset="final", audio="",
                 "frames": frames, "fps": fps, "width": w,
                 "height": h, "audio": bool(audio)}
     with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, ensure_ascii=False, indent=1)
+        json.dump(manifest, f, ensure_ascii=False, indent=1, allow_nan=False)
     return {"out": out_path, "cached": False, **manifest,
             "probe": probe(out_path),
             "note_ar": "رندر محلي حتمي؛ صور ثابتة ونص أسفل/وسط"}
@@ -794,7 +794,7 @@ def substitute(spec, values=None):
     """تعويض {{متغير}} بقيم مفحوصة النوع؛ إلزامي بلا قيمة = خطأ."""
     values = values or {}
     decl = spec.get("variables") or {}
-    out = json.loads(json.dumps(spec))
+    out = json.loads(json.dumps(spec, allow_nan=False))
     resolved = {}
     for name, d in decl.items():
         if name in values:
@@ -891,7 +891,7 @@ def bundle(spec, out_path):
            "spec": spec, "assets": assets,
            "spec_sha256": _spec_digest(spec)[:16]}
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(doc, f, ensure_ascii=False)
+        json.dump(doc, f, ensure_ascii=False, allow_nan=False)
     return {"out": out_path, "assets": len(assets),
             "bytes": os.path.getsize(out_path),
             "spec_sha256": doc["spec_sha256"]}
@@ -959,7 +959,7 @@ def capture_session(spec, out_dir, preset="preview"):
                 "frames": frames, "fps": fps, "width": w,
                 "height": h, "state": "closed"}
     with open(man_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, ensure_ascii=False, indent=1)
+        json.dump(manifest, f, ensure_ascii=False, indent=1, allow_nan=False)
     return {**manifest, "dir": out_dir, "captured": captured,
             "skipped_cached": skipped}
 
@@ -1061,7 +1061,7 @@ def distributed_plan(spec, out_dir, segment=10.0, fmt="mp4"):
                        for i, s in enumerate(jobs["segments"])]}
     path = os.path.join(out_dir, "plan.json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(plan, f, ensure_ascii=False, indent=1)
+        json.dump(plan, f, ensure_ascii=False, indent=1, allow_nan=False)
     return {"plan": path, "chunk_count": len(plan["chunks"]),
             "chunks": plan["chunks"]}
 
@@ -1073,7 +1073,7 @@ def render_chunk(plan_dir, index, preset="preview"):
     if not 0 <= int(index) < len(chunks):
         raise ValueError("مقطع خارج الخطة: %s" % index)
     ch = chunks[int(index)]
-    spec = json.loads(json.dumps(plan["spec"]))
+    spec = json.loads(json.dumps(plan["spec"], allow_nan=False))
     spec["duration"] = round(ch["end"] - ch["start"], 3)
     els = []
     for e in spec.get("elements", []):
@@ -1274,7 +1274,7 @@ def player_html(spec, out_path):
             "zone": e.get("zone", "bottom")}
            for e in spec.get("elements", []) if e.get("text")]
     data = json.dumps({"duration": comp["duration"],
-                       "elements": els}, ensure_ascii=False)
+                       "elements": els}, ensure_ascii=False, allow_nan=False)
     html = ("<!doctype html><html lang=ar dir=rtl><meta charset=utf-8>"
             "<title>%s</title><style>body{background:#12142a;"
             "color:#fff;font-family:sans-serif;text-align:center}"
@@ -1348,7 +1348,7 @@ def golden(spec, baseline_path, write=False):
     if write:
         with open(baseline_path, "w", encoding="utf-8") as f:
             json.dump({"spec_sha256": _spec_digest(spec)[:16],
-                       "frames": hashes}, f, ensure_ascii=False)
+                       "frames": hashes}, f, ensure_ascii=False, allow_nan=False)
         return {"baseline": baseline_path, "frames": hashes,
                 "written": True}
     if not os.path.exists(baseline_path):
@@ -1367,7 +1367,7 @@ def registry_add(spec, name, text="", start=0.0, version="1"):
     entry = {"version": str(version),
              "checksum": hashlib.sha256(json.dumps(
                  COMPONENTS[name], sort_keys=True,
-                 ensure_ascii=False).encode()).hexdigest()[:16]}
+                 ensure_ascii=False, allow_nan=False).encode()).hexdigest()[:16]}
     if name in lock and lock[name] != entry:
         raise ValueError("تعارض قفل سجل: %s" % name)
     lock[name] = entry
@@ -1626,4 +1626,4 @@ def _human(result):
     if "score" in result:
         return "مطابقة %d/100 (%d/%d)" % (
             result["score"], result["matched"], result["reference"])
-    return json.dumps(result, ensure_ascii=False, indent=1)
+    return json.dumps(result, ensure_ascii=False, indent=1, allow_nan=False)

@@ -272,5 +272,5 @@ def stage(project_path, run_dir, image_clip_seconds=5,
     }
     with open(os.path.join(run_dir, "manifest.json"), "w",
               encoding="utf-8") as f:
-        json.dump(manifest, f, ensure_ascii=False, indent=2)
+        json.dump(manifest, f, ensure_ascii=False, indent=2, allow_nan=False)
     return manifest

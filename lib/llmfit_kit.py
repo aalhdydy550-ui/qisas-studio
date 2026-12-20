@@ -50,7 +50,7 @@ def _num(value, name, *, positive=False):
     التنزيل تُفتح بـfree=nan وسياق سالب يصغّر البصمة صامتًا.
     """
     if isinstance(value, bool) \
-            or not isinstance(value, (int, float)) \
+            or type(value) not in (int, float) \
             or not math.isfinite(value) \
             or value < 0 or (positive and value == 0):
         raise ValueError("%s must be a finite %s number: %r"
@@ -348,7 +348,7 @@ def _human(result):
                    result.get("footprint", {}).get("total_gb", "?"),
                    (" — " + "؛ ".join(result["reasons"]))
                    if result.get("reasons") else ""))
-    return _json.dumps(result, ensure_ascii=False)
+    return _json.dumps(result, ensure_ascii=False, allow_nan=False)
 
 
 def register(subparsers):

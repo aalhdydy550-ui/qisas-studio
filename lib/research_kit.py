@@ -174,7 +174,7 @@ class ResearchKit:
         os.makedirs(parent, exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self.data, fh, ensure_ascii=False, indent=1)
+            json.dump(self.data, fh, ensure_ascii=False, indent=1, allow_nan=False)
         os.replace(tmp, self.path)
 
     # -- خطة البحث المتوازية ------------------------------------
@@ -549,7 +549,7 @@ def _human(result):
                      % ("نعم" if result["ready_for_story"] else "لا",
                         result["next_ar"]))
         return "\n".join(lines)
-    return json.dumps(result, ensure_ascii=False, indent=1)
+    return json.dumps(result, ensure_ascii=False, indent=1, allow_nan=False)
 
 
 def main(argv=None):
@@ -567,7 +567,7 @@ def main(argv=None):
     except (ResearchError, OSError) as exc:
         print("خطأ: %s" % exc, file=sys.stderr)
         return 2
-    print(json.dumps(result, ensure_ascii=False, indent=1)
+    print(json.dumps(result, ensure_ascii=False, indent=1, allow_nan=False)
           if args.json else _human(result))
     if "ready_for_story" in result:
         return 0 if result["ready_for_story"] else 1

@@ -185,7 +185,7 @@ def _check_number(value, name):
     """تحقّق أن القيمة عدد حقيقي منتهٍ غير سالب (بلا bool) أو None."""
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or type(value) not in (int, float):
         raise ValueError(f"«{name}» يجب أن تكون رقمًا — وصلت قيمة غير رقمية.")
     if not math.isfinite(value):
         raise ValueError(f"«{name}» يجب أن تكون رقمًا منتهيًا.")
@@ -547,7 +547,7 @@ def to_json(result):
     """سلسل نتيجة ``analyze_page`` إلى JSON عربي (بلا ASCII هارب)."""
     if not isinstance(result, dict):
         raise ValueError("نتيجة المحلّل يجب أن تكون قاموسًا من analyze_page.")
-    return json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    return json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
 def format_report(result):

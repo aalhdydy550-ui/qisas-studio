@@ -57,7 +57,7 @@ def _finite_number(value, name, low, high):
     bool ليس عددًا هنا (True كان يمر gap=1.0/atempo=1.0
     صامتًا)، وNaN كان يتجاوز مقارنات المدى فينتج أزمنة
     كابشن NaN، والنص/None كانا يرفعان TypeError خامًا."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or type(value) not in (int, float):
         raise LongNarrationError(
             "%s يجب أن يكون عددًا بين %s و%s (وصل: %r)"
             % (name, low, high, value))

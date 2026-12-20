@@ -196,7 +196,7 @@ def state_hash(state):
     """تجزئة 16 حرفًا للحالة (للسجل — بلا نصوص أصلية)."""
     try:
         blob = json.dumps(state, sort_keys=True,
-                          ensure_ascii=False).encode("utf-8")
+                          ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (TypeError, ValueError):
         blob = repr(state).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()[:16]
@@ -240,7 +240,7 @@ def load_config(path=None):
     threshold = raw.get("threshold")
     if isinstance(threshold, bool):
         pass
-    elif isinstance(threshold, (int, float)) and 0 <= threshold <= 1:
+    elif type(threshold) in (int, float) and 0 <= threshold <= 1:
         config["threshold"] = float(threshold)
     ref = key_ref(raw)
     if ref is not None:
@@ -328,7 +328,7 @@ def _validate_decision(decision, offered, threshold):
         return None, None, None, "no_choice"
     confidence = decision.get("confidence")
     if isinstance(confidence, bool) or \
-            not isinstance(confidence, (int, float)):
+            type(confidence) not in (int, float):
         return None, None, None, "malformed"
     confidence = float(confidence)
     if not 0.0 <= confidence <= 1.0:
@@ -392,7 +392,7 @@ def log_decision(studio_root=None, log_dir=None, state=None,
             "source": source,
             "reason": reason,
         }
-        line = (json.dumps(entry, ensure_ascii=False) + "\n"
+        line = (json.dumps(entry, ensure_ascii=False, allow_nan=False) + "\n"
                 ).encode("utf-8")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
                      0o600)
@@ -472,7 +472,7 @@ def route(task, roles, context, request, default, decider=None,
         limit = DEFAULT_THRESHOLD
         if threshold is not None:
             limit = threshold
-        elif isinstance(cfg.get("threshold"), (int, float)):
+        elif type(cfg.get("threshold")) in (int, float):
             limit = float(cfg["threshold"])
         limit = max(0.0, min(1.0, float(limit)))
         wait = DEFAULT_TIMEOUT if timeout is None else float(timeout)

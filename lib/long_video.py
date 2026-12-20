@@ -931,7 +931,7 @@ def build_fast_draft(spec, out_path, cache=None, editor_path=None,
         base, _ = os.path.splitext(out_path)
         project_json = base + "-project.json"
     with open(project_json, "w", encoding="utf-8") as f:
-        json.dump(project, f, ensure_ascii=False, indent=2)
+        json.dump(project, f, ensure_ascii=False, indent=2, allow_nan=False)
     report = {
         "motion": FAST_MOTION_DEFAULT,
         "note": FAST_DRAFT_GPU_NOTE,

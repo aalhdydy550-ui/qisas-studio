@@ -25,7 +25,7 @@ from lib import run_record
 
 def canonical_bytes(raw):
     """بايتات JSON القانونية للبصمة (مفاتيح مرتبة، بلا ASCII هارب)."""
-    return json.dumps(raw, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return json.dumps(raw, ensure_ascii=False, sort_keys=True, allow_nan=False).encode("utf-8")
 
 
 def snapshot_sha256(raw):
@@ -49,7 +49,7 @@ def save_snapshot(runs_dir, facebook_raw=None, youtube_raw=None):
     name = "insights-%s.json" % time.strftime("%Y%m%d-%H%M%S")
     path = os.path.join(runs_dir, name)
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(record, f, ensure_ascii=False, indent=2)
+        json.dump(record, f, ensure_ascii=False, indent=2, allow_nan=False)
     return path
 
 

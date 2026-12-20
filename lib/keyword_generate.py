@@ -152,7 +152,7 @@ def _check_volume(value, name):
     """تحقّق أن الحجم عدد حقيقي منتهٍ غير سالب (بلا bool) أو None."""
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or type(value) not in (int, float):
         raise ValueError(f"«{name}» يجب أن يكون رقمًا — وصلت قيمة غير رقمية.")
     if value != value or value in (float("inf"), float("-inf")):
         raise ValueError(f"«{name}» يجب أن يكون رقمًا منتهيًا.")
@@ -337,7 +337,7 @@ def to_json(result):
     """سلسل نتيجة ``generate_keywords`` إلى JSON عربي (بلا ASCII هارب)."""
     if not isinstance(result, dict):
         raise ValueError("نتيجة المولّد يجب أن تكون قاموسًا من generate_keywords.")
-    return json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    return json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
 def format_report(result):

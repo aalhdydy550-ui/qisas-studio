@@ -224,4 +224,4 @@ def paid_plan_gate(service, amount, approved_amount=None):
 
 
 def dump(obj):
-    return json.dumps(obj, ensure_ascii=False, indent=2)
+    return json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False)

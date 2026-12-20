@@ -193,7 +193,7 @@ def append_ledger(runs_dir, routine, state, reason, job_id=None,
         try:
             fcntl.flock(lock_f, fcntl.LOCK_EX)
             with open(path, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+                fh.write(json.dumps(line, ensure_ascii=False, allow_nan=False) + "\n")
         finally:
             fcntl.flock(lock_f, fcntl.LOCK_UN)
             lock_f.close()
@@ -507,7 +507,7 @@ def record_ai_turn(runs_dir, routine, now=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with _LEDGER_THREAD_LOCK:
         with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+            fh.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
     return dict(record)
 
 

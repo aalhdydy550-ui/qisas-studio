@@ -371,4 +371,4 @@ def format_status(status):
 
 def status_to_json(status):
     """حوّل ملخص الحالة إلى نص JSON عربي (لمخرج --json)."""
-    return json.dumps(status, ensure_ascii=False, indent=2)
+    return json.dumps(status, ensure_ascii=False, indent=2, allow_nan=False)

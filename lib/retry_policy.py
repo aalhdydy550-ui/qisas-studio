@@ -327,7 +327,7 @@ def parse_rate_limit_headers(provider, headers):
                 continue
             if isinstance(data, dict):
                 percents = [v for v in data.values()
-                            if isinstance(v, (int, float))]
+                            if type(v) in (int, float)]
                 if percents:
                     top = max(percents)
                     if info["usage_percent"] is None:

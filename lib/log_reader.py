@@ -173,7 +173,7 @@ def search_log(path, query, limit=SEARCH_LIMIT):
         entry = _parse_line(line, lineno, json_only=json_only)
         if entry is None:
             continue
-        haystack = (json.dumps(entry, ensure_ascii=False)
+        haystack = (json.dumps(entry, ensure_ascii=False, allow_nan=False)
                     if isinstance(entry, dict) else str(entry))
         if needle in haystack.casefold():
             matches.append(entry)
@@ -205,7 +205,7 @@ def append_job_event(runs_dir, job_id, event):
     path = events_path(runs_dir, job_id)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        fh.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
     return record
 
 

@@ -186,7 +186,7 @@ def _human(result):
         failed = [k for k, v in result["checks"].items() if not v]
         return ("بوابة الجاهزية: ناجحة" if result["pass"]
                 else "بوابة الجاهزية: فاشلة — " + "، ".join(failed))
-    return _json.dumps(result, ensure_ascii=False)
+    return _json.dumps(result, ensure_ascii=False, allow_nan=False)
 
 
 def register(subparsers):

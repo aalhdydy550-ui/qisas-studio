@@ -75,7 +75,7 @@ class IdempotencyStore:
         path = self.marker_path(run_key, step)
         tmp_path = "%s.tmp-%d" % (path, os.getpid())
         with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(marker, f, ensure_ascii=False, indent=2)
+            json.dump(marker, f, ensure_ascii=False, indent=2, allow_nan=False)
         os.replace(tmp_path, path)
         return marker
 

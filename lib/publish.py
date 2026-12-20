@@ -60,7 +60,7 @@ def parse_schedule(value, now=None):
     """
     if value is None:
         raise PublishError("موعد الجدولة مفقود")
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         epoch = int(value)
     elif isinstance(value, str) and value.strip().lstrip("-").isdigit():
         epoch = int(value.strip())
@@ -313,7 +313,7 @@ def write_youtube_bundle(bundle_dir, video, title, description, tags,
         json.dump({"video": os.path.abspath(video), "body": body,
                    "thumbnail": (os.path.abspath(thumbnail)
                                  if thumbnail else None)},
-                  f, ensure_ascii=False, indent=2)
+                  f, ensure_ascii=False, indent=2, allow_nan=False)
     with open(os.path.join(bundle_dir, "title.txt"), "w",
               encoding="utf-8") as f:
         f.write(body["snippet"]["title"] + "\n")

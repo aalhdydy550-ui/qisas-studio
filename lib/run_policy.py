@@ -121,7 +121,7 @@ class EarnedAutonomy:
                     exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self.data, fh, ensure_ascii=False, indent=1)
+            json.dump(self.data, fh, ensure_ascii=False, indent=1, allow_nan=False)
         os.replace(tmp, self.path)
 
     def record(self, action, scope, approved, now=None):

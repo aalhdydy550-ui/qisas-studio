@@ -102,7 +102,7 @@ def _write_all_locked(path, jobs):
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             for job in jobs:
                 fh.write(json.dumps(job, ensure_ascii=False,
-                                    default=str) + "\n")
+                                    default=str, allow_nan=False) + "\n")
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -445,7 +445,7 @@ def _write_deliveries_locked(path, deliveries):
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             for record in deliveries:
                 fh.write(json.dumps(record, ensure_ascii=False,
-                                    default=str) + "\n")
+                                    default=str, allow_nan=False) + "\n")
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -713,7 +713,7 @@ def append_routine_ledger(runs_dir, routine, state, reason,
         lock_f = _locked_file(path)
         try:
             with open(path, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                fh.write(json.dumps(entry, ensure_ascii=False, allow_nan=False) + "\n")
         finally:
             fcntl.flock(lock_f, fcntl.LOCK_UN)
             lock_f.close()
@@ -901,7 +901,7 @@ def _write_workers_locked(path, workers):
                                prefix=".workers-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(workers, fh, ensure_ascii=False)
+            json.dump(workers, fh, ensure_ascii=False, allow_nan=False)
             fh.write("\n")
         os.replace(tmp, path)
     except BaseException:
@@ -1219,7 +1219,7 @@ def record_generation(runs_dir, job_id, prompt=None, kind="video",
         "start_frame": start_frame,
         "max_budget_credits": max_budget_credits,
         "payload_json": (json.dumps(payload, ensure_ascii=False,
-                                    default=str)
+                                    default=str, allow_nan=False)
                          if payload is not None else None),
         "error": (str(error)[:2000] if error is not None else None),
         "reload_attempts": 0,
@@ -1323,7 +1323,7 @@ def update_generation(runs_dir, job_id, **fields):
             for key, value in fields.items():
                 if key == "payload":
                     current["payload_json"] = json.dumps(
-                        value, ensure_ascii=False, default=str)
+                        value, ensure_ascii=False, default=str, allow_nan=False)
                 elif key == "credits_certain":
                     current[key] = 1 if value else 0
                 else:

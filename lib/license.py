@@ -190,7 +190,7 @@ def _save_state(state):
                "license_type": state.get("license_type"),
                "licensed_on": state.get("licensed_on")}
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
+        json.dump(payload, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
     try:
         os.chmod(tmp, 0o600)

@@ -122,7 +122,7 @@ def fnv1a_fingerprint(inputs) -> str:
     canonical = _canonical(inputs)
     text = json.dumps(canonical, ensure_ascii=False,
                       sort_keys=True, separators=(",", ":"),
-                      default=str)
+                      default=str, allow_nan=False)
     return "%016x" % fnv1a_64(text.encode("utf-8"))
 
 
@@ -143,7 +143,7 @@ def fingerprint_inputs(inputs):
     canonical = _canonical(inputs)
     text = json.dumps(canonical, ensure_ascii=False,
                       sort_keys=True, separators=(",", ":"),
-                      default=str)
+                      default=str, allow_nan=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -192,7 +192,7 @@ def _write_index_locked(path, index):
                                prefix=".render-cache-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(index, fh, ensure_ascii=False, indent=2)
+            json.dump(index, fh, ensure_ascii=False, indent=2, allow_nan=False)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -465,7 +465,7 @@ def _write_json_sidecar(path, data):
             suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(data, fh, ensure_ascii=False, indent=2)
+                json.dump(data, fh, ensure_ascii=False, indent=2, allow_nan=False)
             os.replace(tmp, path)
         except BaseException:
             try:

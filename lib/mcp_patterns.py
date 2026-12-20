@@ -201,7 +201,7 @@ def cancel_event(request_id, reason=""):
 
 def _type_ok(value, kind):
     return {"string": isinstance(value, str),
-            "number": isinstance(value, (int, float))
+            "number": type(value) in (int, float)
             and not isinstance(value, bool),
             "integer": isinstance(value, int)
             and not isinstance(value, bool),
@@ -239,7 +239,7 @@ def list_changed_diff(old_names, new_names):
 
 def _demo():  # pragma: no cover
     print(json.dumps(paginate([1, 2, 3], page_size=2),
-                     ensure_ascii=False))
+                     ensure_ascii=False, allow_nan=False))
 
 
 if __name__ == "__main__":  # pragma: no cover

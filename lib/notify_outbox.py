@@ -69,7 +69,7 @@ class NotifyOutbox:
         fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(self._items, fh, ensure_ascii=False)
+                json.dump(self._items, fh, ensure_ascii=False, allow_nan=False)
             os.replace(tmp, self.path)
         except BaseException:
             try:

@@ -436,7 +436,7 @@ def _price_is_zero(value):
     """
     if isinstance(value, bool):
         return False
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         return value == 0
     if isinstance(value, str):
         try:
@@ -668,7 +668,7 @@ def chat_ollama(prompt, model=OLLAMA_DEFAULT_MODEL,
         "messages": messages,
         "stream": False,
         "options": options,
-    }).encode("utf-8")
+    }, allow_nan=False).encode("utf-8")
     req = urllib.request.Request(
         base_url + "/api/chat",
         data=body,
@@ -725,7 +725,7 @@ def embed_ollama(text, model=OLLAMA_DEFAULT_EMBED_MODEL,
     body = json.dumps({
         "model": model,
         "input": text,
-    }).encode("utf-8")
+    }, allow_nan=False).encode("utf-8")
     req = urllib.request.Request(
         base_url + "/api/embed",
         data=body,
@@ -1243,7 +1243,7 @@ def chat_http(base_url, model, prompt, system=None, max_tokens=200,
     # model_router عند رفض النموذج لها) لا يرسل null.
     if temperature is not None:
         payload["temperature"] = temperature
-    body = json.dumps(payload).encode("utf-8")
+    body = json.dumps(payload, allow_nan=False).encode("utf-8")
     req = urllib.request.Request(
         base_url.rstrip("/") + "/v1/chat/completions",
         data=body,

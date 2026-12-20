@@ -71,7 +71,7 @@ def _atomic_write(path, payload):
                                suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=1)
+            json.dump(payload, fh, ensure_ascii=False, indent=1, allow_nan=False)
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except BaseException:

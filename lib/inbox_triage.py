@@ -121,7 +121,7 @@ def decide(reading, recent_dismissals=None, client=None,
         "(سبب بجملة واحدة). المرسلون الذين رفضهم المستخدم مؤخرًا: %s. "
         "القراءة: %s"
         % (", ".join(recent_dismissals or []) or "لا أحد",
-           json.dumps(reading, ensure_ascii=False))
+           json.dumps(reading, ensure_ascii=False, allow_nan=False))
     )
     try:
         reply = _call_model(client, prompt, model)

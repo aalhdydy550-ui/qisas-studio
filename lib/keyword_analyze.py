@@ -121,7 +121,7 @@ def _check_number(value, name, minimum=None, maximum=None):
     """تحقّق أن القيمة عدد حقيقي منتهٍ (بلا bool) أو None."""
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or type(value) not in (int, float):
         raise ValueError(f"«{name}» يجب أن تكون رقمًا — وصلت قيمة غير رقمية.")
     if not math.isfinite(value):
         raise ValueError(f"«{name}» يجب أن تكون رقمًا منتهيًا.")
@@ -247,7 +247,7 @@ def _format_number(value):
     """نسّق عددًا بفواصل آلاف — أو «غير مقاس» إن كان None."""
     if value is None:
         return UNMEASURED
-    if isinstance(value, float) and value.is_integer():
+    if type(value) is float and value.is_integer():
         value = int(value)
     return f"{value:,}"
 
@@ -422,7 +422,7 @@ def to_json(result):
     """سلسل نتيجة ``analyze_keyword`` أو ``analyze_keywords`` إلى JSON عربي."""
     if not isinstance(result, (dict, list)):
         raise ValueError("نتيجة المحلّل يجب أن تكون قاموسًا أو قائمة من analyze_keyword.")
-    return json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    return json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
 def _report_entry_lines(result):

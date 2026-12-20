@@ -425,7 +425,7 @@ def main(argv=None):
         print(str(exc), file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
+        print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
         return 0
     print("الحكم: %s" % report["verdict_ar"])
     print("الكلمات: %d — الصوامت: %d/28 (%.0f%%) — الحركات: %s"

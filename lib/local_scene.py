@@ -438,7 +438,7 @@ def main(argv=None):
     except LocalSceneError as e:
         print("خطأ: %s" % e, file=sys.stderr)
         return 1
-    print(json.dumps(meta, ensure_ascii=False, indent=2))
+    print(json.dumps(meta, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

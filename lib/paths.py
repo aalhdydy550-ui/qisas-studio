@@ -73,7 +73,7 @@ def check_size(width, height, what="المقاس"):
     """
     for name, value in (("العرض", width), ("الارتفاع", height)):
         if isinstance(value, bool) \
-                or not isinstance(value, (int, float)) \
+                or type(value) not in (int, float) \
                 or not math.isfinite(value):
             raise ValueError(
                 "%s غير صالح: %s=%r (bool/NaN/Inf وغير الرقمي "

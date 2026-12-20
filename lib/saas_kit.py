@@ -109,7 +109,7 @@ def _human(result):
         return ("فرضية سعر %.2f (تكلفة %.2f/مستخدم) — %s"
                 % (result["price"], result["cost_per_user"],
                    result["note"]))
-    return _json.dumps(result, ensure_ascii=False)
+    return _json.dumps(result, ensure_ascii=False, allow_nan=False)
 
 
 def register(subparsers):

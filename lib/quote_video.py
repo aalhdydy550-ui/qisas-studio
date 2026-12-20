@@ -751,7 +751,7 @@ def main(argv=None):
     result = render_quote_video(
         args.quote, args.illustration, args.out,
         bank_path=args.bank, duration=args.duration)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

@@ -146,7 +146,7 @@ def ledger_record(units, action, path=None, now=None, note=""):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+            fh.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
     except OSError:
         pass  # الدفتر توثيق لا حاجب نشر
     return row
@@ -441,7 +441,7 @@ def _fb_lines(section):
             shown += 1
     if not shown:  # شكل آخر: أرقام مباشرة في القاموس
         for key, value in insights.items():
-            if isinstance(value, (int, float)) and shown < 12:
+            if type(value) in (int, float) and shown < 12:
                 lines.append("- %s: %s" % (fb_field_label(key), value))
                 shown += 1
     if not shown:
@@ -654,7 +654,7 @@ YOUTUBE_PRIMARY_NOTE = (
 
 
 def _first_number(value):
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         return float(value)
     match = re.search(r"[\d][\d,]*\.?\d*", str(value or ""))
     if not match:
@@ -680,7 +680,7 @@ def _fb_metric(board, field):
                     if metric.get("rendered_text") is not None
                     else metric.get("value"))
     direct = insights.get(field)
-    return float(direct) if isinstance(direct, (int, float)) else None
+    return float(direct) if type(direct) in (int, float) else None
 
 
 def extract_views(board):
@@ -789,7 +789,7 @@ def record_snapshot(board, path=None, now=None):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(snap, ensure_ascii=False) + "\n")
+            fh.write(json.dumps(snap, ensure_ascii=False, allow_nan=False) + "\n")
     except OSError as e:
         snap["recorded"] = False
         snap["reason"] = ("غير متاح: تعذّرت كتابة لقطة اليوم "

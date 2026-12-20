@@ -33,7 +33,7 @@ class RecycleError(ValueError):
 
 def _views(video):
     value = video.get("views")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or type(value) not in (int, float):
         raise RecycleError(
             "فيديو بلا مشاهدات رقمية حقيقية: %s — لا ترتيب "
             "بأرقام مخترعة" % (video.get("title") or "?"))

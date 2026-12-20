@@ -127,7 +127,7 @@ def load_state(runs_dir=None):
                 continue
             calls = entry.get("calls")
             entry["calls"] = [c for c in calls
-                              if isinstance(c, (int, float))] \
+                              if type(c) in (int, float)] \
                 if isinstance(calls, list) else []
             tokens = entry.get("tokens")
             clean_tokens = []
@@ -135,8 +135,8 @@ def load_state(runs_dir=None):
                 for item in tokens:
                     if isinstance(item, (list, tuple)) \
                             and len(item) == 2 \
-                            and isinstance(item[0], (int, float)) \
-                            and isinstance(item[1], (int, float)):
+                            and type(item[0]) in (int, float) \
+                            and type(item[1]) in (int, float):
                         clean_tokens.append([item[0], item[1]])
             entry["tokens"] = clean_tokens
     limits = state.get("limits")
@@ -165,7 +165,7 @@ def save_state(state, runs_dir=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(state, fh, ensure_ascii=False, indent=2)
+        json.dump(state, fh, ensure_ascii=False, indent=2, allow_nan=False)
     os.replace(tmp, path)
     return path
 

@@ -203,7 +203,7 @@ def save_publish_statuses(queue_path, statuses):
     statuses = _normalize_statuses_map(statuses)
     payload = {str(n): v for n, v in sorted(statuses.items())}
     _write_atomic(publish_statuses_path(queue_path),
-                  json.dumps(payload, ensure_ascii=False, indent=2)
+                  json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
                   + "\n")
     return statuses
 

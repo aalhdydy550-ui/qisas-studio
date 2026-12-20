@@ -286,7 +286,7 @@ class RunLog:
                 "run-log-%s.json" % self.correlation_id)
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.to_dict(), f, ensure_ascii=False, indent=2)
+                json.dump(self.to_dict(), f, ensure_ascii=False, indent=2, allow_nan=False)
                 f.write("\n")
             os.replace(tmp, path)
             self.log_path = path
@@ -475,7 +475,7 @@ def _parse_ts(value):
     """فسّر طابعًا زمنيًا (ISO أو epoch) إلى datetime واعٍ؛ None إن تعذّر."""
     if value is None:
         return None
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         try:
             return datetime.fromtimestamp(value, tz=timezone.utc)
         except (ValueError, OverflowError, OSError):

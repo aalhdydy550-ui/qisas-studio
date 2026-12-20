@@ -82,7 +82,7 @@ def _atomic_write_json(path, record):
     نقطة التفتيش نفسها يجب أن تنجو من الانهيار الذي توثّقه."""
     tmp = "%s.tmp-%d" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh, ensure_ascii=False, indent=2, default=str)
+        json.dump(record, fh, ensure_ascii=False, indent=2, default=str, allow_nan=False)
     os.replace(tmp, path)
 
 
@@ -203,7 +203,7 @@ def begin_record(runs_dir, command, settings, run_id=None):
     with open(path, "w", encoding="utf-8") as fh:
         # default=str شبكة أمان أخيرة: أي قيمة غير JSON-able مستقبلًا
         # تُسلسل كنص بدل أن تُسقط تشغيل إنتاج كاملًا.
-        json.dump(record, fh, ensure_ascii=False, indent=2, default=str)
+        json.dump(record, fh, ensure_ascii=False, indent=2, default=str, allow_nan=False)
     return path, record["run_id"]
 
 

@@ -190,7 +190,7 @@ def _write_guard_state(state, path):
             suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(state, fh, ensure_ascii=False, indent=2)
+                json.dump(state, fh, ensure_ascii=False, indent=2, allow_nan=False)
                 fh.write("\n")
             try:
                 os.chmod(tmp, 0o600)
@@ -848,7 +848,7 @@ def _read_youtube_video(video_id, runner=None):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump({"video_id": str(video_id)}, fh,
-                      ensure_ascii=False)
+                      ensure_ascii=False, allow_nan=False)
         proc = run([client, "call-tool",
                     "--name", "youtube_get_video",
                     "--arguments-file", args_path], 120)
@@ -1256,7 +1256,7 @@ def _approval_hash(prompts, voice):
     """بصمة اعتماد: برومبتات الصور + الصوت (ترتيب ثابت)."""
     payload = json.dumps({"prompts": prompts or [],
                            "voice": voice or ""},
-                          ensure_ascii=False, sort_keys=True)
+                          ensure_ascii=False, sort_keys=True, allow_nan=False)
     return _hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

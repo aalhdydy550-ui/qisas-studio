@@ -371,7 +371,7 @@ def _save_remote_state(cache_path, state):
         tmp = cache_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False,
-                      sort_keys=True)
+                      sort_keys=True, allow_nan=False)
         os.replace(tmp, cache_path)
     except OSError:
         pass
@@ -400,7 +400,7 @@ def _github_cli_runner(owner, repo, cli=None):
     def runner(path):
         args = json.dumps({
             "owner": owner, "repo": repo, "path": path,
-            "fields": ["name", "path", "type", "sha"]})
+            "fields": ["name", "path", "type", "sha"]}, allow_nan=False)
         # محاولة واحدة فقط لكل مجلد: عند 429 لا إعادة داخل
         # التشغيل أبدًا (كانت مهلتا 10/30 ثانية لكل مجلد من
         # ~36 مجلدًا متوازيًا = عاصفة طرق تفاقم الحد).
@@ -479,7 +479,7 @@ def fetch_remote_shas_info(owner=DEFAULT_OWNER,
     cached = state.get("shas")
     fetched_at = state.get("fetched_at")
     if not refresh and isinstance(cached, dict) and cached \
-            and isinstance(fetched_at, (int, float)) \
+            and type(fetched_at) in (int, float) \
             and 0 <= now - fetched_at <= cache_ttl:
         return dict(cached), {
             "source": "cache",

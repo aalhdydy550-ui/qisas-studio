@@ -252,7 +252,7 @@ def append_record(rec, path=None):
     clean = validate_record(rec)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(clean, ensure_ascii=False) + "\n")
+        fh.write(json.dumps(clean, ensure_ascii=False, allow_nan=False) + "\n")
     return clean
 
 

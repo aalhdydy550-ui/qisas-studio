@@ -73,7 +73,7 @@ def mint_token(secret, scope="readonly", ttl=1800, cidr=None,
     if scope not in SCOPES:
         raise RelayError("النطاق يجب أن يكون readonly أو write")
     # bool فرع من int في بايثون: ttl=True كان يمر كثانية واحدة.
-    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) \
+    if isinstance(ttl, bool) or type(ttl) not in (int, float) \
             or not math.isfinite(ttl) or not 0 < ttl <= MAX_TTL:
         raise RelayError("العمر بين ثانية و24 ساعة كحد أقصى")
     if cidr:
@@ -83,7 +83,7 @@ def mint_token(secret, scope="readonly", ttl=1800, cidr=None,
                "jti": jti or secrets.token_hex(8)}
     if cidr:
         payload["cidr"] = cidr
-    body = _b64(json.dumps(payload, sort_keys=True).encode())
+    body = _b64(json.dumps(payload, sort_keys=True, allow_nan=False).encode())
     sig = hmac.new(secret.encode(), body.encode(),
                    hashlib.sha256).digest()
     return "rk1." + body + "." + _b64(sig), payload
@@ -120,7 +120,7 @@ def verify_token(secret, token, need="readonly", client_ip=None,
     # exp يجب أن يكون عددًا منتهيًا: NaN يجعل مقارنة الانتهاء
     # كاذبة دائمًا (توكن لا ينتهي أبدًا)، وinf/bool/نص مثله.
     exp = payload.get("exp")
-    if isinstance(exp, bool) or not isinstance(exp, (int, float)) \
+    if isinstance(exp, bool) or type(exp) not in (int, float) \
             or not math.isfinite(exp):
         return {"ok": False, "reason": "توكن تالف: exp غير صالح"}
     now = int(time.time() if now is None else now)
@@ -264,7 +264,7 @@ def merge_mcp_config(config, name, entry):
     """دمج خادم MCP مع الحفاظ على بقية الإعداد — بلا تعديل الأصل."""
     if not isinstance(config, dict):
         raise RelayError("الإعداد يجب أن يكون كائن JSON")
-    merged = json.loads(json.dumps(config))
+    merged = json.loads(json.dumps(config, allow_nan=False))
     servers = merged.setdefault("mcpServers", {})
     if not isinstance(servers, dict):
         raise RelayError("mcpServers ليست كائنًا — لا ألمسها")
@@ -277,7 +277,7 @@ def remove_mcp_config(config, name):
     """إزالة نظيفة (undo) لخادم MCP أُضيف بالدمج."""
     if not isinstance(config, dict):
         raise RelayError("الإعداد يجب أن يكون كائن JSON")
-    cleaned = json.loads(json.dumps(config))
+    cleaned = json.loads(json.dumps(config, allow_nan=False))
     servers = cleaned.get("mcpServers") or {}
     existed = name in servers
     servers.pop(name, None)
@@ -419,7 +419,7 @@ def main(argv=None):
                 cidr=args.cidr)
             if args.json_out:
                 print(json.dumps({"token": token, "payload": payload},
-                                 ensure_ascii=False))
+                                 ensure_ascii=False, allow_nan=False))
             else:
                 print(token)
                 print("النطاق %s — ينتهي بعد %d ثانية — المعرّف %s"
@@ -429,7 +429,7 @@ def main(argv=None):
             result = verify_token(
                 _secret(args), args.token, need=args.need,
                 client_ip=args.client_ip, revoked=args.revoked)
-            print(json.dumps(result, ensure_ascii=False)
+            print(json.dumps(result, ensure_ascii=False, allow_nan=False)
                   if args.json_out else
                   ("صالح ✅" if result["ok"]
                    else "مرفوض ❌ " + result["reason"]))
@@ -442,7 +442,7 @@ def main(argv=None):
         if args.action == "poll-plan":
             plan = poll_plan(minutes=args.minutes)
             if args.json_out:
-                print(json.dumps(plan, ensure_ascii=False))
+                print(json.dumps(plan, ensure_ascii=False, allow_nan=False))
             else:
                 print("استطلاعات %d في %d دقيقة — رئيسي %d توكن، "
                       "مرحّل %d، موفَّر %d"
@@ -471,13 +471,13 @@ def main(argv=None):
             if args.write:
                 tmp = args.file + ".tmp"
                 with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump(out, fh, ensure_ascii=False, indent=2)
+                    json.dump(out, fh, ensure_ascii=False, indent=2, allow_nan=False)
                 os.chmod(tmp, 0o600)
                 os.replace(tmp, args.file)
                 print("%s %s وكُتب %s بصلاحية 600"
                       % (verb, args.name, args.file))
             else:
-                print(json.dumps(out, ensure_ascii=False, indent=2))
+                print(json.dumps(out, ensure_ascii=False, indent=2, allow_nan=False))
                 print("معاينة فقط — أضف --write للكتابة")
             return 0
         if args.action == "code-block":
@@ -489,7 +489,7 @@ def main(argv=None):
                 request = json.load(fh)
             out, unmapped = translate_request(
                 request, args.source, args.target)
-            print(json.dumps(out, ensure_ascii=False, indent=2))
+            print(json.dumps(out, ensure_ascii=False, indent=2, allow_nan=False))
             if unmapped:
                 print("حقول بلا تعيين مرّت كما هي: "
                       + ", ".join(unmapped), file=sys.stderr)
