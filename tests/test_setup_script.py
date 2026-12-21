@@ -96,7 +96,15 @@ class TestSetupScriptSafeModes(unittest.TestCase):
         mid = sorted(os.listdir(self.tmp.name))
         r2 = self._run("--check")
         self.assertEqual(r1.returncode, r2.returncode)
-        self.assertEqual(r1.stdout, r2.stdout)
+        # سطر خادم الذكاء يعكس حالة خارجية حية (omniroute قد يظهر/
+        # يبدأ بين التشغيلين بفعل حارس البيئة) — ليس من مخرجات
+        # --check الذاتية؛ يُستبعد من مقارنة الثبات وتبقى قراءة
+        # فقط للمجلد مؤكدة أدناه.
+        def _stable(out):
+            return [ln for ln in out.splitlines()
+                    if "omniroute" not in ln
+                    and "خادم الذكاء" not in ln]
+        self.assertEqual(_stable(r1.stdout), _stable(r2.stdout))
         self.assertEqual(before, mid)
         self.assertEqual(mid, sorted(os.listdir(self.tmp.name)))
 

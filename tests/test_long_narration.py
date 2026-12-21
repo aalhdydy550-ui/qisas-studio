@@ -20,10 +20,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lib import long_narration
 
-# Piper ثنائي خارجي لا يثبته CI — الاختبارات الحية تتخطى عند غيابه.
+# Piper ثنائي خارجي لا يثبته CI — الاختبارات الحية تتخطى عند غياب
+# الثنائي الذي يستخدمه الكود فعلًا أو موديله (لا يكفي piper على PATH
+# بينما PIPER_BIN/الموديل في HOME آخر — فشل HOME نظيف 2026-12-21).
 _PIPER_OK = bool(
-    shutil.which("piper")
-    or os.path.isfile(os.path.expanduser("~/.local/bin/piper")))
+    os.path.isfile(long_narration.PIPER_BIN)
+    and os.path.isfile(long_narration.PIPER_MODEL))
 
 
 class TestSplitSentences(unittest.TestCase):
