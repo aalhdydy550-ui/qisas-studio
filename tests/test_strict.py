@@ -16,6 +16,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lib.strict import (
     atomic_write_json,
+    embedded_ipv4,
+    is_public_ip,
+    parse_ip_literal,
     atomic_write_text,
     require_choice,
     require_int,
@@ -313,6 +316,39 @@ class TestSafeJoin(unittest.TestCase):
             with self.subTest(base=repr(base)):
                 with self.assertRaises(ValueError):
                     safe_join(base, "a.txt")
+
+
+class TestParseIpLiteral(unittest.TestCase):
+    """أشكال inet_aton البديلة (عيب مؤجل 3)."""
+
+    def test_alternate_forms_parse_to_canonical(self):
+        for form in ("0x7f000001", "2130706433", "0177.0.0.1",
+                     "127.1", "0x7f.1", "0177.1", "127.0.0.1.",
+                     "１２７.0.0.1"):
+            self.assertEqual(str(parse_ip_literal(form)),
+                             "127.0.0.1", form)
+        self.assertEqual(str(parse_ip_literal("0")), "0.0.0.0")
+        self.assertEqual(str(parse_ip_literal("0x08080808")),
+                         "8.8.8.8")
+
+    def test_hostname_is_none_and_bad_numeric_raises(self):
+        self.assertIsNone(parse_ip_literal("example.com"))
+        self.assertIsNone(parse_ip_literal("localhost"))
+        for form in ("256.0.0.1", "08.0.0.1", "4294967296",
+                     "1.2.3.4.5", "127.0.0.256"):
+            with self.assertRaises(ValueError, msg=form):
+                parse_ip_literal(form)
+
+    def test_public_judgement_unwraps_embedding(self):
+        self.assertTrue(is_public_ip("8.8.8.8"))
+        for form in ("10.0.0.1", "100.64.0.1", "224.0.0.1",
+                     "::ffff:127.0.0.1", "64:ff9b::a9fe:a9fe",
+                     "::ffff:0:127.0.0.1", "fe80::1", "::"):
+            self.assertFalse(is_public_ip(form), form)
+        self.assertEqual(
+            str(embedded_ipv4("64:ff9b::a9fe:a9fe")),
+            "169.254.169.254")
+        self.assertIsNone(embedded_ipv4("example.com"))
 
 
 if __name__ == "__main__":

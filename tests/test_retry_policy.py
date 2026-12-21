@@ -341,5 +341,17 @@ class TestRateLimitHeaders(unittest.TestCase):
         self.assertEqual(len(seen), 1)
 
 
+class TestRetryAfterJitterFloor20261220(unittest.TestCase):
+    """Retry-After حد أدنى صلب — jitter لا ينزل تحته."""
+
+    def test_jitter_never_below_retry_after(self):
+        class LowRng:
+            def uniform(self, a, b):
+                return a
+        policy = rp.RetryPolicy(jitter=True, rng=LowRng(),
+                                max_delay=120)
+        self.assertEqual(policy.delay_for(0, retry_after=30), 30)
+
+
 if __name__ == "__main__":
     unittest.main()

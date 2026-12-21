@@ -139,6 +139,20 @@ class TestBackupRestore(unittest.TestCase):
                 fh.write("0" * 64 + "  x\n")
             result = backup_restore.verify_restore(backup_dir=tmp)
             self.assertFalse(result["ok"])
+            # تدقيق 2026-12-20: بصمة خاطئة = لا فكّ ولا تشغيل
+            # كود اللقطة أصلًا، لا مجرد ok=False في النهاية.
+            names = [step[0] for step in result["steps"]]
+            self.assertNotIn("فك الأرشيف", names)
+            self.assertNotIn("studio.py version", names)
+
+    def test_restore_empty_sha_fails_without_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = self._make_snapshot(tmp)
+            with open(snap + ".sha256", "w") as fh:
+                fh.write("")
+            result = backup_restore.verify_restore(backup_dir=tmp)
+            self.assertFalse(result["ok"])
+            self.assertEqual(len(result["steps"]), 1)
 
     def test_no_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:

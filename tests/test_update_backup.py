@@ -46,6 +46,14 @@ class TestProtected(unittest.TestCase):
                      "__pycache__/m.pyc"):
             self.assertTrue(update_backup.is_protected(path), path)
 
+    def test_dot_suffix_does_not_bypass_protection(self):
+        # تدقيق 2026-12-20: config.yaml/. كانت تتجاوز الحماية
+        # وتُطبَّع عند الكتابة إلى config.yaml نفسه.
+        for path in ("config.yaml/.", ".env/.", "x.key/.",
+                     "youtube-token.json/.", "./config.yaml",
+                     "runs/./a.json", ".", ""):
+            self.assertTrue(update_backup.is_protected(path), path)
+
     def test_normal_files_not_protected(self):
         for path in ("studio.py", "lib/ideas.py", "README.md",
                      "tests/test_ideas.py"):
@@ -201,7 +209,7 @@ class TestRetry(unittest.TestCase):
                 return ("https://api.github.com/repos/o/r/git/trees/"
                         "main?recursive=1")
 
-            def read(self):
+            def read(self, n=-1):
                 return self._data
 
             def __enter__(self):
@@ -252,6 +260,23 @@ class TestRetry(unittest.TestCase):
             with self.assertRaises(update_backup.UpdateError):
                 update_backup.fetch_tree("o/r", "main")
         self.assertEqual(calls["n"], 3)
+
+    def test_429_no_retry_hard_stop(self):
+        # تدقيق 2026-12-20: 429 إيقاف صلب بلا إعادة.
+        import urllib.error
+        from unittest import mock
+        calls = {"n": 0}
+
+        def err429(req, timeout=None):
+            calls["n"] += 1
+            raise urllib.error.HTTPError(
+                req.full_url, 429, "rate", {"Retry-After": "3600"},
+                None)
+
+        with mock.patch("urllib.request.urlopen", err429):
+            with self.assertRaises(update_backup.UpdateError):
+                update_backup.fetch_tree("o/r", "main")
+        self.assertEqual(calls["n"], 1)
 
     def test_404_no_retry(self):
         import urllib.error

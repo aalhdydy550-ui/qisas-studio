@@ -184,5 +184,23 @@ class TestPerfMemory(unittest.TestCase):
         self.assertIn("تبقى", report["note"])
 
 
+
+class TestScheduleCairoHour(unittest.TestCase):
+    """تدقيق 2026-12-20: ساعة UTC تُقارن بمواعيد قاهرة."""
+
+    def test_zulu_evening_bucket_is_20_cairo(self):
+        records = []
+        for day in range(1, 13):
+            rec = _rec(day=day, views=1000)
+            rec["published_at"] = (
+                "2026-12-%02dT18:30:00Z" % day)
+            rec["measured_at"] = (
+                "2026-12-%02dT18:30:00Z" % (day + 1))
+            records.append(rec)
+        report = pm.schedule(records)
+        self.assertIn("20", report["by_hour"])
+        self.assertNotIn("18", report["by_hour"])
+        self.assertEqual(report["suggested_hours"], [])
+
 if __name__ == "__main__":
     unittest.main()

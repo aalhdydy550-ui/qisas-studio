@@ -191,7 +191,9 @@ class TestVideoArchive(unittest.TestCase):
         self.assertFalse(os.path.exists(
             os.path.join(self.root, "old-story", "final.mp4")))
         self.assertTrue(os.path.isfile(result["manifest"]))
-        back = va.restore_from_manifest(result["manifest"])
+        back = va.restore_from_manifest(
+            result["manifest"], archive_root=self.archive,
+            root=self.root)
         self.assertEqual(len(back["restored"]), 1)
         self.assertTrue(os.path.isfile(
             os.path.join(self.root, "old-story", "final.mp4")))
@@ -212,6 +214,23 @@ class TestVideoArchive(unittest.TestCase):
         self.assertEqual(len(result["moved"]), 0)
         self.assertEqual(len(result["refused"]), 1)
         self.assertTrue(os.path.isfile(src))
+
+    def test_crafted_manifest_outside_roots_refused(self):
+        # تدقيق 2026-12-20: بيان مُصاغ كان ينقل أي ملف لأي مكان.
+        import json
+        secret = os.path.join(self.td, "secret.txt")
+        _write(secret, "سر\n")
+        manifest = os.path.join(self.td, "manifest.json")
+        with open(manifest, "w", encoding="utf-8") as f:
+            json.dump({"moved": [{
+                "rel": "x.mp4",
+                "from": os.path.join(self.td, "stolen.txt"),
+                "to": secret}]}, f)
+        back = va.restore_from_manifest(
+            manifest, archive_root=self.archive, root=self.root)
+        self.assertEqual(back["restored"], [])
+        self.assertEqual(len(back["refused"]), 1)
+        self.assertTrue(os.path.isfile(secret))
 
     def test_missing_root_arabic(self):
         with self.assertRaises(va.VideoArchiveError):

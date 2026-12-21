@@ -4,6 +4,7 @@
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """اختبارات حارس المراجعة — أنماط OpenWorker (مسح 2026-12-13)."""
 import os
+import json
 import tempfile
 import unittest
 
@@ -43,6 +44,83 @@ class TestBreaker(_Tmp):
         st = rg.reset_breaker(self.dir)
         self.assertFalse(st["tripped"])
         self.assertEqual(st["consecutive_denials"], 0)
+
+
+class TestBreakerCorruptState(_Tmp):
+    """عيب مؤجل 4: حالة تالفة كانت تصفّر القاطع (fail-open)."""
+
+    CORRUPT = (
+        "{corrupt",
+        "[]",
+        json.dumps({"breaker": "x", "guidance": {}}),
+        json.dumps({"guidance": {}}),
+        json.dumps({"breaker": {"tripped": "false",
+                                "consecutive_denials": 0,
+                                "threshold": 3},
+                    "guidance": {}}),
+        json.dumps({"breaker": {"tripped": False,
+                                "consecutive_denials": -1,
+                                "threshold": 3},
+                    "guidance": {}}),
+        json.dumps({"breaker": {"tripped": False,
+                                "consecutive_denials": 0,
+                                "threshold": 0},
+                    "guidance": {}}),
+        json.dumps({"breaker": {"tripped": False,
+                                "consecutive_denials": True,
+                                "threshold": 3},
+                    "guidance": {}}),
+        # رفض بلغ العتبة بلا قطع مسجل: قطع لا فتح.
+        json.dumps({"breaker": {"tripped": False,
+                                "consecutive_denials": 9,
+                                "threshold": 3},
+                    "guidance": {}}),
+    )
+
+    def _corrupt(self, payload):
+        for _ in range(3):
+            rg.record_denial(self.dir)
+        self.assertTrue(rg.auto_approval_paused(self.dir))
+        with open(os.path.join(self.dir, "review-guard.json"),
+                  "w", encoding="utf-8") as fh:
+            fh.write(payload)
+
+    def test_corrupt_state_trips_and_gate_asks(self):
+        for payload in self.CORRUPT:
+            self._corrupt(payload)
+            self.assertTrue(rg.auto_approval_paused(self.dir),
+                            payload)
+            self.assertTrue(rg.breaker_status(self.dir)["tripped"],
+                            payload)
+            gate = approval_lib.ApprovalGate(
+                config_dir=self.dir,
+                runs_directory=os.path.join(self.dir, "runs"))
+            gate.set_level("auto")
+            self.assertEqual(gate.check("publish"), "ask", payload)
+            # موافقة بشرية وإرشاد لا يفكّان فسادًا؛ التصفير وحده.
+            rg.record_human_approval(self.dir)
+            self.assertTrue(rg.auto_approval_paused(self.dir),
+                            payload)
+            rg.set_guidance("ناشر", "راجع", self.dir)
+            self.assertTrue(rg.auto_approval_paused(self.dir),
+                            payload)
+            rg.reset_breaker(self.dir)
+            self.assertFalse(rg.auto_approval_paused(self.dir),
+                             payload)
+
+    def test_missing_state_is_fresh_not_tripped(self):
+        self.assertFalse(rg.auto_approval_paused(self.dir))
+
+    def test_corrupt_parked_box_raises_not_overwritten(self):
+        path = os.path.join(self.dir, "parked-asks.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("{corrupt")
+        with self.assertRaises(rg.ReviewGuardError):
+            rg.list_parked(self.dir)
+        with self.assertRaises(rg.ReviewGuardError):
+            rg.park_ask("publish", directory=self.dir)
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "{corrupt")
 
 
 class TestGuidance(_Tmp):

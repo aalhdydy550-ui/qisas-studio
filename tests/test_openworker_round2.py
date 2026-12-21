@@ -183,6 +183,26 @@ class TestRunPolicy(unittest.TestCase):
             self.assertTrue(os.path.isfile(
                 os.path.join(out["backup"], "old.txt")))
 
+    def test_safe_dir_replace_partial_copy_keeps_original(self):
+        # تدقيق 2026-12-20: فشل نسخ جزئي كان يفقد الأصل.
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "src")
+            dst = os.path.join(td, "skills", "mine")
+            os.makedirs(src)
+            os.makedirs(dst)
+            with open(os.path.join(src, "ok.txt"), "w") as fh:
+                fh.write("new")
+            os.symlink(os.path.join(td, "missing"),
+                       os.path.join(src, "broken"))
+            with open(os.path.join(dst, "orig.txt"), "w") as fh:
+                fh.write("orig")
+            with self.assertRaises(Exception):
+                rp.safe_dir_replace(src, dst, replace=True)
+            with open(os.path.join(dst, "orig.txt")) as fh:
+                self.assertEqual(fh.read(), "orig")
+            self.assertFalse(os.path.exists(
+                os.path.join(dst, "ok.txt")))
+
     def test_turn_summary(self):
         s = rp.turn_summary([
             {"tool": "edit", "effect": "change", "status": "ok"},

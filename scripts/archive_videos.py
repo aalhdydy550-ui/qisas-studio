@@ -37,7 +37,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.restore:
-        result = va.restore_from_manifest(args.restore)
+        result = va.restore_from_manifest(
+            args.restore, archive_root=args.archive,
+            root=args.root)
         print("استرُجع %d ملفًا، ورُفض %d"
               % (len(result["restored"]), len(result["refused"])))
         for item in result["refused"]:

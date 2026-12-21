@@ -833,5 +833,27 @@ class TestRecordedVerdict(unittest.TestCase):
             self.assertEqual(state["last_ok"], {"k": "v"})
 
 
+
+class TestVerifyAudit20261220(unittest.TestCase):
+    """تدقيق 2026-12-20: verified بلا توقع/بمعرّف مختلف."""
+
+    def test_empty_expectation_not_verified(self):
+        result = publish_guard.verify(
+            "facebook", "123", {},
+            facebook_reader=lambda pid: {})
+        self.assertEqual(result["status"], "not_verifiable")
+
+    def test_id_mismatch_not_verified(self):
+        result = publish_guard.verify(
+            "facebook", "123", {"caption": "hi"},
+            facebook_reader=lambda pid: {"id": "999",
+                                         "text": "hi"})
+        self.assertEqual(result["status"], "mismatch")
+
+    def test_original_false_string_rejected(self):
+        with self.assertRaises(publish_guard.PublishGuardError):
+            publish_guard._check_scope(
+                {"original": "false"}, "facebook")
+
 if __name__ == "__main__":
     unittest.main()

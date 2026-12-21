@@ -268,5 +268,45 @@ class TestImportLimits(unittest.TestCase):
         self.assertFalse(review["ok"])
 
 
+class TestImportContainment(unittest.TestCase):
+    """تدقيق 2026-12-20: هروب برابط رمزي واستيراد جزئي."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.src = os.path.join(self.tmp.name, "src")
+        os.makedirs(self.src)
+        self.out = os.path.join(self.tmp.name, "pack.md")
+        self.dest = os.path.join(self.tmp.name, "dest")
+        os.makedirs(self.dest)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _export(self, rels):
+        for rel in rels:
+            _write(self.src, rel, "محتوى %s\n" % rel)
+        round_pack.export_pack(
+            self.src, rels, name="p", version="1",
+            changes=[], tests=[], out_path=self.out)
+
+    def test_symlink_dir_escape_rejected(self):
+        self._export(["sub/evil.txt"])
+        outside = os.path.join(self.tmp.name, "outside")
+        os.makedirs(outside)
+        os.symlink(outside, os.path.join(self.dest, "sub"))
+        with self.assertRaises(round_pack.PackError):
+            round_pack.import_pack(self.out, self.dest)
+        self.assertFalse(
+            os.path.exists(os.path.join(outside, "evil.txt")))
+
+    def test_late_overwrite_refusal_writes_nothing(self):
+        self._export(["one.txt", "two.txt"])
+        _write(self.dest, "two.txt", "قديم\n")
+        with self.assertRaises(round_pack.PackError):
+            round_pack.import_pack(self.out, self.dest)
+        self.assertFalse(
+            os.path.exists(os.path.join(self.dest, "one.txt")))
+
+
 if __name__ == "__main__":
     unittest.main()

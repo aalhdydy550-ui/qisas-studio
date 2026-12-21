@@ -64,6 +64,25 @@ class TestBoundary(unittest.TestCase):
         with self.assertRaises(bp.BoundaryError):
             bp.parse_allowlist(["*.example.com"])
 
+    def test_endpoint_alternate_private_forms(self):
+        # عيب مؤجل 3: بدائل inet_aton كانت «عامة» عند حارس الحدود.
+        for host in ("0x7f000001", "2130706433", "0177.0.0.1",
+                     "127.1", "127.0.0.1.", "localhost.", "0",
+                     "100.64.0.1", "224.0.0.1", "256.0.0.1"):
+            self.assertFalse(bp.endpoint_check(
+                "http://%s/agent" % host)["allowed"], host)
+        # بيانات الاعتماد بأي شكل مرفوضة حتى لو أُدرجت بدقة.
+        for host in ("2852039166", "0xa9fea9fe",
+                     "169.254.169.254.", "[::ffff:169.254.169.254]",
+                     "[64:ff9b::a9fe:a9fe]"):
+            self.assertFalse(bp.endpoint_check(
+                "http://%s/latest" % host,
+                [host.strip("[]")])["allowed"], host)
+        # إدراج قانوني دقيق يطابق الشكل البديل لنفس العنوان الخاص.
+        self.assertTrue(bp.endpoint_check(
+            "http://0x0a000005:9000/agent",
+            ["10.0.0.5:9000"])["allowed"])
+
     def test_audit_secret_length_only(self):
         line = bp.audit_line({"allowed": False, "rule": "r",
                               "reason": "x"},
