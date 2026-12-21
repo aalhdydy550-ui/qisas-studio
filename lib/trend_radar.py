@@ -370,7 +370,7 @@ def _call_client(arguments, runner=None):
     مؤقت ويحذفه بعد الاستدعاء.
     """
     run = runner or (lambda cmd, **kw: subprocess.run(
-        cmd, capture_output=True, text=True,
+        cmd, capture_output=True, text=True, errors="replace",
         timeout=_FETCH_TIMEOUT_SECONDS, **kw))
     args_path = None
     try:

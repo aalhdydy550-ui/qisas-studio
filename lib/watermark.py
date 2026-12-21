@@ -34,7 +34,7 @@ class WatermarkError(Exception):
 
 def _run(cmd, timeout=600):
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True,
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                            timeout=timeout)
     except subprocess.TimeoutExpired:
         raise WatermarkError("انتهت المهلة أثناء تنفيذ ffmpeg: %s"
@@ -53,7 +53,7 @@ def probe_duration(path):
     r = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", path],
-        capture_output=True, text=True, timeout=30)
+        capture_output=True, text=True, errors="replace", timeout=30)
     if r.returncode != 0:
         raise WatermarkError("تعذر قراءة مدة %s" % path)
     return float(r.stdout.strip())
@@ -65,7 +65,7 @@ def probe_size(path):
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=width,height,r_frame_rate",
          "-of", "default=noprint_wrappers=1", path],
-        capture_output=True, text=True, timeout=30)
+        capture_output=True, text=True, errors="replace", timeout=30)
     if r.returncode != 0:
         raise WatermarkError("تعذر قراءة أبعاد %s" % path)
     out = dict(line.split("=", 1) for line in r.stdout.strip().splitlines()
@@ -159,7 +159,7 @@ def generate_quote_cards(ibra, hikma, mawiza, mawiza_source, out_dir):
                "--text", text, "--out", out]
         if source:
             cmd += ["--source", source]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=120)
         if r.returncode != 0:
             raise WatermarkError("فشل توليد بطاقة %s: %s"
                                  % (kind, (r.stderr or "").strip()[-300:]))

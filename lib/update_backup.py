@@ -44,7 +44,10 @@ GITHUB_RAW = "https://raw.githubusercontent.com/{repo}/{branch}/{path}"
 # شوهد 2026-11-22: حدّ GitHub الثانوي على IP الخروج المشترك
 # يرد 403 مرتين ثم ينجح في الثالثة بلا أي تغيير — فلا يفشل
 # التحديث من أول 403 عابر.
-_RETRY_CODES = frozenset({403, 429, 500, 502, 503, 504})
+# 429 إيقاف صلب لا إعادة (قاعدة المنصة)؛ 403 العابر
+# بلا Retry-After فقط يُعاد (تدقيق 2026-12-20).
+_RETRY_CODES = frozenset({403, 500, 502, 503, 504})
+_MAX_HTTP_BYTES = 32 * 1024 * 1024
 _MAX_ATTEMPTS = 3
 _RETRY_DELAYS = (2, 5)  # ثوانٍ قبل المحاولتين 2 و3
 
@@ -102,8 +105,16 @@ def is_protected(rel_path):
     إصلاح اختبار اختراق 2026-11-22 (L11): المقارنة حساسة لحالة
     الأحرف كانت تترك `CONFIG.YAML` بلا حماية — المقارنة الآن
     بـcasefold() للاسم والأنماط معًا.
+
+    تدقيق 2026-12-20: لاحقة `/.` كانت تتجاوز الحماية
+    (`config.yaml/.` مكوّنها الأخير `.` لا الاسم، بينما
+    resolve_inside يُطبّعها إلى الملف نفسه) — تُحذف المكوّنات
+    الفارغة و`.` قبل الفحص، والمسار الفارغ بعدها محمي.
     """
-    parts = rel_path.replace("\\", "/").split("/")
+    parts = [p for p in rel_path.replace("\\", "/").split("/")
+             if p not in ("", ".")]
+    if not parts:
+        return True
     if any(p.casefold() in {d.casefold() for d in PROTECTED_DIRS}
            for p in parts[:-1]):
         return True
@@ -144,11 +155,23 @@ def _http_get(url, timeout=60):
                     raise UpdateError(
                         "إعادة توجيه إلى مضيف غير موثوق: %s"
                         % (final.hostname or "?"))
-                return resp.read()
+                data = resp.read(_MAX_HTTP_BYTES + 1)
+                if len(data) > _MAX_HTTP_BYTES:
+                    raise UpdateError(
+                        "رد GitHub فوق حد الحجم (%d بايت)"
+                        % _MAX_HTTP_BYTES)
+                return data
         except UpdateError:
             raise
         except urllib.error.HTTPError as e:
-            if e.code in _RETRY_CODES and attempt < _MAX_ATTEMPTS - 1:
+            retry_after = None
+            try:
+                retry_after = e.headers.get("Retry-After") \
+                    if e.headers else None
+            except Exception:
+                retry_after = None
+            if e.code in _RETRY_CODES and not retry_after \
+                    and attempt < _MAX_ATTEMPTS - 1:
                 time.sleep(_RETRY_DELAYS[attempt])
                 continue
             raise UpdateError("GitHub رد HTTP %s على %s" % (e.code, url))

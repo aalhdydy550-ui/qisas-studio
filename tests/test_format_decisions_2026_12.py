@@ -213,5 +213,29 @@ class TestDailyWiring(unittest.TestCase):
             self.assertEqual(spent, [50])
 
 
+
+class TestPaidGateFinite(unittest.TestCase):
+    """تدقيق 2026-12-20: NaN/Inf/سالب كان يمرّ معتمدًا."""
+
+    def test_nan_inf_negative_rejected(self):
+        for args in [
+                ("svc", 100, float("nan")),
+                ("svc", float("inf"), float("inf")),
+                ("svc", -5, 100)]:
+            with self.assertRaises(fd.FormatDecisionError):
+                fd.require_paid_approval(
+                    args[0], args[1], approved_amount=args[2])
+
+    def test_veo_negative_and_inf_cap_rejected(self):
+        for kwargs in [
+                dict(total_units=1000, daily_cap=50,
+                     spent_today=-1000),
+                dict(total_units=100000,
+                     daily_cap=float("inf")),
+                dict(total_units=-1000, daily_cap=50,
+                     spent_today=1000)]:
+            with self.assertRaises(fd.FormatDecisionError):
+                fd.veo_lite_gate(**kwargs)
+
 if __name__ == "__main__":
     unittest.main()

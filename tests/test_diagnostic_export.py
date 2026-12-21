@@ -212,6 +212,22 @@ class TestNonEmptyOutDir(unittest.TestCase):
             self.assertTrue(os.path.isfile(
                 os.path.join(out, "manifest.json")))
 
+    def test_symlink_manifest_target_rejected(self):
+        # تدقيق 2026-12-20: --force كان يكتب عبر رابط
+        # manifest.json فوق ملف خارجي.
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "pkg")
+            os.makedirs(out)
+            victim = os.path.join(td, "victim.txt")
+            with open(victim, "w") as handle:
+                json.dump({"files": []}, handle)
+            os.symlink(victim, os.path.join(out, "manifest.json"))
+            with self.assertRaises(de.ExportError):
+                de.export_job(_job(), out, force=True)
+            with open(victim) as handle:
+                self.assertEqual(json.load(handle), {"files": []})
+
     def test_read_manifest_returns_none_when_absent(self):
         with tempfile.TemporaryDirectory() as td:
             self.assertIsNone(de.read_manifest(td))

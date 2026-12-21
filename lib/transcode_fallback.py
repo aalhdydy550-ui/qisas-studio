@@ -66,7 +66,7 @@ def _ffmpeg_argv(video, out_path, codec, crf=20, fps=None):
 
 
 def _default_runner(argv):
-    return subprocess.run(argv, capture_output=True, text=True,
+    return subprocess.run(argv, capture_output=True, text=True, errors="replace",
                           timeout=1800)
 
 

@@ -160,6 +160,17 @@ def _to_number(value):
     return None
 
 
+def _is_negative_number(value):
+    """قيمة مبلغ سالبة (رقمًا أو نصًا رقميًا)؟
+
+    قيد دفتر سالب كان يمحو إنفاقًا حقيقيًا من مجاميع
+    اليوم/الشهر فيعيد فتح السقوف (عيب مؤجل 2026-12-20
+    بند 2) — السطر كله يُتخطى عند الجمع.
+    """
+    number = _to_number(value)
+    return number is not None and number < 0
+
+
 def load_caps(studio_root=None, config_path=None, env=None):
     """حمّل الحدود: ملف ثم متغيرات بيئة تفوز حقلًا بحقلًا.
 
@@ -350,10 +361,14 @@ def current_totals(studio_root=None, now=None, scope="studio",
         if day is None:
             continue
         if any(_is_bad_number(entry.get(field))
-               for field in _AMOUNT_FIELDS):
-            # مبلغ bool/NaN/Inf في سطر دفتر: السطر كله تالف
-            # يُتخطى — لا يُحسب صفرًا فيُخفي إنفاقًا ولا
-            # يسمّم المجموع بقيمة لا تُقارن.
+               or _is_negative_number(entry.get(field))
+               for field in _AMOUNT_FIELDS + (
+                   "clips", "credits_before", "credits_after",
+                   "credits_used", "credits_cost")):
+            # مبلغ bool/NaN/Inf/سالب في سطر دفتر: السطر
+            # كله تالف يُتخطى — لا يُحسب صفرًا فيُخفي
+            # إنفاقًا، ولا يسمّم المجموع، والسالب لا يمحو
+            # إنفاقًا حقيقيًا فيعيد فتح السقوف.
             continue
         usd, tokens, units = _entry_amounts(entry)
         totals["entries"] += 1

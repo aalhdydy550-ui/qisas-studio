@@ -128,6 +128,8 @@ STEPS_EXCEPTIONS = {
     "paid_gate": "بوابة مبلغ؛ مذكورة في اختبار خارج test_daily* "
                  "فقط، و" + _RECORD_ONLY,
     "probe_error": "نص خطأ فحص مسجل؛ " + _RECORD_ONLY,
+    "muse_glimmer_patterns": _PLAN_ONLY,
+    "rustxng_patterns": _PLAN_ONLY,
     "scene_motion": _PLAN_ONLY,
     "scene_plan": "خطة مشاهد وإنفاق؛ مذكورة في اختبار خارج "
                   "test_daily* فقط، و" + _RECORD_ONLY,
@@ -138,6 +140,7 @@ STEPS_EXCEPTIONS = {
     "timing_file_missing": "نص غياب ملف توقيت مسجل؛ " + _RECORD_ONLY,
     "token_claim_guard": _PLAN_ONLY,
     "video_projects_bridge": _PLAN_ONLY,
+    "ypp_funnel": _PLAN_ONLY,
     "veo_spend": "سجل إنفاق Veo؛ مذكور في اختبار خارج "
                  "test_daily* فقط، و" + _RECORD_ONLY,
     "visual_qc": _RECORD_ONLY,
@@ -276,6 +279,21 @@ STEP_SHAPES = {
         "items": _item_shape({"target": "str",
                               "error": "str"})},
     "probe_error": {"type": "str"},
+    "muse_glimmer_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str",
+            "source": "str", "studio_vm": "dict",
+            "kaggle_t4": "dict", "lawful_gate": "dict",
+            "arabic_gate": "dict", "edition": "dict",
+            "fallback": "str", "license_rule": "str",
+            "rejected": "list"}),
+    "rustxng_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str",
+            "source_site": "str", "search": "dict",
+            "research": "dict", "security": "dict",
+            "readiness_rule": "dict", "fallback": "str",
+            "license_rule": "str", "rejected": "list"}),
     "produce": _dict_shape(
         {"status": "str"},
         {"reason": "str", "video": "str"}),
@@ -347,6 +365,10 @@ STEP_SHAPES = {
             "total_projects": "int", "by_route": "dict",
             "categories": "list", "coverage_ok": "bool",
             "problems": "list", "daily_needs": "dict"}),
+    "ypp_funnel": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "progress": "dict",
+            "funnel": "dict", "rejected": "list"}),
     "veo_spend": _dict_shape(
         {"spent_units": "number",
          "new_balance": ("number", "none")},

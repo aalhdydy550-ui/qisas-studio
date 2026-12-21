@@ -124,7 +124,7 @@ def _convert_to_mp3(wav_path, mp3_path):
         proc = subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", wav_path,
              "-codec:a", "libmp3lame", "-q:a", "4", mp3_path],
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, errors="replace", timeout=120)
     except FileNotFoundError:
         raise TtsServiceError("أداة ffmpeg غير موجودة — صيغة mp3 "
                               "غير متاحة؛ استخدم wav")
@@ -182,6 +182,7 @@ class _TtsHandler(BaseHTTPRequestHandler):
     """معالج HTTP: POST /v1/audio/speech + GET /health فقط."""
     protocol_version = "HTTP/1.1"
     server_version = "StudioTTS/0.1"
+    timeout = 30  # مهلة مقبس ضد slowloris (تدقيق 2026-12-20)
 
     def log_message(self, fmt, *args):  # noqa: A003 — صمت افتراضي
         sys.stderr.write("tts-service: %s\n" % (fmt % args))
@@ -230,8 +231,9 @@ class _TtsHandler(BaseHTTPRequestHandler):
             self._send_error(400, "جسم الطلب فارغ")
             return
         if length > MAX_BODY_BYTES:
-            # يُقرأ الجسم ويُهمل حتى لا يبقى في الاتصال (keep-alive).
-            self.rfile.read(length)
+            # رفض فوري بلا قراءة الجسم (تدقيق 2026-12-20:
+            # قراءته كاملة هزمت السقف وعلّقت الخيط).
+            self.close_connection = True
             self._send_error(413, "جسم الطلب أكبر من الحد (%d بايت)"
                              % MAX_BODY_BYTES)
             return

@@ -32,11 +32,21 @@ import json
 import os
 import ssl
 import sys
+import time
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
 YT_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
 UPLOAD_SESSION_URL = ("https://www.googleapis.com/upload/youtube/v3/"
                       "videos?uploadType=resumable&part=snippet,status")
+
+# إعادة محاولة الرفع عند عطل خادم عابر فقط (إصلاح 2026-12-21):
+# 500/502/503/504 تُعاد بتراجع أسّي محدود على نفس طلب
+# الاستئناف (next_chunk يستأنف من حيث وقف)؛ و429 توقف صلب
+# بلا أي إعادة، وباقي 4xx أخطاء منطقية لا تُعاد أبدًا.
+UPLOAD_RETRYABLE_STATUSES = frozenset({500, 502, 503, 504})
+UPLOAD_MAX_RETRIES = 5
+UPLOAD_RETRY_BASE_SECONDS = 1.0
+UPLOAD_RETRY_MAX_SECONDS = 30.0
 
 # رسالة الرفع اليدوي الجاهزة عند فشل SSL (بروكسي الـVM يمنع
 # الاتصال المباشر بـ youtube.googleapis.com — الجولة 6/8).
@@ -278,27 +288,76 @@ def build_upload_body(title, description, tags, privacy="public",
     }
 
 
+def _http_error_status(exc):
+    """رمز HTTP من HttpError (resp.status) أو None إن تعذر إثباته."""
+    resp = getattr(exc, "resp", None)
+    status = getattr(resp, "status", None)
+    if status is None and isinstance(resp, dict):
+        status = resp.get("status")
+    if status is None:
+        status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(exc, "status", None)
+    if type(status) is bool:
+        return None
+    try:
+        return int(status)
+    except (TypeError, ValueError):
+        return None
+
+
+def _upload_retry_delay(failures):
+    """تراجع أسّي محدود: 1، 2، 4، ... بسقف UPLOAD_RETRY_MAX_SECONDS."""
+    return min(UPLOAD_RETRY_BASE_SECONDS * (2 ** (failures - 1)),
+               UPLOAD_RETRY_MAX_SECONDS)
+
+
 def upload_video(service, video, title, description, tags,
                  privacy="public", publish_at=None, category_id="24",
-                 thumbnail=None):
+                 thumbnail=None, sleep=None,
+                 max_retries=UPLOAD_MAX_RETRIES):
     """ارفع فيديو (resumable) + صورة مصغرة اختيارية. يرجع dict النتيجة.
 
     بوابة الموافقة أولًا (جولة v0.1.63): بلا ملف إعداد
     موافقة يُسأل (ask الافتراضي)؛ وdeny يرفع
     ApprovalBlockedError خروج 5 قبل أي شبكة؛ وask غير
     التفاعلي يرفع خروج 3 (سؤال معلّق مسجَّل).
+
+    عطل خادم عابر (500/502/503/504) أثناء next_chunk يُعاد
+    على نفس طلب الاستئناف بتراجع أسّي محدود (حتى max_retries
+    إعادة متتابعة؛ أي مقطع ناجح يصفّر العدّاد). و429 توقف
+    صلب بلا إعادة، وباقي 4xx والحالة غير المثبتة فشل فوري.
+    sleep قابلة للحقن في الاختبارات؛ الافتراضي time.sleep.
     """
+    if type(max_retries) is not int or max_retries < 0:
+        raise ValueError("max_retries عدد صحيح غير سالب")
     _require_approval("publish_youtube")
     _, _, _, _, HttpError, MediaFileUpload = _import_google()
     body = build_upload_body(title, description, tags, privacy,
                              publish_at, category_id)
     media = MediaFileUpload(video, chunksize=1024 * 1024, resumable=True)
+    do_sleep = sleep or time.sleep
     try:
         request = service.videos().insert(part="snippet,status",
                                           body=body, media_body=media)
         response = None
+        failures = 0
         while response is None:
-            _, response = request.next_chunk()
+            try:
+                _, response = request.next_chunk()
+                failures = 0
+            except HttpError as e:
+                status = _http_error_status(e)
+                if status not in UPLOAD_RETRYABLE_STATUSES \
+                        or failures >= max_retries:
+                    raise
+                failures += 1
+                delay = _upload_retry_delay(failures)
+                print("عطل عابر في رفع يوتيوب (HTTP %s) — إعادة "
+                      "%d/%d بعد %.0f ثانية على نفس جلسة الاستئناف"
+                      % (status, failures, max_retries, delay),
+                      file=sys.stderr)
+                do_sleep(delay)
     except HttpError as e:
         raise RuntimeError("رفض YouTube API الرفع: %s"
                            % getattr(e, "content", e))
@@ -306,13 +365,23 @@ def upload_video(service, video, title, description, tags,
     if not video_id:
         raise RuntimeError("الرفع اكتمل بلا معرّف فيديو: %s" % response)
     if thumbnail and os.path.isfile(thumbnail):
-        try:
-            service.thumbnails().set(
-                videoId=video_id,
-                media_body=MediaFileUpload(thumbnail)).execute()
-        except HttpError as e:
-            print("تحذير: فشل رفع الصورة المصغرة: %s"
-                  % getattr(e, "content", e), file=sys.stderr)
+        failures = 0
+        while True:
+            try:
+                service.thumbnails().set(
+                    videoId=video_id,
+                    media_body=MediaFileUpload(thumbnail)).execute()
+                break
+            except HttpError as e:
+                status = _http_error_status(e)
+                if status not in UPLOAD_RETRYABLE_STATUSES \
+                        or failures >= max_retries:
+                    print("تحذير: فشل رفع الصورة المصغرة: %s"
+                          % getattr(e, "content", e),
+                          file=sys.stderr)
+                    break
+                failures += 1
+                do_sleep(_upload_retry_delay(failures))
     return {"video_id": video_id,
             "url": "https://www.youtube.com/watch?v=%s" % video_id}
 

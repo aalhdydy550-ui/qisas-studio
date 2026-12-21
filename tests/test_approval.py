@@ -370,5 +370,48 @@ class TestConfigFile(ApprovalTestBase):
         self.assertEqual(gate.config.get("custom", {}), {})
 
 
+
+class TestApprovalAudit20261220(ApprovalTestBase):
+    """تدقيق 2026-12-20: نطاق/تطبيع فعل/مصدر بلا فاعل."""
+
+    def test_scoped_grant_not_widened_by_default_scope(self):
+        gate = self._gate("ask")
+        ok, _ = gate.grant("publish", scope="page-A-only",
+                           duration="once")
+        self.assertTrue(ok)
+        decision, _ = gate.decide("publish", level="ask",
+                                  log=False)
+        self.assertEqual(decision, "ask")
+        decision, _ = gate.decide(
+            "publish", level="ask", scope="page-A-only",
+            log=False)
+        self.assertEqual(decision, "allow")
+
+    def test_action_normalization_safety_floor(self):
+        gate = self._gate("full")
+        for action in ("SPEND_MONEY", "spend-money",
+                       " Spend Money "):
+            decision, _ = gate.decide(action, level="full",
+                                      log=False)
+            self.assertEqual(decision, "deny", action)
+        ok, _ = gate.grant("Publish", scope="page1",
+                           duration="always")
+        self.assertFalse(ok)
+
+    def test_invalid_scope_never_wildcard(self):
+        gate = self._gate("ask")
+        ok, _ = gate.grant("send_email", scope=123,
+                           duration="session")
+        self.assertFalse(ok)
+
+    def test_source_label_without_actor_no_grant(self):
+        gate = self._gate("ask")
+        gate.grant("publish", scope="*", duration="session")
+        decision, _ = gate.decide(
+            "publish", level="ask", log=False,
+            source_label="[From webhook \u00b7 x \u00b7 none]",
+            actor=None)
+        self.assertEqual(decision, "ask")
+
 if __name__ == "__main__":
     unittest.main()

@@ -38,6 +38,8 @@ import shutil
 import subprocess
 import time
 
+from lib.paths import resolve_inside
+
 VIDEO_SUFFIXES = (".mp4", ".mov", ".mkv", ".webm", ".m4v")
 DEFAULT_ROOT = os.path.join(os.path.expanduser("~"),
                             "workspace", "videos")
@@ -103,7 +105,7 @@ def _grep_reference_files(paths):
     argv += [os.path.abspath(os.path.expanduser(str(p)))
              for p in paths or []]
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True,
+        proc = subprocess.run(argv, capture_output=True, text=True, errors="replace",
                               timeout=120)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -247,6 +249,7 @@ def archive_candidates(report, archive_root=DEFAULT_ARCHIVE,
         check_references)
     stamp = time.strftime("%Y-%m", time.localtime(now or time.time()))
     moved, refused = [], []
+    root = report.get("root") or DEFAULT_ROOT
     for cand in report["candidates"]:
         src = cand["path"]
         if os.path.basename(src) in references:
@@ -255,7 +258,17 @@ def archive_candidates(report, archive_root=DEFAULT_ARCHIVE,
                 "reason": "مذكور في مرجع حي: %s — لا يُؤرشف"
                           % references[os.path.basename(src)]})
             continue
-        dest = os.path.join(archive_root, stamp, cand["rel"])
+        # حصر الجذرين (تدقيق 2026-12-20): rel هارب أو مصدر
+        # خارج جذر الفيديوهات كان ينقل ملفات تعسفية.
+        try:
+            src = resolve_inside(root, src, "مصدر الأرشفة")
+            dest = resolve_inside(
+                os.path.join(archive_root, stamp),
+                os.path.join(archive_root, stamp, cand["rel"]),
+                "وجهة الأرشفة")
+        except ValueError as exc:
+            refused.append({"rel": cand["rel"], "reason": str(exc)})
+            continue
         if not os.path.isfile(src):
             refused.append({"rel": cand["rel"],
                             "reason": "المصدر غائب وقت التنفيذ"})
@@ -311,20 +324,44 @@ def archive_candidates(report, archive_root=DEFAULT_ARCHIVE,
             "manifest": manifest}
 
 
-def restore_from_manifest(manifest_path):
+def restore_from_manifest(manifest_path,
+                          archive_root=DEFAULT_ARCHIVE,
+                          root=DEFAULT_ROOT):
     """استرجع كل ما في بيان أرشفة إلى مساراته الأصلية.
 
     وجهة أصلية مشغولة تُرفض لذلك الملف. يرجع
     {restored: [...], refused: [...]}.
+
+    حصر الجذرين (تدقيق 2026-12-20): بيان مُصاغ كان ينقل أي
+    ملف لأي مكان؛ المصدر يجب أن يكون داخل جذر الأرشيف
+    والوجهة داخل جذر الفيديوهات، والبصمة/الحجم في البيان
+    يُتحقق منهما قبل النقل.
     """
     if not os.path.isfile(manifest_path):
         raise VideoArchiveError("بيان الأرشفة غير موجود: %s"
                                 % manifest_path)
     with open(manifest_path, encoding="utf-8") as f:
         data = json.load(f)
+    if not isinstance(data, dict) \
+            or not isinstance(data.get("moved", []), list):
+        raise VideoArchiveError("بيان الأرشفة تالف الشكل")
     restored, refused = [], []
     for entry in data.get("moved", []):
-        src, dest = entry["to"], entry["from"]
+        if not isinstance(entry, dict) \
+                or not all(isinstance(entry.get(k), str)
+                           for k in ("rel", "to", "from")):
+            refused.append({"rel": "?",
+                            "reason": "مدخل بيان تالف الشكل"})
+            continue
+        try:
+            src = resolve_inside(archive_root, entry["to"],
+                                 "مصدر الاسترجاع")
+            dest = resolve_inside(root, entry["from"],
+                                  "وجهة الاسترجاع")
+        except ValueError as exc:
+            refused.append({"rel": entry["rel"],
+                            "reason": str(exc)})
+            continue
         if not os.path.isfile(src):
             refused.append({"rel": entry["rel"],
                             "reason": "الملف المؤرشف غائب"})
@@ -332,6 +369,20 @@ def restore_from_manifest(manifest_path):
         if os.path.exists(dest):
             refused.append({"rel": entry["rel"],
                             "reason": "المسار الأصلي مشغول"})
+            continue
+        expected_sha = entry.get("sha256")
+        if expected_sha and _sha256(src) != expected_sha:
+            refused.append({"rel": entry["rel"],
+                            "reason": "بصمة الملف المؤرشف لا "
+                                      "تطابق البيان — لا نقل"})
+            continue
+        expected_size = entry.get("size_bytes")
+        if isinstance(expected_size, int) \
+                and not isinstance(expected_size, bool) \
+                and os.path.getsize(src) != expected_size:
+            refused.append({"rel": entry["rel"],
+                            "reason": "حجم الملف المؤرشف لا "
+                                      "يطابق البيان — لا نقل"})
             continue
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.move(src, dest)

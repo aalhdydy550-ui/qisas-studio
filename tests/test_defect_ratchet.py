@@ -247,6 +247,24 @@ class TestRatchetCounts(unittest.TestCase):
             json.dump({}, open("x", "w"), allow_nan=False)
             """), 0)
 
+    def test_text_no_errors_replace(self):
+        self.assertEqual(count(self, "text_no_errors_replace", """
+            import subprocess
+            subprocess.run(["ls"], text=True)
+            subprocess.run(["ls"], text=True, errors="strict")
+            subprocess.run(["ls"], text=True, **opts)
+            subprocess.Popen(["ls"], universal_newlines=True)
+            subprocess.run(["ls"], text=flag)
+            """), 5)
+        self.assertEqual(count(self, "text_no_errors_replace", """
+            import subprocess
+            subprocess.run(["ls"], text=True, errors="replace")
+            subprocess.run(["ls"], text=False)
+            subprocess.run(["ls"])
+            draw(text="عنوان")
+            draw(text=title)
+            """), 0)
+
     def test_nested_lib_and_studio_scanned(self):
         root = make_root(
             self, "", studio_code="eval('1')\n",

@@ -77,6 +77,12 @@ class TestBackupSnapshot(unittest.TestCase):
             self.assertEqual(len(snaps), 4)
             self.assertEqual(report["secret_scan"], "clean")
             self.assertTrue(os.path.isfile(report["path"] + ".sha256"))
+            # تدقيق 2026-12-20: اللقطة وبصمتها 0600 لا 0644.
+            self.assertEqual(
+                os.stat(report["path"]).st_mode & 0o777, 0o600)
+            self.assertEqual(
+                os.stat(report["path"] + ".sha256").st_mode
+                & 0o777, 0o600)
             with tarfile.open(report["path"], "r:gz") as tar:
                 names = tar.getnames()
             self.assertIn("studio/config.example.yaml", names)

@@ -448,7 +448,7 @@ def ref_probe(path, owned=False, cuts=None):
         proc = subprocess.run(
             ["ffprobe", "-v", "quiet", "-print_format", "json",
              "-show_format", "-show_streams", path],
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, errors="replace", timeout=120)
         if proc.returncode == 0 and proc.stdout.strip():
             data = json.loads(proc.stdout)
             fmt = data.get("format") or {}

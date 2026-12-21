@@ -10,8 +10,12 @@
 وجلب robots.txt محاكاة.
 """
 import os
+import socket
 import sys
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -226,6 +230,43 @@ class TestSsrfGuard(unittest.TestCase):
                                                 "10.1.2.3"])
         self.assertEqual(fetch.calls, [])
 
+    def test_alternate_private_forms_refused(self):
+        # عيب مؤجل 3: أشكال inet_aton البديلة كانت تمرّ أسماء DNS.
+        fetch = _fetcher([(200, {}, b"ok")])
+        for host in ("0x7f000001", "2130706433", "0177.0.0.1",
+                     "127.1", "127.0.0.1.", "localhost.", "0",
+                     "0x7f.1", "3232235521", "2852039166",
+                     "0xa9fea9fe", "100.64.0.1", "224.0.0.1",
+                     "256.0.0.1", "08.0.0.1", "printer.local",
+                     "metadata.google.internal",
+                     "::ffff:127.0.0.1", "0.0.0.0", "::",
+                     "fc00::1", "fe80::1", "64:ff9b::a9fe:a9fe",
+                     "::ffff:0:127.0.0.1"):
+            with self.assertRaises(fp.PrivateNetworkBlockedError,
+                                   msg=host):
+                fp.assert_public_host(host)
+            url = ("http://[%s]/" % host if ":" in host
+                   else "http://%s/" % host)
+            with self.assertRaises(fp.PrivateNetworkBlockedError,
+                                   msg=url):
+                fp.fetch_public(url, allowlist=(host,),
+                                robots_fetcher=_robots(ROBOTS_ALLOW),
+                                fetcher=fetch, robots_cache={})
+        self.assertEqual(fetch.calls, [])
+
+    def test_alternate_public_forms_allowed(self):
+        fp.assert_public_host("8.8.8.8")
+        fp.assert_public_host("0x08080808")
+        fp.assert_public_host("example.com",
+                              resolver=lambda h: ["8.8.8.8"])
+
+    def test_dns_alternate_private_forms_refused(self):
+        for addrs in (["8.8.8.8", "0x7f000001"], ["2130706433"],
+                      ["::ffff:10.0.0.1"], ["64:ff9b::a9fe:a9fe"]):
+            with self.assertRaises(fp.PrivateNetworkBlockedError):
+                fp.assert_public_host(
+                    "example.com", resolver=lambda h, a=addrs: a)
+
     def test_dns_public_and_resolution_failure(self):
         fetch = _fetcher([(200, {}, b"ok")])
         res = fp.fetch_public(URL, allowlist=ALLOW,
@@ -242,6 +283,212 @@ class TestSsrfGuard(unittest.TestCase):
                             robots_fetcher=_robots(ROBOTS_ALLOW),
                             fetcher=fetch, robots_cache={},
                             resolver=boom)
+
+
+def _url_fetcher(routes):
+    """routes: {url: (status, headers, body)}؛ يسجل كل طلب."""
+    calls = []
+
+    def fetch(url, headers, timeout):
+        calls.append(url)
+        return routes[url]
+
+    fetch.calls = calls
+    return fetch
+
+
+class TestRedirectGuard(unittest.TestCase):
+    """إعادة التوجيه لا تتجاوز SSRF/السماح (إصلاح 2026-12-21)."""
+
+    def test_redirect_to_private_literal_blocked_unfetched(self):
+        fetch = _url_fetcher({URL: (302, {"Location":
+                                          "http://127.0.0.1/admin"},
+                                    b"")})
+        with self.assertRaises(fp.PrivateNetworkBlockedError):
+            fp.fetch_public(URL, allowlist=ALLOW,
+                            robots_fetcher=_robots(ROBOTS_ALLOW),
+                            fetcher=fetch, robots_cache={})
+        self.assertEqual(fetch.calls, [URL])
+
+    def test_redirect_outside_allowlist_blocked_unfetched(self):
+        fetch = _url_fetcher({URL: (302, {"Location":
+                                          "https://evil.example/x"},
+                                    b"")})
+        with self.assertRaises(fp.AllowlistBlockedError):
+            fp.fetch_public(URL, allowlist=ALLOW,
+                            robots_fetcher=_robots(ROBOTS_ALLOW),
+                            fetcher=fetch, robots_cache={})
+        self.assertEqual(fetch.calls, [URL])
+
+    def test_redirect_dns_private_blocked_unfetched(self):
+        fetch = _url_fetcher({URL: (302, {"Location":
+                                          "https://example.org/x"},
+                                    b"")})
+
+        def resolver(host):
+            return (["93.184.216.34"] if host == "example.com"
+                    else ["10.0.0.9"])
+
+        with self.assertRaises(fp.PrivateNetworkBlockedError):
+            fp.fetch_public(URL, allowlist=ALLOW,
+                            robots_fetcher=_robots(ROBOTS_ALLOW),
+                            fetcher=fetch, robots_cache={},
+                            resolver=resolver)
+        self.assertEqual(fetch.calls, [URL])
+
+    def test_redirect_credentials_and_scheme_blocked(self):
+        for target in ("https://user:pass@example.org/x",
+                       "ftp://example.org/x",
+                       "file:///etc/passwd"):
+            fetch = _url_fetcher({URL: (302, {"Location": target},
+                                        b"")})
+            with self.assertRaises(fp.FetchBlockedError):
+                fp.fetch_public(URL, allowlist=ALLOW,
+                                robots_fetcher=_robots(ROBOTS_ALLOW),
+                                fetcher=fetch, robots_cache={})
+            self.assertEqual(fetch.calls, [URL])
+
+    def test_redirect_to_allowlisted_host_followed(self):
+        fetch = _url_fetcher({
+            URL: (301, {"Location": "https://example.org/final"},
+                  b""),
+            "https://example.org/final": (200, {}, b"done"),
+        })
+        robots_hosts = []
+
+        def robots(robots_url, headers, timeout):
+            robots_hosts.append(robots_url)
+            return ROBOTS_ALLOW
+
+        res = fp.fetch_public(URL, allowlist=ALLOW,
+                              robots_fetcher=robots,
+                              fetcher=fetch, robots_cache={})
+        self.assertEqual(res["body"], b"done")
+        self.assertEqual(res["url"], "https://example.org/final")
+        self.assertEqual(fetch.calls,
+                         [URL, "https://example.org/final"])
+        # robots.txt فُحص لمضيف القفزة أيضًا قبل جلبها.
+        self.assertIn("https://example.org/robots.txt", robots_hosts)
+
+    def test_relative_redirect_same_host_followed(self):
+        fetch = _url_fetcher({
+            URL: (302, {"location": "/other"}, b""),
+            "https://example.com/other": (200, {}, b"ok"),
+        })
+        res = fp.fetch_public(URL, allowlist=ALLOW,
+                              robots_fetcher=_robots(ROBOTS_ALLOW),
+                              fetcher=fetch, robots_cache={})
+        self.assertEqual(res["body"], b"ok")
+        self.assertEqual(res["url"], "https://example.com/other")
+
+    def test_redirect_loop_hits_cap(self):
+        calls = []
+
+        def fetch(url, headers, timeout):
+            calls.append(url)
+            return (302, {"Location": "/loop"}, b"")
+
+        with self.assertRaises(fp.FetchBlockedError):
+            fp.fetch_public(URL, allowlist=ALLOW,
+                            robots_fetcher=_robots(ROBOTS_ALLOW),
+                            fetcher=fetch, robots_cache={})
+        self.assertEqual(len(calls), fp.MAX_REDIRECTS + 1)
+
+    def test_redirect_without_location_returned_as_is(self):
+        fetch = _url_fetcher({URL: (302, {}, b"")})
+        res = fp.fetch_public(URL, allowlist=ALLOW,
+                              robots_fetcher=_robots(ROBOTS_ALLOW),
+                              fetcher=fetch, robots_cache={})
+        self.assertEqual(res["status"], 302)
+        self.assertEqual(fetch.calls, [URL])
+
+    def test_robots_redirect_to_private_not_followed(self):
+        calls = []
+
+        def fake_default(url, headers, timeout):
+            calls.append(url)
+            return (302, {"Location": "http://127.0.0.1/robots.txt"},
+                    b"")
+
+        with mock.patch.object(fp, "_default_fetcher", fake_default):
+            rules = fp._default_robots_fetcher(
+                "https://example.com/robots.txt", {}, 5,
+                allowed={"example.com"}, resolver=None)
+        self.assertIsNone(rules)
+        self.assertEqual(calls, ["https://example.com/robots.txt"])
+
+    def test_robots_redirect_allowlisted_followed(self):
+        routes = {
+            "https://example.com/robots.txt":
+                (302, {"Location": "https://example.org/robots.txt"},
+                 b""),
+            "https://example.org/robots.txt":
+                (200, {}, b"User-agent: *\nDisallow: /x\n"),
+        }
+        with mock.patch.object(
+                fp, "_default_fetcher",
+                lambda url, headers, timeout: routes[url]):
+            rules = fp._default_robots_fetcher(
+                "https://example.com/robots.txt", {}, 5,
+                allowed={"example.com", "example.org"},
+                resolver=None)
+        self.assertIn("Disallow: /x", rules)
+
+
+class TestRedirectLocalServer(unittest.TestCase):
+    """مسار الشبكة الحقيقي (urllib) ضد خادم محلي: قفزة لخاص تُحجب."""
+
+    def test_default_fetcher_redirect_to_loopback_blocked(self):
+        hits = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                hits.append(self.path)
+                if self.path == "/start":
+                    self.send_response(302)
+                    self.send_header(
+                        "Location",
+                        "http://127.0.0.1:%d/secret" % port)
+                    self.end_headers()
+                elif self.path == "/secret":
+                    body = b"INTERNAL"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever,
+                                  daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        real_gai = socket.getaddrinfo
+
+        def fake_gai(host, port_, *args, **kwargs):
+            if host == "public.example":
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                         ("127.0.0.1", port_))]
+            return real_gai(host, port_, *args, **kwargs)
+
+        env = {"no_proxy": "public.example,127.0.0.1",
+               "NO_PROXY": "public.example,127.0.0.1"}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(socket, "getaddrinfo", fake_gai):
+            with self.assertRaises(fp.PrivateNetworkBlockedError):
+                fp.fetch_public(
+                    "http://public.example:%d/start" % port,
+                    allowlist=("public.example",),
+                    resolver=lambda host: ["93.184.216.34"],
+                    robots_fetcher=_robots(ROBOTS_ALLOW),
+                    robots_cache={})
+        self.assertEqual(hits, ["/start"])
 
 
 if __name__ == "__main__":

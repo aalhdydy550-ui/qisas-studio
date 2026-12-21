@@ -102,7 +102,7 @@ def build_weekly_report(board=None, records=None, backup_dir=None,
     """رسالة التقرير الأسبوعي كاملة (نص عربي واحد)."""
     now = now or datetime.now(timezone.utc)
     parts = ["📊 التقرير الأسبوعي (%s)"
-             % now.strftime("%Y-%m-%d"), ""]
+             % metrics_board.cairo_day(now), ""]
     if board is None:
         try:
             board = metrics_board.build_board(

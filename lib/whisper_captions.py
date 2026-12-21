@@ -180,7 +180,7 @@ def ensure_wav(audio_path, tmpdir=None, timeout=300):
     try:
         r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i",
                             audio_path, "-ac", "1", "-ar", "16000",
-                            out], capture_output=True, text=True,
+                            out], capture_output=True, text=True, errors="replace",
                            timeout=timeout)
     except subprocess.TimeoutExpired:
         raise WhisperError("انتهت مهلة تحويل الصوت عبر ffmpeg "

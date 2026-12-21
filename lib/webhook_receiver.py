@@ -13,6 +13,7 @@
 خارجية أبدًا)، ومصادقة Bearer برمز يُعرض مرة واحدة ويُحفظ
 مجزّأً فقط (sha256) في ملف 0600، وحمولة JSON ≤1MB.
 """
+import contextlib
 import hashlib
 import hmac
 import json
@@ -65,7 +66,7 @@ def is_enabled():
     except Exception:
         return False
     try:
-        return bool(features_get(FEATURE_NAME, False))
+        return features_get(FEATURE_NAME, False) is True
     except Exception:
         return False
 
@@ -98,10 +99,8 @@ def _atomic_write_json(path, data):
         fh.write("\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(path, 0o600)
-    except OSError:
-        pass
 
 
 def issue_token(token_path):
@@ -131,8 +130,11 @@ def verify_token(token_path, presented):
             stored = json.load(fh)
     except (OSError, ValueError):
         return False
-    expected = stored.get("token_sha256") or ""
-    if not expected:
+    # حالة تالفة الشكل = رفض لا انهيار (تدقيق 2026-12-20).
+    if not isinstance(stored, dict):
+        return False
+    expected = stored.get("token_sha256")
+    if not isinstance(expected, str) or not expected:
         return False
     return hmac.compare_digest(_token_sha256(presented), expected)
 

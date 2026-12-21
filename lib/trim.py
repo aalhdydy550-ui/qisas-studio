@@ -39,7 +39,7 @@ def probe_duration(path):
             ["ffprobe", "-v", "error", "-show_entries",
              "format=duration", "-of",
              "default=noprint_wrappers=1:nokey=1", path],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, errors="replace", timeout=30)
         return float(r.stdout.strip())
     except Exception:
         return None
@@ -90,7 +90,7 @@ def trim_lossless(input_path, output_path, start=0.0, end=None,
     cmd = build_command(input_path, output_path, start, duration, exact)
     t0 = time.time()
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True,
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                            timeout=timeout)
     except subprocess.TimeoutExpired:
         raise TrimError("انتهت مهلة القص (%d ثانية)" % timeout)
