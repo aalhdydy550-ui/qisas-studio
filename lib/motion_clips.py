@@ -344,7 +344,7 @@ def extract_last_frame(video_path, out_path):
             ["ffprobe", "-v", "error", "-show_entries",
              "format=duration", "-of",
              "default=noprint_wrappers=1:nokey=1", video_path],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, errors="replace", timeout=60)
         if probe.returncode == 0:
             dur = float(probe.stdout.strip())
             if math.isfinite(dur) and dur > 0:
@@ -358,7 +358,7 @@ def extract_last_frame(video_path, out_path):
         cmd = ["ffmpeg", "-y", "-v", "error", "-ss", "%.3f" % ss,
                "-i", video_path, "-frames:v", "1", out_path]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
         raise MotionError("فشل استخراج آخر إطار من %s: %s"

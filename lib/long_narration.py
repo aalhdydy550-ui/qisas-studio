@@ -71,7 +71,7 @@ def _finite_number(value, name, low, high):
 
 def _run(cmd, what, timeout=300):
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except FileNotFoundError:
         raise LongNarrationError(
@@ -315,7 +315,7 @@ def synthesize_chunk(text, out_wav, piper_bin=PIPER_BIN,
     try:
         proc = subprocess.run(
             [piper_bin, "--model", model, "--output_file", out_wav],
-            input=text, capture_output=True, text=True, timeout=timeout)
+            input=text, capture_output=True, text=True, errors="replace", timeout=timeout)
     except FileNotFoundError:
         raise LongNarrationError("ثنائي Piper غير موجود: %s" % piper_bin)
     except subprocess.TimeoutExpired:

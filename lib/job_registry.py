@@ -20,6 +20,7 @@
 """
 import fcntl
 import json
+import math
 import os
 import sqlite3
 import tempfile
@@ -1171,6 +1172,31 @@ def normalize_generation_kind(kind):
             set(_GENERATION_KIND_ALIASES.values())))))
 
 
+_CREDIT_AMOUNT_FIELDS = ("credits_spent", "credits_before",
+                         "credits_after", "credits_used",
+                         "credits_cost")
+
+
+def _validate_credit_amounts(values):
+    """مبالغ كريدت سجل التوليد: ≥ 0 منتهية غير bool.
+
+    قيد سالب في مخزن التوليد الموحّد كان يُكتب كما هو
+    فيمحو إنفاقًا من أي جمع لاحق ويعيد فتح السقوف —
+    يُرفض عند الكتابة (record/update) قبل أي حفظ.
+    """
+    for field in _CREDIT_AMOUNT_FIELDS:
+        value = values.get(field)
+        if value is None:
+            continue
+        if isinstance(value, bool) \
+                or type(value) not in (int, float) \
+                or not math.isfinite(value) or value < 0:
+            raise JobRegistryError(
+                "%s يجب أن يكون رقمًا منتهيًا ≥ 0: %r "
+                "(bool/NaN/Inf/سالب مرفوض صراحةً)"
+                % (field, value))
+
+
 def record_generation(runs_dir, job_id, prompt=None, kind="video",
                       aspect="9:16", duration_seconds=None,
                       status="queued", elapsed_seconds=None,
@@ -1196,6 +1222,12 @@ def record_generation(runs_dir, job_id, prompt=None, kind="video",
         raise JobRegistryError(
             "حالة التوليد غير صالحة: %s (المسموح: %s)"
             % (status, "/".join(GENERATION_STATUSES)))
+    _validate_credit_amounts({
+        "credits_spent": credits_spent,
+        "credits_before": credits_before,
+        "credits_after": credits_after,
+        "credits_used": credits_used,
+        "credits_cost": credits_cost})
     ensure_flow_db(runs_dir)
     now = _now_iso()
     values = {
@@ -1310,6 +1342,7 @@ def update_generation(runs_dir, job_id, **fields):
                           for s in GENERATION_STATUSES)))
     if "kind" in fields:
         fields["kind"] = normalize_generation_kind(fields["kind"])
+    _validate_credit_amounts(fields)
     ensure_flow_db(runs_dir)
     with _REGISTRY_THREAD_LOCK:
         conn = _flow_db_connect(runs_dir)

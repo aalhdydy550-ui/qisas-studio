@@ -201,7 +201,7 @@ def apply_lut(video_path, preset, out_path=None, crf=20):
            "-c:a", "copy", "-movflags", "+faststart",
            "-t", "%.3f" % duration, tmp_out]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=900)
     except FileNotFoundError:
         raise LutError("الأمر غير موجود: ffmpeg")

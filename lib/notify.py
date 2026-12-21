@@ -273,6 +273,13 @@ def notify_durable(key, message, channel="log", runs_dir=None,
                 return {"accepted": False, "delivered": False,
                         "counts": {"delivered": 0, "retried": 0,
                                    "dead": 0}}
+            # الإدراج في الصندوق قبل ختم منع التكرار (تدقيق
+            # 2026-12-20): الختم أولًا كان يفقد التنبيه نهائيًا
+            # إن فشل enqueue. فشل الختم بعد الإدراج قد يكرر
+            # (at-least-once) ولا يفقد — وهو الأصح لتنبيه.
+            box = _outbox_lib.NotifyOutbox(outbox_path(runs_dir))
+            box.enqueue(event, "%s\n%s" % (key, message),
+                        [channel], now=now)
             store["keys"][key] = {"ts": now_cairo_iso(),
                                   "channel": channel,
                                   "durable": True}
@@ -280,9 +287,6 @@ def notify_durable(key, message, channel="log", runs_dir=None,
         finally:
             fcntl.flock(lock_f, fcntl.LOCK_UN)
             lock_f.close()
-    box = _outbox_lib.NotifyOutbox(outbox_path(runs_dir))
-    box.enqueue(event, "%s\n%s" % (key, message), [channel],
-                now=now)
     counts = box.deliver_due(_outbox_deliver_adapter(deliver),
                              now=now)
     return {"accepted": True,

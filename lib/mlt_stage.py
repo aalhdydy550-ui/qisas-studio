@@ -748,7 +748,7 @@ def prepare_fill_images(manifest, assets_dir, out_dir, width, height):
             cmd += ["-q:v", "2"]
         cmd += [dst]
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True,
+            r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                timeout=120)
         except subprocess.TimeoutExpired:
             raise MltError("انتهت مهلة قص الصورة: %s" % name)
@@ -1180,7 +1180,7 @@ def render_mlt(mlt_path, out_path, timeout=900):
     for attempt in (1, 2):
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True,
+                                    stderr=subprocess.PIPE, text=True, errors="replace",
                                     env=home_vulkan.vulkan_env(),
                                     start_new_session=True)
             stdout, stderr = proc.communicate(timeout=timeout)

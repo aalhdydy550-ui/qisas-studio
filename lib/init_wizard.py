@@ -321,7 +321,7 @@ def _short_fb_runner(cmd, **kw):
     """مشغّل facebook-cli بمهلة 30 ثانية (بدل 120 في analyze)
     حتى لا يعلّق المعالج على شبكة بطيئة."""
     kw.pop("timeout", None)
-    return subprocess.run(cmd, capture_output=True, text=True,
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                           timeout=30, **kw)
 
 
@@ -330,7 +330,7 @@ def facebook_connect_url(fb_bin, runner=None):
     connect-url` واستخرج connect_url من مخرجاته. يرجع الرابط
     أو None إن تعذر — وعندها تُطبع الخطوة كأمر يدوي."""
     run = runner or (lambda cmd, **kw: subprocess.run(
-        cmd, capture_output=True, text=True, timeout=30, **kw))
+        cmd, capture_output=True, text=True, errors="replace", timeout=30, **kw))
     try:
         proc = run([fb_bin, "connect-url"])
     except (OSError, subprocess.TimeoutExpired):

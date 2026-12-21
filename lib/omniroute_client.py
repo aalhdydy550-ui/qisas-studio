@@ -611,7 +611,7 @@ def chat_gemini(prompt, model=GEMINI_DEFAULT_MODEL, system=None,
     cmd = [sys.executable, helper, "generate",
            "--model", model, "--prompt", full_prompt]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except subprocess.TimeoutExpired:
         raise OmniRouteError(
@@ -1208,7 +1208,7 @@ def chat_cli(model, prompt, system=None, max_tokens=200, temperature=0.7,
         cmd += ["-s", system]
     cmd.append(prompt)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except FileNotFoundError:
         raise OmniRouteError("أمر omniroute غير موجود في PATH")

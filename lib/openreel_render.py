@@ -158,7 +158,7 @@ def render_project(render_path, project_path, out_path, timeout=1200):
            "--out", out_path]
     t0 = time.time()
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True,
+        result = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                 timeout=timeout)
     except subprocess.TimeoutExpired:
         raise OpenReelError("انتهت مهلة ريندر OpenReel (%d ثانية) — "

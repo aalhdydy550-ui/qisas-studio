@@ -245,7 +245,7 @@ def stage(project_path, run_dir, image_clip_seconds=5,
         out = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
              "-of", "default=noprint_wrappers=1:nokey=1", narration],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, errors="replace", timeout=30)
         duration = float(out.stdout.strip())
     except Exception:
         pass

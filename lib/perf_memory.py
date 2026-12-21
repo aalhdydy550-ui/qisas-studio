@@ -25,6 +25,9 @@ import json
 import os
 import statistics
 from datetime import datetime
+from zoneinfo import ZoneInfo
+
+CAIRO = ZoneInfo("Africa/Cairo")
 
 DEFAULT_FILE = os.path.join(os.path.expanduser("~"), ".config",
                             "qisas-studio", "perf-memory.jsonl")
@@ -72,10 +75,18 @@ class PerfMemoryError(ValueError):
 
 def _parse_dt(value, field):
     try:
-        return datetime.fromisoformat(str(value))
+        parsed = datetime.fromisoformat(
+            str(value).strip().replace("Z", "+00:00"))
     except (TypeError, ValueError):
         raise PerfMemoryError("%s ليس تاريخًا ISO صالحًا: %r"
                               % (field, value))
+    # الساذج يُفترض قاهرة؛ الواعي يبقى كما هو للمقارنات،
+    # وشرائح الساعة تُحوَّل لقاهرة عند التجميع (تدقيق
+    # 2026-12-20: publishedAt بـZ كان يُجمَّع بساعة UTC
+    # ويُقارن بمواعيد قاهرة فيقترح 18 بدل 20).
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=CAIRO)
+    return parsed
 
 
 def validate_record(rec):
@@ -447,7 +458,8 @@ def schedule(records, current_slots=CURRENT_SLOTS):
     groups = _buckets(
         records,
         lambda r: _parse_dt(r["published_at"],
-                            "published_at").hour)
+                            "published_at")
+        .astimezone(CAIRO).hour)
     out["by_hour"] = {str(k): v for k, v in groups.items()}
     overall = statistics.median([_rate(r)[0] for r in records])
     out["overall_median"] = round(overall, 1)

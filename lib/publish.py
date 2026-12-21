@@ -188,7 +188,7 @@ def facebook_argv(page_id, video, caption, schedule=None,
 
 def _run(cmd, what, timeout=600):
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except FileNotFoundError:
         raise PublishError("%s: الأمر غير موجود: %s" % (what, cmd[0]))

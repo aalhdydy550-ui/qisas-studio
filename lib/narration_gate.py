@@ -85,7 +85,7 @@ class NarrationGateError(Exception):
 def _run(cmd, timeout=600):
     """شغّل أمرًا وأعد (returncode, stdout, stderr) نصًا."""
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except FileNotFoundError:
         raise NarrationGateError("الأمر غير موجود: %s" % cmd[0])

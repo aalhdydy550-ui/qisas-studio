@@ -22,6 +22,10 @@ v0.1.68، shorts-studio §6.15).
 import json
 import os
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+CAIRO = ZoneInfo("Africa/Cairo")
 
 MARKERS_DIRNAME = ".idempotent"
 
@@ -55,7 +59,7 @@ class IdempotencyStore:
                 data = json.load(f)
         except (ValueError, OSError):
             return None
-        if not isinstance(data, dict) or not data.get("done"):
+        if not isinstance(data, dict) or data.get("done") is not True:
             return None
         return data
 
@@ -104,9 +108,20 @@ def _safe_key(value):
     return cleaned or "run"
 
 
-def daily_run_key(slot, story_number, date=None):
-    """مفتاح تشغيل يومي مستقر: daily-<date>-<slot>-<story#>."""
-    day = date or time.strftime("%Y-%m-%d")
+def daily_run_key(slot, story_number, date=None, now=None):
+    """مفتاح تشغيل يومي مستقر: daily-<date>-<slot>-<story#>.
+
+    التاريخ بتوقيت القاهرة (تدقيق 2026-12-20): تاريخ الجهاز
+    UTC كان يكسر منع التكرار لاسترداد بعد 02:00 قاهرة.
+    """
+    if date:
+        day = date
+    elif now is not None:
+        moment = now if now.tzinfo is not None \
+            else now.replace(tzinfo=CAIRO)
+        day = moment.astimezone(CAIRO).strftime("%Y-%m-%d")
+    else:
+        day = datetime.now(tz=CAIRO).strftime("%Y-%m-%d")
     return "daily-%s-%s-%s" % (day, slot, story_number)
 
 

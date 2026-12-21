@@ -411,7 +411,7 @@ def _github_cli_runner(owner, repo, cli=None):
                 [cli, "call-read-tool", "--name",
                  "get_file_contents",
                  "--arguments-json", args],
-                capture_output=True, text=True, timeout=120)
+                capture_output=True, text=True, errors="replace", timeout=120)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise PrePushGateError(
                 "تعذر تشغيل أداة github (%s): %s" % (cli, exc))

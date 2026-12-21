@@ -193,7 +193,7 @@ def _run_tool(script, args):
     try:
         proc = subprocess.run(
             [sys.executable, script] + list(args),
-            capture_output=True, text=True, timeout=_TOOL_TIMEOUT)
+            capture_output=True, text=True, errors="replace", timeout=_TOOL_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None, ""
     rc = proc.returncode

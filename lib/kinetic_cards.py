@@ -471,7 +471,7 @@ def probe_chromium(chromium_bin, timeout=60):
                "--virtual-time-budget=2000",
                "file://" + probe_html]
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True,
+            r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                timeout=timeout)
         except (subprocess.TimeoutExpired, OSError):
             return False
@@ -540,7 +540,7 @@ def render_html_frames(html_path, timing, frames_dir, fps=FPS,
                "--screenshot=" + out_png,
                "--virtual-time-budget=2000", url]
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True,
+            r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                timeout=timeout)
         except subprocess.TimeoutExpired:
             raise KineticCardError(
@@ -571,7 +571,7 @@ def assemble_frames(frames_dir, out_mp4, fps=FPS):
            "-c:v", "libx264", "-pix_fmt", "yuv420p",
            "-r", str(fps), "-an", out_mp4]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=600)
     except subprocess.TimeoutExpired:
         raise KineticCardError("انتهت مهلة تجميع الإطارات عبر ffmpeg")
     if r.returncode != 0 or not os.path.isfile(out_mp4):
@@ -756,7 +756,7 @@ def render_mlt_card(spec, timing, work_dir, out_mp4, fps=FPS,
     proc = None
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True,
+                                stderr=subprocess.PIPE, text=True, errors="replace",
                                 env=home_vulkan.vulkan_env(),
                                 start_new_session=True)
         stdout, stderr = proc.communicate(timeout=timeout)

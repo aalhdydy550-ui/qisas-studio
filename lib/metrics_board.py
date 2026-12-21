@@ -47,6 +47,9 @@ import shutil
 import statistics
 import subprocess
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+CAIRO = ZoneInfo("Africa/Cairo")
 
 # بلا افتراضيات مالك: القيم من config.yaml قسم ``metrics``
 # (فارغة في config.example.yaml) — غيابها = «غير مضبوط» صراحة
@@ -109,14 +112,41 @@ class MetricsBoardError(ValueError):
 
 # --- دفتر الحصة -------------------------------------------------
 
-def _today_utc(now=None):
-    return (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+def cairo_day(value=None):
+    """يوم المقاييس بتاريخ Africa/Cairo دائمًا (عيب مؤجل 5).
+
+    اللحظة نفسها بأي تمثيل — UTC أو offset آخر — تعطي اليوم
+    نفسه؛ والساذج (naive) يُفترض توقيت القاهرة الحائطي كما في
+    ``perf_memory`` وباقي وحدات اليوم. يقبل datetime أو نص
+    ISO أو None (الآن). نص فاسد = ValueError صريح.
+    """
+    if value is None:
+        moment = datetime.now(timezone.utc)
+    elif isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, str) and value.strip():
+        moment = datetime.fromisoformat(
+            value.strip().replace("Z", "+00:00"))
+    else:
+        raise ValueError("طابع زمني غير صالح: %r" % (value,))
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=CAIRO)
+    return moment.astimezone(CAIRO).strftime("%Y-%m-%d")
+
+
+def _cairo_date(value=None):
+    return datetime.strptime(cairo_day(value), "%Y-%m-%d").date()
+
+
+# اسم قديم مضلل (كان يوم UTC/تمثيل) — يبقى توافقًا فقط،
+# وقيمته الآن يوم القاهرة ككل يوم مقاييس.
+_today_utc = cairo_day
 
 
 def ledger_today(path=None, now=None):
     """وحدات اليوم المسجلة في الدفتر (0 إن لا دفتر)."""
     path = path or LEDGER_FILE
-    today = _today_utc(now)
+    today = cairo_day(now)
     total = 0
     try:
         with open(path, encoding="utf-8") as fh:
@@ -128,8 +158,15 @@ def ledger_today(path=None, now=None):
                     row = json.loads(line)
                 except ValueError:
                     continue
+                if not isinstance(row, dict):
+                    continue
                 if row.get("date") == today:
-                    total += int(row.get("units") or 0)
+                    units = row.get("units")
+                    # قيد سالب/bool/كسري لا يمحو إنفاقًا (عيب مؤجل 2)
+                    if isinstance(units, int) \
+                            and not isinstance(units, bool) \
+                            and units > 0:
+                        total += units
     except OSError:
         return 0
     return total
@@ -137,10 +174,15 @@ def ledger_today(path=None, now=None):
 
 def ledger_record(units, action, path=None, now=None, note=""):
     """سجّل استهلاكًا (أو تخطيًا بوحدات 0) في الدفتر."""
+    if isinstance(units, bool) or not isinstance(units, int) \
+            or units < 0:
+        raise MetricsBoardError(
+            "وحدات الدفتر يجب أن تكون عددًا صحيحًا غير سالب: %r"
+            % (units,))
     path = path or LEDGER_FILE
-    row = {"date": _today_utc(now),
+    row = {"date": cairo_day(now),
            "ts": (now or datetime.now(timezone.utc)).isoformat(),
-           "action": action, "units": int(units)}
+           "action": action, "units": units}
     if note:
         row["note"] = note
     try:
@@ -154,7 +196,7 @@ def ledger_record(units, action, path=None, now=None, note=""):
 
 def quota_status(cap=DEFAULT_DAILY_QUOTA_CAP, path=None, now=None):
     used = ledger_today(path, now)
-    return {"date": _today_utc(now), "used_today": used,
+    return {"date": cairo_day(now), "used_today": used,
             "studio_cap": int(cap),
             "remaining_under_cap": max(0, int(cap) - used),
             "official_daily_limit": 10000}
@@ -304,7 +346,10 @@ def pre_upload_summary(channel=None, client=None,
                       note=type(e).__name__)
         return {"available": False, "source": "youtube",
                 "reason": "غير متاح: %s" % e, "quota": status}
-    units = int(result.get("quota_units") or CHANNEL_COST)
+    _raw_units = result.get("quota_units")
+    units = _raw_units if isinstance(_raw_units, int) \
+        and not isinstance(_raw_units, bool) and _raw_units >= 0 \
+        else CHANNEL_COST
     ledger_record(units, "pre-upload-channel", ledger_path, now)
     summary = summarize_channel(result, now=now)
     summary.update({"available": True, "source": "youtube",
@@ -341,7 +386,7 @@ def format_pre_upload(summary):
 # --- فيسبوك (قراءة فقط عبر facebook-cli) -------------------------
 
 def _default_fb_runner(argv):
-    proc = subprocess.run(argv, capture_output=True, text=True,
+    proc = subprocess.run(argv, capture_output=True, text=True, errors="replace",
                           timeout=60)
     return proc.returncode, proc.stdout, proc.stderr
 
@@ -598,9 +643,14 @@ def verdict_line(board):
 
 def format_board(board):
     # سطر الحكم أولًا (UX): القارئ يعرف الخلاصة قبل التفاصيل.
+    # تاريخ العنوان يوم قاهرة لا شريحة تمثيل generated_at.
+    try:
+        board_day = (cairo_day(board["generated_at"])
+                     if board.get("generated_at") else "")
+    except ValueError:
+        board_day = str(board.get("generated_at", ""))[:10]
     lines = [verdict_line(board),
-             "لوحة الأرقام الموحدة — %s"
-             % str(board.get("generated_at", ""))[:10], ""]
+             "لوحة الأرقام الموحدة — %s" % board_day, ""]
     lines.append(format_pre_upload(board.get("youtube") or {}))
     lines.append("")
     lines.extend(_fb_lines(board.get("facebook") or {}))
@@ -724,7 +774,7 @@ SNAPSHOT_SOURCES = {
 
 def snapshot_from_board(board, now=None):
     """لقطة يوم من لوحة مبنية: أرقام + مصادر + «غير متاح» بسببه."""
-    snap = {"date": _today_utc(now),
+    snap = {"date": cairo_day(now),
             "ts": (now or datetime.now(timezone.utc)).isoformat()}
     snap.update(extract_views(board))
     snap["sources"] = dict(SNAPSHOT_SOURCES)
@@ -807,7 +857,7 @@ def decline_report(board, history=None, threshold=None, now=None):
     """
     threshold = (DEFAULT_DECLINE_THRESHOLD if threshold is None
                  else float(threshold))
-    today = (now or datetime.now(timezone.utc)).date()
+    today = _cairo_date(now)
     current = extract_views(board)
     baseline, best_gap = None, None
     for row in history or []:

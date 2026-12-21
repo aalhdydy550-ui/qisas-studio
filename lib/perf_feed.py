@@ -41,7 +41,13 @@ def _existing_keys(path):
     keys = set()
     for rec in loaded["records"]:
         vid = rec.get("video_id")
-        measured = str(rec.get("measured_at") or "")[:10]
+        # يوم القياس قاهرة دائمًا مهما كان تمثيل الطابع
+        # (UTC/offset/naive) — لا شريحة نصية (عيب مؤجل 5).
+        try:
+            measured = (_mb.cairo_day(rec["measured_at"])
+                        if rec.get("measured_at") else "")
+        except ValueError:
+            measured = ""
         if vid and measured:
             keys.add((rec["platform"], vid, measured))
     return keys
@@ -55,7 +61,7 @@ def _append_new(records, path, now):
     التي أنتجته، لا رقمًا معزولًا."""
     history = _pm.load_records(path)["records"]
     keys = _existing_keys(path)
-    today = _now(now).strftime("%Y-%m-%d")
+    today = _mb.cairo_day(_now(now))
     added = skipped = 0
     for rec in records:
         key = (rec["platform"], rec.get("video_id"), today)
@@ -107,7 +113,10 @@ def feed_youtube(channel=None, latest=DEFAULT_LATEST,
                           note=type(e).__name__)
         return {"available": False, "source": "youtube",
                 "reason": "غير متاح: %s" % e, "quota": status}
-    units = int(result.get("quota_units") or _mb.CHANNEL_COST)
+    _raw_units = result.get("quota_units")
+    units = _raw_units if isinstance(_raw_units, int) \
+        and not isinstance(_raw_units, bool) and _raw_units >= 0 \
+        else _mb.CHANNEL_COST
     _mb.ledger_record(units, "perf-feed-channel", ledger_path, now)
     records = []
     for v in result.get("latest_videos") or []:
@@ -133,7 +142,7 @@ def feed_youtube(channel=None, latest=DEFAULT_LATEST,
 
 
 def _default_runner(argv):
-    proc = subprocess.run(argv, capture_output=True, text=True,
+    proc = subprocess.run(argv, capture_output=True, text=True, errors="replace",
                           timeout=60)
     return proc.returncode, proc.stdout, proc.stderr
 

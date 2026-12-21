@@ -543,7 +543,9 @@ def _check_scope(asset, platform):
             _fail("النشر على صفحة «مركز الألماني» مستبعد — "
                   "هذه الصفحة خارج نطاق النشر (تحدي المليون "
                   "مشاهدة على «قصص وعبر» وحدها)")
-    if asset.get("original") is False:
+    # original صريح غير True (ومنها "false"/0) يرفض؛ الغياب
+    # وحده يمرّ كالسابق (تدقيق 2026-12-20).
+    if "original" in asset and asset.get("original") is not True:
         _fail("المحتوى ليس أصليًا — النشر مسموح للمحتوى "
               "الأصلي فقط (إعادة نشر محتوى الغير مرفوضة)")
     if asset.get("follow_gate") or asset.get("require_follow"):
@@ -721,8 +723,8 @@ def check(asset, runner=None, preflights=None, runs_dir=None,
     if canary:
         probe = canary_fn or canary_check
         result = probe()
-        ok = result.get("ok") \
-            if isinstance(result, dict) else bool(result)
+        ok = result.get("ok") is True \
+            if isinstance(result, dict) else result is True
         if not ok:
             reason = result.get("reason") \
                 if isinstance(result, dict) else ""
@@ -736,6 +738,9 @@ def check(asset, runner=None, preflights=None, runs_dir=None,
         _fail("منصة غير معروفة: %s (المسموح: %s)"
               % (asset.get("platform") or "بلا منصة",
                  "/".join(PLATFORMS)))
+    # النطاق يُفحص دائمًا قبل أي تخطٍّ بحكم مسجل (تدقيق
+    # 2026-12-20: التخطي كان يتجاوز صفحة مستبعدة).
+    _check_scope(asset, platform)
     state_given = runs_dir is not None \
         or state_path_override is not None
     if skip_if_recorded and state_given:
@@ -747,7 +752,6 @@ def check(asset, runner=None, preflights=None, runs_dir=None,
             return {"ok": True, "platform": platform,
                     "checks": ["recorded_verdict"],
                     "recorded": entry}
-    _check_scope(asset, platform)
     files = _check_asset_files(asset)
     _check_caption_compliance(files["caption"])
     _check_platform_limits(asset, platform, files["caption"])
@@ -767,7 +771,7 @@ def check(asset, runner=None, preflights=None, runs_dir=None,
 # ─── التحقق بعد النشر ───
 
 def _default_runner(argv, timeout):
-    return subprocess.run(argv, capture_output=True, text=True,
+    return subprocess.run(argv, capture_output=True, text=True, errors="replace",
                           timeout=timeout)
 
 
@@ -988,6 +992,15 @@ def verify(platform, post_id, expected, reported=None,
                           "النتيجة غير قابلة للتحقق، وليست "
                           "مؤكدة أبدًا بلا دليل"
                           % (platform or "غير معروفة")}
+    comparable = [expected.get(k) for k in
+                  ("caption", "text", "title", "description")]
+    if not any(isinstance(v, str) and v.strip()
+               for v in comparable):
+        return {"status": "not_verifiable", "platform": platform,
+                "post_id": post_id, "level1": level1,
+                "level2": None,
+                "reason": "لا توقع قابل للمقارنة — لا verified "
+                          "بلا دليل (تدقيق 2026-12-20)"}
     try:
         if platform == "facebook":
             reader = facebook_reader or _read_facebook_post
@@ -1028,6 +1041,20 @@ def verify(platform, post_id, expected, reported=None,
                 description, diffs) and ok
             level2 = {"tool": tool, "record": record,
                       "matched": ok, "diffs": diffs}
+        # معرّف السجل المقروء إن وُجد يجب أن يطابق post_id.
+        if isinstance(record, dict):
+            found_id = None
+            for id_key in ("id", "post_id", "video_id"):
+                if record.get(id_key) is not None:
+                    found_id = str(record[id_key]).strip()
+                    break
+            if found_id and found_id != post_id:
+                level2["diffs"].append({
+                    "field": "id", "expected": post_id,
+                    "found": found_id,
+                    "detail": "معرّف السجل المقروء لا يطابق "
+                              "المنشور المطلوب التحقق منه"})
+                level2["matched"] = False
     except PublishGuardError as e:
         return {"status": "not_verifiable", "platform": platform,
                 "post_id": post_id, "level1": level1,
