@@ -29,7 +29,6 @@
 الرسمية أو بمحرك محلي مشروع عند توفره.
 """
 import json
-import math
 
 from lib import free_motion as _free_motion
 from lib import strict as _strict

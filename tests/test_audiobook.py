@@ -22,11 +22,13 @@ import wave
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lib import audiobook
+from lib import long_narration
 
 _FFMPEG_OK = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+# الثنائي والموديل اللذان يستخدمهما الكود فعلًا، لا piper على PATH.
 _PIPER_OK = bool(
-    shutil.which("piper")
-    or os.path.isfile(os.path.expanduser("~/.local/bin/piper")))
+    os.path.isfile(long_narration.PIPER_BIN)
+    and os.path.isfile(long_narration.PIPER_MODEL))
 
 # موجة جيبية 440 هرتز، سعة 0.1، 22050 هرتز أحادي — RMS ≈ -23 dB.
 _SAMPLE_RATE = 22050

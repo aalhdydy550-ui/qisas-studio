@@ -72,6 +72,9 @@ ALWAYS_TESTS = (
     "tests.test_defect_ratchet",
     "tests.test_wiring_guard",
     "tests.test_permanent_guards",
+    # حارس الكود الميت (2026-12-21): استيراد غير مستخدم في
+    # cinematic_animation أسقط CI #515/#516 رغم نجاح البوابة.
+    "tests.test_dead_code_guard_2026_12",
 )
 
 # خريطة صريحة مكتبة←اختباراتها (تحسينات UX 2026-12-14):
