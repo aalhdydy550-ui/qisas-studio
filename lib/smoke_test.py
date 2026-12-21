@@ -25,7 +25,7 @@ VIDEO_WIDTH, VIDEO_HEIGHT = 540, 960
 
 
 def _run(argv, timeout=180, stdin_text=None):
-    proc = subprocess.run(argv, capture_output=True, text=True,
+    proc = subprocess.run(argv, capture_output=True, text=True, errors="replace",
                           timeout=timeout, input=stdin_text)
     return proc.returncode, proc.stdout or "", proc.stderr or ""
 

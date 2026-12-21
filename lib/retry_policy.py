@@ -459,10 +459,12 @@ class RetryPolicy:
         — انظر should_retry). مع jitter: uniform(0, delay).
         """
         if retry_after is not None:
-            delay = min(max(float(retry_after), 0.0), self.max_delay)
-        else:
-            delay = min(self.base_delay * (2 ** max(int(attempt), 0)),
-                        self.max_delay)
+            # Retry-After حد أدنى صلب (تدقيق 2026-12-20):
+            # jitter تحته كان يعيد قبل انتهاء انتظار 429.
+            return min(max(float(retry_after), 0.0),
+                       self.max_delay)
+        delay = min(self.base_delay * (2 ** max(int(attempt), 0)),
+                    self.max_delay)
         if self.jitter and delay > 0:
             delay = self._rng.uniform(0, delay)
         return delay

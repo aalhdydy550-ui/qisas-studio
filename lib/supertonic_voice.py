@@ -334,7 +334,7 @@ def synthesize(text, voice="M1", out_path=None, speed=DEFAULT_SPEED,
         cmd = [python, "-c", _SYNTH_HELPER, text_path,
                os.path.abspath(out_path), base, str(speed)]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True,
+            proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                   timeout=timeout)
         except subprocess.TimeoutExpired:
             raise SupertonicError(

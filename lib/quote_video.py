@@ -620,7 +620,7 @@ def assemble_frames(frames_dir, out_mp4, fps=FPS):
         cmd += ["-pix_fmt", "yuv420p", "-r", str(fps),
                 "-movflags", "+faststart", "-an", out_mp4]
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True,
+            r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                timeout=600)
         except subprocess.TimeoutExpired:
             return False, "انتهت مهلة تجميع الإطارات عبر ffmpeg"

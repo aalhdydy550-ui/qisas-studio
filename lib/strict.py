@@ -20,10 +20,14 @@ ValueError برسالة عربية واضحة تسمّي الحقل، ولا ي�
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import os
+import re
 import tempfile
+import unicodedata
+import urllib.parse
 from pathlib import Path
 
 __all__ = [
@@ -34,6 +38,10 @@ __all__ = [
     "atomic_write_json",
     "atomic_write_text",
     "safe_join",
+    "normalize_host",
+    "parse_ip_literal",
+    "is_public_ip",
+    "embedded_ipv4",
 ]
 
 
@@ -283,3 +291,123 @@ def safe_join(base: str | os.PathLike, *parts: str | os.PathLike) -> Path:
             f"المسار يخرج من مجلده الأساس {base_resolved}: {resolved}"
         )
     return resolved
+
+
+# ------------------------------------------------------------------
+# عناوين IP بأشكالها البديلة — حارس SSRF/حدود (عيب مؤجل 3،
+# 2026-12-20): ipaddress وحده يرفض 0x7f000001 و2130706433 و
+# 0177.0.0.1 و127.1 فيُعاملها الحارس أسماءَ DNS تمرّ، بينما
+# inet_aton/المتصفحات تحلّها 127.0.0.1. المحلّل هنا يفهم قواعد
+# inet_aton كلها (1–4 مقاطع، hex/octal/decimal، آخر مقطع يبتلع
+# البايتات الباقية) ويفشل مغلقًا على المحاولة الرقمية الفاسدة.
+# ------------------------------------------------------------------
+
+_NUMERIC_LABEL = re.compile(r"0[xX][0-9a-fA-F]+|[0-9]+")
+# بادئات ترجمة IPv6 تضمّن IPv4 في آخر 32 بت ويقول عنها
+# ipaddress ‏is_global=True حتى لو المضمّن خاص (NAT64 المشهورة
+# وSIIT) — يُحكم على المضمّن نفسه لا على البادئة.
+_EMBEDDING_NETS = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("::ffff:0:0:0/96"),
+)
+
+
+def normalize_host(host: object) -> str:
+    """تطبيع مضيف للفحص الأمني فقط: NFKC وفكّ percent ونقطة أخيرة.
+
+    ‏１２７.0.0.1 و%31%32%37.0.0.1 و127.0.0.1. وlocalhost.
+    كلها أشكال يقرأها محلّل/متصفح كالأصل — الفحص على المطبّع،
+    ولا يُستخدم المطبّع عنوانَ اتصال. غير النص يرفع ValueError.
+    """
+    if not isinstance(host, str):
+        raise ValueError(
+            f"المضيف: يلزم نص، ووصل {host!r} ({type(host).__name__})")
+    text = unicodedata.normalize("NFKC", host).strip().lower()
+    text = urllib.parse.unquote(text)
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    return text.strip(".")
+
+
+def parse_ip_literal(host: object):
+    """عنوان IP حرفي بأي شكل مقبول شبكيًا، أو None لاسم DNS.
+
+    يفهم القانوني (ipaddress) والبديل inet_aton: ‏0x7f000001،
+    ‏2130706433، ‏0177.0.0.1، ‏127.1، ‏0، ونقطة أخيرة ومعرّف
+    منطقة (fe80::1%eth0). محاولة رقمية فاسدة (256.0.0.1،
+    ‏08.0.0.1 ثماني فاسد، فيض 4294967296، خمسة مقاطع) ترفع
+    ValueError — fail-closed لا تمريرها اسمًا لDNS.
+    """
+    name = normalize_host(host)
+    if not name:
+        return None
+    base = name.split("%", 1)[0]
+    try:
+        return ipaddress.ip_address(base)
+    except ValueError:
+        pass  # ليس قانونيًا — جرّب قواعد inet_aton أدناه
+    labels = base.split(".")
+    if not all(_NUMERIC_LABEL.fullmatch(label) for label in labels):
+        return None  # اسم DNS حقيقي، لا محاولة عنوان
+    if len(labels) > 4:
+        raise ValueError(f"عنوان رقمي فاسد (أكثر من 4 مقاطع): {host!r}")
+    values = []
+    for label in labels:
+        if label.lower().startswith("0x"):
+            values.append(int(label, 16))
+        elif len(label) > 1 and label.startswith("0"):
+            if "8" in label or "9" in label:
+                raise ValueError(
+                    f"عنوان رقمي فاسد (ثماني فيه 8/9): {host!r}")
+            values.append(int(label, 8))
+        else:
+            values.append(int(label, 10))
+    for value in values[:-1]:
+        if value > 255:
+            raise ValueError(f"عنوان رقمي فاسد (مقطع > 255): {host!r}")
+    if values[-1] >= 256 ** (5 - len(values)):
+        raise ValueError(f"عنوان رقمي فاسد (فيض آخر مقطع): {host!r}")
+    addr = values[-1]
+    for index, value in enumerate(values[:-1]):
+        addr |= value << (8 * (3 - index))
+    return ipaddress.IPv4Address(addr)
+
+
+def is_public_ip(ip: object) -> bool:
+    """هل العنوان عام فعلًا؟ خاص/حلقي/رابط-محلي/CGNAT/محجوز/
+    متعدد-بث/غير-محدد كلها False، والمضمّن داخل mapped/NAT64/
+    SIIT يُحكم عليه بنفسه. غير العنوان يرفع ValueError."""
+    if isinstance(ip, str):
+        parsed = parse_ip_literal(ip)
+        if parsed is None:
+            raise ValueError(f"ليس عنوان IP حرفيًا: {ip!r}")
+        ip = parsed
+    if not isinstance(ip, (ipaddress.IPv4Address,
+                           ipaddress.IPv6Address)):
+        raise ValueError(f"ليس عنوان IP: {ip!r}")
+    embedded = embedded_ipv4(ip)
+    if embedded is not None and not is_public_ip(embedded):
+        return False
+    return bool(ip.is_global and not ip.is_multicast
+                and not ip.is_unspecified)
+
+
+def embedded_ipv4(ip: object):
+    """IPv4 المضمّن داخل IPv6 مترجم (mapped/NAT64/SIIT/6to4/
+    Teredo) أو None — الحكم الأمني على المضمّن لا البادئة."""
+    if isinstance(ip, str):
+        try:
+            ip = parse_ip_literal(ip)
+        except ValueError:
+            return None
+    if not isinstance(ip, ipaddress.IPv6Address):
+        return None
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if any(ip in net for net in _EMBEDDING_NETS):
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip.teredo is not None:
+        return ip.teredo[1]
+    return None

@@ -19,6 +19,9 @@
 import hashlib
 import os
 import re
+import tempfile
+
+from lib.paths import resolve_inside
 
 __all__ = [
     "PackError",
@@ -398,6 +401,24 @@ def review_pack(pack_path):
     }
 
 
+def _write_atomic(target, data):
+    """كتابة ذرية بمؤقت عشوائي في مجلد الهدف + os.replace."""
+    directory = os.path.dirname(target) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        dir=directory, prefix=".round-pack-", suffix=".part")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def import_pack(pack_path, dest_dir, *, allow_overwrite=False):
     """يستورد حزمة بعد مراجعتها ويعيد ملخصًا.
 
@@ -410,25 +431,41 @@ def import_pack(pack_path, dest_dir, *, allow_overwrite=False):
         raise PackError("الاستيراد مرفوض: " + "؛ ".join(review["errors"]))
     _meta, files, _body = parse_pack(pack_path)
     dest_dir = os.path.abspath(dest_dir)
-    written = []
-    backed_up = []
+    # فحص مسبق كامل قبل أي كتابة (تدقيق 2026-12-20): رابط
+    # رمزي داخل الوجهة كان يهرب بالكتابة خارجها، ورفض
+    # الاستبدال في ملف لاحق كان يترك استيرادًا جزئيًا.
+    plan = []
+    seen = set()
     for entry in files:
         rel_path = entry["path"]
-        target = os.path.join(dest_dir, rel_path)
+        if rel_path in seen:
+            raise PackError("ملف مكرر في الحزمة: %s" % rel_path)
+        seen.add(rel_path)
+        try:
+            target = resolve_inside(
+                dest_dir, os.path.join(dest_dir, rel_path),
+                "هدف الاستيراد")
+        except ValueError as exc:
+            raise PackError(str(exc))
+        if os.path.islink(target) \
+                or os.path.islink(target + ".previous"):
+            raise PackError(
+                "هدف الاستيراد رابط رمزي مرفوض: %s" % rel_path)
+        if os.path.isfile(target) and not allow_overwrite:
+            raise PackError(
+                "ملف موجود وبلا إذن استبدال: %s" % rel_path)
+        plan.append((rel_path, target, entry["content"]))
+    written = []
+    backed_up = []
+    for rel_path, target, content in plan:
         if os.path.isfile(target):
-            if not allow_overwrite:
-                raise PackError(
-                    "ملف موجود وبلا إذن استبدال: %s" % rel_path
-                )
             previous = target + ".previous"
             with open(target, "rb") as src:
                 data = src.read()
-            with open(previous, "wb") as dst:
-                dst.write(data)
+            _write_atomic(previous, data)
             backed_up.append(rel_path + ".previous")
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "w", encoding="utf-8") as fh:
-            fh.write(entry["content"])
+        _write_atomic(target, content.encode("utf-8"))
         written.append(rel_path)
     return {
         "pack": review["meta"].get("pack"),

@@ -157,7 +157,7 @@ def ffmpeg_filter(move, duration, width=720, height=1280,
 
 
 def _run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True,
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                        timeout=600)
     if r.returncode != 0:
         raise MotionError("فشل ffmpeg للحركة: %s"

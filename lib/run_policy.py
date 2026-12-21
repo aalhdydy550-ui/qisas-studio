@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 import time
 
 AUTO_ANSWER = ("لا أحد متاح. اختر الخيار الأقل تدميرًا الذي يحقق "
@@ -237,16 +238,31 @@ def safe_dir_replace(src, dst, replace=False):
         raise ValueError("الوجهة موجودة: يلزم replace صريح")
     os.makedirs(lock)
     backup = None
+    staging = None
     try:
+        # النسخ لمجلد تجهيز أولًا (تدقيق 2026-12-20): فشل
+        # copytree منتصفًا كان يترك dst جزئيًا موجودًا فلا
+        # يُسترجع الأصل رغم وعد الاسترجاع عند الفشل.
+        staging = tempfile.mkdtemp(
+            dir=parent, prefix=".install-staging-")
+        staged = os.path.join(staging, "tree")
+        shutil.copytree(src, staged)
         if os.path.exists(dst):
             backup_root = os.path.join(parent, "skill-backups")
             os.makedirs(backup_root, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S")
             backup = os.path.join(
                 backup_root, "%s-%s" % (os.path.basename(dst), stamp))
+            suffix = 2
+            while os.path.exists(backup):
+                backup = os.path.join(
+                    backup_root,
+                    "%s-%s-%d" % (os.path.basename(dst), stamp,
+                                  suffix))
+                suffix += 1
             shutil.move(dst, backup)
         try:
-            shutil.copytree(src, dst)
+            shutil.move(staged, dst)
         except Exception:
             if backup and not os.path.exists(dst):
                 shutil.move(backup, dst)
@@ -254,6 +270,8 @@ def safe_dir_replace(src, dst, replace=False):
             raise
         return {"installed": dst, "backup": backup}
     finally:
+        if staging:
+            shutil.rmtree(staging, ignore_errors=True)
         shutil.rmtree(lock, ignore_errors=True)
 
 

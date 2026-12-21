@@ -57,8 +57,9 @@ def video_id_from_url(url):
 
 def _run(cmd, timeout):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout)
+        return subprocess.run(
+            cmd, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout)
     except FileNotFoundError:
         raise RefError("أمر %s غير موجود في PATH — ثبّته أولًا"
                        % cmd[0])
@@ -66,13 +67,25 @@ def _run(cmd, timeout):
         raise RefError("انتهت المهلة أثناء تشغيل: %s" % " ".join(cmd))
 
 
+def _require_youtube_url(url):
+    """رابط يوتيوب https فقط (تدقيق 2026-12-20: رابط يبدأ
+    بشرطة كان يُفسَّر خيار yt-dlp مثل --exec)."""
+    if not isinstance(url, str) \
+            or not url.startswith("https://") \
+            or video_id_from_url(url) is None:
+        raise RefError("رابط يوتيوب https صالح مطلوب: %r" % (url,))
+    return url
+
+
 def fetch_metadata(url, timeout=120):
     """بيانات الفيديو عبر yt-dlp بلا تنزيل. يرجع قاموسًا مختصرًا."""
+    url = _require_youtube_url(url)
     if shutil.which(YTDLP) is None:
         raise RefError("أمر yt-dlp غير مثبّت — ثبّته بـ "
                        "`pip install yt-dlp`")
-    r = _run([YTDLP, "--dump-json", "--no-download", "--no-warnings",
-              url], timeout)
+    r = _run([YTDLP, "--dump-json", "--no-download",
+              "--no-warnings", "--no-playlist", "--", url],
+             timeout)
     if r.returncode != 0 or not r.stdout.strip():
         raise RefError("تعذر جلب بيانات الفيديو: %s"
                        % (r.stderr.strip() or r.stdout.strip())[:400])
@@ -95,10 +108,13 @@ def fetch_metadata(url, timeout=120):
 
 def download_audio(url, tmpdir, timeout=300):
     """ينزّل الصوت فقط (wav) إلى tmpdir. يرجع مسار ملف الصوت."""
+    url = _require_youtube_url(url)
     out_tmpl = os.path.join(tmpdir, "audio.%(ext)s")
     r = _run([YTDLP, "-x", "--audio-format", "wav",
-              "--audio-quality", "0",
-              "-o", out_tmpl, "--no-warnings", url], timeout)
+              "--audio-quality", "0", "--no-playlist",
+              "--max-filesize", "500M",
+              "-o", out_tmpl, "--no-warnings", "--", url],
+             timeout)
     if r.returncode != 0:
         raise RefError("تعذر تنزيل صوت الفيديو: %s"
                        % (r.stderr.strip() or r.stdout.strip())[:400])

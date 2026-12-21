@@ -147,7 +147,7 @@ def merge_long_version(video_a, video_b, out_path, ffmpeg="ffmpeg",
            "-c:a", "aac", "-b:a", LONG_AUDIO_BITRATE,
            "-movflags", "+faststart", out_path]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except FileNotFoundError:
         raise TikTokLongError("الأمر غير موجود: %s" % ffmpeg)

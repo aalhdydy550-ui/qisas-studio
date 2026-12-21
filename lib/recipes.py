@@ -256,7 +256,7 @@ def run_recipe(recipes_dir, name, *, workdir=None, dry_run=False, env=None):
                 cwd=workdir,
                 env=env,
                 capture_output=True,
-                text=True,
+                text=True, errors="replace",
                 timeout=600,
             )
         except FileNotFoundError:

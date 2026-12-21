@@ -26,6 +26,9 @@ docs/approval-guidance.md. الأنماط أُعيد بناؤها من الصف�
 4. **سياق متضخم = عدم يقين للإنسان:** سياق مراجعة أطول من
    64000 حرف لا يُقتطع بصمت؛ يُعلن «uncertain-human».
 
+حالة موجودة لكن فاسدة (JSON مقطوع/أنواع خاطئة/قاطع ناقص)
+= قاطع مقطوع fail-closed لا تصفير صامت؛ الغياب وحده بداية
+نظيفة، والتصفير البشري الصريح وحده يفكّ فسادًا أو قطعًا.
 الحالة في مجلد إعداد الموافقة نفسه (``QISAS_APPROVAL_DIR`` أو
 ``~/.qisas-studio``): ``review-guard.json`` (القاطع + الإرشاد)
 و``parked-asks.json`` (الصندوق). كتابة ذرية 0600. الوحدة
@@ -83,15 +86,19 @@ def _atomic_write(path, payload):
 
 
 def _load(path, default):
+    """(موجود؟، بيانات، فاسد؟) — الفساد لا يُخفى بافتراضي صامت."""
     if not os.path.isfile(path):
-        return default
+        return False, default, False
+    corrupt = False
+    data = default
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError):
-        return default
-    return data if isinstance(data, dict) else default
-
+        corrupt = True
+    if corrupt or not isinstance(data, dict):
+        return True, default, True
+    return True, data, False
 
 def _state_path(directory=None):
     return os.path.join(state_dir(directory), STATE_FILENAME)
@@ -101,25 +108,61 @@ def _parked_path(directory=None):
     return os.path.join(state_dir(directory), PARKED_FILENAME)
 
 
-def _load_state(directory=None):
-    data = _load(_state_path(directory), {})
-    breaker = data.get("breaker") if isinstance(
-        data.get("breaker"), dict) else {}
-    guidance = data.get("guidance") if isinstance(
-        data.get("guidance"), dict) else {}
+def _corrupt_state(guidance=None):
+    """حالة فساد: قاطع مقطوع حتى تصفير بشري صريح (fail-closed)."""
     return {
         "breaker": {
-            "consecutive_denials": int(
-                breaker.get("consecutive_denials") or 0),
-            "threshold": int(breaker.get("threshold")
-                             or DEFAULT_DENIAL_THRESHOLD),
-            "tripped": bool(breaker.get("tripped")),
-            "tripped_at": breaker.get("tripped_at"),
-            "last_denial_at": breaker.get("last_denial_at"),
+            "consecutive_denials": DEFAULT_DENIAL_THRESHOLD,
+            "threshold": DEFAULT_DENIAL_THRESHOLD,
+            "tripped": True,
+            "tripped_at": None,
+            "last_denial_at": None,
+            "corrupt": True,
+        },
+        "guidance": guidance if isinstance(guidance, dict) else {},
+    }
+
+
+def _load_state(directory=None):
+    exists, data, corrupt = _load(_state_path(directory), {})
+    if not exists:
+        return {
+            "breaker": {
+                "consecutive_denials": 0,
+                "threshold": DEFAULT_DENIAL_THRESHOLD,
+                "tripped": False,
+                "tripped_at": None,
+                "last_denial_at": None,
+            },
+            "guidance": {},
+        }
+    guidance = data.get("guidance")
+    if corrupt or not isinstance(data.get("breaker"), dict) \
+            or not isinstance(guidance, dict):
+        return _corrupt_state(guidance)
+    breaker = data["breaker"]
+    denials = breaker.get("consecutive_denials")
+    threshold = breaker.get("threshold")
+    tripped = breaker.get("tripped")
+    stamps = (breaker.get("tripped_at"),
+              breaker.get("last_denial_at"))
+    if (type(denials) is not int or denials < 0
+            or type(threshold) is not int or threshold < 1
+            or type(tripped) is not bool
+            or any(s is not None and not isinstance(s, str)
+                   for s in stamps)):
+        return _corrupt_state(guidance)
+    return {
+        "breaker": {
+            "consecutive_denials": denials,
+            "threshold": threshold,
+            # رفض بلغ العتبة بلا قطع مسجل = قطع، لا فتح.
+            "tripped": tripped or denials >= threshold,
+            "tripped_at": stamps[0],
+            "last_denial_at": stamps[1],
         },
         "guidance": guidance,
     }
-
 
 def _save_state(state, directory=None):
     _atomic_write(_state_path(directory), state)
@@ -139,9 +182,9 @@ def record_denial(directory=None, threshold=None):
     state = _load_state(directory)
     b = state["breaker"]
     if threshold is not None:
-        if int(threshold) < 1:
+        if type(threshold) is not int or threshold < 1:
             raise ReviewGuardError("عتبة القاطع يجب أن تكون ≥ 1")
-        b["threshold"] = int(threshold)
+        b["threshold"] = threshold
     b["consecutive_denials"] += 1
     b["last_denial_at"] = _now()
     if b["consecutive_denials"] >= b["threshold"] and not b["tripped"]:
@@ -235,6 +278,20 @@ def assess_context(context):
     return {"verdict": "ok", "chars": size, "reason": ""}
 
 
+def _load_parked_items(directory=None):
+    """بنود الصندوق؛ ملف موجود فاسد يرفع ولا يُصفَّر/يُكتب فوقه."""
+    exists, data, corrupt = _load(_parked_path(directory),
+                                  {"items": []})
+    items = data.get("items")
+    if corrupt or (exists and not isinstance(items, list)) or (
+            isinstance(items, list)
+            and any(not isinstance(i, dict) for i in items)):
+        raise ReviewGuardError(
+            "صندوق الأسئلة المركونة فاسد — لا قراءة ولا كتابة فوقه "
+            "حتى يصلحه إنسان (fail-closed)")
+    return items if isinstance(items, list) else []
+
+
 def park_ask(action, scope="*", reason="", context="",
              directory=None):
     """اركن سؤال موافقة غير مراقب في الصندوق؛ ترجع البند."""
@@ -242,9 +299,7 @@ def park_ask(action, scope="*", reason="", context="",
     if not action:
         raise ReviewGuardError("اسم الفعل فارغ")
     path = _parked_path(directory)
-    data = _load(path, {"items": []})
-    items = data.get("items") if isinstance(
-        data.get("items"), list) else []
+    items = _load_parked_items(directory)
     item = {
         "id": "ask-%04d" % (len(items) + 1),
         "action": action,
@@ -262,9 +317,7 @@ def park_ask(action, scope="*", reason="", context="",
 
 
 def list_parked(directory=None, include_resolved=False):
-    data = _load(_parked_path(directory), {"items": []})
-    items = data.get("items") if isinstance(
-        data.get("items"), list) else []
+    items = _load_parked_items(directory)
     if include_resolved:
         return list(items)
     return [i for i in items if i.get("status") == "parked"]
@@ -280,9 +333,7 @@ def resolve_parked(item_id, resolution, context=None, directory=None):
         raise ReviewGuardError(
             "الحل يجب أن يكون معتمدًا (approved) أو مرفوضًا (denied)")
     path = _parked_path(directory)
-    data = _load(path, {"items": []})
-    items = data.get("items") if isinstance(
-        data.get("items"), list) else []
+    items = _load_parked_items(directory)
     for item in items:
         if item.get("id") != item_id:
             continue

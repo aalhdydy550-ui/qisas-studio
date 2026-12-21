@@ -79,7 +79,7 @@ class RedubError(Exception):
 
 def _run(cmd, timeout=300):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True,
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except FileNotFoundError:
         raise RedubError("الأمر غير موجود: %s" % cmd[0])

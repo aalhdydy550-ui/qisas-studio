@@ -35,7 +35,7 @@ class ThumbnailError(Exception):
 
 def _run(cmd, what):
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=120)
     except FileNotFoundError:
         raise ThumbnailError("ffmpeg غير متاح: %s" % what)

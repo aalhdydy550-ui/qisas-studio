@@ -225,7 +225,7 @@ def _find_facebook_bin():
 
 
 def _default_runner(argv, timeout):
-    return subprocess.run(argv, capture_output=True, text=True,
+    return subprocess.run(argv, capture_output=True, text=True, errors="replace",
                           timeout=timeout)
 
 

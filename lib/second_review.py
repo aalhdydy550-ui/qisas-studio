@@ -297,7 +297,7 @@ border-radius:6px;font-size:14px}</style></head><body>
 def _rate_run(cmd, timeout=300):
     """شغّل ffmpeg/ffprobe؛ FileNotFoundError ← RatePrepError."""
     try:
-        return _subprocess.run(cmd, capture_output=True, text=True,
+        return _subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                timeout=timeout)
     except FileNotFoundError:
         raise RatePrepError("الأمر غير موجود: %s" % cmd[0])

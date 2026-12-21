@@ -268,7 +268,7 @@ def check_doctor(timeout=DEFAULT_DOCTOR_TIMEOUT):
     cmd = [sys.executable, "studio.py", "doctor"]
     try:
         proc = subprocess.run(cmd, cwd=_STUDIO_ROOT,
-                              capture_output=True, text=True,
+                              capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         return {"ok": False, "returncode": None,

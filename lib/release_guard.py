@@ -189,7 +189,7 @@ def _apk_version_via_aapt2(path, aapt2):
     try:
         proc = subprocess.run(
             [aapt2, "dump", "badging", path],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, errors="replace", timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, None, "تعذّر تشغيل aapt2: %s" % exc

@@ -214,7 +214,7 @@ def reframe_vertical(input_path, output_path, start, duration,
            "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac",
            output_path]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True,
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                            timeout=timeout)
     except subprocess.TimeoutExpired:
         raise ShortsCutError("انتهت مهلة قص الشورت (%d ثانية)"

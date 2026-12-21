@@ -509,7 +509,7 @@ def probe_wav(path, ffprobe="ffprobe"):
              "stream=codec_name,sample_rate,bits_per_sample,channels",
              "-show_entries", "format=duration",
              "-of", "json", str(path)],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, errors="replace", timeout=30)
         data = json.loads(out.stdout)
         stream = data["streams"][0]
         return {
@@ -559,7 +559,7 @@ def _normalize_loudness(entry, path, ffmpeg="ffmpeg"):
                     "-af", f"volume={gain:.2f}dB",
                     "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE),
                     "-c:a", "pcm_s24le", tmp],
-                   check=True, capture_output=True, text=True,
+                   check=True, capture_output=True, text=True, errors="replace",
                    timeout=60)
     os.replace(tmp, path)
     return round(measured["rms_db"] + gain, 2)
@@ -575,7 +575,7 @@ def measure_sample(path, ffmpeg="ffmpeg"):
     def run(af):
         r = subprocess.run([ffmpeg, "-i", str(path), "-af", af,
                             "-f", "null", "-"],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, errors="replace", timeout=60)
         return r.stderr
 
     try:
@@ -644,7 +644,7 @@ def generate_effect(entry, out_dir, ffmpeg="ffmpeg"):
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, entry.file_name)
     subprocess.run(build_ffmpeg_command(entry, out_path, ffmpeg),
-                   check=True, capture_output=True, text=True,
+                   check=True, capture_output=True, text=True, errors="replace",
                    timeout=60)
     _normalize_loudness(entry, out_path, ffmpeg)
     check = verify_sample(entry, out_path)
