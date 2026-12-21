@@ -615,7 +615,7 @@ def _cmd_status_body(cfg, lang="ar"):
                       _omniroute_bind_address(lang=lang)))
     try:
         out = subprocess.run(["omniroute", "providers", "list"],
-                             capture_output=True, text=True, timeout=30)
+                             capture_output=True, text=True, errors="replace", timeout=30)
         from lib import status_ar
         rows = status_ar.clean_provider_rows(out.stdout)
         if lang == "en":
@@ -1843,7 +1843,7 @@ def cmd_clean_audio(cfg, input_path, output_path, threshold, margin, force):
             ["ffprobe", "-v", "error", "-show_entries",
              "format=duration", "-of",
              "default=noprint_wrappers=1:nokey=1", input_path],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, errors="replace", timeout=30)
         dur_before = float(before.stdout.strip())
     except Exception:
         dur_before = None
@@ -1857,7 +1857,7 @@ def cmd_clean_audio(cfg, input_path, output_path, threshold, margin, force):
             ["ffprobe", "-v", "error", "-show_entries",
              "format=duration", "-of",
              "default=noprint_wrappers=1:nokey=1", output_path],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, errors="replace", timeout=30)
         dur_after = float(after.stdout.strip())
     except Exception:
         dur_after = None
@@ -5492,7 +5492,7 @@ def _loop_music_to_cover(music, total, run_dir):
     try:
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1",
                         "-i", music, "-t", str(total), looped],
-                       capture_output=True, text=True, timeout=300,
+                       capture_output=True, text=True, errors="replace", timeout=300,
                        check=True)
     except subprocess.CalledProcessError as e:
         raise long_video.LongVideoError(
@@ -6695,7 +6695,7 @@ def cmd_schedule_watch(cfg, post_id, story_slug, slot="morning",
     def read_fn(pid):
         proc = subprocess.run(
             [fb, "post", "read", "--post-id", str(pid)],
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, errors="replace", timeout=120)
         if proc.returncode != 0:
             raise publish.PublishError(
                 "فشل قراءة حالة المنشور %s (رمز الخروج %d): %s"
