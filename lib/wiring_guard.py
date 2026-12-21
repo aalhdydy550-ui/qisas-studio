@@ -115,6 +115,7 @@ _RECORD_ONLY = ("سجل نتيجة/حالة في نتيجة daily للقراءة
 STEPS_EXCEPTIONS = {
     "alphacode_audit": _PLAN_ONLY,
     "botark_patterns": _PLAN_ONLY,
+    "cinematic_animation": _PLAN_ONLY,
     "daily_health": _PLAN_ONLY,
     "dilemma_announcement": "سجل استهلاك إعلان معضلة قديم؛ " + _RECORD_ONLY,
     "flow_plan": _PLAN_ONLY,
@@ -135,6 +136,7 @@ STEPS_EXCEPTIONS = {
     "scene_motion": _PLAN_ONLY,
     "scene_plan": "خطة مشاهد وإنفاق؛ مذكورة في اختبار خارج "
                   "test_daily* فقط، و" + _RECORD_ONLY,
+    "self_improvement": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
     "similarity": _RECORD_ONLY,
@@ -193,6 +195,16 @@ STEP_SHAPES = {
     "check": _dict_shape(
         {"passed": "bool", "checks": ("list", "none")},
         {"error": "str"}),
+    "cinematic_animation": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str",
+            "mode": "str", "slot": "str", "title": "str",
+            "shot_list": "dict", "continuity": "dict",
+            "allocation": "dict", "assembly": "dict",
+            "qc": "dict", "prompt_pack": "list",
+            "fallback": ("str", "bool"),
+            "blocks_publishing": "bool",
+            "rejected": "list"}),
     "daily_health": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             "checked": "str", "policy": "dict",
@@ -332,6 +344,16 @@ STEP_SHAPES = {
             "approved": "bool", "spent_units": "number",
             "new_balance": ("number", "none"),
             "reused": "bool"}),
+    "self_improvement": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str",
+            "policy": "dict", "focus": "dict",
+            "stages_ar": "list", "candidate_count": "int",
+            "adopted_count": "int", "draft_count": "int",
+            "rejected_count": "int", "duplicates": "int",
+            "already_known": "int", "adopted": "list",
+            "drafts": "list", "rejected_buffer": "list",
+            "rejected": "list"}),
     "sfx_kit": _dict_shape(_PLAN_REQ, {
         **_PLAN_ERROR, "status": "str",
         "blocks_publishing": "bool", "cues": "list",

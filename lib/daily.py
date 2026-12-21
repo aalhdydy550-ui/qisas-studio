@@ -703,6 +703,22 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
     elif slug:
         planned_video = os.path.join(videos_dir, "%s-daily.mp4" % slug)
     from lib import hook_gate as _hg
+    # فيلم متحرك زي الأفلام داخل خط الإنتاج اليومي
+    # (2026-12-21): سيناريو لقطات واتساق وبيان تجميع
+    # قبل الإنتاج، ومقاطع Flow الخمسة محجوزة للمسائي.
+    try:
+        from lib import cinematic_animation as _ca
+        cinematic_animation = _ca.plan_cinematic_animation(
+            cfg=cfg, title=title, slot=slot,
+            scene_plan=scene_plan)
+    except Exception as e:
+        cinematic_animation = {
+            "paid": False, "network": False,
+            "mode": "still", "fallback": True,
+            "reason": "cinematic_animation_plan_error",
+            "detail_ar": "تعذّرت خطة الفيلم المتحرك (%s) "
+                         "والرجوع ثابت لا يعطّل الإنتاج" % e}
+        warnings.append(cinematic_animation["detail_ar"])
     plan = {
         "slot": slot,
         "story": {"number": story["number"], "title": title,
@@ -712,6 +728,7 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         "path": path, "path_reason": path_reason,
         "balance_units": balance,
         "scene_plan": scene_plan,
+        "cinematic_animation": cinematic_animation,
         "video": planned_video,
         "video_ready": bool(planned_video
                             and os.path.isfile(planned_video)),
@@ -838,6 +855,16 @@ def format_plan(plan):
     if plan["path"] == "veo" and not plan["video_ready"]:
         lines.append("تنبيه: مسار Veo — أنتج المشاهد في Google Flow "
                      "أولًا ثم أعد الأمر مع --video <الملف>.")
+    cinematic = plan.get("cinematic_animation") or {}
+    if cinematic:
+        lines.append("-- فيلم متحرك داخل الخط اليومي --")
+        lines.append(cinematic.get("detail_ar") or "")
+        for item in cinematic.get("prompt_pack") or []:
+            lines.append(
+                "%s [%s] -> %s: %s"
+                % (item.get("shot_id"), item.get("beat"),
+                   item.get("required_clip"),
+                   item.get("prompt_en")))
     if plan.get("scene_plan"):
         lines.append("-- خطة مشاهد Veo (قبل أي إنفاق) --")
         lines.append(scene_plan_lib.format_plan(plan["scene_plan"]))
@@ -1500,6 +1527,22 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             "detail_ar": "تعذّر الفحص اليومي (%s) والنشر "
                          "لا يتوقف" % e}
     print("   %s" % result["steps"]["daily_health"]["detail_ar"])
+    # تحسين ذاتي يومي (2026-12-21): تركيز واحد من أضعف
+    # بُعد مقاس، مرشح واحد كحد أقصى بتحسن صارم على مهام
+    # محتجزة، اعتماد محلي فقط وبلا دفع تلقائي. التنفيذ
+    # في تشغيل 06:30 اليومي، وفشل الخطة لا يعطّل النشر.
+    try:
+        from lib import self_improvement as _si
+        result["steps"]["self_improvement"] = (
+            _si.plan_self_improvement(cfg=cfg))
+    except Exception as e:
+        result["steps"]["self_improvement"] = {
+            "paid": False, "network": False,
+            "reason": "self_improvement_error",
+            "detail_ar": "تعذّرت خطة التحسين الذاتي (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["self_improvement"]["detail_ar"])
     # جسر مشاريع صناعة الفيديو (2026-12-20): سجل شامل
     # بكل فئات المشاريع، كل مشروع بمسار مشروع ومستهلك
     # فعلي، واختيار أساسي/احتياطي لكل احتياج يومي —
@@ -1616,6 +1659,33 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s" % result["steps"]
           ["botark_patterns"]["detail_ar"])
+    # فيلم متحرك زي الأفلام (2026-12-21): يعاد بناء
+    # سيناريو اللقطات من عبارات السرد المقاسة نفسها،
+    # وتُفحص المقاطع المستلمة وتغطية الحركة؛ الغائب
+    # رجوع ثابت صريح وفشل الخطة لا يعطّل النشر.
+    try:
+        from lib import cinematic_animation as _ca
+        _cinematic_clips = plan.get("cinematic_clips")
+        if not _cinematic_clips and plan.get("motion_clip"):
+            _cinematic_clips = [plan.get("motion_clip")]
+        result["steps"]["cinematic_animation"] = (
+            _ca.plan_cinematic_animation(
+                cfg=cfg,
+                title=str(plan.get("title") or ""),
+                slot=str(plan.get("slot") or "evening"),
+                segments=_segs,
+                scene_plan=plan.get("scene_plan"),
+                duration=_probe.get("duration"),
+                clip_paths=_cinematic_clips))
+    except Exception as e:
+        result["steps"]["cinematic_animation"] = {
+            "paid": False, "network": False,
+            "mode": "still", "fallback": True,
+            "reason": "cinematic_animation_plan_error",
+            "detail_ar": "تعذّرت خطة الفيلم المتحرك (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["cinematic_animation"]["detail_ar"])
     # أنماط النمو في الفيديو اليومي (2026-12-17): قاموس
     # نطق على نص السرد، وسم قمع كتب/مدونة، سجل أنواع
     # جمل الافتتاح لربط الاحتفاظ لاحقًا، وبنك أسئلة فارغ

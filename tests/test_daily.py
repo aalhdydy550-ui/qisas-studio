@@ -117,11 +117,23 @@ class TestPlan(unittest.TestCase):
         self.assertIn("#قصص_وعبر", plan["caption"])
         self.assertIsNone(plan["fb_argv"])  # بلا فيديو جاهز بعد
         self.assertIsNone(plan["yt_payload"])
+        cinematic = plan["cinematic_animation"]
+        self.assertEqual(cinematic["mode"],
+                         "cinematic_animation")
+        self.assertEqual(
+            cinematic["allocation"]["generated_clip_budget"], 0)
+        self.assertTrue(
+            cinematic["allocation"]["reserve_for_evening"])
 
     def test_evening_plan_is_openmontage(self):
         plan = daily.plan_daily(self.cfg, "evening",
                                 ready_fn=_ready)
         self.assertEqual(plan["path"], "openmontage")
+        cinematic = plan["cinematic_animation"]
+        self.assertEqual(
+            cinematic["allocation"]["generated_clip_budget"], 5)
+        self.assertIn("فيلم متحرك داخل الخط اليومي",
+                      daily.format_plan(plan))
 
     def test_low_balance_morning_falls_back(self):
         cfg = _cfg(self.tmp, balance=49)

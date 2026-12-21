@@ -1,0 +1,144 @@
+# Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
+# Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
+# Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+
+from lib import self_improvement as si  # noqa: E402
+
+
+def candidate(**overrides):
+    item = {
+        "domain": "reliability",
+        "kind": "code",
+        "title": "حارس لعيب متكرر",
+        "target": "lib/example.py",
+        "risk": "low",
+        "evidence_count": 3,
+        "heldout_cases": 5,
+        "edit_count": 2,
+        "baseline_score": 0.70,
+        "candidate_score": 0.82,
+        "reversible": True,
+        "tests_passed": True,
+        "guard_added": True,
+    }
+    item.update(overrides)
+    return item
+
+
+class TestSelfImprovement(unittest.TestCase):
+    def test_weakest_measured_domain_is_focus(self):
+        focus = si.choose_daily_focus({
+            "reliability": {"score": 0.91, "sample": 20},
+            "retention": {"score": 0.42, "sample": 6},
+            "growth": {"score": 0.55, "sample": 30},
+        })
+        self.assertEqual(focus["domain"], "retention")
+        self.assertEqual(focus["reason"],
+                         "weakest_measured_domain")
+
+    def test_no_metric_means_measure_first_not_invented_focus(self):
+        focus = si.choose_daily_focus({
+            "retention": {"score": "bad", "sample": 6},
+            "growth": {"score": 0.5, "sample": 0},
+        })
+        self.assertEqual(focus["domain"], "measure_first")
+
+    def test_critical_domain_overrides_weakest(self):
+        focus = si.choose_daily_focus(
+            {"retention": {"score": 0.1, "sample": 3}},
+            critical_domain="security_guards")
+        self.assertEqual(focus["domain"], "security_guards")
+        self.assertEqual(focus["reason"], "critical_override")
+
+    def test_code_candidate_with_strict_gain_adopted_locally(self):
+        item = si.evaluate_candidate(candidate())
+        self.assertEqual(item["status"], "adopt_locally")
+        self.assertEqual(item["gain"], 0.12)
+        self.assertFalse(item["auto_push"])
+
+    def test_tie_and_regression_are_rejected(self):
+        for score in (0.70, 0.69):
+            item = si.evaluate_candidate(
+                candidate(candidate_score=score))
+            self.assertEqual(item["status"], "rejected_buffer")
+            self.assertIn("no_strict_heldout_gain", item["reasons"])
+
+    def test_code_needs_tests_and_permanent_guard(self):
+        item = si.evaluate_candidate(candidate(
+            tests_passed=False, guard_added=False))
+        self.assertEqual(item["status"], "rejected_buffer")
+        self.assertIn("tests_not_passed", item["reasons"])
+        self.assertIn("permanent_guard_missing", item["reasons"])
+
+    def test_skill_gain_is_draft_never_silent_adoption(self):
+        item = si.evaluate_candidate(candidate(kind="skill"))
+        self.assertEqual(item["status"], "draft_for_human_review")
+
+    def test_paid_high_risk_and_unknown_fail_closed(self):
+        for overrides in (
+                {"paid": True},
+                {"risk": "high"},
+                {"domain": "unknown"},
+                {"kind": "unknown"},
+                {"reversible": False},
+                {"evidence_count": 1},
+                {"heldout_cases": 2},
+                {"edit_count": 5}):
+            item = si.evaluate_candidate(candidate(**overrides))
+            self.assertEqual(item["status"], "rejected_buffer",
+                             overrides)
+
+    def test_only_one_candidate_adopted_per_day(self):
+        plan = si.plan_self_improvement(candidates=[
+            candidate(title="أول", candidate_score=0.80),
+            candidate(title="ثانٍ", candidate_score=0.90),
+            candidate(title="ثالث", candidate_score=0.85),
+        ])
+        self.assertEqual(plan["adopted_count"], 1)
+        self.assertEqual(plan["adopted"][0]["title"], "ثانٍ")
+        self.assertEqual(plan["draft_count"], 2)
+
+    def test_known_and_duplicate_candidates_not_reopened(self):
+        item = candidate()
+        plan = si.plan_self_improvement(
+            candidates=[item, dict(item)],
+            known_fingerprints=[si.fingerprint(item)])
+        self.assertEqual(plan["candidate_count"], 0)
+        self.assertEqual(plan["duplicates"], 1)
+        self.assertEqual(plan["already_known"], 1)
+
+    def test_no_candidate_means_no_forced_change(self):
+        plan = si.plan_self_improvement()
+        self.assertEqual(plan["adopted_count"], 0)
+        self.assertIn("بلا تغيير مفروض", plan["detail_ar"])
+        self.assertFalse(plan["paid"])
+        self.assertFalse(plan["network"])
+
+    def test_secret_shaped_title_is_redacted(self):
+        item = si.evaluate_candidate(candidate(
+            title="token=abc123 تحسين"))
+        self.assertNotIn("abc123", item["title"])
+        self.assertIn("[REDACTED]", item["title"])
+
+    def test_rejected_methods_and_schedule_policy(self):
+        for method in si.REJECTED:
+            self.assertFalse(si.reject_banned(method)["allowed"])
+        self.assertFalse(si.reject_banned("whatever")["allowed"])
+        self.assertTrue(
+            si.reject_banned("heldout_strict_gain_gate")["allowed"])
+        policy = si.schedule_policy()
+        self.assertEqual(policy["cadence"], "daily")
+        self.assertEqual(policy["run_time_cairo"], "06:30")
+        self.assertEqual(policy["max_adopted_per_day"], 1)
+        self.assertFalse(policy["auto_push"])
+        self.assertTrue(policy["no_forced_change"])
+
+
+if __name__ == "__main__":
+    unittest.main()

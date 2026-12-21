@@ -408,8 +408,9 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
                     work_dir=None, voice="piper", lang="ar"):
     """ركّب نصًا طويلًا إلى WAV واحد بفواصل صمت بين الجمل.
 
-    voice: "piper" (الافتراضي — الراوي الرجل) أو "gtts" أو
-    "supertonic-M1" (صوت ثانٍ اختياري). lang: "ar" (الافتراضي
+    voice: "piper" (افتراضي الدالة العام) أو "omar" (الراوي
+    الدائم في إعداد المستخدم — الأصلي المطابق فقط، بلا بديل)
+    أو "gtts" أو "supertonic-M1" (صوت ثانٍ اختياري). lang: "ar" (الافتراضي
     — الموديل ar_JO-kareem-medium حرفيًا كما كان) أو "en"
     (الموديل en_US-ryan-medium الرجالي)؛ و`lang` غير المعروفة
     ترجع إلى العربي. عند غياب `model` صريح يُحسم الموديل من
@@ -441,24 +442,27 @@ def synthesize_long(text, out_wav, gap=DEFAULT_GAP_SECONDS, atempo=1.0,
     # تركيب أول مقطع.
     gap = _finite_number(gap, "فاصل الصمت", 0, 2.0)
     if voice != "supertonic-M1":
-        # عمر الأصلي يتجاهل atempo، لكن رجوعه لـPiper يطبقه —
-        # فيُتحقق منه قبل التركيب في الحالتين.
+        # عمر الأصلي يتجاهل atempo فعليًا، لكن قيمة فاسدة
+        # تُرفض قبل أي تركيب بدل تمريرها بصمت.
         atempo = _finite_number(
             atempo, "معامل السرعة atempo", 0.5, 2.0)
-    # عمر المعتمد في الفيديوهات (2026-12-17 «اعتمد الصوت ده
-    # في الفيديوهات») ضمن حد الأصلي بس: إن وُجد تسجيله
-    # الأصلي المطابق فالنص كله مقطع واحد منه كما هو؛ وإن لم
-    # يوجد فلا استنساخ — رجوع صريح إلى Piper حتى لا يتوقف
-    # النشر، مع تسجيل السبب ومتطلب تسجيل السكربت في النتيجة.
+    # عمر الراوي الدائم (2026-12-21 «خلي الصوت دائما عمر
+    # محسن») ضمن حد الأصلي بس: إن وُجد تسجيله الأصلي
+    # المطابق فالنص كله مقطع واحد منه كما هو؛ وإن لم يوجد
+    # فلا استنساخ ولا بديل Piper — رفض صريح بمتطلب التسجيل
+    # حتى يسجّل النص النهائي بصوته.
     voice_requested = voice
     fallback_reason = None
     recording_requirement = None
     if voice == "omar":
-        adopted = omar_voice.resolve_adopted(text)
+        try:
+            adopted = omar_voice.resolve_adopted(text)
+        except omar_voice.OmarVoiceError as e:
+            raise LongNarrationError(str(e))
         if adopted["voice"] != "omar":
-            voice = "piper"
-            fallback_reason = adopted["fallback_reason"]
-            recording_requirement = adopted["recording_requirement"]
+            raise LongNarrationError(
+                "صوت عمر محسن الدائم لا يقبل بديلًا: %r"
+                % (adopted,))
     chunks = ([text.strip()] if voice == "omar"
               else split_chunks(text, max_chars=MAX_CHUNK_CHARS))
     if not chunks:
