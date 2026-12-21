@@ -1597,6 +1597,25 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s" % result["steps"]
           ["higgsfield_patterns"]["detail_ar"])
+    # منصة تنسيق الوكلاء داخل الاستوديو (2026-12-21،
+    # بأمر «نفذ هذه المنصة داخل الاستوديو»): غرفة إنتاج
+    # بستة أدوار وجدولة بتبعيات وتسليم بعقود وبوابات
+    # موافقة — حسابات المنصات غير مربوطة والربط بدخول
+    # المستخدم الرسمي فقط، وفشلها لا يعطّل النشر.
+    try:
+        from lib import botark_patterns as _ba
+        result["steps"]["botark_patterns"] = (
+            _ba.plan_botark_patterns(
+                cfg=cfg,
+                title=str(plan.get("title") or "")))
+    except Exception as e:
+        result["steps"]["botark_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "botark_patterns_error",
+            "detail_ar": "تعذّرت منصة التنسيق (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["botark_patterns"]["detail_ar"])
     # أنماط النمو في الفيديو اليومي (2026-12-17): قاموس
     # نطق على نص السرد، وسم قمع كتب/مدونة، سجل أنواع
     # جمل الافتتاح لربط الاحتفاظ لاحقًا، وبنك أسئلة فارغ

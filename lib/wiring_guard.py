@@ -114,6 +114,7 @@ _RECORD_ONLY = ("سجل نتيجة/حالة في نتيجة daily للقراءة
 # ولا بند هنا = فشل، وبند صار مذكورًا أو لم يعد يُكتب = فشل.
 STEPS_EXCEPTIONS = {
     "alphacode_audit": _PLAN_ONLY,
+    "botark_patterns": _PLAN_ONLY,
     "daily_health": _PLAN_ONLY,
     "dilemma_announcement": "سجل استهلاك إعلان معضلة قديم؛ " + _RECORD_ONLY,
     "flow_plan": _PLAN_ONLY,
@@ -183,6 +184,12 @@ STEP_SHAPES = {
         "parallel_batches": "list", "coverage_matrix": "dict",
         "report_gaps": "list", "defensive_only": "bool",
         "rejected": "list"}),
+    "botark_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str",
+            "source": "str", "room": "dict",
+            "accounts_connected": "int",
+            "fallback": "str", "rejected": "list"}),
     "check": _dict_shape(
         {"passed": "bool", "checks": ("list", "none")},
         {"error": "str"}),
