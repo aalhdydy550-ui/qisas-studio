@@ -234,7 +234,7 @@ def detect_cuts(video):
            "select='gt(scene,%.2f)',showinfo" % SCENE_THRESHOLD,
            "-f", "null", "-"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=600)
     except FileNotFoundError:
         raise DnaError("ffmpeg غير متاح")

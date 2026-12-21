@@ -31,7 +31,7 @@ class GttsError(Exception):
 
 def _run(cmd, what, timeout=180):
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except FileNotFoundError:
         raise GttsError("%s: الأمر غير موجود: %s" % (what, cmd[0]))

@@ -68,8 +68,16 @@ def _finite_number(value, what):
 
 
 def _int_number(value, what):
-    """عدد صحيح من قيمة منتهية غير bool — خطأ واضح غير ذلك."""
-    return int(_finite_number(value, what))
+    """عدد صحيح من قيمة منتهية غير bool — خطأ واضح غير ذلك.
+
+    الكسري يُرفض لا يُقتطع (تدقيق 2026-12-20: 2.9 كان
+    يوافق على الطلب 2)."""
+    number = _finite_number(value, what)
+    if number != int(number):
+        raise GovernanceError(
+            "%s غير صالح: %r (عدد صحيح مطلوب بلا اقتطاع)"
+            % (what, value))
+    return int(number)
 
 
 def _stamp(now, what="الطابع الزمني"):
@@ -105,6 +113,10 @@ def policy_decide(rules, tool, subjects):
         kind = rule.get("subject_kind")
         if kind not in SUBJECT_KINDS:
             raise GovernanceError("نوع فاعل غير معروف: %r" % (kind,))
+        if not isinstance(rule.get("subject"), str) \
+                or not rule["subject"].strip():
+            raise GovernanceError(
+                "قاعدة بلا subject صريح — لا تطابق الجميع")
         if subjects.get(kind) != rule.get("subject"):
             continue
         rtool = rule.get("tool", "")
@@ -165,7 +177,7 @@ class AccessRequests:
             try:
                 os.unlink(tmp)
             except OSError:
-                pass
+                _ = None  # تنظيف مؤقت فاشل لا يسقط الحفظ
             raise GovernanceError(
                 "رفض كتابة حالة بقيمة NaN/Inf: %s" % exc)
         os.replace(tmp, self.path)
@@ -194,8 +206,15 @@ class AccessRequests:
         # True كان يطابق الطلب رقم 1 (True == 1) — رقم الطلب
         # ومدته وطابعه أرقام منتهية غير bool صراحةً.
         req_id = _int_number(req_id, "رقم الطلب")
+        if approve is not True and approve is not False:
+            raise GovernanceError(
+                "approve يجب أن يكون True أو False حرفيًا")
         ttl = None if ttl_seconds is None else _int_number(
             ttl_seconds, "مدة المنح ttl_seconds")
+        if ttl is not None and ttl <= 0:
+            raise GovernanceError(
+                "ttl_seconds يجب أن يكون موجبًا أو None صريحًا "
+                "— صفر لا يعني منحًا دائمًا")
         stamp = _stamp(now)
         data = self._load()
         for req in data["requests"]:

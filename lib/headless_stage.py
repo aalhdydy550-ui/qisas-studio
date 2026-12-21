@@ -136,7 +136,7 @@ def render_project(editor_path, project_path, out_path, timeout=900):
            "-o", out_path]
     t0 = time.time()
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True,
+        result = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                 timeout=timeout)
     except subprocess.TimeoutExpired:
         raise HeadlessError("انتهت مهلة ريندر headless (%d ثانية) — "

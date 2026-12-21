@@ -106,7 +106,7 @@ def _studio_schema():
         proc = subprocess.run(
             [sys.executable, studio_py, "schema"],
             cwd=studio_dir, env=env, capture_output=True,
-            text=True, timeout=120)
+            text=True, errors="replace", timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise CompactToolsError(
             "تعذّر بناء مخطط أوامر الاستوديو (أمر schema): %s"

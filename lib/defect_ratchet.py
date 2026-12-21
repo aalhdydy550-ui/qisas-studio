@@ -37,6 +37,12 @@
 - ``shell`` بقيمة غير ثابتة يُعدّ انتهاكًا (غير مثبت أنه مغلق)،
   و``allow_nan`` بقيمة غير الثابت False أو عبر ``**kwargs``
   يُعدّ ناقصًا للسبب نفسه: الإثبات على الكود لا على النية.
+- فئة ``text_no_errors_replace``: استدعاء بـ``text=True`` أو
+  ``universal_newlines=True`` (ثابت) بلا ``errors="replace"``
+  ثابتة — بما فيه errors عبر ``**kwargs`` أو بقيمة أخرى
+  (strict/ignore/متغير) غير مثبتة. وقيمة text غير ثابتة
+  تُعدّ فقط في استدعاء subprocess معروف (run/Popen/...) حتى
+  لا تُحسب وسائط text النصية في دوال أخرى.
 - فئة الملفات المؤقتة تعدّ الملفات الحاوية على لاحقة المؤقت
   في نصها (لا عدد الوقوعات)، بما فيها التعليقات — مؤشر راتشت
   لا حكم على كل موضع.
@@ -50,8 +56,8 @@ BASELINE_DATE = "2026-12-20"
 # الماسح نفسه. أي تعديل يغيّر عددًا يحدّث سقفه هنا في التعديل
 # نفسه (خفضًا عند الإصلاح، ولا رفع أبدًا بلا قرار موثق).
 BASELINE = {
-    "except_pass": 144,
-    "tmp_files": 53,
+    "except_pass": 143,  # خُفض 2026-12-20: قاطع المراجعة fail-closed
+    "tmp_files": 51,  # خُفض 2026-12-21: العدد المقاس نزل عن 52
     # خُفض 20 ديسمبر من 110: استُبدل فحص النوع الرقمي بـtype()
     # في كل النطاق؛ الباقي 2 موضعا فحص قيمة قياسية
     # (str, int, float, bool) في command_schema وstudio.py
@@ -60,6 +66,12 @@ BASELINE = {
     # خُفض 20 ديسمبر من 242 إلى صفر بإضافة allow_nan=False
     # لكل json.dump/dumps في النطاق كله.
     "json_no_allow_nan": 0,
+    # أُضيفت 21 ديسمبر بسقف صفر بعد إصلاح المواضع كلها:
+    # كانت 104 من 108 عملية text=True بلا errors="replace"
+    # (فك ترميز صارم يفجّر communicate عند بايتات تالفة من
+    # أدوات خارجية)؛ أُضيف errors="replace" لها كلها في
+    # التعديل نفسه فصار العدد صفرًا من أول قياس للفئة.
+    "text_no_errors_replace": 0,
 }
 
 ZERO_TOLERANCE_CATEGORIES = (
@@ -306,6 +318,30 @@ class _Scanner:
         if resolved is None:
             return
         module, name = resolved
+        # text/universal_newlines بلا errors="replace" ثابتة:
+        # فك ترميز مخرجات أداة خارجية بالصارم الافتراضي يفجّر
+        # communicate عند أول بايت تالف.
+        keywords = {keyword.arg: keyword.value
+                    for keyword in node.keywords if keyword.arg}
+        text_value = keywords.get("text")
+        if text_value is None:
+            text_value = keywords.get("universal_newlines")
+        if text_value is not None:
+            proven_text = isinstance(text_value, ast.Constant) \
+                and text_value.value is True
+            unproven_subprocess = (
+                module == "subprocess"
+                and name in ("run", "Popen", "check_output",
+                             "check_call", "call", "getoutput",
+                             "getstatusoutput")
+                and not (isinstance(text_value, ast.Constant)
+                         and text_value.value in (False, None, 0)))
+            errors_value = keywords.get("errors")
+            proven_replace = isinstance(errors_value, ast.Constant) \
+                and errors_value.value == "replace"
+            if (proven_text or unproven_subprocess) \
+                    and not proven_replace:
+                self._add("text_no_errors_replace", node, function)
         if module in (None, "builtins") and name in ("eval", "exec"):
             self._add("dangerous_call", node, function)
         elif module == "os" and name == "system":

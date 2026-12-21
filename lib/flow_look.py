@@ -92,7 +92,7 @@ def apply_look(src, dst, seconds=None, **kw):
         cmd += ["-t", str(seconds)]
     cmd += ["-vf", ffmpeg_filter(**kw), "-c:a", "copy",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", dst]
-    proc = subprocess.run(cmd, capture_output=True, text=True,
+    proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                           timeout=600)
     if proc.returncode:
         raise FlowLookError("فشل تطبيق المظهر: %s"

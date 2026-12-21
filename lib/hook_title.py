@@ -728,7 +728,7 @@ def apply_hook_title(video_path, title, out_path, timeout=600,
         cmd += ["-c:a", "aac"]
     cmd.append(out_path)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except subprocess.TimeoutExpired:
         raise HookTitleError("انتهت مهلة حرق عنوان الهوك (%d ثانية)"
@@ -826,7 +826,7 @@ def apply_subscribe_cta(video_path, out_path,
         cmd += ["-c:a", "aac"]
     cmd.append(out_path)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except subprocess.TimeoutExpired:
         raise HookTitleError("انتهت مهلة حرق دعوة الاشتراك (%d ثانية)"

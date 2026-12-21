@@ -205,7 +205,7 @@ def check_clip(path, min_seconds=3.0, expect_vertical=True):
         out = subprocess.run(
             ["ffprobe", "-v", "quiet", "-print_format", "json",
              "-show_format", "-show_streams", str(path)],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, errors="replace", timeout=30)
         data = json.loads(out.stdout or "{}")
     except Exception as e:
         return {"ok": False, "reason": "probe_failed",
@@ -448,7 +448,7 @@ def detect_hardware():
             out = subprocess.run(
                 [smi, "--query-gpu=name,memory.total",
                  "--format=csv,noheader,nounits"],
-                capture_output=True, text=True, timeout=10)
+                capture_output=True, text=True, errors="replace", timeout=10)
             first = (out.stdout or "").strip().splitlines()
             if first:
                 name, _, mem = first[0].rpartition(",")

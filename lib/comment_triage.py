@@ -89,7 +89,7 @@ def _studio_root():
 
 def _default_run(cmd, **kwargs):
     """دالة التشغيل الافتراضية (subprocess) — تُحقن في الاختبارات."""
-    return subprocess.run(cmd, capture_output=True, text=True,
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                           timeout=120, **kwargs)
 
 
@@ -533,8 +533,9 @@ def run_triage(post_ids=None, video_ids=None, runs_dir=None,
         errors.extend(yt_errors)
 
     new, updated = filter_new(comments, seen)
-    save_seen(seen_path, updated)
-
+    # حفظ «شوهد» بعد نجاح التصنيف وكتابة المراجعة (تدقيق
+    # 2026-12-20): الحفظ قبلهما كان يفقد التعليق نهائيًا
+    # عند أي فشل تصنيف.
     classified = classify_comments(new, client=client,
                                    triage_fn=triage_fn)
     review_text = build_review(classified, review_date=review_date)
@@ -543,6 +544,7 @@ def run_triage(post_ids=None, video_ids=None, runs_dir=None,
                                           or date.today().isoformat()))
     with open(review_path, "w", encoding="utf-8") as handle:
         handle.write(review_text)
+    save_seen(seen_path, updated)
 
     by_category = {name: 0 for name in CATEGORIES}
     for item in classified:

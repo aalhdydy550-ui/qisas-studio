@@ -25,6 +25,7 @@
 import hashlib
 import json
 import os
+import tempfile
 
 __all__ = [
     "ExportError", "MAX_FILES_DEFAULT", "MAX_BYTES_DEFAULT",
@@ -121,6 +122,31 @@ def force_clean(out_dir):
             os.unlink(path)
             deleted.append(name)
     return deleted
+
+
+def _write_atomic(path, data):
+    """كتابة ذرية 0600 بمؤقت عشوائي + os.replace.
+
+    تدقيق 2026-12-20: open("wb") كان يتبع رابطًا رمزيًا
+    مزروعًا باسم manifest.json فيكتب فوق ملف خارجي.
+    """
+    if os.path.islink(path):
+        raise ExportError(
+            "هدف التصدير رابط رمزي مرفوض: %s" % path)
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(
+        dir=directory, prefix=".export-", suffix=".part")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.chmod(tmp, FILE_MODE)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _check_out_dir(out_dir, force):
@@ -234,13 +260,16 @@ def export_job(job, out_dir, sources=None, max_files=MAX_FILES_DEFAULT,
             % (total_bytes, max_bytes))
 
     # ─── الكتابة ───
+    # رفض أي هدف رابط رمزي قبل كتابة أي ملف.
+    for name in list(planned) + [MANIFEST_FILENAME]:
+        if os.path.islink(os.path.join(out_dir, name)):
+            raise ExportError(
+                "هدف التصدير رابط رمزي مرفوض: %s" % name)
     files_meta = []
     for name in sorted(planned):
         data = planned[name]
         path = os.path.join(out_dir, name)
-        with open(path, "wb") as handle:
-            handle.write(data)
-        os.chmod(path, FILE_MODE)
+        _write_atomic(path, data)
         files_meta.append({
             "name": name,
             "bytes": len(data),
@@ -259,8 +288,7 @@ def export_job(job, out_dir, sources=None, max_files=MAX_FILES_DEFAULT,
         "total_bytes": total_bytes,
     }
     manifest_path = os.path.join(out_dir, MANIFEST_FILENAME)
-    with open(manifest_path, "wb") as handle:
-        handle.write(json.dumps(
-            manifest, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8") + b"\n")
-    os.chmod(manifest_path, FILE_MODE)
+    _write_atomic(manifest_path, json.dumps(
+        manifest, ensure_ascii=False, indent=2,
+        allow_nan=False).encode("utf-8") + b"\n")
     return manifest

@@ -19,12 +19,14 @@ RTL)، فحص حتمية وقابلية بحث، معاينة حالة عند ز
 ودفعات متغيرات وتقسيم وظائف وإعادة رندر تزايدية ومسبار
 وورقة اتصال — بلا تشغيل كودهم ولا نسخ ولا شبكة.
 """
+import contextlib
 import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import threading
 
 CARD = {
     "source": "github.com/heygen-com/hyperframes فحص ساكن 2026-12-17 (Apache-2.0) + مقال n8nar 2026-12-15",
@@ -584,7 +586,7 @@ def probe(path):
     out = subprocess.run(
         ["ffprobe", "-v", "quiet", "-print_format", "json",
          "-show_format", "-show_streams", path],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, errors="replace", timeout=60)
     info = json.loads(out.stdout or "{}")
     v = next((s for s in info.get("streams", [])
               if s.get("codec_type") == "video"), {})
@@ -595,8 +597,74 @@ def probe(path):
             "codec": v.get("codec_name")}
 
 
+_STDERR_TAIL_BYTES = 65536
+
+
+def _run_pipe_writer(cmd, writer, timeout=600):
+    """شغّل عملية تُغذَّى من stdin بلا جمود أنبوب (عيب مؤجل 6أ).
+
+    stderr يُصرَّف متزامنًا في خيط (ذيل أخير محدود الذاكرة)
+    بينما خيط آخر يغذّي stdin — فلا يمتلئ أنبوب stderr فيتوقف
+    الابن عن قراءة stdin ويتجمد الأب في الكتابة. المهلة شاملة
+    للتغذية والانتظار معًا: عند تجاوزها تُقتل العملية ويُرفع
+    ValueError. يرجع (returncode, stderr_tail_text).
+    """
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE)
+    tail = bytearray()
+    writer_errors = []
+
+    def drain_stderr():
+        with contextlib.suppress(OSError, ValueError):
+            while True:
+                chunk = proc.stderr.read1(65536)
+                if not chunk:
+                    break
+                tail.extend(chunk)
+                if len(tail) > _STDERR_TAIL_BYTES:
+                    del tail[:-_STDERR_TAIL_BYTES]
+        with contextlib.suppress(OSError, ValueError):
+            proc.stderr.close()
+
+    def feed_stdin():
+        try:
+            writer(proc.stdin)
+        except (BrokenPipeError, OSError):
+            # الابن مات/أغلق — حكمه في returncode وstderr
+            writer_errors.append(None)
+        except BaseException as exc:  # خطأ توليد إطارات: يُرفع بعد
+            writer_errors.append(exc)
+        finally:
+            with contextlib.suppress(BrokenPipeError, OSError,
+                                     ValueError):
+                proc.stdin.close()
+
+    drain = threading.Thread(target=drain_stderr, daemon=True)
+    feed = threading.Thread(target=feed_stdin, daemon=True)
+    drain.start()
+    feed.start()
+    try:
+        returncode = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        feed.join(timeout=5)
+        drain.join(timeout=5)
+        raise ValueError(
+            "تجاوزت العملية مهلة %s ثانية وقُتلت: %s"
+            % (timeout,
+               bytes(tail).decode("utf-8", "replace")[-400:]))
+    feed.join(timeout=5)
+    drain.join(timeout=5)
+    real_errors = [e for e in writer_errors if e is not None]
+    if real_errors:
+        raise real_errors[0]
+    return returncode, bytes(tail).decode("utf-8", "replace")
+
+
 def render(spec, out_path, preset="final", audio="",
-           force=False):
+           force=False, timeout=600):
     """رندر فعلي محلي حتمي مع كاش بصمة واستئناف.
 
     إن وُجد المخرج وبيانه ببصمة المواصفة والبريسيت نفسيهما
@@ -647,19 +715,13 @@ def render(spec, out_path, preset="final", audio="",
     if audio:
         cmd += ["-c:a", "aac"]
     cmd += [out_path]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.PIPE)
-    try:
+    def feed_frames(stdin):
         for i in range(frames):
-            img = _frame_image(spec, i / fps, w, h)
-            img.save(proc.stdin, "PNG")
-        proc.stdin.close()
-    except (BrokenPipeError, OSError):
-        pass
-    err = proc.stderr.read().decode("utf-8", "replace")
-    proc.stderr.close()
-    if proc.wait(timeout=600) != 0:
+            _frame_image(spec, i / fps, w, h).save(stdin, "PNG")
+
+    returncode, err = _run_pipe_writer(cmd, feed_frames,
+                                       timeout=timeout)
+    if returncode != 0:
         raise ValueError("فشل ffmpeg: %s" % err[-400:])
     manifest = {"spec_sha256": digest, "preset": preset,
                 "frames": frames, "fps": fps, "width": w,
@@ -742,7 +804,7 @@ def contact_sheet(video, out_path, count=6):
     cmd = ["ffmpeg", "-y", "-i", video, "-vf",
            "fps=1/%.3f,scale=180:-1,tile=%dx1" % (step, count),
            "-frames:v", "1", out_path]
-    r = subprocess.run(cmd, capture_output=True, text=True,
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                        timeout=120)
     if r.returncode != 0 or not os.path.exists(out_path):
         raise ValueError("فشلت ورقة الاتصال: %s" % r.stderr[-300:])
@@ -985,7 +1047,7 @@ def encode_chunks(chunks, out_path, audio=""):
         cmd += ["-i", audio, "-map", "0:v", "-map", "1:a",
                 "-shortest", "-c:a", "aac"]
     cmd += ["-c:v", "copy", out_path]
-    r = subprocess.run(cmd, capture_output=True, text=True,
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                        timeout=600)
     os.unlink(list_path)
     if r.returncode != 0:
@@ -994,7 +1056,7 @@ def encode_chunks(chunks, out_path, audio=""):
         with open(list_path, "w", encoding="utf-8") as f:
             for c in chunks:
                 f.write("file '%s'\n" % os.path.abspath(c))
-        r = subprocess.run(cmd, capture_output=True, text=True,
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                            timeout=600)
         os.unlink(list_path)
         if r.returncode != 0:
@@ -1136,13 +1198,13 @@ def _ffmpeg_measure(path):
     loud = subprocess.run(
         ["ffmpeg", "-i", path, "-af",
          "loudnorm=print_format=json", "-f", "null", "-"],
-        capture_output=True, text=True, timeout=300)
+        capture_output=True, text=True, errors="replace", timeout=300)
     m = re.search(r"\{\s*\"input_i\".*?\}", loud.stderr, re.S)
     data = json.loads(m.group(0)) if m else {}
     sil = subprocess.run(
         ["ffmpeg", "-i", path, "-af",
          "silencedetect=noise=-45dB:d=0.4", "-f", "null", "-"],
-        capture_output=True, text=True, timeout=300)
+        capture_output=True, text=True, errors="replace", timeout=300)
     silences = [{"start": float(a), "end": float(b)}
                 for a, b in re.findall(
                     r"silence_start: ([\d.]+).*?silence_end: "
@@ -1180,7 +1242,7 @@ def normalize_audio(reference, target, out_path="", write=False):
         r = subprocess.run(
             ["ffmpeg", "-y", "-i", target, "-af",
              "volume=%.2fdB" % applied, out_path],
-            capture_output=True, text=True, timeout=300)
+            capture_output=True, text=True, errors="replace", timeout=300)
         if r.returncode != 0:
             raise ValueError("فشل التطبيع: %s" % r.stderr[-300:])
         result["out"] = out_path
@@ -1329,7 +1391,7 @@ def transition_render(first, second, out_path,
         ["ffmpeg", "-y", "-i", first, "-i", second,
          "-filter_complex", fc, "-map", "[v]", "-c:v", "libx264",
          "-pix_fmt", "yuv420p", out_path],
-        capture_output=True, text=True, timeout=600)
+        capture_output=True, text=True, errors="replace", timeout=600)
     if r.returncode != 0:
         raise ValueError("فشل الانتقال: %s" % r.stderr[-300:])
     return {"out": out_path, "kind": kind,

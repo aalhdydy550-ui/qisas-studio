@@ -68,6 +68,47 @@ def _raise_bad_constant(name):
     raise ValueError("ثابت JSON غير صالح: %s" % name)
 
 
+# حقول مبلغ في قيد الدفتر: أي قيمة سالبة/غير صالحة فيها
+# تجعل القيد كله تالفًا عند القراءة — قيد سالب مزروع كان
+# يمحو إنفاقًا حقيقيًا من المجاميع ويعيد فتح السقوف
+# (عيب مؤجل 2026-12-20 بند 2).
+_ENTRY_AMOUNT_FIELDS = ("units", "clips", "credits_before",
+                        "credits_after", "credits_used",
+                        "credits_cost")
+
+
+def _is_valid_entry_amount(value):
+    """مبلغ قيد صالح: عدد صحيح ≥ 0 (int أو float صحيح القيمة).
+
+    bool/NaN/Inf/سالب/كسري/نصي كلها غير صالحة — الكاتب
+    (record/record_generation_cost) لا ينتج إلا int ≥ 0
+    (أو > 0 للإنفاق نفسه)، فغير ذلك سطر مزروع/تالف.
+    """
+    if isinstance(value, bool) or type(value) not in (int, float):
+        return False
+    if not math.isfinite(value) or value < 0:
+        return False
+    return float(value).is_integer()
+
+
+def _entry_is_valid(entry):
+    """قيد دفتر صالح للحساب؟ units إلزامية صالحة، وباقي
+    حقول المبلغ إن وُجدت صالحة غير سالبة، ومدة موجبة."""
+    if not _is_valid_entry_amount(entry.get("units")):
+        return False
+    for field in _ENTRY_AMOUNT_FIELDS[1:]:
+        value = entry.get(field)
+        if value is not None and not _is_valid_entry_amount(value):
+            return False
+    duration = entry.get("duration_seconds")
+    if duration is not None:
+        if isinstance(duration, bool) \
+                or type(duration) not in (int, float) \
+                or not math.isfinite(duration) or duration <= 0:
+            return False
+    return True
+
+
 def ledger_path(studio_root):
     return os.path.join(studio_root, "runs", "cost-ledger.jsonl")
 
@@ -118,11 +159,11 @@ def history(studio_root):
             except ValueError:
                 continue
             if isinstance(entry, dict) and "units" in entry:
-                if _is_bad_number(entry.get("units")) or (
-                        entry.get("clips") is not None
-                        and _is_bad_number(entry.get("clips"))):
-                    # وحدات/مقاطع bool في سطر: السطر تالف
-                    # يُتخطى — لا يُحسب 1 ولا صفرًا صامتًا.
+                if not _entry_is_valid(entry):
+                    # قيد بمبلغ bool/NaN/Inf/سالب/كسري:
+                    # السطر تالف يُتخطى كله — لا يُحسب 1
+                    # ولا صفرًا صامتًا، والسالب لا يمحو
+                    # إنفاقًا حقيقيًا فيعيد فتح السقوف.
                     continue
                 entries.append(entry)
     return entries
@@ -131,20 +172,39 @@ def history(studio_root):
 def totals(entries):
     """مجاميع السجل: عدد القيود والوحدات والمقاطع.
 
-    وحدات/مقاطع bool/NaN/Inf في قيود مُعطاة صراحةً خطأ
-    واضح — لا مجموع مسموم ولا True بوحدة واحدة.
+    وحدات/مقاطع bool/NaN/Inf/سالبة في قيود مُعطاة صراحةً
+    خطأ واضح — لا مجموع مسموم، ولا True بوحدة واحدة،
+    وقيد سالب لا يمحو إنفاقًا فيعيد فتح السقوف. قيود
+    الملف السالبة تُتخطى أصلًا في history() قبل الوصول
+    إلى هنا.
     """
     units = 0
     clips = 0
     for index, entry in enumerate(entries):
-        if entry.get("units") is not None:
-            units += _int_value(
-                entry["units"],
-                "وحدات القيد entries[%d].units" % index)
-        if entry.get("clips") is not None:
-            clips += _int_value(
-                entry["clips"],
-                "مقاطع القيد entries[%d].clips" % index)
+        for field in ("units", "clips"):
+            if entry.get(field) is None:
+                continue
+            value = entry[field]
+            if type(value) is float and math.isfinite(value) \
+                    and not value.is_integer():
+                raise ValueError(
+                    "%s القيد entries[%d].%s كسرية غير صالحة: %r"
+                    % ("وحدات" if field == "units" else "مقاطع",
+                       index, field, value))
+            amount = _int_value(
+                value, "%s القيد entries[%d].%s"
+                % ("وحدات" if field == "units" else "مقاطع",
+                   index, field))
+            if amount < 0:
+                raise ValueError(
+                    "%s القيد entries[%d].%s سالبة مرفوضة: %r "
+                    "(قيد سالب يمحو الإنفاق ويعيد فتح السقوف)"
+                    % ("وحدات" if field == "units" else "مقاطع",
+                       index, field, value))
+            if field == "units":
+                units += amount
+            else:
+                clips += amount
     return {"entries": len(entries), "units": units,
             "clips": clips}
 
@@ -478,6 +538,8 @@ def record_generation_cost(studio_root, video, credits_before,
     if duration_seconds is not None:
         duration_seconds = _float_value(duration_seconds,
                                         "مدة الكليب")
+        if duration_seconds <= 0:
+            raise ValueError("مدة الكليب يجب أن تكون أكبر من صفر")
         if duration_seconds == int(duration_seconds):
             duration_seconds = int(duration_seconds)
     if after is not None:

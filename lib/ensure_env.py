@@ -283,7 +283,7 @@ def _run(cmd, timeout=1200):
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True,
+                           stderr=subprocess.STDOUT, text=True, errors="replace",
                            timeout=timeout, env=env, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, "فشل تشغيل الأمر (%s)" % e
@@ -427,7 +427,7 @@ def _site_packages(python):
             [python, "-c",
              "import sysconfig; print(sysconfig.get_path('purelib'))"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, timeout=60, check=False)
+            text=True, errors="replace", timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode != 0:

@@ -61,7 +61,7 @@ class FixAudioError(Exception):
 
 def _run(cmd, timeout=600):
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except FileNotFoundError:
         raise FixAudioError("الأمر غير موجود: %s" % cmd[0])

@@ -27,8 +27,13 @@
   أن تكون عامة (is_global) — عنوان خاص واحد يكفي للرفض.
   أنماط obscura الأخرى (stealth/anti-fingerprint/بروكسيات)
   مرفوضة: لا تجاوز ضوابط منصات ولا إخفاء هوية.
+- إعادة التوجيه (إصلاح 2026-12-21): لا تُتبع تلقائيًا داخل
+  urllib أبدًا؛ كل قفزة (301/302/303/307/308) تمر قبل اتباعها
+  بنفس بوابات الرابط الأول — مخطط http/https، بلا بيانات
+  دخول، assert_public_host، وقائمة السماح، وrobots.txt
+  لمضيف القفزة — وبسقف MAX_REDIRECTS قفزات. قفزة لمضيف
+  خاص أو خارج السماح تُرفض بلا أي اتصال به.
 """
-import ipaddress
 import logging
 import socket
 import time
@@ -38,11 +43,12 @@ import urllib.request
 from urllib.robotparser import RobotFileParser
 
 from lib import retry_policy as retry_lib
+from lib import strict as _strict
 
 __all__ = [
     "FetchBlockedError", "RobotsBlockedError",
     "AllowlistBlockedError", "PrivateNetworkBlockedError",
-    "assert_public_host", "fetch_public",
+    "assert_public_host", "fetch_public", "MAX_REDIRECTS",
 ]
 
 _LOG = logging.getLogger("studio.fetch_public")
@@ -57,6 +63,10 @@ FETCH_TIMEOUT = 30
 # ميزانية الجلب الإجمالية (محاولات + فواصل) — جلب بحثي عرضي
 # لا يعلّق الكرون.
 FETCH_TOTAL_BUDGET = 60.0
+# سقف قفزات إعادة التوجيه المتتابعة في جلب واحد؛ تجاوزه رفض
+# صريح لا حلقة اتصالات.
+MAX_REDIRECTS = 5
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 # ذاكرة robots.txt لكل مضيف: {host: (rules_text, fetched_at)}.
 _ROBOTS_CACHE = {}
@@ -87,26 +97,37 @@ def _default_resolver(host):
 def assert_public_host(host, resolver=None):
     """ارفض مضيفًا خاصًا/داخليًا قبل أي اتصال (حارس SSRF).
 
-    - localhost وأسماؤه الفرعية مرفوضة دائمًا.
-    - IP حرفي: يجب أن يكون عامًا (is_global) — الخاص والحلقي
-      والمحجوز وCGNAT مرفوضة.
+    - localhost وأسماؤه الفرعية و.local/.internal/.home.arpa
+      مرفوضة دائمًا (بعد تطبيع NFKC/percent/نقطة أخيرة).
+    - IP حرفي بأي شكل شبكي (قانوني أو inet_aton بديل:
+      0x7f000001/2130706433/0177.0.0.1/127.1/0، ومضمّن
+      mapped/NAT64/SIIT): يجب أن يكون عامًا — الخاص والحلقي
+      والمحجوز وCGNAT ومتعدد البث مرفوضة، والمحاولة الرقمية
+      الفاسدة رفض لا تمرير لDNS (lib.strict.parse_ip_literal).
     - اسم مضيف مع resolver: كل عنوان محلول يجب أن يكون عامًا؛
       عنوان خاص واحد (DNS rebinding جزئي) يكفي للرفض، وفشل
       الحل نفسه رفض مسمّى لا سماح صامت.
     بلا resolver يُفحص الحرفي والاسم المحلي فقط (مسار الاختبار
     المحقون بلا شبكة).
     """
-    name = (host or "").strip().lower().strip("[]")
-    if not name or name == "localhost" or name.endswith(".localhost"):
+    try:
+        name = _strict.normalize_host(host or "")
+    except ValueError:
+        name = ""
+    if (not name or name == "localhost"
+            or name.endswith((".localhost", ".local", ".internal",
+                              ".home.arpa"))):
         raise PrivateNetworkBlockedError(
             "المضيف %s محلي — الجلب العام لا يلمس الشبكة الداخلية"
             % (host or ""))
     try:
-        literal = ipaddress.ip_address(name)
-    except ValueError:
-        literal = None
+        literal = _strict.parse_ip_literal(name)
+    except ValueError as e:
+        raise PrivateNetworkBlockedError(
+            "المضيف %s عنوان رقمي فاسد — رفض احتياطي: %s"
+            % (name, e))
     if literal is not None:
-        if not literal.is_global:
+        if not _strict.is_public_ip(literal):
             raise PrivateNetworkBlockedError(
                 "العنوان %s غير عام (خاص/داخلي) — رفض SSRF" % name)
         return
@@ -122,26 +143,78 @@ def assert_public_host(host, resolver=None):
             "المضيف %s بلا عناوين محلولة — رفض احتياطي" % name)
     for addr in addresses:
         try:
-            ip = ipaddress.ip_address(str(addr).split("%")[0])
+            ip = _strict.parse_ip_literal(str(addr))
         except ValueError:
-            raise PrivateNetworkBlockedError(
-                "عنوان محلول غير مفهوم للمضيف %s: %s" % (name, addr))
-        if not ip.is_global:
+            ip = None
+        if ip is None or not _strict.is_public_ip(ip):
             raise PrivateNetworkBlockedError(
                 "المضيف %s يحلّ إلى عنوان غير عام %s — رفض SSRF"
                 % (name, addr))
+
+def _validate_fetch_url(url, allowed, resolver):
+    """بوابات رابط جلب واحد (أول أو قفزة إعادة توجيه): يرجع المضيف.
+
+    نفس ترتيب fetch_public للرابط الأول: مخطط http/https ومضيف
+    حاضر، بلا بيانات دخول مدمجة، ثم assert_public_host (SSRF)،
+    ثم قائمة السماح. أي رفض يرفع قبل أي اتصال بالمضيف.
+    """
+    parsed = urllib.parse.urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    if not host or parsed.scheme not in ("http", "https"):
+        raise FetchBlockedError("رابط غير صالح للجلب العام: %s"
+                                % (url or ""))
+    if parsed.username or parsed.password:
+        raise FetchBlockedError(
+            "رابط ببيانات دخول مدمجة مرفوض للجلب العام: %s" % host)
+    assert_public_host(host, resolver=resolver)
+    if host not in allowed:
+        raise AllowlistBlockedError(
+            "المضيف %s خارج قائمة السماح اليدوية — أضفه صراحةً "
+            "قبل الجلب" % host)
+    return host
+
+
+def _redirect_location(status, headers):
+    """رابط Location إن كان الرد إعادة توجيه قابلة للاتباع، وإلا None."""
+    if status not in REDIRECT_STATUSES:
+        return None
+    for key, value in (headers or {}).items():
+        if str(key).lower() == "location" and str(value).strip():
+            return str(value).strip()
+    return None
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """لا تتبع إعادة التوجيه داخل urllib — أعد الرد كما هو.
+
+    الاتباع قرار fetch_public وحده بعد فحص القفزة (SSRF +
+    سماح + robots)؛ اتباع urllib التلقائي كان يتجاوز كل ذلك
+    إلى أي مضيف يسميه الخادم.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+    def http_error_301(self, req, fp, code, msg, headers):
+        return fp
+
+    http_error_302 = http_error_303 = http_error_307 = \
+        http_error_308 = http_error_301
 
 
 def _default_fetcher(url, headers, timeout):
     """جلب urllib الافتراضي: يرجع (status, headers, body).
 
+    لا يتبع إعادة التوجيه: رد 301/302/303/307/308 يرجع كما هو
+    (status + Location) ليقرر fetch_public اتباعه بعد الفحص.
     HTTPError ← HttpStatusError (بالحالة والترويسات)؛
     URLError ← TransportError.
     """
     req = urllib.request.Request(url, headers=headers or {},
                                  method="GET")
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             return (resp.status, dict(resp.headers),
                     resp.read())
     except urllib.error.HTTPError as e:
@@ -153,25 +226,55 @@ def _default_fetcher(url, headers, timeout):
             "تعذر الوصول إلى %s: %s" % (url, e.reason))
 
 
-def _default_robots_fetcher(robots_url, headers, timeout):
+def _default_robots_fetcher(robots_url, headers, timeout,
+                            allowed=None, resolver=None):
     """جلب robots.txt: يرجع نصه أو None عند غيابه/تعذّره.
 
-    لا يرفع أبدًا — غياب الملف fail-open مع تسجيل.
+    لا يرفع أبدًا — غياب الملف fail-open مع تسجيل. إعادة
+    التوجيه تُتبع هنا يدويًا بسقف MAX_REDIRECTS، وكل قفزة تمر
+    _validate_fetch_url (SSRF + قائمة السماح إن مُرّرت) قبل
+    اتباعها؛ قفزة محجوبة = ملف غير متاح (None) بلا أي اتصال
+    بمضيفها.
     """
-    try:
-        status, _headers, body = _default_fetcher(
-            robots_url, headers, timeout)
-    except retry_lib.HttpStatusError as e:
-        _LOG.info("robots.txt غير متاح لـ %s (HTTP %s) — سماح "
-                  "مع تسجيل" % (robots_url, e.status))
-        return None
-    except retry_lib.TransportError as e:
-        _LOG.info("تعذر جلب robots.txt لـ %s (%s) — سماح مع "
-                  "تسجيل" % (robots_url, e))
+    current = robots_url
+    for _hop in range(MAX_REDIRECTS + 1):
+        try:
+            status, resp_headers, body = _default_fetcher(
+                current, headers, timeout)
+        except retry_lib.HttpStatusError as e:
+            _LOG.info("robots.txt غير متاح لـ %s (HTTP %s) — سماح "
+                      "مع تسجيل" % (current, e.status))
+            return None
+        except retry_lib.TransportError as e:
+            _LOG.info("تعذر جلب robots.txt لـ %s (%s) — سماح مع "
+                      "تسجيل" % (current, e))
+            return None
+        location = _redirect_location(status, resp_headers)
+        if location is None:
+            break
+        target = urllib.parse.urljoin(current, location)
+        try:
+            if allowed is not None:
+                _validate_fetch_url(target, allowed, resolver)
+            else:
+                # بلا قائمة سماح ممرّرة: SSRF وحده بوابة القفزة.
+                _validate_fetch_url(
+                    target,
+                    {(urllib.parse.urlparse(target).hostname
+                      or "").lower()},
+                    resolver)
+        except FetchBlockedError as e:
+            _LOG.info("robots.txt يعيد التوجيه لمضيف محجوب "
+                      "(%s) — سماح مع تسجيل بلا اتباع" % e)
+            return None
+        current = target
+    else:
+        _LOG.info("robots.txt تجاوز سقف إعادة التوجيه (%d) لـ %s "
+                  "— سماح مع تسجيل" % (MAX_REDIRECTS, robots_url))
         return None
     if status != 200:
         _LOG.info("robots.txt رد HTTP %s لـ %s — سماح مع تسجيل"
-                  % (status, robots_url))
+                  % (status, current))
         return None
     return body.decode("utf-8", "ignore")
 
@@ -226,7 +329,14 @@ def fetch_public(url, allowlist=DEFAULT_ALLOWLIST,
       حقيقي على مسار الشبكة الفعلي فقط (fetcher غير محقون)،
       فلا شبكة في اختبارات المحاكاة. فحص IP الحرفي وlocalhost
       وبيانات الدخول في الرابط يعمل دائمًا قبل أي اتصال.
-    يرجع {"url", "status", "headers", "body"} — body بايتات.
+    إعادة التوجيه: رد 301/302/303/307/308 بـLocation يُتبع
+      يدويًا بسقف MAX_REDIRECTS قفزات، وكل قفزة تمر قبل
+      اتباعها بنفس بوابات الرابط الأول (مخطط/بيانات دخول/
+      assert_public_host/قائمة السماح/robots.txt لمضيفها) —
+      قفزة لمضيف خاص أو خارج السماح تُرفض بلا اتصال به.
+      رد إعادة توجيه بلا Location يرجع كما هو.
+    يرجع {"url", "status", "headers", "body"} — body بايتات،
+    وurl هو الرابط النهائي بعد أي قفزات متبوعة.
     يرفع AllowlistBlockedError / RobotsBlockedError /
     PrivateNetworkBlockedError عند الرفض،
     وHttpStatusError عند 4xx منطقي، وRetryAfterTooLong عند
@@ -234,47 +344,66 @@ def fetch_public(url, allowlist=DEFAULT_ALLOWLIST,
     الميزانية.
     """
     log = logger or _LOG.info
-    parsed = urllib.parse.urlparse(url or "")
-    host = (parsed.hostname or "").lower()
-    if not host or parsed.scheme not in ("http", "https"):
-        raise FetchBlockedError("رابط غير صالح للجلب العام: %s"
-                                % (url or ""))
-    if parsed.username or parsed.password:
-        raise FetchBlockedError(
-            "رابط ببيانات دخول مدمجة مرفوض للجلب العام: %s" % host)
+    allowed = {str(h).strip().lower() for h in (allowlist or ())
+               if str(h).strip()}
     # حارس SSRF قبل السماح وrobots وأي اتصال: حرفي/localhost
     # دائمًا، وحلّ DNS على مسار الشبكة الحقيقي أو بحقن صريح.
     effective_resolver = resolver
     if effective_resolver is None and fetcher is None:
         effective_resolver = _default_resolver
-    assert_public_host(host, resolver=effective_resolver)
-    allowed = {str(h).strip().lower() for h in (allowlist or ())
-               if str(h).strip()}
-    if host not in allowed:
+    try:
+        host = _validate_fetch_url(url, allowed, effective_resolver)
+    except AllowlistBlockedError:
         log("جلب مرفوض — المضيف %s خارج قائمة السماح اليدوية"
-            % host)
-        raise AllowlistBlockedError(
-            "المضيف %s خارج قائمة السماح اليدوية — أضفه صراحةً "
-            "قبل الجلب" % host)
+            % (urllib.parse.urlparse(url or "").hostname or ""))
+        raise
     fetch = fetcher or _default_fetcher
-    robots_fetch = robots_fetcher or _default_robots_fetcher
+    if robots_fetcher is not None:
+        robots_fetch = robots_fetcher
+    else:
+        # جلب robots الافتراضي يتبع قفزاته بنفس بوابات السماح.
+        def robots_fetch(robots_url, headers, timeout):
+            return _default_robots_fetcher(
+                robots_url, headers, timeout,
+                allowed=allowed, resolver=effective_resolver)
     cache = _ROBOTS_CACHE if robots_cache is None else robots_cache
     moment = time.time() if now is None else float(now)
-    rules = _robots_rules(host, user_agent, robots_fetch, timeout,
-                          cache, moment)
-    if not _robots_allows(rules, user_agent, url):
-        log("جلب مرفوض — robots.txt يمنع %s" % url)
-        raise RobotsBlockedError(
-            "robots.txt يمنع جلب %s (User-agent: %s)"
-            % (url, user_agent))
     retry_policy = policy or retry_lib.RetryPolicy(
         max_attempts=3, base_delay=1.0,
         total_budget_seconds=FETCH_TOTAL_BUDGET)
     headers = {"User-Agent": user_agent,
                "Accept": "text/html,application/xhtml+xml,*/*"}
-    status, resp_headers, body = retry_lib.call_with_retry(
-        lambda: fetch(url, headers, timeout),
-        policy=retry_policy)
+    current = url
+    for hop in range(MAX_REDIRECTS + 1):
+        rules = _robots_rules(host, user_agent, robots_fetch,
+                              timeout, cache, moment)
+        if not _robots_allows(rules, user_agent, current):
+            log("جلب مرفوض — robots.txt يمنع %s" % current)
+            raise RobotsBlockedError(
+                "robots.txt يمنع جلب %s (User-agent: %s)"
+                % (current, user_agent))
+        status, resp_headers, body = retry_lib.call_with_retry(
+            lambda current=current: fetch(current, headers, timeout),
+            policy=retry_policy)
+        location = _redirect_location(status, resp_headers)
+        if location is None:
+            break
+        if hop >= MAX_REDIRECTS:
+            raise FetchBlockedError(
+                "تجاوز الجلب سقف إعادة التوجيه (%d قفزات) عند %s"
+                % (MAX_REDIRECTS, current))
+        target = urllib.parse.urljoin(current, location)
+        # بوابات القفزة كاملة قبل أي اتصال بمضيفها — هذا هو
+        # إغلاق تجاوز SSRF بإعادة التوجيه.
+        try:
+            host = _validate_fetch_url(
+                target, allowed, effective_resolver)
+        except AllowlistBlockedError:
+            log("إعادة توجيه مرفوضة — المضيف %s خارج قائمة "
+                "السماح اليدوية"
+                % (urllib.parse.urlparse(target).hostname or ""))
+            raise
+        current = target
     retry_lib.log_rate_limit(host, resp_headers, logger=log)
-    return {"url": url, "status": status,
+    return {"url": current, "status": status,
             "headers": dict(resp_headers or {}), "body": body}

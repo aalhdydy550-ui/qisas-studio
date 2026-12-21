@@ -61,13 +61,12 @@ def require_paid_approval(service, amount, currency="USD",
     service = (service or "").strip()
     if not service:
         raise FormatDecisionError("بوابة المبلغ: اسم الخدمة فارغ")
-    try:
-        amount = float(amount)
-    except (TypeError, ValueError):
+    amount = _finite_amount(amount, service, "مبلغ")
+    if amount < 0:
         raise FormatDecisionError(
-            "بوابة المبلغ: مبلغ غير صالح لخدمة %s: %r"
+            "بوابة المبلغ: مبلغ سالب مرفوض لخدمة %s: %r"
             % (service, amount))
-    if amount <= 0:
+    if amount == 0:
         return {"service": service, "amount": amount,
                 "currency": currency, "approved": True,
                 "reason": "بلا تكلفة — لا موافقة مبلغ لازمة"}
@@ -77,12 +76,8 @@ def require_paid_approval(service, amount, currency="USD",
             "تأكيد مبلغ من المستخدم — لا تنفيذ قبل تأكيد المبلغ "
             "والخدمة (موافقة لكل مبلغ / لا بطاقة محفوظة)"
             % (service, _fmt_amount(amount), currency))
-    try:
-        approved_amount = float(approved_amount)
-    except (TypeError, ValueError):
-        raise FormatDecisionError(
-            "بوابة المبلغ: مبلغ معتمد غير صالح لخدمة %s: %r"
-            % (service, approved_amount))
+    approved_amount = _finite_amount(
+        approved_amount, service, "مبلغ معتمد")
     if approved_amount < amount:
         raise FormatDecisionError(
             "بوابة المبلغ: تكلفة %s (%s %s) تتجاوز المبلغ المعتمد "
@@ -110,6 +105,27 @@ def require_paid_approval(service, amount, currency="USD",
             "reason": "مبلغ معتمد يغطي التكلفة"}
 
 
+def _finite_amount(value, service, label):
+    """رقم منتهٍ فقط (تدقيق 2026-12-20): NaN كان يجعل مقارنة
+    approved<amount كاذبة فيمرّ «معتمدًا»، وInf/السالب يفتحان
+    سقف Veo. bool مرفوض رغم أنه وريث int."""
+    if isinstance(value, bool):
+        raise FormatDecisionError(
+            "بوابة المبلغ: %s غير صالح لخدمة %s: %r"
+            % (label, service, value))
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise FormatDecisionError(
+            "بوابة المبلغ: %s غير صالح لخدمة %s: %r"
+            % (label, service, value))
+    if not math.isfinite(number):
+        raise FormatDecisionError(
+            "بوابة المبلغ: %s غير منتهٍ مرفوض لخدمة %s: %r"
+            % (label, service, value))
+    return number
+
+
 def _now():
     import time
     return int(time.time())
@@ -123,13 +139,16 @@ def veo_lite_gate(total_units, daily_cap=VEO_LITE_DAILY_CAP,
                   approved_units=None, spent_today=0):
     """بوابة Veo Lite: داخل سقف اليوم المعتمد يمر، وما تجاوزه
     (مجموعًا مع مستهلك اليوم) يحتاج تأكيد مبلغ/وحدات صريحًا."""
-    try:
-        total_units = float(total_units)
-        spent_today = float(spent_today or 0)
-        daily_cap = float(daily_cap)
-    except (TypeError, ValueError):
+    total_units = _finite_amount(total_units, "veo-lite", "وحدات")
+    spent_today = _finite_amount(
+        0 if spent_today is None else spent_today,
+        "veo-lite", "مستهلك اليوم")
+    daily_cap = _finite_amount(daily_cap, "veo-lite", "سقف اليوم")
+    if total_units < 0 or spent_today < 0 or daily_cap <= 0:
         raise FormatDecisionError(
-            "بوابة Veo: وحدات غير صالحة: %r" % (total_units,))
+            "بوابة Veo: وحدات/مستهلك سالب أو سقف غير موجب "
+            "مرفوض (total=%r spent=%r cap=%r)"
+            % (total_units, spent_today, daily_cap))
     if spent_today + total_units <= daily_cap:
         return {"service": "veo-lite", "amount": total_units,
                 "currency": "credit", "approved": True,
@@ -186,10 +205,15 @@ def _probe_duration(path):
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         raise FormatDecisionError("ffprobe غير متاح لقياس المدة")
-    proc = subprocess.run(
-        [ffprobe, "-v", "error", "-show_entries",
-         "format=duration", "-of", "csv=p=0", path],
-        capture_output=True, text=True)
+    try:
+        proc = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries",
+             "format=duration", "-of", "csv=p=0", path],
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30)
+    except subprocess.TimeoutExpired:
+        raise FormatDecisionError(
+            "انتهت مهلة قياس مدة الفيديو: %s" % path)
     try:
         return float(proc.stdout.strip())
     except ValueError:
@@ -201,10 +225,15 @@ def _has_audio(path):
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         return False
-    proc = subprocess.run(
-        [ffprobe, "-v", "error", "-select_streams", "a",
-         "-show_entries", "stream=index", "-of", "csv=p=0", path],
-        capture_output=True, text=True)
+    try:
+        proc = subprocess.run(
+            [ffprobe, "-v", "error", "-select_streams", "a",
+             "-show_entries", "stream=index", "-of", "csv=p=0",
+             path],
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30)
+    except subprocess.TimeoutExpired:
+        return False
     return bool(proc.stdout.strip())
 
 
@@ -212,8 +241,14 @@ def _run_ffmpeg(args, what):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise FormatDecisionError("ffmpeg غير متاح: %s" % what)
-    proc = subprocess.run([ffmpeg, "-y", "-v", "error"] + args,
-                          capture_output=True, text=True)
+    try:
+        proc = subprocess.run(
+            [ffmpeg, "-y", "-v", "error"] + args,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=600)
+    except subprocess.TimeoutExpired:
+        raise FormatDecisionError(
+            "انتهت مهلة ffmpeg أثناء %s" % what)
     if proc.returncode != 0:
         raise FormatDecisionError(
             "فشل %s: %s" % (what, (proc.stderr or "")[-300:]))

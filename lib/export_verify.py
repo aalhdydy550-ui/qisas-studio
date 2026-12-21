@@ -95,7 +95,7 @@ def _probe(path):
              "stream=codec_type,width,height",
              "-show_entries", "format=duration",
              "-of", "json", path],
-            capture_output=True, text=True, timeout=_FFPROBE_TIMEOUT)
+            capture_output=True, text=True, errors="replace", timeout=_FFPROBE_TIMEOUT)
     except FileNotFoundError:
         raise ExportCheckError("ffprobe غير موجود على PATH")
     except (OSError, subprocess.SubprocessError) as exc:
@@ -227,7 +227,7 @@ def _extract_opening_frame(video_path, t, out_path):
         proc = subprocess.run(
             ["ffmpeg", "-v", "error", "-ss", str(t), "-i", video_path,
              "-frames:v", "1", "-f", "image2", out_path],
-            capture_output=True, text=True, timeout=_FFMPEG_TIMEOUT)
+            capture_output=True, text=True, errors="replace", timeout=_FFMPEG_TIMEOUT)
     except FileNotFoundError:
         raise ExportCheckError("ffmpeg غير موجود على PATH")
     except (OSError, subprocess.SubprocessError) as exc:
@@ -600,7 +600,7 @@ def run_studio_check(video_path, timeout=_STUDIO_CHECK_TIMEOUT):
     result = {"ok": False, "returncode": None, "command": cmd,
               "stdout": "", "stderr": ""}
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout, cwd=studio)
     except FileNotFoundError as exc:
         result["stderr"] = "تعذّر تشغيل فحص الاستوديو: %s" % exc

@@ -481,8 +481,13 @@ def default_slot(now=None):
     """الموعد الافتراضي حسب وقت اليوم: قبل الظهر صباح،
     وبعده مساء — فلا يخطط تشغيل مسائي لموعد الصباح صامتًا."""
     import datetime
-    hour = (now or datetime.datetime.now()).hour
-    return "morning" if hour < 12 else "evening"
+    from zoneinfo import ZoneInfo
+    cairo = ZoneInfo("Africa/Cairo")
+    moment = now or datetime.datetime.now(tz=cairo)
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(cairo)
+    # الساذج يُقرأ وقت قاهرة جداريًا كما هو.
+    return "morning" if moment.hour < 12 else "evening"
 
 
 def resolve_open_question(question="", title="", moral="",
@@ -920,6 +925,35 @@ def _save_daily_result(result, runs_dir, slot, story_number):
     return out_path
 
 
+def _note_veo_spend_in_cfg(cfg, spent):
+    """راكِم إنفاق Veo الفعلي في cfg الذاكرة أيضًا.
+
+    الكتابة الدائمة في config.yaml عبر record_spend_fn
+    (lib/balance.record_veo_spend يراكم spent_today_units
+    بتاريخ القاهرة تحت قفل وكتابة ذرية)؛ وهذا التحديث
+    يجعل بوابة سقف لاحقة في العملية نفسها ترى التراكم
+    بدل قيمة cfg المحمّلة قبل الإنفاق. قيمة مخزنة غير
+    صالحة لا تُصفَّر هنا — تُترك كما هي فترفضها البوابة.
+    """
+    if not isinstance(cfg, dict):
+        return
+    veo_cfg = cfg.get("veo")
+    if not isinstance(veo_cfg, dict):
+        veo_cfg = {}
+        cfg["veo"] = veo_cfg
+    from lib import balance as _balance
+    try:
+        base = _balance.spent_today_units(veo_cfg)
+        spent_int = _balance._as_int(spent, "إنفاق Veo")
+    except ValueError:
+        return
+    if spent_int <= 0:
+        return
+    veo_cfg["spent_today_units"] = base + spent_int
+    veo_cfg["spent_today_date"] = _balance.now_iso_cairo()[:10]
+
+
+
 def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                   publish_fn, runs_dir, **kwargs):
     """نفّذ الخطة واحفظ سجل النتيجة دائمًا — نجاحًا أو فشلًا.
@@ -1030,12 +1064,17 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             # داخل سقف 50 كريدت/يوم معتمد قائمًا؛ ما تجاوزه
             # يُحجب هنا قبل الموافقة وقبل أي خصم، بلا تأكيد
             # مبلغ صريح في cfg["paid_gate"]["veo_approved_units"].
+            from lib import balance as _balance
             from lib import format_decisions as _fmt
             _veo_cfg = cfg.get("veo") if isinstance(cfg, dict) \
                 else None
             _gate_cfg = cfg.get("paid_gate") \
                 if isinstance(cfg, dict) else None
             try:
+                # إنفاق اليوم المتراكم بتاريخه (القاهرة):
+                # قيمة أمس لا تحجب اليوم، وقيمة بلا تاريخ
+                # تُحتسب لليوم، وbool/NaN/سالب يرفض
+                # fail-closed بدل صفر يعيد فتح السقف.
                 gate = _fmt.veo_lite_gate(
                     plan["scene_plan"]["total_units"],
                     daily_cap=(_veo_cfg or {}).get(
@@ -1043,9 +1082,9 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                         _fmt.VEO_LITE_DAILY_CAP),
                     approved_units=(_gate_cfg or {}).get(
                         "veo_approved_units"),
-                    spent_today=(_veo_cfg or {}).get(
-                        "spent_today_units", 0))
-            except _fmt.FormatDecisionError as e:
+                    spent_today=_balance.spent_today_units(
+                        _veo_cfg))
+            except (_fmt.FormatDecisionError, ValueError) as e:
                 result["steps"]["paid_gate"] = {
                     "approved": False, "reason": str(e)}
                 print(str(e))
@@ -1072,6 +1111,7 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                     result["steps"]["scene_plan"]["reused"] = True
                 else:
                     new_balance = record_spend_fn(spent)
+                    _note_veo_spend_in_cfg(cfg, spent)
                     result["steps"]["scene_plan"]["new_balance"] = \
                         new_balance
                     if store is not None:
@@ -1170,14 +1210,15 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                  "error": "نتيجة فحص الجودة ليست قاموسًا: %r"
                           % (check,)}
     result["steps"]["check"] = {
-        "passed": bool(check.get("passed")),
+        "passed": check.get("passed") is True,
         "checks": check.get("checks"),
     }
     if check.get("error"):
         result["steps"]["check"]["error"] = check["error"]
     print("   %s" % ("كل الفحوصات ناجحة"
-                     if check.get("passed") else "فشل فحص الجودة"))
-    if not check.get("passed"):
+                     if check.get("passed") is True
+                     else "فشل فحص الجودة"))
+    if check.get("passed") is not True:
         return 1, result
     # بوابة هوك مقاسة قبل النشر (2026-12-16، lib.hook_gate):
     # هوك ≤7 كلمات ينتهي ≤2ث، ضربة ثانية تبدأ ≤5ث، لا تمهيد
@@ -1490,6 +1531,54 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             "detail_ar": "تعذّر ربط Gemini (%s) والنشر "
                          "لا يتوقف" % e}
     print("   %s" % result["steps"]["gemini_bridge"]["detail_ar"])
+    # قمع ربح يوتيوب (2026-12-20): عتبة فبراير 2027
+    # المضاعفة متحقق منها رسميًا؛ شورت للمشتركين مربوط
+    # بطويل للساعات وفيديو بحث بسؤال واحد — فشله لا
+    # يعطّل النشر.
+    try:
+        from lib import ypp_funnel_patterns as _yf
+        result["steps"]["ypp_funnel"] = (
+            _yf.plan_ypp_funnel(cfg=cfg))
+    except Exception as e:
+        result["steps"]["ypp_funnel"] = {
+            "paid": False, "network": False,
+            "reason": "ypp_funnel_error",
+            "detail_ar": "تعذّر قمع يوتيوب (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s" % result["steps"]["ypp_funnel"]["detail_ar"])
+    # أنماط RustXNG المشروعة (2026-12-20): بحث تجميعي
+    # بأهم 5 نتائج وشرح درجة، قراءة روابط الجلسة فقط،
+    # Markdown بسقف حمولة، وأدلة مستقلة — AGPL أنماط
+    # فقط بلا نسخ كود، وفشلها لا يعطّل النشر.
+    try:
+        from lib import rustxng_patterns as _rx
+        result["steps"]["rustxng_patterns"] = (
+            _rx.plan_rustxng_patterns(
+                cfg=cfg, title=str(plan.get("title") or "")))
+    except Exception as e:
+        result["steps"]["rustxng_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "rustxng_patterns_error",
+            "detail_ar": "تعذّرت أنماط RustXNG (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["rustxng_patterns"]["detail_ar"])
+    # أنماط Muse-Glimmer (2026-12-21): سلم تكميم بجودة
+    # مقاسة ومخطط ملاءمة جهاز ومكونات منفصلة وبوابتا
+    # عربية غير مقاسة واستخدام مشروع — أوزان لا تُنزَّل
+    # تلقائيًا، وفشلها لا يعطّل النشر.
+    try:
+        from lib import muse_glimmer_patterns as _mg
+        result["steps"]["muse_glimmer_patterns"] = (
+            _mg.plan_muse_glimmer_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["muse_glimmer_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "muse_glimmer_patterns_error",
+            "detail_ar": "تعذّرت أنماط Muse-Glimmer (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["muse_glimmer_patterns"]["detail_ar"])
     # أنماط النمو في الفيديو اليومي (2026-12-17): قاموس
     # نطق على نص السرد، وسم قمع كتب/مدونة، سجل أنواع
     # جمل الافتتاح لربط الاحتفاظ لاحقًا، وبنك أسئلة فارغ
@@ -1705,6 +1794,7 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             }
         else:
             new_balance = record_spend_fn(spent)
+            _note_veo_spend_in_cfg(cfg, spent)
             result["steps"]["veo_spend"] = {
                 "spent_units": spent,
                 "new_balance": new_balance,

@@ -125,7 +125,7 @@ def _lib_check(module, name, level="error", fix=""):
 
 def _font_check():
     try:
-        out = subprocess.run(["fc-list"], capture_output=True, text=True,
+        out = subprocess.run(["fc-list"], capture_output=True, text=True, errors="replace",
                              timeout=15)
         if "Noto Naskh" in (out.stdout or ""):
             return {"name": "خط Noto Naskh Arabic", "ok": True,
@@ -349,7 +349,7 @@ def _run_clean_shell(script, timeout=15):
            "PATH": _CLEAN_SHELL_MIN_PATH}
     try:
         proc = subprocess.run([shell, "-lc", script],
-                              capture_output=True, text=True,
+                              capture_output=True, text=True, errors="replace",
                               timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         return None, "تعذر تشغيل الـshell النظيفة (%s)" % e
@@ -842,7 +842,7 @@ def _gemini_live_check(timeout=30):
     try:
         proc = subprocess.run(
             [sys.executable, GEMINI_HELPER, "list-models"],
-            capture_output=True, text=True, timeout=timeout)
+            capture_output=True, text=True, errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return {"name": name, "ok": False, "level": "warn",
                 "detail": "تعذر الاتصال (مهلة %dث)" % timeout,
@@ -1145,7 +1145,7 @@ def _gpu_present():
             proc = subprocess.run(
                 ["nvidia-smi", "--query-gpu=name",
                  "--format=csv,noheader"],
-                capture_output=True, text=True, timeout=5)
+                capture_output=True, text=True, errors="replace", timeout=5)
             if proc.returncode == 0 and (proc.stdout or "").strip():
                 return True
         except (OSError, subprocess.TimeoutExpired):
