@@ -124,6 +124,7 @@ STEPS_EXCEPTIONS = {
     "gemini_bridge": _PLAN_ONLY,
     "google_vids": _PLAN_ONLY,
     "hermes_patterns": _PLAN_ONLY,
+    "higgsfield_patterns": _PLAN_ONLY,
     "hook_gate": _RECORD_ONLY,
     "paid_gate": "بوابة مبلغ؛ مذكورة في اختبار خارج test_daily* "
                  "فقط، و" + _RECORD_ONLY,
@@ -257,6 +258,16 @@ STEP_SHAPES = {
             **_PLAN_ERROR, "checked": "str",
             "learning_loop": "dict", "memory_budget": "dict",
             "curator": "dict", "backend": "dict",
+            "rejected": "list"}),
+    "higgsfield_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str",
+            "source": "str", "shot_plan": "dict",
+            "consistency_axes": "dict", "router": "dict",
+            "amount_gate": "dict", "marketing": "dict",
+            "pipeline": "dict", "adapted_map": "dict",
+            "post_chain": "dict", "agent_connector": "dict",
+            "fallback": "str",
             "rejected": "list"}),
     "hook_gate": _dict_shape(
         {"passed": "bool", "measured": "bool",

@@ -55,7 +55,8 @@ _PROJECTS = (
     ("Sora", "motion", "closed",
      "أُغلق عالميًا 2026؛ لا حساب ينفعه", "steps.free_motion"),
     ("Higgsfield", "motion", "paid_approval",
-     "حركات كاميرا جاهزة كقائمة برومبت", "steps.free_motion"),
+     "حركات كاميرا واتساق ستة محاور كأنماط من الصفر",
+     "steps.higgsfield_patterns"),
     ("Freepik AI Video", "motion", "paid_approval",
      "تجميع نماذج بواجهة واحدة كنمط موجّه", "steps.free_motion"),
     # توليد حركة — مفتوح محلي (أنماط؛ GPU بخطوته)

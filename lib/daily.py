@@ -1579,6 +1579,24 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s" % result["steps"]
           ["muse_glimmer_patterns"]["detail_ar"])
+    # أنماط Higgsfield (2026-12-21): مكتبة حركات كاميرا
+    # كوسوم برومبت ومخرج نبضات واتساق ستة محاور بأصول
+    # مجمّدة — الأداة مدفوعة والمجاني بعلامة وغير تجاري
+    # فلا تدخل خط الربح، وفشلها لا يعطّل النشر.
+    try:
+        from lib import higgsfield_patterns as _hf
+        result["steps"]["higgsfield_patterns"] = (
+            _hf.plan_higgsfield_patterns(
+                cfg=cfg,
+                title=str(plan.get("title") or "")))
+    except Exception as e:
+        result["steps"]["higgsfield_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "higgsfield_patterns_error",
+            "detail_ar": "تعذّرت أنماط Higgsfield (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["higgsfield_patterns"]["detail_ar"])
     # أنماط النمو في الفيديو اليومي (2026-12-17): قاموس
     # نطق على نص السرد، وسم قمع كتب/مدونة، سجل أنواع
     # جمل الافتتاح لربط الاحتفاظ لاحقًا، وبنك أسئلة فارغ
