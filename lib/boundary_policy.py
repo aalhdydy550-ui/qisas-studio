@@ -17,10 +17,11 @@
   بيانات اعتماد السحابة مرفوضة دائمًا مهما كانت القائمة.
 """
 import fnmatch
-import ipaddress
 import json
 import os
 from urllib.parse import urlparse
+
+from lib import strict as _strict
 
 CONTEXT_FIELDS = ("tool", "intent", "host", "command", "file",
                   "bot", "actor", "initiator")
@@ -164,15 +165,44 @@ def parse_allowlist(entries):
     return parsed
 
 
-def _is_private(host):
-    if host in ("localhost",) or host.endswith(".local"):
-        return True
+def _canonical_host(host):
+    """شكل قانوني للمقارنة: IP بديل يصير قانونيًا، والاسم مطبّعًا.
+
+    محاولة رقمية فاسدة ترجع None (تُعامل خاصة/مرفوضة fail-closed).
+    """
     try:
-        ip = ipaddress.ip_address(host)
+        literal = _strict.parse_ip_literal(host)
     except ValueError:
+        return None
+    if literal is not None:
+        return str(literal)
+    try:
+        return _strict.normalize_host(host)
+    except ValueError:
+        return None
+
+
+def _is_private(host):
+    name = _canonical_host(host)
+    if name is None:
+        return True
+    if (name == "localhost"
+            or name.endswith((".localhost", ".local", ".internal",
+                              ".home.arpa"))):
+        return True
+    bad_numeric = False
+    literal = None
+    try:
+        literal = _strict.parse_ip_literal(name)
+    except ValueError:
+        bad_numeric = True
+    if bad_numeric:
+        return True
+    if literal is None:
         return False
-    return bool(ip.is_private or ip.is_loopback or ip.is_link_local
-                or ip.is_reserved or ip.is_unspecified)
+    # غير العام كله خاص هنا: CGNAT ومتعدد البث والمضمّن داخل
+    # mapped/NAT64/SIIT والأشكال البديلة (0x7f000001 وأخواتها).
+    return not _strict.is_public_ip(literal)
 
 
 def endpoint_check(url, allowlist=None):
@@ -188,7 +218,11 @@ def endpoint_check(url, allowlist=None):
         return {"allowed": False, "host": parsed.hostname,
                 "reason": "رابط نقطة نهاية غير صالح (http/https ومضيف)"}
     host = parsed.hostname.lower()
-    if host in METADATA_HOSTS:
+    canonical = _canonical_host(host)
+    embedded = _strict.embedded_ipv4(host)
+    if (host in METADATA_HOSTS or canonical in METADATA_HOSTS
+            or (embedded is not None
+                and str(embedded) in METADATA_HOSTS)):
         return {"allowed": False, "host": host,
                 "reason": "عنوان بيانات اعتماد سحابة — مرفوض دائمًا"}
     if not _is_private(host):
@@ -196,7 +230,8 @@ def endpoint_check(url, allowlist=None):
                 "reason": "مضيف عام"}
     port = parsed.port
     for allowed_host, allowed_port in parse_allowlist(allowlist):
-        if allowed_host == host and (allowed_port is None
+        if _canonical_host(allowed_host) == canonical \
+                and canonical is not None and (allowed_port is None
                                      or allowed_port == port):
             return {"allowed": True, "host": host,
                     "reason": "عنوان خاص مدرج بدقة في قائمة السماح"}

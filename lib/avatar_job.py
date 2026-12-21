@@ -69,7 +69,7 @@ def _audio_duration(path):
         proc = subprocess.run(
             ["ffprobe", "-v", "error", "-show_format", "-of", "json",
              path],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, errors="replace", timeout=30)
     except FileNotFoundError:
         raise AvatarJobError("الأمر غير موجود: ffprobe")
     except subprocess.TimeoutExpired:

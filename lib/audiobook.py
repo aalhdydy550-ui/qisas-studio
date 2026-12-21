@@ -261,7 +261,7 @@ def apply_gain_db(path, gain_db, out_path):
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", path,
            "-af", "volume=%.2fdB" % gain_db, out_path]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=600)
     except FileNotFoundError:
         raise AudiobookError("الأمر غير موجود: ffmpeg")

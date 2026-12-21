@@ -122,7 +122,7 @@ def _run_ffmpeg(args, timeout=600):
     """شغّل ffmpeg؛ يرجع stderr أو None عند غياب الأداة."""
     try:
         proc = subprocess.run(["ffmpeg", "-v", "info"] + args,
-                              capture_output=True, text=True,
+                              capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return None

@@ -19,6 +19,7 @@ import hashlib
 import os
 import re
 import tarfile
+import tempfile
 from datetime import datetime
 
 STUDIO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -174,22 +175,46 @@ def make_snapshot(out_dir=None, studio_dir=None, workspace_dir=None,
             % "، ".join(hits))
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
     snap_path = os.path.join(out_dir, PREFIX + stamp + ".tar.gz")
-    tmp_path = snap_path + ".tmp"
-    with tarfile.open(tmp_path, "w:gz") as tar:
-        for path, arcname in files:
-            tar.add(path, arcname=arcname)
-    # تحقق من الأرشيف نفسه: لا اسم محظور داخله.
-    with tarfile.open(tmp_path, "r:gz") as tar:
-        names = tar.getnames()
-    bad = [n for n in names if FORBIDDEN_NAME_RE.search(n)]
-    if bad:
-        os.remove(tmp_path)
-        raise SnapshotError("أسماء محظورة داخل اللقطة: %s"
-                            % "، ".join(bad))
-    os.replace(tmp_path, snap_path)
+    # مؤقت عشوائي 0600 (تدقيق 2026-12-20): الاسم المتوقع
+    # snap+لاحقة مؤقتة وملف البصمة كانا يتبعان رابطًا مزروعًا،
+    # واللقطة نفسها تخرج 0644.
+    fd, tmp_path = tempfile.mkstemp(
+        dir=out_dir, prefix=".snapshot-", suffix=".part")
+    os.close(fd)
+    try:
+        with tarfile.open(tmp_path, "w:gz") as tar:
+            for path, arcname in files:
+                tar.add(path, arcname=arcname)
+        # تحقق من الأرشيف نفسه: لا اسم محظور داخله.
+        with tarfile.open(tmp_path, "r:gz") as tar:
+            names = tar.getnames()
+        bad = [n for n in names if FORBIDDEN_NAME_RE.search(n)]
+        if bad:
+            raise SnapshotError("أسماء محظورة داخل اللقطة: %s"
+                                % "، ".join(bad))
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, snap_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
     digest = _sha256(snap_path)
-    with open(snap_path + ".sha256", "w", encoding="utf-8") as fh:
-        fh.write("%s  %s\n" % (digest, os.path.basename(snap_path)))
+    fd, sha_tmp = tempfile.mkstemp(
+        dir=out_dir, prefix=".snapshot-sha-", suffix=".part")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("%s  %s\n"
+                     % (digest, os.path.basename(snap_path)))
+        os.chmod(sha_tmp, 0o600)
+        os.replace(sha_tmp, snap_path + ".sha256")
+    except BaseException:
+        try:
+            os.unlink(sha_tmp)
+        except OSError:
+            pass
+        raise
     removed = prune(out_dir, keep)
     return {
         "path": snap_path,

@@ -22,6 +22,10 @@ import tempfile
 DEFAULT_BACKUP_DIR = os.path.expanduser("~/workspace/backups")
 PREFIX = "studio-weekly-"
 CORE_PATHS = ("studio.py", "lib", "tests", "AGENTS.md")
+# سقفا فكّ الأرشيف (تدقيق 2026-12-20): اللقطة الأسبوعية
+# الفعلية ~3MB؛ السقفان سخيان جدًا لها ويمنعان قنبلة فكّ.
+MAX_MEMBERS = 20000
+MAX_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
 
 
 def latest_snapshot(backup_dir=None):
@@ -47,18 +51,30 @@ def verify_restore(backup_dir=None, snapshot=None, run_version=True):
         result["steps"].append(
             ("وجود لقطة", False, "لا لقطة أسبوعية متاحة"))
         return result
-    # 1) البصمة
+    # 1) البصمة — بوابة صلبة (تدقيق 2026-12-20): غيابها أو
+    # فراغها أو عدم مطابقتها يوقف قبل الفكّ والتشغيل؛ كانت
+    # الخطوة تُسجَّل فاشلة ثم يُفكّ الأرشيف ويُشغَّل كوده
+    # (studio.py version) رغم ذلك، فلا تحمي البصمة شيئًا.
     sha_file = snapshot + ".sha256"
+    expected = ""
     if os.path.exists(sha_file):
-        with open(sha_file, encoding="utf-8") as fh:
-            expected = fh.read().split()[0].strip().lower()
-        actual = _sha256(snapshot)
+        try:
+            with open(sha_file, encoding="utf-8") as fh:
+                tokens = fh.read().split()
+            expected = tokens[0].strip().lower() if tokens else ""
+        except OSError:
+            expected = ""
+    if not expected:
         result["steps"].append(
-            ("بصمة SHA-256", actual == expected,
-             "مطابقة" if actual == expected else "غير مطابقة"))
-    else:
-        result["steps"].append(
-            ("بصمة SHA-256", False, "لا ملف بصمة بجانب اللقطة"))
+            ("بصمة SHA-256", False,
+             "لا بصمة صالحة بجانب اللقطة — لا فكّ ولا تشغيل"))
+        return result
+    actual = _sha256(snapshot)
+    result["steps"].append(
+        ("بصمة SHA-256", actual == expected,
+         "مطابقة" if actual == expected else "غير مطابقة"))
+    if actual != expected:
+        return result
     tmp = tempfile.mkdtemp(prefix="studio-restore-test-")
     try:
         # 2) فك الأرشيف بأمان (بلا مسارات هاربة)
@@ -72,6 +88,14 @@ def verify_restore(backup_dir=None, snapshot=None, run_version=True):
                     result["steps"].append(
                         ("سلامة الأرشيف", False,
                          "مسارات هاربة: %s" % unsafe[:3]))
+                    return result
+                total = sum(m.size for m in members if m.isfile())
+                if len(members) > MAX_MEMBERS \
+                        or total > MAX_UNCOMPRESSED_BYTES:
+                    result["steps"].append(
+                        ("سلامة الأرشيف", False,
+                         "الأرشيف فوق سقف الفكّ (%d عضوًا، "
+                         "%d بايت)" % (len(members), total)))
                     return result
                 tar.extractall(tmp, filter="data")
             files = [m for m in members if m.isfile()]
@@ -102,7 +126,7 @@ def verify_restore(backup_dir=None, snapshot=None, run_version=True):
             try:
                 proc = subprocess.run(
                     [sys.executable, "studio.py", "version"],
-                    cwd=root, capture_output=True, text=True,
+                    cwd=root, capture_output=True, text=True, errors="replace",
                     timeout=60,
                     env={**os.environ, "PYTHONNOUSERSITE": "1"})
                 out = (proc.stdout or proc.stderr).strip()

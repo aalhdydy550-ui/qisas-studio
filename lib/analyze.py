@@ -88,7 +88,7 @@ def fb_last_video(facebook_bin, page_id, run=None, raw_sink=None):
     (لقطة insights — جولة v0.1.37) تحت مفتاح "facebook".
     """
     runner = run or (lambda cmd, **kw: subprocess.run(
-        cmd, capture_output=True, text=True, timeout=120, **kw))
+        cmd, capture_output=True, text=True, errors="replace", timeout=120, **kw))
     try:
         proc = runner([facebook_bin, "pages", "posts", "list",
                        "--page-id", str(page_id), "--limit", "5"])
@@ -119,7 +119,7 @@ def fb_last_video(facebook_bin, page_id, run=None, raw_sink=None):
 
 def _run_ytdlp(args, run=None):
     runner = run or (lambda cmd, **kw: subprocess.run(
-        cmd, capture_output=True, text=True, timeout=180, **kw))
+        cmd, capture_output=True, text=True, errors="replace", timeout=180, **kw))
     proc = runner(["yt-dlp"] + args)
     if proc.returncode != 0:
         raise AnalyzeError("فشل yt-dlp (رمز الخروج %d): %s"

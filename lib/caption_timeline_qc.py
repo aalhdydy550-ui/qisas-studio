@@ -262,7 +262,7 @@ def find_caption_file(video_path, captions_dir=None):
 def probe_duration_s(video_path, runner=None):
     """مدة الفيديو بالثواني عبر ffprobe؛ None عند أي تعذّر."""
     run = runner or (lambda argv: _subprocess.run(
-        argv, capture_output=True, text=True, timeout=60))
+        argv, capture_output=True, text=True, errors="replace", timeout=60))
     try:
         proc = run(["ffprobe", "-v", "error", "-show_entries",
                     "format=duration", "-of", "csv=p=0", video_path])

@@ -124,12 +124,18 @@ def average_units_per_clip(ledger_entries):
     units = 0
     clips = 0
     for entry in (ledger_entries or []):
-        try:
-            c = int((entry or {}).get("clips") or 0)
-            u = int((entry or {}).get("units") or 0)
-        except (TypeError, ValueError):
+        raw_c = (entry or {}).get("clips")
+        raw_u = (entry or {}).get("units")
+        # قيد سالب/bool لا يدخل المتوسط: السالب يمحو
+        # إنفاقًا حقيقيًا فيشوّه التقدير.
+        if isinstance(raw_c, bool) or isinstance(raw_u, bool):
             continue
-        if c > 0:
+        try:
+            c = int(raw_c or 0)
+            u = int(raw_u or 0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if c > 0 and u >= 0:
             clips += c
             units += u
     if clips <= 0:
@@ -785,7 +791,7 @@ def fetch_fb_posts(facebook_bin, page_id, limit=10, run=None):
     """آخر منشورات الصفحة (حتى limit) كمقاييس موحّدة عبر
     analyze._fb_entry_metrics. يرجع (قائمة، ملاحظة)."""
     runner = run or (lambda cmd, **kw: subprocess.run(
-        cmd, capture_output=True, text=True, timeout=120, **kw))
+        cmd, capture_output=True, text=True, errors="replace", timeout=120, **kw))
     try:
         proc = runner([facebook_bin, "pages", "posts", "list",
                        "--page-id", str(page_id),

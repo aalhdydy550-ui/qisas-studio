@@ -25,8 +25,12 @@
 برسالة «لم تُسجَّل قراءة رصيد بعد» بدل الحساب على رقم وهمي،
 وتاريخ تجديد غير مضبوط يُعرض «غير مضبوط» بلا مقارنة معه.
 """
+import contextlib
 import datetime
+import fcntl
 import math
+import os
+import re
 
 DEFAULT_BALANCE = None
 DEFAULT_RENEWS = None
@@ -207,20 +211,34 @@ def ensure_config_file(config_path):
     return True
 
 
-def save_veo_value(key, value, config_path):
-    """احفظ قيمة واحدة في قسم `veo` من config.yaml بتعديل نصي
-    (لا إعادة كتابة YAML) حتى تبقى تعليقات الملف.
+@contextlib.contextmanager
+def _config_lock(config_path):
+    """قفل ملف حصري حول قراءة-تعديل-كتابة config.yaml.
 
-    key: اسم المفتاح (مثال cap_units) — حروف وأرقام وشرطة سفلية
-    فقط. value: عدد صحيح أو نص بلا أسطر. يكتب ذريًا (ملف مؤقت
-    + os.replace) ويضبط الصلاحية 600. يرجع True عند النجاح،
-    ويرفع ValueError عند مفتاح/قيمة غير صالحة.
-    يُنشئ config.yaml الغائب أولًا (ensure_config_file).
+    تراكم إنفاق Veo اليومي قراءة-تعديل-كتابة: بلا قفل يفقد
+    تشغيلان متوازيان أحدهما فيُفتح السقف اليومي من جديد.
+    نمط القفل نفسه في lib/queue.py وlib/job_registry.py.
     """
-    import os
-    import re
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key or ""):
-        raise ValueError("اسم مفتاح غير صالح في قسم veo: %r" % (key,))
+    lock_path = config_path + ".lock"
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _write_config_text(config_path, text):
+    """كتابة ذرية للإعداد (lib/strict: mkstemp عشوائي بنفس
+    المجلد + fsync + os.replace + صلاحية 600) — لا اسم مؤقت
+    متوقع قابل للسباق."""
+    from lib import strict as _strict
+    _strict.atomic_write_text(config_path, text)
+
+
+def _render_veo_value(key, value):
+    """تحقق من قيمة قسم veo وأعد صورتها النصية في YAML."""
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise ValueError("قيمة غير صالحة للمفتاح %s: %r" % (key, value))
     if isinstance(value, str):
@@ -230,62 +248,159 @@ def save_veo_value(key, value, config_path):
         if rendered.lower() in ("nan", "+nan", "-nan", ".nan",
                                 "inf", "+inf", "-inf", ".inf",
                                 "+.inf", "-.inf", "infinity",
-                                "+infinity", "-infinity"):
-            # نص يُكتب في YAML فيُقرأ لاحقًا NaN/Inf رقميًا.
+                                "+infinity", "-infinity",
+                                "true", "false"):
+            # نص يُكتب في YAML فيُقرأ لاحقًا NaN/Inf/bool.
             raise ValueError(
                 "قيمة غير صالحة للمفتاح %s: %r "
                 "(bool/NaN/Inf مرفوض صراحةً)" % (key, value))
-    else:
-        rendered = str(value)
-    line = "  %s: %s" % (key, rendered)
-    ensure_config_file(config_path)
-    with open(config_path, encoding="utf-8") as f:
-        text = f.read()
+        return rendered
+    return str(value)
+
+
+def _apply_veo_values(text, values):
+    """طبّق قيمًا على قسم `veo` نصيًا (التعليقات تبقى).
+
+    values: قاموس مرتب مفتاح ← قيمة (تُتحقق بـ
+    _render_veo_value). قسم غائب يُنشأ في آخر الملف.
+    يرجع النص الجديد — الكتابة نفسها على المستدعي
+    (تحت القفل وذريًا).
+    """
+    for key, value in values.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key or ""):
+            raise ValueError(
+                "اسم مفتاح غير صالح في قسم veo: %r" % (key,))
+        line = "  %s: %s" % (key, _render_veo_value(key, value))
+        m = re.search(r"(?m)^veo:\n((?:  .*\n)*)", text)
+        if not m or not m.group(1):
+            if m:
+                text = text[:m.end()] + line + "\n" + text[m.end():]
+            else:
+                text = text.rstrip("\n") + "\n\nveo:\n" + line + "\n"
+        else:
+            section = m.group(1)
+            if re.search(r"(?m)^  %s:.*$" % re.escape(key), section):
+                section = re.sub(r"(?m)^  %s:.*$" % re.escape(key),
+                                 line, section)
+            else:
+                section = line + "\n" + section
+            text = text[:m.start(1)] + section + text[m.end(1):]
+    return text
+
+
+def _veo_section_value(text, key):
+    """القيمة الخام لمفتاح في قسم veo من نص الملف، أو None."""
     m = re.search(r"(?m)^veo:\n((?:  .*\n)*)", text)
     if not m or not m.group(1):
-        if m:
-            text = (text[:m.end()] + line + "\n" + text[m.end():])
-        else:
-            text = text.rstrip("\n") + "\n\nveo:\n" + line + "\n"
-    else:
-        section = m.group(1)
-        if re.search(r"(?m)^  %s:.*$" % re.escape(key), section):
-            section = re.sub(r"(?m)^  %s:.*$" % re.escape(key),
-                             line, section)
-        else:
-            section = line + "\n" + section
-        text = text[:m.start(1)] + section + text[m.end(1):]
-    tmp = config_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, config_path)
-    return True
+        return None
+    km = re.search(r"(?m)^  %s:\s*(.+?)\s*$" % re.escape(key),
+                   m.group(1))
+    if not km:
+        return None
+    raw = km.group(1).strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("\"", "'"):
+        raw = raw[1:-1].strip()
+    return raw
 
+
+def _cairo_today(now=None):
+    """تاريخ اليوم بتوقيت القاهرة (date) — حدّ السقف اليومي."""
+    return datetime.date.fromisoformat(now_iso_cairo(now)[:10])
+
+
+def _spent_base(spent_raw, date_raw, today):
+    """أساس تراكم اليوم من قيم مخزنة خام.
+
+    spent غائب ← 0. spent موجود غير صالح (bool/NaN/Inf/سالب/
+    غير رقمي) ← ValueError: لا يُصفَّر صامتًا فيُفتح السقف،
+    ولا يُكتب فوقه — البوابة ترفض القيمة نفسها عند القراءة
+    فيبقى الحجب قائمًا حتى يُصلح الإعداد يدويًا.
+    تاريخ أقدم من اليوم ← 0 (يوم جديد). تاريخ غائب/تالف/
+    مستقبلي ← يُحتسب الإنفاق كله لليوم (fail-closed).
+    """
+    if spent_raw is None:
+        return 0
+    spent = _as_int(spent_raw, "إنفاق Veo اليوم "
+                    "(veo.spent_today_units)")
+    if spent < 0:
+        raise ValueError(
+            "إنفاق Veo اليوم سالب في الإعداد "
+            "(veo.spent_today_units: %s) — مرفوض صراحةً" % spent)
+    if date_raw is not None:
+        try:
+            stored_day = datetime.date.fromisoformat(
+                str(date_raw).strip().strip("\"'")[:10])
+        except ValueError:
+            stored_day = None
+        if stored_day is not None and stored_day < today:
+            return 0
+    return spent
+
+
+def spent_today_units(veo_cfg, now=None):
+    """إنفاق Veo المتراكم اليوم (بتوقيت القاهرة) من قسم veo.
+
+    هذا ما تقرأه بوابة السقف اليومي في lib/daily.py: قيمة
+    `spent_today_units` لا تُحتسب إلا بتاريخها
+    `spent_today_date` — تاريخ أقدم يعني يومًا جديدًا (0)،
+    وغياب التاريخ/تلفه يعني احتسابها لليوم fail-closed.
+    قيمة bool/NaN/Inf/سالبة ترفع ValueError (لا صفر صامت
+    يعيد فتح السقف).
+    """
+    if veo_cfg is None:
+        return 0
+    if not isinstance(veo_cfg, dict):
+        raise ValueError("قسم veo في الإعداد ليس قاموسًا: %r"
+                         % (veo_cfg,))
+    date_raw = veo_cfg.get("spent_today_date")
+    if isinstance(date_raw, datetime.datetime):
+        date_raw = date_raw.date().isoformat()
+    elif isinstance(date_raw, datetime.date):
+        date_raw = date_raw.isoformat()
+    return _spent_base(veo_cfg.get("spent_today_units"),
+                       date_raw, _cairo_today(now))
+
+
+
+def save_veo_value(key, value, config_path):
+    """احفظ قيمة واحدة في قسم `veo` من config.yaml بتعديل نصي
+    (لا إعادة كتابة YAML) حتى تبقى تعليقات الملف.
+
+    key: اسم المفتاح (مثال cap_units) — حروف وأرقام وشرطة سفلية
+    فقط. value: عدد صحيح أو نص بلا أسطر. القراءة-التعديل-
+    الكتابة تحت قفل ملف حصري والكتابة ذرية (lib/strict)
+    بصلاحية 600. يرجع True عند النجاح، ويرفع ValueError عند
+    مفتاح/قيمة غير صالحة. يُنشئ config.yaml الغائب أولًا
+    (ensure_config_file).
+    """
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key or ""):
+        raise ValueError("اسم مفتاح غير صالح في قسم veo: %r" % (key,))
+    _render_veo_value(key, value)  # تحقق قبل لمس القرص
+    ensure_config_file(config_path)
+    with _config_lock(config_path):
+        with open(config_path, encoding="utf-8") as f:
+            text = f.read()
+        _write_config_text(
+            config_path, _apply_veo_values(text, {key: value}))
+    return True
 
 def remove_veo_key(key, config_path):
     """أزل مفتاحًا من قسم `veo` في config.yaml (لإلغاء سقف
-    مثلًا). كتابة ذرية مع صلاحية 600. يرجع True عند النجاح
-    (حتى إن لم يوجد المفتاح أصلًا)."""
-    import os
-    import re
+    مثلًا). تحت قفل ملف وكتابة ذرية بصلاحية 600. يرجع True
+    عند النجاح (حتى إن لم يوجد المفتاح أصلًا)."""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key or ""):
         raise ValueError("اسم مفتاح غير صالح في قسم veo: %r" % (key,))
     ensure_config_file(config_path)
-    with open(config_path, encoding="utf-8") as f:
-        text = f.read()
-    m = re.search(r"(?m)^veo:\n((?:  .*\n)*)", text)
-    if m and m.group(1):
-        section = re.sub(r"(?m)^  %s:.*\n?" % re.escape(key), "",
-                         m.group(1))
-        text = text[:m.start(1)] + section + text[m.end(1):]
-    tmp = config_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, config_path)
+    with _config_lock(config_path):
+        with open(config_path, encoding="utf-8") as f:
+            text = f.read()
+        m = re.search(r"(?m)^veo:\n((?:  .*\n)*)", text)
+        if m and m.group(1):
+            section = re.sub(r"(?m)^  %s:.*\n?" % re.escape(key), "",
+                             m.group(1))
+            text = text[:m.start(1)] + section + text[m.end(1):]
+        _write_config_text(config_path, text)
     return True
-
 
 def now_iso(now=None):
     """الآن بصيغة ISO مع المنطقة الزمنية (للتسجيل في config)."""
@@ -339,36 +454,51 @@ def balance_age_warnings(updated_at, now=None):
 
 
 def record_veo_spend(config_path, units, now=None):
-    """اخصم إنفاق Veo فعليًا من الرصيد المسجَّل في config.yaml
-    واختم وقت الخصم بتوقيت القاهرة (الجولة 8).
+    """سجّل إنفاق Veo فعليًا: اخصم من الرصيد المسجَّل وراكِم
+    إنفاق اليوم في config.yaml (إصلاح 2026-12-21).
 
-    يقرأ `veo.balance_units` من نص الملف (بلا إعادة كتابة YAML
-    حتى تبقى التعليقات)، ويخصم الوحدات (بحد أدنى صفر)، ويكتب
-    الرصيد الجديد + `updated_at`. يرجع الرصيد الجديد، أو None
-    إن لم يكن رصيد مسجَّل أصلًا أو كانت قيمته غير صالحة (لا
-    خصم ممكن). يرفع ValueError عند وحدات غير صالحة.
+    قبل الإصلاح كان الخصم يمسّ `balance_units` وحده بينما
+    بوابة السقف اليومي (lib/daily.py) تقرأ
+    `veo.spent_today_units` الذي لا يكتبه أحد — فكل تشغيل
+    يبدأ من صفر ويمرّ سقف 50 كريدت/يوم بلا تراكم. الآن
+    يُكتب `spent_today_units` متراكمًا مع `spent_today_date`
+    (تاريخ القاهرة؛ يوم جديد يصفّر الأساس) في الكتابة
+    الذرية نفسها وتحت قفل ملف حصري، حتى لو غاب الرصيد
+    المسجَّل أو فسد — الإنفاق الفعلي لا يضيع من السقف.
+
+    يرجع الرصيد الجديد، أو None إن لم يكن رصيد صالح مسجَّل
+    (لا خصم ممكن، لكن التراكم كُتب). يرفع ValueError عند
+    وحدات غير صالحة (bool/NaN/Inf/سالب/صفر) أو إنفاق يوم
+    مخزن غير صالح — بلا كتابة فوقه وبلا تصفير صامت.
     """
-    import re
     units = _as_int(units, "الإنفاق")
     if units <= 0:
         raise ValueError("الإنفاق يجب أن يكون أكبر من صفر: %s" % units)
-    with open(config_path, encoding="utf-8") as f:
-        text = f.read()
-    m = re.search(r"(?m)^veo:\n((?:  .*\n)*)", text)
-    if not m or not m.group(1):
-        return None
-    bm = re.search(r"(?m)^  balance_units:\s*(.+?)\s*$", m.group(1))
-    if not bm:
-        return None
-    try:
-        balance = _as_int(bm.group(1), "الرصيد")
-    except ValueError:
-        return None
-    new_balance = max(0, balance - units)
-    save_veo_value("balance_units", new_balance, config_path)
-    save_veo_value("updated_at", now_iso_cairo(now), config_path)
+    today = _cairo_today(now)
+    with _config_lock(config_path):
+        with open(config_path, encoding="utf-8") as f:
+            text = f.read()
+        base = _spent_base(
+            _veo_section_value(text, "spent_today_units"),
+            _veo_section_value(text, "spent_today_date"), today)
+        values = {
+            "spent_today_units": base + units,
+            "spent_today_date": '"%s"' % today.isoformat(),
+        }
+        new_balance = None
+        balance_raw = _veo_section_value(text, "balance_units")
+        if balance_raw is not None:
+            try:
+                balance = _as_int(balance_raw, "الرصيد")
+            except ValueError:
+                balance = None
+            if balance is not None and balance >= 0:
+                new_balance = max(0, balance - units)
+                values["balance_units"] = new_balance
+                values["updated_at"] = now_iso_cairo(now)
+        _write_config_text(
+            config_path, _apply_veo_values(text, values))
     return new_balance
-
 
 def parse_updated_at(value):
     """حوّل قيمة `veo.updated_at` إلى datetime واعٍ بالمنطقة،

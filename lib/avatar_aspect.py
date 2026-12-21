@@ -306,7 +306,7 @@ def probe_dimensions(path):
             ["ffprobe", "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=width,height",
              "-of", "json", path],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, errors="replace", timeout=30)
     except OSError as e:
         raise ReframeError("تعذر تشغيل ffprobe: %s" % e)
     except subprocess.TimeoutExpired:
@@ -368,7 +368,7 @@ def reframe_video(input_path, output_path, focus_x=0.5,
     cmd = build_reframe_command(input_path, output_path, crop)
     t0 = time.time()
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True,
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                            timeout=timeout)
     except subprocess.TimeoutExpired:
         raise ReframeError(

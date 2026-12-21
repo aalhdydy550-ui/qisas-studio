@@ -49,6 +49,7 @@
 وأوامر النشر للمنسّق (الموجة ب).
 """
 import hashlib
+import contextlib
 import json
 import os
 import re
@@ -117,6 +118,14 @@ _SECRET_KEY_RE = re.compile(
 
 class ApprovalError(Exception):
     """خطأ في بوابة الموافقة (رسالته عربية)."""
+
+
+def normalize_action(action):
+    """تطبيع اسم فعل (تدقيق 2026-12-20): SPEND_MONEY و
+    spend-money كانا يتجاوزان أرضية الأمان بمقارنة نصية خام."""
+    text = str(action or "").strip().lower()
+    text = re.sub(r"[\s\-]+", "_", text)
+    return re.sub(r"_+", "_", text).strip("_")
 
 
 # ------------------------------------------------------------------
@@ -191,9 +200,21 @@ def _validate_config(data):
     version = data.get("settings_version", 1)
     if not isinstance(version, int) or version < 1:
         return None
+    normalized_custom = {}
+    for action, decision in custom.items():
+        normalized_custom[normalize_action(action)] = decision
+    normalized_grants = []
+    for grant in grants:
+        entry = dict(grant)
+        entry["action"] = normalize_action(entry["action"])
+        if not isinstance(entry.get("scope"), str) \
+                or not entry["scope"].strip():
+            return None
+        entry["scope"] = entry["scope"].strip()
+        normalized_grants.append(entry)
     return {"level": level,
-            "custom": dict(custom),
-            "grants": [dict(g) for g in grants],
+            "custom": normalized_custom,
+            "grants": normalized_grants,
             "mode": mode,
             "drafts": list(drafts),
             "settings_version": version}
@@ -219,18 +240,14 @@ def _atomic_write_json(path, payload):
     """اكتب JSON ذريًا (ملف مؤقت + os.replace) بصلاحية 600."""
     directory = os.path.dirname(path)
     os.makedirs(directory, exist_ok=True)
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(directory, 0o700)
-    except OSError:
-        pass
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, ensure_ascii=False, indent=2, allow_nan=False)
         fh.write("\n")
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(tmp, 0o600)
-    except OSError:
-        pass
     os.replace(tmp, path)
 
 
@@ -441,11 +458,13 @@ class ApprovalGate:
         """
         if not isinstance(action, str) or not action.strip():
             return False, "اسم الفعل فارغ"
-        action = action.strip()
+        action = normalize_action(action)
         allowed, reason = self._grant_allowed(action, duration)
         if not allowed:
             return False, reason
-        scope = scope if isinstance(scope, str) and scope else "*"
+        if not isinstance(scope, str) or not scope.strip():
+            return False, "نطاق منح غير صالح — لا يتحول إلى *"
+        scope = scope.strip()
         entry = {"action": action, "scope": scope}
         if duration == "once":
             self._once_grants.append(entry)
@@ -468,6 +487,8 @@ class ApprovalGate:
 
     def revoke(self, action=None, scope=None):
         """ألغِ منحًا (كلها إن لم يُحدد فعل)؛ ترجع عدد الملغى."""
+        if action is not None:
+            action = normalize_action(action)
         removed = 0
         for store in (self._once_grants, self._session_grants):
             before = len(store)
@@ -504,8 +525,8 @@ class ApprovalGate:
                                (self._session_grants, False)):
             for entry in list(store):
                 if entry["action"] == action and (
-                        entry["scope"] == "*" or entry["scope"] == scope
-                        or scope == "*"):
+                        entry["scope"] == "*"
+                        or entry["scope"] == scope):
                     if consume:
                         store.remove(entry)
                     return True
@@ -517,7 +538,7 @@ class ApprovalGate:
                 continue  # أُبطل بتغيير الإعدادات
             if entry.get("action") == action and (
                     entry.get("scope") == "*"
-                    or entry.get("scope") == scope or scope == "*"):
+                    or entry.get("scope") == scope):
                 return True
         return False
 
@@ -568,8 +589,10 @@ class ApprovalGate:
         """
         if not isinstance(action, str) or not action.strip():
             raise ApprovalError("اسم الفعل فارغ")
-        action = action.strip()
-        scope = scope if isinstance(scope, str) and scope else "*"
+        action = normalize_action(action)
+        # نطاق غير صالح لا يتحول wildcard: لا منح يطابقه.
+        scope = scope.strip() if isinstance(scope, str) \
+            and scope.strip() else None
         mode = self.get_mode()
 
         # وضع قراءة-ومسودة: إجبار ask + رفض قاطع لكل فعل عدا
@@ -617,9 +640,11 @@ class ApprovalGate:
         # المنح: يُحتسب فقط من سياق التشغيل الفاعل نفسه؛ تسمية
         # مصدر من عامل آخر معلومة فقط ولا تمنح شيئًا.
         grant_counts = True
-        if source_label is not None and actor is not None:
-            grant_counts = approval_from_actor(source_label, actor)
-        if grant_counts and self._has_grant(action, scope):
+        if source_label is not None:
+            grant_counts = actor is not None and \
+                approval_from_actor(source_label, actor)
+        if grant_counts and scope is not None \
+                and self._has_grant(action, scope):
             result = ("allow", "منح سارٍ للفعل")
             if log:
                 self._log_decision(action, "allow", result[1], effective,
@@ -657,7 +682,12 @@ class ApprovalGate:
                               "التلقائية موقوفة حتى تصفير بشري "
                               "(approval breaker reset)")
             except Exception:
-                pass  # حارس غائب/معطوب لا يسقط البوابة
+                # حارس معطوب/حالة فاسدة = لا موافقة تلقائية
+                # (fail-closed): يُنزَّل إلى ask لا يُفتح بصمت.
+                result = ("ask",
+                          "حارس مراجعة الرفض المتكرر معطوب أو حالته "
+                          "فاسدة — الموافقة التلقائية موقوفة حتى "
+                          "فحص بشري (fail-closed)")
         if unattended and result[0] == "ask":
             try:
                 from lib import review_guard as _rg
@@ -712,7 +742,10 @@ class ApprovalGate:
         except OSError:
             return []
         if limit is not None:
-            records = records[-limit:]
+            if isinstance(limit, bool) \
+                    or not isinstance(limit, int) or limit < 0:
+                raise ApprovalError("حد قراءة القرارات غير صالح")
+            records = records[-limit:] if limit else []
         return records
 
     def prune_old_decisions(self, days=DECISIONS_RETENTION_DAYS,
@@ -734,6 +767,8 @@ class ApprovalGate:
                         continue
                     try:
                         record = json.loads(line)
+                        if not isinstance(record, dict):
+                            raise ValueError("سجل غير قاموس")
                         ts = datetime.fromisoformat(record.get("ts", ""))
                     except (ValueError, TypeError):
                         removed += 1

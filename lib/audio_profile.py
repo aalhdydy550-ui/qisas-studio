@@ -39,7 +39,7 @@ def _audio_duration(path):
         proc = subprocess.run(
             ["ffprobe", "-v", "error", "-show_format", "-of", "json",
              path],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, errors="replace", timeout=30)
     except FileNotFoundError:
         raise AudioProfileError("الأمر غير موجود: ffprobe")
     except subprocess.TimeoutExpired:
@@ -71,7 +71,7 @@ def _frame_rms(path):
            "ametadata=print:key=lavfi.astats.Overall.RMS_level",
            "-f", "null", "-"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=600)
     except FileNotFoundError:
         raise AudioProfileError("الأمر غير موجود: ffmpeg")
@@ -285,7 +285,7 @@ def _measure_loudness(path):
     cmd = ["ffmpeg", "-v", "info", "-i", path, "-af",
            "loudnorm=print_format=json", "-f", "null", "-"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=600)
     except FileNotFoundError:
         raise AudioProfileError("الأمر غير موجود: ffmpeg")

@@ -152,7 +152,7 @@ def _transcribe_words(wav_path, model="small"):
     try:
         proc = subprocess.run(
             [py, "-c", code, wav_path, model],
-            capture_output=True, text=True, timeout=600)
+            capture_output=True, text=True, errors="replace", timeout=600)
     except (OSError, subprocess.SubprocessError) as exc:
         raise TranscriptionError("تعذّر تشغيل نسخ faster-whisper: %s"
                                  % exc)
@@ -178,7 +178,7 @@ def _audio_duration(wav_path):
         proc = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
              "format=duration", "-of", "csv=p=0", wav_path],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, errors="replace", timeout=30)
         if proc.returncode == 0 and proc.stdout.strip():
             return float(proc.stdout.strip())
     except (OSError, ValueError, subprocess.SubprocessError):

@@ -164,7 +164,7 @@ def _check_result(name, ok, detail):
 
 def _run(cmd, timeout=300):
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except FileNotFoundError:
         raise CheckError("الأمر غير موجود: %s" % cmd[0])

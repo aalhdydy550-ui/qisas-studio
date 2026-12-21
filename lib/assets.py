@@ -105,7 +105,7 @@ def _warn(msg):
 def _run(cmd, timeout=_RUN_TIMEOUT):
     """شغّل أمرًا — نفس نمط lib/fix_audio.py (مهلة 900 ثانية)."""
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout)
     except FileNotFoundError:
         raise AssetsError("الأمر غير موجود: %s" % cmd[0])

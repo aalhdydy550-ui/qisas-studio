@@ -85,7 +85,7 @@ def clean_audio(input_path, output_path, threshold=0.02, margin=0.2,
     os.makedirs(out_dir, exist_ok=True)
     t0 = time.time()
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True,
+        result = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                                 timeout=timeout)
     except subprocess.TimeoutExpired:
         raise AutoEditError("انتهت مهلة تنظيف الصوت (%d ثانية)" % timeout)
