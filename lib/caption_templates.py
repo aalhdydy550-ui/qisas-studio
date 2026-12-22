@@ -68,6 +68,11 @@ YOUTUBE_SUBSCRIBE_LINE = ("اشترك في القناة عشان قصة جديد
 # سؤال مفتوح لطيف لدعوة TikTok — بلا بوابة متابعة وبلا طلب
 # تعليق بكلمة مفتاحية وبلا شرط على أي تفاعل.
 TIKTOK_DILEMMA_QUESTION = "لو كنت مكانه، كنت هتعمل إيه؟"
+# محفز حفظ صريح (بند 37 في قائمة ما قبل النشر): الحفظ صفر
+# في أحدث 6 فيديوهات وغاب السطر 4 أيام لأنه كان يدويًا فقط،
+# فصار جزءًا من القالب نفسه لا خطوة تُنسى قبل الرفع.
+TIKTOK_SAVE_PROMPT = ("احفظ القصة دي وارجع لها كل ما تحتاج "
+                      "تفتكر العبرة دي.")
 
 # صيغة «اكتب 1 أو 2» محذوفة نهائيًا من كل المنصات 2026-12-17
 # (صفر إجابات مقاسة فيسبوك/يوتيوب) — أي سطر يحملها في مدخل
@@ -196,6 +201,8 @@ def _render_tiktok(title, caption, moral="", part_tag=None,
         lines.append(excerpt)
     if moral:
         lines.append("العبرة: %s" % moral)
+    if "احفظ القصة دي" not in "\n".join(lines):
+        lines.append(TIKTOK_SAVE_PROMPT)
     if part_tag:
         lines.append(part_tag)
     lines.append(TIKTOK_DILEMMA_QUESTION)

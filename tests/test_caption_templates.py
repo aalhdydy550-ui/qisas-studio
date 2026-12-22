@@ -65,6 +65,23 @@ class TestRenderPlatformCaption(unittest.TestCase):
         self.assertTrue(yt.startswith(TITLE))
         self.assertNotIn("اكتب 1 أو 2", yt)
 
+    def test_tiktok_save_prompt_always_once(self):
+        # بند 37: محفز الحفظ في القالب نفسه (غاب يدويًا 4 أيام
+        # والحفظ صفر في أحدث 6) — مرة واحدة دائمًا، بلا تكرار
+        # إن حمله المدخل، وقبل الوسوم الختامية.
+        cases = ((TITLE, CAPTION, MORAL, PART_TAG),
+                 (TITLE, "قصة قصيرة.", "", None),
+                 ("", "أول جملة هنا. وباقي القصة.", MORAL, None),
+                 (TITLE, "احفظ القصة دي وارجع لها. " + CAPTION,
+                  MORAL, None))
+        for title, caption, moral, part in cases:
+            text = templates.render_platform_caption(
+                "tiktok", title, caption, moral=moral,
+                part_tag=part)
+            self.assertEqual(text.count("احفظ القصة دي"), 1)
+            self.assertLess(text.index("احفظ القصة دي"),
+                            text.index("#قصص_وعبر"))
+
     def test_templates_differ_in_hook_length_and_cta(self):
         """القوالب الثلاثة ليست ثلاث نسخ من نص واحد."""
         fb = templates.render_platform_caption(
