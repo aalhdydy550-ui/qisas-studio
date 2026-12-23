@@ -256,9 +256,18 @@ def map_tests(root, changed_files):
     return sorted(modules), uncovered
 
 
-def build_command(modules, python=None):
-    """أمر unittest للوحدات المختارة."""
-    return [python or sys.executable, "-m", "unittest"] + list(modules)
+def build_command(modules, python=None, failfast=True):
+    """أمر unittest للوحدات المختارة.
+
+    -v يسمّي كل اختبار قبل تشغيله فيظهر اسم الفاشل فورًا في
+    السجل لا بعد 17 دقيقة نقاط؛ و-f يقف عند أول فشل للتشخيص
+    (23 ديسمبر 2026: فشل واحد غير مفصّل تجاوز مهلة الجولة).
+    إعادة التشغيل بعد الإصلاح تكشف التالي — لا إخفاء، تسلسل.
+    """
+    cmd = [python or sys.executable, "-m", "unittest", "-v"]
+    if failfast:
+        cmd.append("-f")
+    return cmd + list(modules)
 
 
 def run_gate(root, changed_files, runner=None):

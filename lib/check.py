@@ -1497,3 +1497,26 @@ def rhythm_report(cut_times, duration):
                 len(cuts) * 60.0 / duration, 2) if duration else None,
             "longest_hold_s": round(max(holds), 2) if holds else None,
             "cuts": len(cuts)}
+
+
+def timing_principles(cut_times, duration, phrase_ends=None):
+    """مبادئ توقيت مقاسة (بند 51، نمط Motion Design من الصفر).
+
+    anticipation قصيرة: قطع قبل نهاية عبارة بـ0.12–0.25ث يُحسب
+    مقصودًا؛ holds محسوبة على عبارة السرد: hold فوق 6ث بلا قطع
+    علم مراجعة لا فشل نشر. يرجع قياسًا صريحًا لا حكم ذوق.
+    """
+    cuts = sorted(float(t) for t in cut_times or [])
+    ends = sorted(float(t) for t in phrase_ends or [])
+    anticipations = [round(e - c, 3) for c in cuts for e in ends
+                     if 0.12 <= e - c <= 0.25]
+    rhythm = rhythm_report(cuts, duration)
+    flags = []
+    if rhythm["longest_hold_s"] is not None and \
+            rhythm["longest_hold_s"] > 6.0:
+        flags.append("hold %.2fث فوق 6ث — راجع ثبات المشهد"
+                     % rhythm["longest_hold_s"])
+    return {"ok": not flags, "flags": flags,
+            "anticipations_s": anticipations,
+            "longest_hold_s": rhythm["longest_hold_s"],
+            "cuts_per_minute": rhythm["cuts_per_minute"]}

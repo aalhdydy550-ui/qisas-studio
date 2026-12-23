@@ -488,7 +488,9 @@ class TestRedirectLocalServer(unittest.TestCase):
                     resolver=lambda host: ["93.184.216.34"],
                     robots_fetcher=_robots(ROBOTS_ALLOW),
                     robots_cache={})
-        self.assertEqual(hits, ["/start"])
+        # إغلاق TOCTOU (23 ديسمبر 2026): الحلّ الثاني المسموم
+        # (loopback) يُرفض قبل أي اتصال — لا /start أصلًا.
+        self.assertEqual(hits, [])
 
 
 if __name__ == "__main__":

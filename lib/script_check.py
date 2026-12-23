@@ -1332,7 +1332,7 @@ def check_script(script, timed_phrases=None, narration_audio=None,
             "fierce_critic",
             "بوابة الناقد الشرس: «لا» واحدة على الأقل قبل التجميد",
             "أعد كتابة الافتتاح/العنوان/الكابشن أو استبدل القصة؛ "
-            "لا تسجيل بصوت عمر قبل اجتياز الأسئلة الثمانية."))
+            "لا تسجيل بصوت عمر قبل اجتياز الأسئلة التسعة."))
     show = showability_gate(script.get("scenes") or [])
     if any(isinstance(sc, dict)
            for sc in script.get("scenes") or []):
@@ -1379,14 +1379,44 @@ _PERSONAL_MARKERS = ("لو كنت", "لو اتعرضت", "لو حصل", "تعم�
                      "هتعمل", "مكانك", "في حياتك", "حصلك")
 
 
+_GENERIC_TASTE = ("قصة مؤثرة", "حكاية وعبرة", "قصة جميلة",
+                  "عبرة عظيمة", "شاهد للنهاية", "لن تصدق")
+
+
+def taste_review(script):
+    """مراجعة ذوق (نمط Impeccable من الصفر، 23 ديسمبر 2026).
+
+    صيد استسهال بصري/نصي قبل التسليم: عنوان عام بلا فاعل ملموس،
+    عبارات افتتاح مكررة، وكابشن عام.
+    يرجع {ok, flags}؛ ok=False عند أي علم — داخل بوابة الناقد
+    الشرس (بند 48) لا بوابة منفصلة، وبلا أي حكم ذوقي غير مقاس:
+    كل علم قاعدة نصية معلنة قابلة للفحص.
+    """
+    title = _clean(script.get("title"))
+    hook = _clean(script.get("hook"))
+    phrases = [_clean(x) for x in script.get("phrases") or []
+               if _is_str(x)]
+    flags = []
+    if any(g in title for g in _GENERIC_TASTE):
+        flags.append("عنوان عام قالب: %s" % title)
+    if len(phrases) != len(set(phrases)):
+        flags.append("عبارة افتتاح مكررة حرفيًا")
+    lines = script.get("caption_lines") or []
+    if any(any(g in _clean(x) for g in _GENERIC_TASTE)
+           for x in lines if _is_str(x)):
+        flags.append("كابشن عام قالب")
+    return {"ok": not flags, "flags": flags}
+
+
 def fierce_critic_gate(script):
-    """بوابة الناقد الشرس: 8 أسئلة فشل مغلق قبل التجميد.
+    """بوابة الناقد الشرس: 9 أسئلة فشل مغلق قبل التجميد.
 
     يقرأ حقولًا معلنة اختيارية: opponent, opponent_threat, price,
     phrases (قائمة عبارات الافتتاح)، save_reason, caption_lines
     أو caption_text, comment_question, moral_family, families_today,
     families_72h, mute_test_ok. يرجع {ok, declared, items[8]}؛
-    ok=None إن لم يُعلن شيء، وFalse عند أي «لا» معلنة.
+    ok=None إن لم يُعلن شيء، وFalse عند أي «لا» معلنة. السؤال
+    التاسع مراجعة ذوق (taste_review) ضد القالب العام.
     """
     title = _clean(script.get("title"))
     hook = _clean(script.get("hook"))
@@ -1449,11 +1479,16 @@ def fierce_critic_gate(script):
     _item("لا تكرار عائلة اليوم/72 ساعة",
           (not clash) if fam else None,
           "العائلة: %s" % (fam or "—"))
+    taste = taste_review(script)
+    _item("مراجعة ذوق ضد القالب",
+          taste["ok"] if declared else None,
+          "؛ ".join(taste["flags"]) or "لا قالب عام مكشوف")
     if not declared:
         ok = None
     else:
         ok = all(i["ok"] is not False for i in items)
-    return {"ok": ok, "declared": declared, "items": items}
+    return {"ok": ok, "declared": declared, "items": items,
+            "taste": taste}
 
 
 def showability_gate(scenes):

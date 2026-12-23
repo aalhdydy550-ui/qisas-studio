@@ -637,3 +637,84 @@ def manifest_json(plan):
     """بيان حتمي بلا أسرار، allow_nan=False دائمًا."""
     return json.dumps(plan, ensure_ascii=False, sort_keys=True,
                       allow_nan=False)
+
+
+# --- مهارات Higgsfield الست: الجديد فقط (23 ديسمبر 2026) ---
+# أنماط من الصفر بلا نسخ نصوص مهاراتهم ولا تثبيت ولا اشتراك؛
+# بند قائمة الفحص 42 قائم، وهذه حراس قياس داخل الموجود.
+
+def take_check(problems):
+    """فحص لقطة: مشكلة واحدة وإصلاح تعليمات واحد فقط.
+
+    problems: [{problem, fix}]؛ أكثر من واحدة = لا إعادة توليد
+    عشوائية، اختر الأعلى أثرًا أولًا وقِس بعدد الإعادات.
+    """
+    items = [p for p in problems or [] if isinstance(p, dict)
+             and p.get("problem") and p.get("fix")]
+    if len(items) != 1:
+        return {"ok": False, "regenerate": False,
+                "detail": "سمِّ مشكلة واحدة وإصلاحًا واحدًا؛ "
+                          "المسمى الآن %d" % len(items)}
+    return {"ok": True, "regenerate": True,
+            "problem": items[0]["problem"],
+            "single_fix": items[0]["fix"],
+            "measure": "عدد إعادات التوليد لهذه اللقطة"}
+
+
+def continuity_block(identity, clothing, place):
+    """كتلة استمرارية حرفية تُلصق كما هي في كل برومبت Flow."""
+    return ("CONTINUITY (verbatim): identity=%s; clothing=%s; "
+            "place=%s" % (identity, clothing, place))
+
+
+def check_continuity(prompts, block):
+    """فحص حرفي: الكتلة موجودة بنصها في كل برومبت مشهد."""
+    missing = [i for i, p in enumerate(prompts or [])
+               if block not in str(p)]
+    return {"ok": bool(prompts) and not missing,
+            "missing_indexes": missing}
+
+
+def beat_cap(duration_s, beats):
+    """سقف نبضات: نبضة لكل 2.5ث كحد أقصى حتى لا يذوب المشهد."""
+    cap = max(1, int(float(duration_s) // 2.5))
+    return {"ok": int(beats) <= cap, "cap": cap,
+            "beats": int(beats), "duration_s": float(duration_s)}
+
+
+_PHYSICS_MARKERS = {
+    "weight": ("weight", "وزن", "ثقل"),
+    "friction": ("friction", "احتكاك"),
+    "light_direction": ("light from", "ضوء من", "اتجاه الضوء"),
+    "foreground": ("foreground", "مقدمة"),
+    "background": ("background", "خلفية"),
+}
+
+
+def prompt_physics(prompt):
+    """فيزياء صريحة وتكوين محدد في برومبت المشهد — قياس لا ذوق."""
+    text = str(prompt or "").lower()
+    missing = [name for name, markers in _PHYSICS_MARKERS.items()
+               if not any(m in text for m in markers)]
+    return {"ok": not missing, "missing": missing}
+
+
+def previz_plan(beats):
+    """Previz رخيص قبل حرق كليب Flow: ثابت/داعم لكل نبضة، صفر كريدت."""
+    scenes = [{"beat": str(b), "kind": "still_or_support",
+               "credit_cost": 0} for b in beats or []]
+    return {"ok": bool(scenes), "scenes": scenes,
+            "approve_rhythm_before_flow_clip": True,
+            "credit_cost": 0}
+
+
+def character_reference_sheet(name, traits):
+    """ورقة مرجع شخصية متعددة الزوايا للمانجا والقصص."""
+    angles = ["front", "three_quarter", "profile", "back",
+              "expression_sheet"]
+    return {"name": str(name), "traits": list(traits or []),
+            "angles": angles,
+            "continuity_block": continuity_block(
+                name, "; ".join(str(t) for t in traits or []),
+                "same place unless scene changes"),
+            "ai_art_disclosed": True}

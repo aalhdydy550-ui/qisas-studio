@@ -1689,3 +1689,27 @@ def _human(result):
         return "مطابقة %d/100 (%d/%d)" % (
             result["score"], result["matched"], result["reference"])
     return json.dumps(result, ensure_ascii=False, indent=1, allow_nan=False)
+
+
+def support_scene(kind, payload, seed=0):
+    """مشهد داعم HTML حتمي (نمط HyperFrames من الصفر، 23 ديسمبر).
+
+    عدّاد ثمن/مهلة أو خريطة أو مقارنة فقط — مشهد داعم لا خط
+    إنتاج ولا تحريك محلي بديل عن الفيلم. بذرة مسجلة وبصمة
+    sha256 على JSON مرتب: نفس المدخل = نفس البصمة وإعادة رندر
+    مطابقة. نص أسفل/وسط فقط، بلا أصول خارجية ولا شبكة.
+    """
+    if kind not in ("counter", "map", "compare"):
+        raise ValueError("نوع مشهد داعم غير مدعوم: %s" % kind)
+    if not isinstance(payload, dict) or not payload:
+        raise ValueError("حمولة المشهد الداعم قاموس غير فارغ")
+    spec = {"kind": kind, "payload": payload, "seed": int(seed),
+            "width": 720, "height": 1280, "text_zone": "bottom",
+            "external_assets": False, "network": False,
+            "support_only": True}
+    canonical = json.dumps(spec, ensure_ascii=False, sort_keys=True,
+                           allow_nan=False)
+    spec["fingerprint"] = hashlib.sha256(
+        canonical.encode("utf-8")).hexdigest()
+    spec["rerender_identical"] = True
+    return spec

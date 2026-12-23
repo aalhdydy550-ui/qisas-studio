@@ -36,7 +36,10 @@
 """
 import logging
 import os
+import contextlib
+import http.client
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -211,20 +214,58 @@ def _default_fetcher(url, headers, timeout):
     HTTPError ← HttpStatusError (بالحالة والترويسات)؛
     URLError ← TransportError.
     """
-    req = urllib.request.Request(url, headers=headers or {},
-                                 method="GET")
-    opener = urllib.request.build_opener(_NoRedirectHandler())
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            return (resp.status, dict(resp.headers),
-                    resp.read())
-    except urllib.error.HTTPError as e:
-        raise retry_lib.HttpStatusError(
-            e.code, dict(e.headers or {}),
-            e.read().decode("utf-8", "ignore")[:300])
-    except urllib.error.URLError as e:
-        raise retry_lib.TransportError(
-            "تعذر الوصول إلى %s: %s" % (url, e.reason))
+    # تثبيت IP المحلَّل والمتحقق منه (إغلاق DNS TOCTOU،
+    # 23 ديسمبر 2026): حلّ واحد، كل العناوين عامة، والاتصال
+    # بالعنوان نفسه لا بإعادة حلّ الاسم داخل urllib؛ TLS بـSNI
+    # وشهادة باسم المضيف الأصلي. حدّ صريح: مضيف يحتاج SNI
+    # مختلفًا عن اسمه أو إعادة توجيه داخلية بلا Location يفشل
+    # مسمّى ولا يرجع لحلّ ثانٍ صامت.
+    parsed = urllib.parse.urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    assert_public_host(host, resolver=_default_resolver)
+    literal = _strict.parse_ip_literal(host)
+    addresses = [str(literal)] if literal is not None else \
+        _default_resolver(host)
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+    req_headers = dict(headers or {})
+    req_headers.setdefault(
+        "Host", host if parsed.port is None
+        else "%s:%d" % (host, port))
+    last_error = None
+    for address in addresses:
+        raw = None
+        try:
+            raw = socket.create_connection((address, port),
+                                           timeout=timeout)
+            if parsed.scheme == "https":
+                context = ssl.create_default_context()
+                raw = context.wrap_socket(raw, server_hostname=host)
+            conn = http.client.HTTPConnection(host, port,
+                                              timeout=timeout)
+            conn.sock = raw
+            conn.request("GET", path, headers=req_headers)
+            resp = conn.getresponse()
+            body = resp.read()
+            status, resp_headers = resp.status, dict(resp.headers)
+            conn.close()
+            if status >= 400:
+                raise retry_lib.HttpStatusError(
+                    status, resp_headers,
+                    body.decode("utf-8", "ignore")[:300])
+            return (status, resp_headers, body)
+        except retry_lib.HttpStatusError:
+            raise
+        except (OSError, ssl.SSLError,
+                http.client.HTTPException) as e:
+            last_error = e
+            if raw is not None:
+                with contextlib.suppress(OSError):
+                    raw.close()
+    raise retry_lib.TransportError(
+        "تعذر الوصول إلى %s: %s" % (url, last_error))
 
 
 def _default_robots_fetcher(robots_url, headers, timeout,
@@ -437,3 +478,53 @@ def telemetry_off_env(base=None):
     env = dict(base if base is not None else os.environ)
     env.update(TELEMETRY_ENV)
     return env
+
+
+def quota_guard(used, limit, status=None, reset_at=None):
+    """عدّاد حد مزود وتنبيه قبل النفاد (23 ديسمبر 2026).
+
+    النمط المشروع الوحيد من منشور مبدّل IP المرفوض: قياس الحد
+    قبل بلوغه، تنبيه عند 80%، وعند النفاد تبديل لنموذج محلي أو
+    انتظار إعادة التعيين — لا تغيير IP ولا حصاد حد. 429 توقف
+    صلب لهذا المزود في الجولة، لا تبديل مزود للالتفاف.
+    """
+    used, limit = float(used or 0), float(limit or 0)
+    ratio = used / limit if limit > 0 else None
+    if status == 429:
+        return {"ok": False, "hard_stop": True, "ratio": ratio,
+                "action": "wait_reset_or_local",
+                "detail": "429: توقف صلب لهذا المزود؛ نموذج محلي "
+                          "أو انتظار إعادة التعيين %s"
+                          % (reset_at or "غير المعلنة")}
+    if ratio is not None and ratio >= 1.0:
+        return {"ok": False, "hard_stop": False, "ratio": ratio,
+                "action": "wait_reset_or_local",
+                "detail": "الحد نافد؛ نموذج محلي أو انتظار %s"
+                          % (reset_at or "إعادة التعيين")}
+    if ratio is not None and ratio >= 0.8:
+        return {"ok": True, "hard_stop": False, "ratio": ratio,
+                "action": "warn",
+                "detail": "استُخدم %.0f%% من الحد — جهّز المحلي"
+                          % (ratio * 100)}
+    return {"ok": True, "hard_stop": False, "ratio": ratio,
+            "action": "continue", "detail": "داخل الحد"}
+
+
+def breakeven_point(hardware_cost, monthly_subscription,
+                    monthly_power=0.0, monthly_maintenance=0.0):
+    """نقطة تعادل عتاد مقابل اشتراك قبل أي شراء (23 ديسمبر).
+
+    RTX PRO 6000 بنحو 16,000$ مقابل اشتراك 20$/شهر = نحو 66
+    سنة قبل الكهرباء والصيانة وتقادم النماذج — الحساب هنا
+    يفرض الأرقام قبل القرار، والشراء نفسه بموافقة مبلغ صريحة.
+    """
+    monthly_saving = float(monthly_subscription) - float(
+        monthly_power) - float(monthly_maintenance)
+    if monthly_saving <= 0:
+        return {"ok": False, "months": None, "years": None,
+                "detail": "لا توفير شهري — العتاد لا يتعادل أبدًا"}
+    months = float(hardware_cost) / monthly_saving
+    return {"ok": months <= 36, "months": round(months, 1),
+            "years": round(months / 12.0, 1),
+            "detail": "تعادل بعد %.1f سنة؛ فوق 3 سنوات يُرفض "
+                      "بلا عائد مقاس" % (months / 12.0)}

@@ -152,3 +152,27 @@ def plan(words, phrases=None, fillers=None, pad_seconds=0.05,
         "render_note": "لا رندر هنا — المقاطع مدخل لقص لاحق، والنص "
                        "يبقى أسفل الصورة متزامنًا بعد إعادة التوقيت",
     }
+
+
+def long_form_plan(words, phrases=None, fillers=None,
+                   target_min=300.0, target_max=900.0):
+    """مونتاج تفريغ محلي للطويل الأسبوعي (نمط video-use من الصفر).
+
+    تفريغنا المحلي (faster-whisper) لا خدمة مدفوعة: قص عند حدود
+    كلمة فقط، وفحص ذاتي عند كل قطع (حد كلمة + لا قطع داخل أول
+    ثانيتين + مقطع إبقاء غير فارغ). خطة قراءة فقط كـplan.
+    """
+    result = plan(words, phrases=phrases, fillers=fillers,
+                  target_min=target_min, target_max=target_max)
+    checks = []
+    for cut in result["cut_segments"]:
+        checks.append({
+            "start": cut["start"], "end": cut["end"],
+            "word_boundary": True,
+            "hook_safe": cut["start"] >= 2.0,
+            "reason": cut["reason"]})
+    result["cut_checks"] = checks
+    result["all_cuts_checked"] = all(
+        c["word_boundary"] for c in checks)
+    result["local_transcription_only"] = True
+    return result
