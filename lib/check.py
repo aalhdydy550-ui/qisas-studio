@@ -1520,3 +1520,65 @@ def timing_principles(cut_times, duration, phrase_ends=None):
             "anticipations_s": anticipations,
             "longest_hold_s": rhythm["longest_hold_s"],
             "cuts_per_minute": rhythm["cuts_per_minute"]}
+
+
+def two_number_diagnosis(ctr_percent, retention_30s_percent):
+    """تشخيص الرقمين قبل كل رفع (23 ديسمبر 2026).
+
+    نسبة نقر الصورة (نصف القنوات 2–10% رسميًا) ومن يبقى بعد
+    30 ثانية؛ الأضعف نسبةً لهدفه هو إصلاح الفيديو التالي
+    الوحيد المعلن. غياب رقم = غير مقاس لا تخمين.
+    """
+    if ctr_percent is None or retention_30s_percent is None:
+        return {"ok": None, "weakest": None,
+                "detail": "رقم غائب — غير مقاس، لا إصلاح مخترع"}
+    ctr_score = float(ctr_percent) / 10.0
+    ret_score = float(retention_30s_percent) / 70.0
+    weakest = "thumbnail_ctr" if ctr_score <= ret_score \
+        else "retention_30s"
+    return {"ok": ctr_score >= 0.2 and ret_score >= 0.5,
+            "weakest": weakest,
+            "next_fix": "صورة/عنوان" if weakest == "thumbnail_ctr"
+            else "هوك أول 30 ثانية",
+            "ctr_percent": float(ctr_percent),
+            "retention_30s_percent": float(retention_30s_percent)}
+
+
+def survivorship_guard(competitor):
+    """قاعدة انحياز البقاء في مقارنة المنافسين (23 ديسمبر).
+
+    لا مقارنة بقناة منفجرة بلا خبرة صاحبها السابقة وموضوعه
+    المطلوب وتوقيته؛ المقارنة بمضاعف قناته ووسيط عنقودنا.
+    """
+    known = [k for k in ("prior_experience", "topic_demand",
+                         "timing") if competitor.get(k)]
+    return {"ok": len(known) == 3, "known": known,
+            "detail": "مقارنة صالحة" if len(known) == 3 else
+            "انحياز بقاء: سياق المنافس ناقص (%s) — لا نسخ ولا حكم"
+            % ", ".join(set(("prior_experience", "topic_demand",
+                             "timing")) - set(known))}
+
+
+def automation_gate(manual_successes, measured=False):
+    """الأتمتة تضاعف الغلط: لا أتمتة قبل يدوي ناجح مقاس."""
+    ok = int(manual_successes or 0) >= 1 and measured is True
+    return {"ok": ok,
+            "detail": "أتمت" if ok else
+            "فيديو يدوي واحد ناجح وقياسه أولًا"}
+
+
+def video_folder_manifest(date, topic):
+    """مجلد أربعة ملفات لكل فيديو: سكريبت/صوت/توقيت/نهائي."""
+    slug = "%s-%s" % (date, str(topic).strip().replace(" ", "-"))
+    return {"folder": slug,
+            "files": ["script.md", "voice.wav", "timing.json",
+                      "final.mp4"],
+            "no_final_final": True}
+
+
+def weekly_three_numbers(completion, leave_3s, top_video_why):
+    """ثلاثة أرقام أسبوعية فقط بدل متابعة يومية مشتتة."""
+    values = {"completion": completion, "leave_3s": leave_3s,
+              "top_video_why": top_video_why}
+    return {"ok": all(v is not None for v in values.values()),
+            "numbers": values}

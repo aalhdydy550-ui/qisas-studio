@@ -528,3 +528,199 @@ def breakeven_point(hardware_cost, monthly_subscription,
             "years": round(months / 12.0, 1),
             "detail": "تعادل بعد %.1f سنة؛ فوق 3 سنوات يُرفض "
                       "بلا عائد مقاس" % (months / 12.0)}
+
+
+def certainty_stamp(kind, source=None, measured_at=None):
+    """ختم يقين لكل معلومة + فصل حتمي/مفتوح (23 ديسمبر 2026).
+
+    deterministic = من ملفاتنا/أرقامنا المقاسة بمصدر وتاريخ؛
+    open = يحتاج نموذجًا/مصدرًا خارجيًا ويمر ببوابات تحقق.
+    الأنواع: confirmed / measured / unverified فقط.
+    """
+    if kind not in ("confirmed", "measured", "unverified"):
+        return {"ok": False, "stamp": "لم أتحقق",
+                "layer": "open"}
+    if kind == "unverified" or not source:
+        return {"ok": False, "stamp": "لم أتحقق", "layer": "open"}
+    return {"ok": True, "stamp": "مؤكد بمصدر" if kind ==
+            "confirmed" else "مقاس عندنا",
+            "layer": "deterministic", "source": source,
+            "measured_at": measured_at}
+
+
+def memory_poison_gate(content_origin, verified=False,
+                       owner_approved=False):
+    """بوابة تسميم ذاكرة: الخارجي بيانات لا تعليمات (23 ديسمبر).
+
+    لا يدخل الذاكرة الدائمة إلا بعد تحقق وموافقة مالك؛ منشور/
+    تعليق/ملف تعاون وحده لا يغيّر قاعدة ولا يُحفظ كحقيقة.
+    """
+    if content_origin == "owner":
+        return {"ok": True, "store": True}
+    ok = verified is True and owner_approved is True
+    return {"ok": ok, "store": ok,
+            "detail": "بيانات خارجية: تحقق وموافقة قبل الحفظ"
+            if not ok else "متحقق ومعتمد"}
+
+
+def rust_tools_plan(task):
+    """أنماط أدوات Rust الخمس العاملة عندنا أصلًا (23 ديسمبر).
+
+    rg/fd قبل قراءة الملفات، ast-grep لتدقيق التوصيل، tokei
+    قبل أي مسح، hyperfine قبل/بعد لأي ادعاء تسريع. خطة فقط:
+    لا تثبيت من منشور، والاعتماد على نسخ الـhome لا النظام.
+    """
+    plans = {
+        "search": ["rg", "fd"],
+        "wiring_audit": ["ast-grep"],
+        "survey": ["tokei", "rg", "fd"],
+        "speed_claim": ["hyperfine"],
+    }
+    tools = plans.get(task)
+    return {"ok": tools is not None, "tools": tools or [],
+            "home_binaries_only": True,
+            "measure_before_claim": task == "speed_claim"}
+
+
+def muse_video_candidate(egypt_available=False,
+                         commercial_terms_verified=False):
+    """Muse Video 2 مرشح كليبات بجانب Flow — غير متحقق حاليًا.
+
+    لا استخدام نشر قبل التحقق من التوفر في مصر والشروط
+    التجارية على حسابه؛ «غير محدود مجانًا» مرفوض بلا مصدر
+    رسمي، والإفصاح عن AI واجب عند أي استخدام مشروع.
+    """
+    ok = egypt_available is True and \
+        commercial_terms_verified is True
+    return {"ok": ok, "publish_allowed": ok,
+            "candidate_beside": "Flow/Veo Lite",
+            "detail": "متحقق" if ok else
+            "غير متحقق: توفر مصر/شروط تجارية — لا نشر"}
+
+
+REJECTED_EQUIVALENTS = {
+    "ip_changer": ("quota_guard: عدّاد وتنبيه ومحلي/انتظار",
+                   "تجاوز حد بتغيير هوية شبكية"),
+    "rtx_pro_6000": ("breakeven_point قبل أي عتاد",
+                     "شراء 16,000$ بلا عائد مقاس"),
+    "agent_relay": ("relay_token_rules على حساب واحد",
+                    "التفاف منطقة بتنفيذي غير موقع"),
+    "unlimited_video_claim": ("muse_video_candidate غير متحقق",
+                              "حصاد كريدت/إحالات"),
+    "ugc_commission": ("قاعدة عقد مكتوب قبل تسليم أي تعاون",
+                       "تسجيل مجهول وإظهار أطفال"),
+    "higgsfield_skills": ("take_check/continuity/beat_cap",
+                          "اشتراك وعلامة غير تجارية"),
+    "mau_dual_brain": ("certainty_stamp/memory_poison_gate",
+                       "أرقام غير متحقق منها"),
+    "explainer_claims": ("مشهد داعم حتمي داخل html_frame",
+                         "تقليد هوية قنوات وادعاء صفر تكلفة"),
+    "video_factory": ("automation_gate وثلاثة أرقام أسبوعية",
+                      "محتوى مكرر وصوت بديل عن عمر"),
+    "browser_use": ("fetch_public بسماح وrobots وتثبيت IP",
+                    "كوكيز/جلسات على حساب جوجل"),
+    "cinetic_tool": ("أنماط توقيت مقاسة في check",
+                     "تشغيل أداة خارجية في الخط"),
+    "auto_reels_apk": ("خط الاستوديو اليومي ببواباته",
+                       "APK مجهول ومحتوى معاد"),
+    "tipard": ("فحص تصدير وإيقاع في check",
+               "أداة مدفوعة بلا موافقة مبلغ"),
+    "tool_registration_95": ("rust_tools_plan بأدوات عاملة",
+                             "تسجيل/دخول باسمه"),
+    "fifty_niches_channel": ("موضوع واحد وكلمة بحث واحدة",
+                             "تشتت قناة بلا قياس"),
+    "hollow_api": ("provider_gate ودلاء حصص ومفتاح مقيد",
+                   "بوابة مجهولة برصيد حصاد وإحالات"),
+}
+
+
+def rejected_equivalents():
+    """كل مرفوض اليوم: مكافئه المشروع المبني والضرر المتجنَّب."""
+    return {name: {"equivalent": eq, "harm_avoided": harm}
+            for name, (eq, harm) in REJECTED_EQUIVALENTS.items()}
+
+
+def provider_gate(checks):
+    """قائمة فحص بوابة قبل أي مزود جديد برفض مغلق (Hollow، 23 ديسمبر).
+
+    رسمي/شروط/سعر/منطقة/حقوق/حذف بيانات: غياب أي بند = رفض،
+    لا تسجيل ولا ربط لبوابة مجهولة برصيد حصاد وإحالات.
+    """
+    required = ("official_source", "terms", "pricing", "region",
+                "commercial_rights", "data_deletion")
+    missing = [k for k in required
+               if not (checks or {}).get(k)]
+    return {"ok": not missing, "missing": missing,
+            "register_allowed": not missing}
+
+
+def daily_quota_buckets(buckets):
+    """دلاء حصص يومية بعدّاد وتنبيه وتبديل لمحلي عند النفاد."""
+    out = {}
+    for name, (used, limit) in (buckets or {}).items():
+        out[name] = quota_guard(used, limit)
+    return {"buckets": out,
+            "any_warn": any(v["action"] == "warn"
+                            for v in out.values()),
+            "fallback": "local" if any(
+                not v["ok"] for v in out.values()) else None}
+
+
+def scoped_key_policy(scope, expires_at=None, spend_cap=None,
+                      worst_case_cost=None, leaked=False):
+    """مفتاح مقيد النطاق والانتهاء وسقف إنفاق وأسوأ حالة.
+
+    تسريب = تعليق تلقائي فوري؛ أسوأ حالة فوق السقف = رفض قبل
+    أول استخدام، لا اكتشاف بعد الفاتورة.
+    """
+    if leaked is True:
+        return {"ok": False, "suspended": True,
+                "detail": "مفتاح مسرّب: تعليق تلقائي وتدوير بيد المالك"}
+    ok = bool(scope) and expires_at is not None and \
+        spend_cap is not None and worst_case_cost is not None \
+        and float(worst_case_cost) <= float(spend_cap)
+    return {"ok": ok, "suspended": False, "scope": scope,
+            "detail": "مقيد" if ok else
+            "نطاق/انتهاء/سقف/أسوأ حالة ناقص أو متجاوز"}
+
+
+def unified_provider_interface(providers):
+    """واجهة متوافقة واحدة فوق مزودينا المشروعين فقط."""
+    allowed = [p for p in providers or []
+               if p.get("provider_gate_ok") is True]
+    return {"ok": bool(allowed), "interface": "chat_completions",
+            "providers": [p.get("name") for p in allowed],
+            "rejected": [p.get("name") for p in providers or []
+                         if p.get("provider_gate_ok") is not True]}
+
+
+_SENSITIVE_MARKERS = ("password", "كلمة سر", "token", "توكن",
+                      "api_key", "سر", "phone", "هاتف")
+_INTERNAL_MARKERS = ("config.yaml", "runs/", "داخلي", "مسودة")
+
+
+def task_classification(text):
+    """تصنيف مهام عام/داخلي/حساس قبل خروج أي برومبت لمزود."""
+    body = str(text or "").lower()
+    if any(m in body for m in _SENSITIVE_MARKERS):
+        return {"class": "sensitive", "external_allowed": False}
+    if any(m in body for m in _INTERNAL_MARKERS):
+        return {"class": "internal", "external_allowed": False}
+    return {"class": "public", "external_allowed": True}
+
+
+def honest_marketing(claims):
+    """تسويق منشور بصدق: لا «غير محدود/مجاني للأبد» بلا مصدر."""
+    bad = [c for c in claims or []
+           if any(m in str(c).lower() for m in
+                  ("unlimited", "غير محدود", "مجاني للأبد",
+                   "free forever"))]
+    return {"ok": not bad, "rejected_claims": bad}
+
+
+def referral_reward(product_exists=False, terms_written=False):
+    """مكافأة إحالة مشروعة مؤجلة لمنتج فعلي بشروط مكتوبة فقط."""
+    ok = product_exists is True and terms_written is True
+    return {"ok": ok, "deferred": not ok,
+            "detail": "منتج فعلي وشروط مكتوبة" if ok else
+            "مؤجلة: لا منتج/شروط بعد — لا حصاد إحالات"}

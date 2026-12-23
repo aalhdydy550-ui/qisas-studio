@@ -502,3 +502,23 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+RELAY_TOKEN_RULES = (
+    "token_shown_once_stored_hashed",
+    "single_owner_adds_revokes_rotates",
+    "revocation_does_not_delete_delivered_copy",
+    "sync_is_not_backup",
+)
+
+
+def relay_token_rules():
+    """قواعد توكن الترحيل الصياغية (23 ديسمبر 2026).
+
+    من رفض AgentRelay كاملًا (التفاف منطقة بتنفيذي غير موقع):
+    توكن يُعرض مرة ويُخزن مهشمًا، مالك واحد للإضافة والإلغاء
+    والتدوير، الإلغاء لا يمسح نسخة سُلّمت قبله، والمزامنة
+    ليست نسخة احتياطية. قواعد داخل الموجود بلا أمر جديد.
+    """
+    return {"ok": True, "rules": list(RELAY_TOKEN_RULES),
+            "region_bypass": False, "unsigned_binary": False}

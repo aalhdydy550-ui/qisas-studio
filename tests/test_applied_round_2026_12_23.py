@@ -11,7 +11,8 @@ import unittest
 from lib import audio_qc, caption_templates, check, clip_evaluator
 from lib import fetch_public, higgsfield_patterns
 from lib import html_frame, pre_push_gate
-from lib import script_check, sfx_kit, transcript_edit
+from lib import relay_kit, script_check, sfx_kit
+from lib import transcript_edit
 
 GOOD = {
     "title": "القاضي رفض الهدية قدام الناس",
@@ -158,6 +159,51 @@ class ClipSfxFetchCheckTest(unittest.TestCase):
         hard = fetch_public.quota_guard(100, 100, status=429)
         self.assertTrue(hard["hard_stop"])
         self.assertEqual(hard["action"], "wait_reset_or_local")
+        diag = check.two_number_diagnosis(1.0, 65.0)
+        self.assertEqual(diag["weakest"], "thumbnail_ctr")
+        self.assertIsNone(check.two_number_diagnosis(None, 50)["ok"])
+        self.assertFalse(check.survivorship_guard({})["ok"])
+        self.assertEqual(fetch_public.certainty_stamp(
+            "measured", source="قياسنا")["layer"], "deterministic")
+        self.assertFalse(fetch_public.certainty_stamp(
+            "confirmed")["ok"])
+        self.assertFalse(fetch_public.memory_poison_gate(
+            "facebook_post")["store"])
+        self.assertTrue(fetch_public.memory_poison_gate(
+            "facebook_post", verified=True,
+            owner_approved=True)["store"])
+        self.assertEqual(fetch_public.rust_tools_plan(
+            "speed_claim")["tools"], ["hyperfine"])
+        self.assertFalse(fetch_public.muse_video_candidate(
+            )["publish_allowed"])
+        rules = relay_kit.relay_token_rules()
+        self.assertIn("sync_is_not_backup", rules["rules"])
+        self.assertFalse(rules["region_bypass"])
+        self.assertFalse(check.automation_gate(0)["ok"])
+        self.assertTrue(check.automation_gate(1, measured=True)["ok"])
+        self.assertEqual(len(check.video_folder_manifest(
+            "2026-12-23", "قصة")["files"]), 4)
+        self.assertTrue(check.weekly_three_numbers(
+            0.5, 0.2, "هوك")["ok"])
+        equiv = fetch_public.rejected_equivalents()
+        self.assertGreaterEqual(len(equiv), 15)
+        self.assertIn("quota_guard",
+                      equiv["ip_changer"]["equivalent"])
+        self.assertFalse(fetch_public.provider_gate(
+            {})["register_allowed"])
+        self.assertTrue(fetch_public.daily_quota_buckets(
+            {"flow": (85, 100)})["any_warn"])
+        self.assertTrue(fetch_public.scoped_key_policy(
+            "read", expires_at="2027-01-01", spend_cap=0,
+            worst_case_cost=0, leaked=True)["suspended"])
+        self.assertEqual(fetch_public.unified_provider_interface(
+            [{"name": "local", "provider_gate_ok": True},
+             {"name": "hollow"}])["rejected"], ["hollow"])
+        self.assertFalse(fetch_public.task_classification(
+            "my token")["external_allowed"])
+        self.assertFalse(fetch_public.honest_marketing(
+            ["unlimited free"])["ok"])
+        self.assertTrue(fetch_public.referral_reward()["deferred"])
         be = fetch_public.breakeven_point(16000, 20)
         self.assertFalse(be["ok"])
         self.assertGreater(be["years"], 60)
