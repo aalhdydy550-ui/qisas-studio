@@ -347,5 +347,39 @@ class TestRecordingBottleneckFix20261221(unittest.TestCase):
                 45)
 
 
+class StockAlertGuardTest(unittest.TestCase):
+    """حاجز دائم (2026-12-23): مخزون فارغ يُنذَر قبل
+    المواعيد لا عند كل موعد — فاتت مواعيد 22 ديسمبر
+    الثلاثة لمخزون 0/6 بلا إنذار مبكر في خطة اليوم."""
+
+    def test_stock_alert_levels_and_next_step(self):
+        cases = [
+            (0, "critical"), (1, "warn"),
+            (3, "notice"), (6, "ok"),
+        ]
+        for ready, level in cases:
+            alert = omar_voice.stock_alert(
+                {"ready_count": ready,
+                 "missing": ["hatem-omar", "qatil-omar"]})
+            self.assertEqual(alert["level"], level, ready)
+        empty = omar_voice.stock_alert(
+            {"ready_count": 0, "missing": ["hatem-omar"]})
+        self.assertEqual(empty["next_missing"], "hatem-omar")
+        self.assertIn("hatem-omar", empty["detail_ar"])
+        self.assertEqual(empty["days_cover"], 0.0)
+
+    def test_latest_batch_status_discovers_newest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(
+                omar_voice.latest_batch_status(pack_dir=tmp))
+            batch = os.path.join(tmp, "recording-batch-2026-12-22")
+            omar_voice.make_recording_batch(
+                [{"slug": "s1", "title": "قصة", "slot": "09:00",
+                  "text": "نص القصة الكامل هنا."}], batch)
+            found = omar_voice.latest_batch_status(pack_dir=tmp)
+            self.assertEqual(found["alert"]["level"], "critical")
+            self.assertEqual(found["alert"]["next_missing"], "s1")
+
+
 if __name__ == "__main__":
     unittest.main()

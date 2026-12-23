@@ -1543,6 +1543,35 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s" % result["steps"]
           ["self_improvement"]["detail_ar"])
+    # إنذار مخزون تسجيل عمر (2026-12-23): في 22 ديسمبر
+    # فاتت مواعيد القصص الثلاثة لمخزون فارغ (0/6) واكتشف
+    # كل موعد الفراغ عند وقته؛ الإنذار في خطة اليوم قبل
+    # أول موعد ويسمّي أصغر خطوة تالية، وفشله لا يعطّل
+    # النشر ولا يغيّر قاعدة عمر الأصلي فقط.
+    try:
+        from lib import omar_voice as _ov
+        _stock = _ov.latest_batch_status()
+        if _stock is None:
+            result["steps"]["omar_stock"] = {
+                "paid": False, "network": False,
+                "level": "unknown",
+                "detail_ar": "لا حزمة تسجيل عمر بعد — "
+                             "المخزون غير مقاس"}
+        else:
+            result["steps"]["omar_stock"] = {
+                "paid": False, "network": False,
+                "level": _stock["alert"]["level"],
+                "ready_count": _stock["alert"]["ready_count"],
+                "days_cover": _stock["alert"]["days_cover"],
+                "next_missing": _stock["alert"]["next_missing"],
+                "detail_ar": _stock["detail_ar"]}
+    except Exception as e:
+        result["steps"]["omar_stock"] = {
+            "paid": False, "network": False,
+            "level": "unknown",
+            "detail_ar": "تعذّر فحص مخزون تسجيل عمر (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]["omar_stock"]["detail_ar"])
     # جسر مشاريع صناعة الفيديو (2026-12-20): سجل شامل
     # بكل فئات المشاريع، كل مشروع بمسار مشروع ومستهلك
     # فعلي، واختيار أساسي/احتياطي لكل احتياج يومي —

@@ -136,6 +136,8 @@ STEPS_EXCEPTIONS = {
     "scene_motion": _PLAN_ONLY,
     "scene_plan": "خطة مشاهد وإنفاق؛ مذكورة في اختبار خارج "
                   "test_daily* فقط، و" + _RECORD_ONLY,
+    "omar_stock": "إنذار مخزون تسجيل عمر قبل المواعيد؛ "
+                  + _PLAN_ONLY,
     "self_improvement": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
@@ -344,6 +346,11 @@ STEP_SHAPES = {
             "approved": "bool", "spent_units": "number",
             "new_balance": ("number", "none"),
             "reused": "bool"}),
+    "omar_stock": _dict_shape(
+        {"paid": "bool", "network": "bool",
+         "level": "str", **_PLAN_REQ}, {
+            "ready_count": "int", "days_cover": "number",
+            "next_missing": ("str", "none")}),
     "self_improvement": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "checked": "str",

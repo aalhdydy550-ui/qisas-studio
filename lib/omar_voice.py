@@ -512,3 +512,78 @@ def batch_status(batch_dir, pack_dir=PACK_DIR, videos_per_day=3):
             "ready_count": len(ready),
             "missing_count": len(missing),
             "days_cover": round(len(ready) / per_day, 1)}
+
+# --- إنذار مخزون مبكر (2026-12-23، حلقة التحسين الذاتي):
+# في 22 ديسمبر فاتت مواعيد القصص الثلاثة (09:00 و15:00
+# و20:30) لأن مخزون تسجيل عمر كان فارغًا (0/6)، واكتشف
+# كل موعد الفراغ عند وقته. batch_status كان موجودًا لكنه
+# لم يصل لخطة اليوم؛ الإنذار يظهر قبل أول موعد ويسمّي
+# أصغر خطوة تالية (أول سكربت مفقود) بدل تقرير كل موعد ---
+
+def stock_alert(status, videos_per_day=3):
+    """حكم مخزون التسجيل من batch_status: مستوى + خطوة تالية.
+
+    critical: لا فيديو جاهزًا صوتيًا اليوم. warn: جاهز أقل
+    من يوم نشر. notice: يوم واحد فقط، اطلب الجلسة التالية
+    الآن. ok: يومان فأكثر. أول سكربت مفقود هو أصغر خطوة
+    تالية تُسمّى بالاسم، لا طلب الجلسة كلها."""
+    raw = status if isinstance(status, dict) else {}
+    ready = raw.get("ready_count")
+    ready = ready if type(ready) is int and ready >= 0 else 0
+    missing = [str(s) for s in (raw.get("missing") or []) if s]
+    per_day = (videos_per_day
+               if type(videos_per_day) in (int, float)
+               and videos_per_day > 0 else 3)
+    days = round(ready / per_day, 1)
+    if ready == 0:
+        level = "critical"
+    elif days < 1:
+        level = "warn"
+    elif days < 2:
+        level = "notice"
+    else:
+        level = "ok"
+    nxt = missing[0] if missing else None
+    if level == "critical":
+        detail = ("مخزون تسجيل عمر فارغ (0 جاهز) — مواعيد "
+                  "القصص اليوم بلا فيديو حتى يصل تسجيل"
+                  + ("؛ أصغر خطوة: سجّل «%s» وحده الآن" % nxt
+                     if nxt else ""))
+    elif level == "warn":
+        detail = ("مخزون تسجيل عمر %d جاهز فقط (%.1f يوم) — "
+                  "مواعيد اليوم غير مغطاة كلها" % (ready, days)
+                  + ("؛ التالي «%s»" % nxt if nxt else ""))
+    elif level == "notice":
+        detail = ("مخزون تسجيل عمر يغطي %.1f يوم — اطلب "
+                  "جلسة التسجيل التالية قبل النفاد" % days)
+    else:
+        detail = ("مخزون تسجيل عمر سليم: %d جاهز (%.1f يوم)"
+                  % (ready, days))
+    return {"level": level, "ready_count": ready,
+            "missing_count": len(missing),
+            "days_cover": days, "next_missing": nxt,
+            "detail_ar": detail}
+
+
+def latest_batch_status(pack_dir=PACK_DIR, videos_per_day=3):
+    """حالة أحدث حزمة تسجيل (recording-batch-*) + إنذارها.
+
+    يرجع None إن لم توجد حزمة أصلًا — الغياب يُسمّى ولا
+    يُخترع مخزون. قراءة فقط، بلا شبكة."""
+    pack_dir = _pack_path(pack_dir)
+    try:
+        names = sorted(os.listdir(pack_dir))
+    except OSError:
+        return None
+    batches = [n for n in names
+               if n.startswith("recording-batch-")
+               and os.path.isfile(os.path.join(
+                   pack_dir, n, "manifest.json"))]
+    if not batches:
+        return None
+    batch_dir = os.path.join(pack_dir, batches[-1])
+    status = batch_status(batch_dir, pack_dir=pack_dir,
+                          videos_per_day=videos_per_day)
+    alert = stock_alert(status, videos_per_day=videos_per_day)
+    return {"batch_dir": batch_dir, "status": status,
+            "alert": alert, "detail_ar": alert["detail_ar"]}
