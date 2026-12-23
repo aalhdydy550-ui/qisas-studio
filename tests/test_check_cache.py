@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -232,3 +233,46 @@ class TestRunChecksCacheQuickReadOnly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestHotAssetCacheLru(unittest.TestCase):
+    def test_lru_eviction_by_size_cap(self):
+        cache = check_cache.HotAssetCache(max_bytes=10,
+                                          max_entries=10)
+        self.assertTrue(cache.put("a", b"12345"))
+        self.assertTrue(cache.put("b", b"12345"))
+        self.assertEqual(cache.get("a"), b"12345")  # a صار ساخنًا
+        self.assertTrue(cache.put("c", b"12345"))
+        self.assertIsNone(cache.get("b"))  # الأقل استخدامًا أُخلي
+        self.assertEqual(cache.get("a"), b"12345")
+        stats = cache.stats()
+        self.assertLessEqual(stats["bytes"], 10)
+        self.assertGreaterEqual(stats["evictions"], 1)
+
+    def test_oversize_asset_rejected_not_evicting_all(self):
+        cache = check_cache.HotAssetCache(max_bytes=4)
+        self.assertTrue(cache.put("a", b"12"))
+        self.assertFalse(cache.put("big", b"12345"))
+        self.assertEqual(cache.get("a"), b"12")
+        with self.assertRaises(ValueError):
+            check_cache.HotAssetCache(max_bytes=0)
+        with self.assertRaises(ValueError):
+            cache.put("x", "not-bytes")
+
+    def test_disk_prune_by_total_bytes_oldest_first(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = []
+            for i in range(3):
+                path = os.path.join(td, "e%d.json" % i)
+                with open(path, "wb") as fh:
+                    fh.write(b"x" * 100)
+                os.utime(path, (time.time() - 100 + i,
+                                time.time() - 100 + i))
+                paths.append(path)
+            evicted = check_cache.prune_directory(
+                td, max_entries=200, max_total_bytes=150,
+                max_age_seconds=10 ** 9)
+            self.assertEqual(evicted, 2)
+            self.assertFalse(os.path.exists(paths[0]))
+            self.assertFalse(os.path.exists(paths[1]))
+            self.assertTrue(os.path.exists(paths[2]))

@@ -100,3 +100,33 @@ class ContextStoreTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HotColdContextTest(unittest.TestCase):
+    def test_hot_small_verbatim_cold_compressed_measured(self):
+        items = ["بند قديم %d سطر أول\nتفاصيل طويلة %s"
+                 % (i, "x" * 200) for i in range(10)]
+        items.append("أحدث بند كامل حرفيًا")
+        out = cs.hot_cold_context(items, hot_chars=100,
+                                  cold_chars=120)
+        self.assertIn("أحدث بند كامل حرفيًا", out["hot"])
+        self.assertLessEqual(out["measured"]["hot_chars_used"], 100)
+        self.assertLessEqual(out["measured"]["cold_chars_used"], 120)
+        self.assertGreater(out["cold_items"], 0)
+        self.assertLess(
+            out["measured"]["cold_summary_bytes"],
+            out["measured"]["cold_raw_bytes"])
+        self.assertGreater(
+            out["measured"]["cold_compressed_bytes"], 0)
+        self.assertLessEqual(
+            out["measured"]["total_returned_chars"], 220)
+
+    def test_hot_cold_limits_fail_closed(self):
+        with self.assertRaises(cs.ContextStoreError):
+            cs.hot_cold_context(["x"], hot_chars=10 ** 9)
+        with self.assertRaises(cs.ContextStoreError):
+            cs.hot_cold_context(["x"], cold_chars=0)
+        out = cs.hot_cold_context(["y" * 500], hot_chars=50,
+                                  cold_chars=50)
+        self.assertTrue(out["hot_truncated"])
+        self.assertEqual(out["measured"]["hot_chars_used"], 50)

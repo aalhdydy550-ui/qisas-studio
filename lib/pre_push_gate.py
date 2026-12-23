@@ -38,6 +38,18 @@ git diff محلي يفرض فحصًا — هذه البوابة تسد الفج�
    help-ar — مهما كانت الملفات.
 4. تفشل مغلقة: أي اختبار فاشل = كود خروج 1 ورسالة عربية
    تمنع الدفع؛ وغياب العلامة بلا ``--since`` = رفض لا تخمين.
+5. وسوم ونطاق (2026-12-23، نمط تصنيف garak بلا تثبيته):
+   كل وحدة موسومة بفئة خطر وبند قائمة (``MODULE_TAGS``)،
+   والتشغيل متوازٍ معزول (انظر ``run_gate``). **تضييق
+   النطاق افتراضيًا لأي مسح**: أي مسح استكشافي أو تطويري
+   يبدأ بالأضيق الذي يجيب السؤال — وحدة واحدة، أو فئة
+   خطر واحدة (``scope="license"`` مثلًا)، أو المتأثر
+   بالتغيير فقط (``scope="dev"``) — ولا يتوسع للكامل
+   إلا قبل الدفع أو عند شك حقيقي؛ المسح الواسع المتكرر
+   بلا حاجة هو ما جعل البوابة 15–17 دقيقة. النطاق
+   الكامل (``scope="full"``) هو الافتراضي في ``run_gate``
+   ويبقى إلزاميًا قبل أي دفع — النطاق الضيق للتطوير فقط
+   ولا يصلح بديلًا عن بوابة الدفع أبدًا.
 
 الاستخدام (إلزامي قبل push-files — AGENTS.md §9)::
 
@@ -54,8 +66,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 
 # مجموعات تُشغَّل دائمًا مهما تغيّر — عدّ الأوامر الأربعة
 # وحارس الترخيص وتغطية المساعدة العربية.
@@ -76,6 +91,59 @@ ALWAYS_TESTS = (
     # cinematic_animation أسقط CI #515/#516 رغم نجاح البوابة.
     "tests.test_dead_code_guard_2026_12",
 )
+
+# وسوم تصنيف لكل وحدة دائمة (2026-12-23، نمط garak):
+# فئة خطر قصيرة قابلة للتصفية بـscope + بند القائمة الذي
+# تحرسه الوحدة. وحدة متأثرة بالتغيير بلا وسم صريح تأخذ
+# وسم "affected" الافتراضي في tag_for — لا وحدة بلا وسم.
+MODULE_TAGS = {
+    "tests.test_command_schema":
+        {"risk": "commands", "checklist": "AGENTS §9 عدّ الأوامر"},
+    "tests.test_hermes_cli":
+        {"risk": "commands", "checklist": "AGENTS §9 عدّ الأوامر"},
+    "tests.test_ibrahim_cli":
+        {"risk": "commands", "checklist": "AGENTS §9 عدّ الأوامر"},
+    "tests.test_wiring_alphacli":
+        {"risk": "commands", "checklist": "AGENTS §9 عدّ الأوامر"},
+    "tests.test_license_headers":
+        {"risk": "license", "checklist": "AGENTS §9 ترويسات الترخيص"},
+    "tests.test_help_ar":
+        {"risk": "help-ar", "checklist": "AGENTS §9 المساعدة العربية"},
+    "tests.test_doc_numbers":
+        {"risk": "docs", "checklist": "أرقام الوثائق الحية"},
+    "tests.test_defect_ratchet":
+        {"risk": "guards", "checklist": "AGENTS §23 راتشت العيوب"},
+    "tests.test_wiring_guard":
+        {"risk": "wiring", "checklist": "AGENTS §23 حارس التوصيل"},
+    "tests.test_permanent_guards":
+        {"risk": "guards", "checklist": "AGENTS §23 الحواجز الدائمة"},
+    "tests.test_dead_code_guard_2026_12":
+        {"risk": "dead-code", "checklist": "حارس الكود الميت"},
+}
+
+_DEFAULT_TAG = {"risk": "affected",
+                "checklist": "AGENTS §9 متأثر بالتغيير"}
+
+# نطاقات محجوزة: الكامل قبل الدفع، والضيق للتطوير.
+SCOPE_FULL = "full"
+SCOPE_DEV = "dev"
+
+
+def tag_for(module):
+    """وسم وحدة: {risk, checklist} — لا وحدة بلا وسم."""
+    return dict(MODULE_TAGS.get(module, _DEFAULT_TAG))
+
+
+def tags_for(modules):
+    """{وحدة: وسمها} لقائمة وحدات."""
+    return {module: tag_for(module) for module in modules}
+
+
+def risk_categories():
+    """فئات الخطر المعروفة القابلة للتصفية بـscope."""
+    return sorted({tag["risk"] for tag in MODULE_TAGS.values()}
+                  | {_DEFAULT_TAG["risk"]})
+
 
 # خريطة صريحة مكتبة←اختباراتها (تحسينات UX 2026-12-14):
 # مكتبات جديدة اختباراتها لا تحمل اسمها دائمًا (argparse_ar/
@@ -212,14 +280,11 @@ def _tests_importing(root, lib_stem):
     return found
 
 
-def map_tests(root, changed_files):
-    """خريطة ملف←اختبارات: (وحدات مرتبة، ملفات بلا تغطية).
-
-    ملف lib بلا أي اختبار مرتبط يُبلَّغ في «بلا تغطية» تحذيرًا
-    صريحًا — لا يمر بصمت، ولا يُخترع له اختبار.
-    """
+def _affected_modules(root, changed_files):
+    """(وحدات مرتبة، بلا تغطية) للمتأثر بالتغيير وحده،
+    بلا ALWAYS_TESTS — أساس نطاق التطوير الضيق."""
     root = os.path.abspath(root)
-    modules = set(ALWAYS_TESTS)
+    modules = set()
     uncovered = []
     for rel in changed_files:
         rel = rel.replace("/", os.sep)
@@ -256,6 +321,52 @@ def map_tests(root, changed_files):
     return sorted(modules), uncovered
 
 
+def map_tests(root, changed_files):
+    """خريطة ملف←اختبارات: (وحدات مرتبة، ملفات بلا تغطية).
+
+    المتأثر بالتغيير + ALWAYS_TESTS دائمًا — هذا النطاق
+    الكامل الإلزامي قبل الدفع. ملف lib بلا أي اختبار
+    مرتبط يُبلَّغ في «بلا تغطية» تحذيرًا صريحًا — لا يمر
+    بصمت، ولا يُخترع له اختبار.
+    """
+    affected, uncovered = _affected_modules(root, changed_files)
+    return sorted(set(ALWAYS_TESTS) | set(affected)), uncovered
+
+
+def select_scope(root, changed_files, scope=SCOPE_FULL):
+    """(وحدات مرتبة، بلا تغطية) حسب النطاق المطلوب.
+
+    - "full" (الافتراضي): الكامل قبل الدفع — المتأثر +
+      ALWAYS_TESTS، بلا أي تضييق.
+    - "dev": ضيق أثناء التطوير — المتأثر بالتغيير فقط.
+    - فئة خطر واحدة أو قائمة فئات (من risk_categories):
+      وحدات النطاق الكامل الموسومة بتلك الفئات فقط.
+    فئة مجهولة أو تصفية بلا أي وحدة = PrePushGateError
+    (فشل مغلق: نطاق ضيق صامت فارغ يبدو نجاحًا وهو لا شيء).
+    """
+    if scope == SCOPE_FULL:
+        return map_tests(root, changed_files)
+    if scope == SCOPE_DEV:
+        return _affected_modules(root, changed_files)
+    categories = [scope] if isinstance(scope, str) \
+        else list(scope)
+    known = risk_categories()
+    unknown = [c for c in categories if c not in known]
+    if unknown:
+        raise PrePushGateError(
+            "نطاق/فئة خطر مجهولة: %s — المعروف: full, dev, %s"
+            % (", ".join(map(str, unknown)),
+               ", ".join(known)))
+    modules, uncovered = map_tests(root, changed_files)
+    selected = [m for m in modules
+                if tag_for(m)["risk"] in categories]
+    if not selected:
+        raise PrePushGateError(
+            "النطاق %s لا يطابق أي وحدة في هذه الدفعة — "
+            "لا نجاح فارغ صامت" % ", ".join(categories))
+    return selected, uncovered
+
+
 def build_command(modules, python=None, failfast=True):
     """أمر unittest للوحدات المختارة.
 
@@ -270,28 +381,154 @@ def build_command(modules, python=None, failfast=True):
     return cmd + list(modules)
 
 
-def run_gate(root, changed_files, runner=None):
-    """شغّل البوابة: يرجع {ok, modules, uncovered, returncode}.
+def _default_workers():
+    """حد العمال الافتراضي: min(4, عدد الأنوية)."""
+    return min(4, os.cpu_count() or 1)
 
-    runner قابل للحقن للاختبارات: runner(cmd, cwd, env) يرجع
-    كود خروج. الافتراضي subprocess حقيقي ببيئة نظيفة
-    (PYTHONNOUSERSITE محذوف — درس حزم ~/.local).
+
+def _clean_env(tmpdir):
+    """بيئة عامل نظيفة: بلا PYTHONNOUSERSITE (درس حزم
+    ~/.local)، وSTUDIO_ENV_RESTORED=1، وTMPDIR خاص بالعامل
+    وحده فلا تتزاحم ملفات tempfile بين العمليات المتوازية."""
+    env = dict(os.environ)
+    env.pop("PYTHONNOUSERSITE", None)
+    env["STUDIO_ENV_RESTORED"] = "1"
+    env["TMPDIR"] = tmpdir
+    env["TEMP"] = tmpdir
+    env["TMP"] = tmpdir
+    return env
+
+
+def _run_one_module(index, module, root, tmp_root,
+                    module_runner, print_lock):
+    """وحدة واحدة في عملية مستقلة بمجلد مؤقت خاص بها.
+
+    المخرجات تُطبع كتلة واحدة فور انتهاء الوحدة (لا انتظار
+    لنهاية البوابة كلها) فيظهر اسم الفاشل لحظتها، والقفل
+    يمنع تداخل كتل العمال المتوازين في السجل.
     """
-    modules, uncovered = map_tests(root, changed_files)
-    cmd = build_command(modules)
-    if runner is None:
-        env = dict(os.environ)
-        env.pop("PYTHONNOUSERSITE", None)
-        env["STUDIO_ENV_RESTORED"] = "1"
-
-        def runner(c, cwd, e):
-            return subprocess.run(c, cwd=cwd, env=e).returncode
+    tmpdir = os.path.join(
+        tmp_root, "%03d-%s" % (index, module))
+    os.makedirs(tmpdir, exist_ok=True)
+    cmd = build_command([module])
+    env = _clean_env(tmpdir)
+    started = time.perf_counter()
+    output = ""
+    if module_runner is not None:
+        rc = module_runner(module, cmd, root, env)
     else:
-        env = None
-    rc = runner(cmd, os.path.abspath(root), env)
-    return {"ok": rc == 0, "modules": modules,
-            "uncovered": uncovered, "returncode": rc,
-            "command": cmd}
+        try:
+            proc = subprocess.run(
+                cmd, cwd=root, env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True, errors="replace")
+            rc = proc.returncode
+            output = proc.stdout or ""
+        except OSError as exc:
+            # تعذر إطلاق العملية فشل مغلق باسم الوحدة،
+            # لا مرور صامت ولا إسقاط لبقية الوحدات.
+            rc = 1
+            output = "تعذر تشغيل %s: %s\n" % (module, exc)
+    seconds = time.perf_counter() - started
+    status = "نجحت" if rc == 0 else "فشلت"
+    with print_lock:
+        print("[بوابة الدفع] %s %s (%.1f ثانية، كود %d)"
+              % (module, status, seconds, rc), flush=True)
+        if output:
+            print(output, end="" if output.endswith("\n")
+                  else "\n", flush=True)
+    return {"module": module, "returncode": rc,
+            "seconds": seconds}
+
+
+def _run_modules_parallel(modules, root, max_workers=None,
+                          module_runner=None):
+    """شغّل كل الوحدات متوازية بحد عمال وعزل TMPDIR.
+
+    كل وحدة عملية subprocess مستقلة (module_runner منفذ
+    حقن للاختبارات: module_runner(module, cmd, cwd, env)
+    يرجع كود خروج). كل الوحدات تُشغَّل دائمًا — فشل وحدة
+    لا يلغي الباقي (لا إضعاف للبوابة) — وأي فشل يجعل
+    الكود الكلي غير صفري. مجلدات العمال المؤقتة تحت مجلد
+    واحد يُنظَّف كله عند الانتهاء مهما كانت النتيجة.
+    يرجع {ok, returncode, failed_modules, timings, workers}
+    وfailed_modules بترتيب الوحدات الأصلي لا ترتيب الانتهاء.
+    """
+    modules = list(modules)
+    if max_workers is None:
+        workers = _default_workers()
+    else:
+        workers = int(max_workers)
+    workers = max(1, min(workers, len(modules) or 1))
+    print_lock = threading.Lock()
+    with tempfile.TemporaryDirectory(
+            prefix="pre-push-gate-") as tmp_root:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(
+                lambda item: _run_one_module(
+                    item[0], item[1], root, tmp_root,
+                    module_runner, print_lock),
+                enumerate(modules)))
+    failed = [r["module"] for r in results
+              if r["returncode"] != 0]
+    return {"ok": not failed,
+            "returncode": 0 if not failed else 1,
+            "failed_modules": failed,
+            "timings": {r["module"]: r["seconds"]
+                        for r in results},
+            "workers": workers}
+
+
+def run_gate(root, changed_files, runner=None,
+             max_workers=None, module_runner=None,
+             scope=SCOPE_FULL):
+    """شغّل البوابة: يرجع {ok, modules, uncovered,
+    returncode, command, failed_modules, timings, workers,
+    parallel, scope, tags}.
+
+    scope: "full" افتراضيًا وهو الإلزامي قبل الدفع؛
+    "dev" أو فئة/فئات خطر نطاق ضيق أثناء التطوير فقط
+    (انظر select_scope ورأس الوحدة بند 5).
+
+    الافتراضي توازٍ آمن (2026-12-23): كل وحدة اختبار في
+    عملية subprocess مستقلة بحد عمال min(4, الأنوية)
+    وTMPDIR خاص بكل عامل يُنظَّف بعده، وبيئة نظيفة
+    (PYTHONNOUSERSITE محذوف — درس حزم ~/.local —
+    وSTUDIO_ENV_RESTORED=1). كل الوحدات تُشغَّل، واسم
+    الفاشل يظهر فور انتهاء وحدته، وأي فشل = كود غير
+    صفري. كان التشغيل عملية unittest واحدة متسلسلة
+    (15–17 دقيقة) وتوازيها بلا عزل غير آمن.
+
+    runner المحقون للاختبارات يبقى المسار القديم كما هو
+    حرفيًا: runner(cmd, cwd, env=None) مرة واحدة بالأمر
+    الكامل ويرجع كود خروج. module_runner منفذ حقن
+    للمسار المتوازي وحده (انظر _run_modules_parallel).
+    """
+    modules, uncovered = select_scope(
+        root, changed_files, scope)
+    cmd = build_command(modules)
+    root = os.path.abspath(root)
+    if runner is not None:
+        rc = runner(cmd, root, None)
+        return {"ok": rc == 0, "modules": modules,
+                "uncovered": uncovered, "returncode": rc,
+                "command": cmd, "failed_modules": [],
+                "timings": {}, "workers": 1,
+                "parallel": False, "scope": scope,
+                "tags": tags_for(modules)}
+    result = _run_modules_parallel(
+        modules, root, max_workers=max_workers,
+        module_runner=module_runner)
+    return {"ok": result["ok"], "modules": modules,
+            "uncovered": uncovered,
+            "returncode": result["returncode"],
+            "command": cmd,
+            "failed_modules": result["failed_modules"],
+            "timings": result["timings"],
+            "workers": result["workers"],
+            "parallel": True, "scope": scope,
+            "tags": tags_for(modules)}
 
 
 def read_marker(marker_path=DEFAULT_MARKER):
@@ -317,11 +554,9 @@ def write_marker(marker_path=DEFAULT_MARKER, when=None):
                 + "\n")
     if when is not None:
         os.utime(marker_path, (when, when))
-    try:
+    with suppress(OSError):
         os.remove(os.path.join(os.path.dirname(marker_path),
                                REMOTE_CACHE_NAME))
-    except OSError:
-        pass
     return marker_path
 
 
@@ -378,15 +613,13 @@ def _save_remote_state(cache_path, state):
     جلبًا ناجحًا، لكنه يعني أن التشغيل التالي سيعيد الجلب."""
     if not cache_path:
         return
-    try:
+    with suppress(OSError):
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
         tmp = cache_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False,
                       sort_keys=True, allow_nan=False)
         os.replace(tmp, cache_path)
-    except OSError:
-        pass
 
 
 def _cooldown_seconds(consecutive, retry_after=None):
@@ -576,15 +809,13 @@ def fetch_remote_shas(owner=DEFAULT_OWNER, repo=DEFAULT_REPO,
 def _gitignore_patterns(root):
     """أنماط .gitignore (بلا تعليقات/فراغات) كما هي."""
     patterns = []
-    try:
+    with suppress(OSError):
         with open(os.path.join(root, ".gitignore"),
                   encoding="utf-8", errors="ignore") as f:
             for line in f:
                 line = line.strip()
                 if line and not line.startswith("#"):
                     patterns.append(line)
-    except OSError:
-        pass
     return patterns
 
 

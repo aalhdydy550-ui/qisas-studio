@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import zlib
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -46,11 +47,15 @@ CHUNK_CHARS = 2000
 MAX_RESULTS = 20
 MAX_SNIPPET_CHARS = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
+# سياق ساخن صغير كامل وبارد مضغوط: حدود مقاسة صريحة لجلسات
+# الكتابة الطويلة — الساخن حرفيًا والبارد ملخص مضغوط فقط.
+HOT_CONTEXT_MAX_CHARS = 4000
+COLD_CONTEXT_MAX_CHARS = 2000
 
 __all__ = [
     "DEFAULT_DB", "ContextStoreError", "index_text", "index_file",
     "batch_index", "search", "snapshot", "resume", "stats",
-    "doctor", "purge",
+    "doctor", "purge", "hot_cold_context",
 ]
 
 
@@ -374,3 +379,78 @@ def purge(source=None, session=None, all_=False, db_path=None):
         conn.close()
     return {"deleted_chunks": cur.rowcount,
             "deleted_snapshots": snaps}
+
+
+def hot_cold_context(items, hot_chars=HOT_CONTEXT_MAX_CHARS,
+                     cold_chars=COLD_CONTEXT_MAX_CHARS):
+    """سياق ساخن صغير كامل وبارد مضغوط بحدود مقاسة.
+
+    items زمنيًا من الأقدم للأحدث (نصوص أو قواميس فيها
+    text): الأحدث يدخل الساخن حرفيًا حتى حدّه، والأقدم
+    يُضغط استخراجيًا حتميًا (أول سطر من كل بند) حتى حدّ
+    البارد، مع قياس فعلي للحروف والبايتات قبل/بعد الضغط.
+    حدود فوق السقوف المعلنة تُرفض — لا سياق بلا حد.
+    """
+    for name, value, cap in (
+            ("hot_chars", hot_chars, HOT_CONTEXT_MAX_CHARS),
+            ("cold_chars", cold_chars, COLD_CONTEXT_MAX_CHARS)):
+        if type(value) is not int or not 1 <= value <= cap:
+            raise ContextStoreError(
+                "%s: حد صحيح بين 1 و%d" % (name, cap))
+    texts = []
+    for item in items or []:
+        text = item.get("text") if isinstance(item, dict) else item
+        if isinstance(text, str) and text.strip():
+            texts.append(text.strip())
+    hot_parts = []
+    hot_used = 0
+    split = len(texts)
+    for index in range(len(texts) - 1, -1, -1):
+        text = texts[index]
+        extra = len(text) + (1 if hot_parts else 0)
+        if hot_used + extra <= hot_chars:
+            hot_parts.append(text)
+            hot_used += extra
+            split = index
+        else:
+            break
+    hot_parts.reverse()
+    hot_truncated = False
+    if not hot_parts and texts:
+        # أحدث بند وحده فوق الحد: يُقتطع صراحة لا يُبتلع كاملًا.
+        hot_parts = [texts[-1][-hot_chars:]]
+        hot_used = len(hot_parts[0])
+        split = len(texts) - 1
+        hot_truncated = True
+    cold_items = texts[:split]
+    cold_lines = []
+    for text in cold_items:
+        first = " ".join(text.splitlines()[0].split())
+        if first:
+            cold_lines.append(first)
+    cold = "\n".join(cold_lines)
+    cold_raw_bytes = len(cold.encode("utf-8"))
+    if len(cold) > cold_chars:
+        cold = cold[:cold_chars].rstrip()
+    cold_bytes = cold.encode("utf-8")
+    return {
+        "hot": "\n".join(hot_parts),
+        "cold_summary": cold,
+        "hot_items": len(hot_parts),
+        "cold_items": len(cold_items),
+        "hot_truncated": hot_truncated,
+        "limits": {"hot_chars": hot_chars,
+                   "cold_chars": cold_chars},
+        "measured": {
+            "hot_chars_used": len("\n".join(hot_parts)),
+            "cold_chars_used": len(cold),
+            "cold_raw_bytes": cold_raw_bytes,
+            "cold_summary_bytes": len(cold_bytes),
+            "cold_compressed_bytes": len(zlib.compress(
+                cold_bytes)),
+            "total_returned_chars":
+                len("\n".join(hot_parts)) + len(cold),
+        },
+        "note_ar": "الساخن حرفيًا حتى حدّه والبارد ملخص "
+                   "مضغوط مقاس؛ الأصل الكامل في المخزن",
+    }

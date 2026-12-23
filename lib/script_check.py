@@ -137,6 +137,12 @@ _ISSUE_META = {
     "script_gate_preamble": ("SC-GATE-003", "high"),
     "fierce_critic": ("SC-CRITIC-001", "high"),
     "showability": ("SC-SHOW-001", "high"),
+    "single_premise": ("SC-PREMISE-001", "high"),
+    "numbered_escalation": ("SC-ESCALATION-001", "high"),
+    "leak_climax": ("SC-LEAK-001", "high"),
+    "long_form": ("SC-LONG-001", "high"),
+    "thumbnail": ("SC-THUMB-001", "high"),
+    "trend_adoption": ("SC-TREND-001", "high"),
 }
 
 # إصلاحات بوابة السكربت قبل الإنتاج حسب نوع الفشل.
@@ -1347,6 +1353,45 @@ def check_script(script, timed_phrases=None, narration_audio=None,
                 % ", ".join(show["rejected"]),
                 "أعد صياغتها مشهدًا مولّدًا نظيفًا أو ارفض القصة "
                 "قبل تجميد السكربت."))
+    # 13) أنماط TOI/garak (23 ديسمبر 2026، بندا قائمة 57–58):
+    # فرضية مستحيلة واحدة، تصعيد مرقّم بعدّاد بند 56، تسرب
+    # قبل ذروة بموعد، طويل أسبوعي ومصغّرة، وفحص تفعيل ربح/
+    # محتوى غير أصيل قبل تقليد رائج. المعلن الفاشل يُفشل،
+    # والغائب غير مقاس مسجل في النتيجة لا نجاح صامت.
+    premise = single_premise_gate(script)
+    escalation = numbered_escalation_gate(script)
+    leak = leak_climax_gate(script)
+    long_form = long_form_gate(script)
+    thumb = thumbnail_gate(script.get("thumbnail"))
+    trend = trend_adoption_gate(script)
+    for label, sub_gate, key, fix in (
+            ("فرضية مستحيلة واحدة", premise, "single_premise",
+             "فرضية واحدة مفهومة بلا شرحين، وسؤال مفتوح في "
+             "العنوان/الهوك لا يكشف النهاية."),
+            ("تصعيد رقمي مرقّم", escalation,
+             "numbered_escalation",
+             "مراحل بعدّاد ظاهر أسفل الصورة (بند 56) يصعد، "
+             "وكل مرحلة حدث جديد لا تكرار."),
+            ("تسرب قبل الذروة", leak, "leak_climax",
+             "لحظة تسرب للحياة العادية قبل ذروة رهان بموعد "
+             "نهائي مسمّى."),
+            ("طويل أسبوعي بفرضية ممتدة", long_form, "long_form",
+             "فرضية واحدة ممتدة بمراحل مرقمة ومصغّرة برقم "
+             "واحد ووجه واحد، بصوت عمر الأصلي."),
+            ("مصغّرة برقم واحد ووجه واحد", thumb, "thumbnail",
+             "رقم صادم واحد بلا شرح ووجه واحد (تقوية بند 36)."),
+            ("فحص تفعيل الربح قبل تقليد رائج", trend,
+             "trend_adoption",
+             "لا تقليد قبل إثبات تفعيل ربح القناة ونجاة النمط "
+             "من سياسة المحتوى غير الأصيل؛ المشاهدات ليست دخلًا.")):
+        if sub_gate["declared"]:
+            checks.append(_check(
+                label, sub_gate["ok"],
+                "؛ ".join("%s: %s" % (i["name"], i["detail"])
+                          for i in sub_gate["items"])))
+            if sub_gate["ok"] is False:
+                issues.append(_issue(key, label + ": «لا» معلنة",
+                                     fix))
     ok = all(c["ok"] is not False for c in checks)
     return {
         "ok": ok,
@@ -1361,6 +1406,12 @@ def check_script(script, timed_phrases=None, narration_audio=None,
         "script_gate": gate,
         "fierce_critic": critic,
         "showability": show,
+        "single_premise": premise,
+        "numbered_escalation": escalation,
+        "leak_climax": leak,
+        "long_form": long_form,
+        "thumbnail": thumb,
+        "trend_adoption": trend,
         "checks": checks,
         "issues": issues,
     }
@@ -1553,6 +1604,362 @@ def mine_comment_questions(comments):
         out.append({"question": text, "source": "تعليقات",
                     "use": "سؤال بحثي للطويل أو عبارة بحث للشورت"})
     return out
+
+
+# --- أنماط TOI الستيكمان + garak (23 ديسمبر 2026) ---
+# من الصفر داخل الموجود، بلا نسخ قالب ستيكمان الكمي وبلا
+# تثبيت garak: كل بوابة هنا كاشف حكم مستقل، ولها مسبار
+# مولّد حالة فاشلة مصنوعة (probe_*) يثبت أن الكاشف يمسكها
+# قبل اعتمادها — فصل المسبار عن الكاشف. الحقول معلنة
+# اختيارية كنمط الناقد الشرس: الغائب غير مقاس (ok=None)
+# مسجل، والمعلن الفاشل يُفشل check_script.
+_AR_DIGIT_MAP = {c: str(i) for i, c in enumerate("٠١٢٣٤٥٦٧٨٩")}
+
+
+def _gate_result(declared, items):
+    if not declared:
+        return {"ok": None, "declared": False, "items": items}
+    return {"ok": all(i["ok"] is not False for i in items)
+            and any(i["ok"] is True for i in items),
+            "declared": True, "items": items}
+
+
+def _counter_number(value):
+    """رقم عدّاد من رقم أو نص «ليلة 30» (عربي/غربي) أو None."""
+    if isinstance(value, bool):
+        return None
+    if type(value) in (int, float):
+        return float(value)
+    if _is_str(value):
+        norm = "".join(_AR_DIGIT_MAP.get(c, c) for c in value)
+        found = re.findall(r"\d+(?:\.\d+)?", norm)
+        if found:
+            return float(found[-1])
+    return None
+
+
+def single_premise_gate(script):
+    """فرضية مستحيلة واحدة: مفهومة بلا شرحين، سؤال لا يكشف.
+
+    حقول معلنة: premise (نص) أو premise_parts (قائمة)،
+    premise_explanations (قائمة/عدد الشروح اللازمة).
+    العنوان/الهوك سؤال مفتوح (؟/ماذا لو/لو) بلا فعل نتيجة
+    يكشف النهاية وبلا عبرة في العنوان.
+    """
+    script = script if isinstance(script, dict) else {}
+    premise = _clean(script.get("premise"))
+    parts = script.get("premise_parts")
+    expl = script.get("premise_explanations")
+    declared = bool(premise or parts or expl is not None)
+    items = []
+    if isinstance(parts, list) and parts:
+        items.append(_story_item(
+            "فرضية واحدة", len(parts) == 1,
+            "%d فرضية معلنة — واحدة فقط" % len(parts)))
+    elif premise:
+        sentences = caption_check.split_sentences(premise)
+        items.append(_story_item(
+            "فرضية واحدة",
+            len(sentences) <= 1 and len(_words(premise)) <= 18,
+            "الفرضية: «%s» (%d كلمة)" % (premise[:60],
+                                           len(_words(premise)))))
+    else:
+        items.append(_story_item(
+            "فرضية واحدة", None if not declared else False,
+            "أعلن premise واحدة قصيرة"))
+    if isinstance(expl, list):
+        n_expl = len([e for e in expl if _clean(e)])
+    elif type(expl) is int:
+        n_expl = expl
+    else:
+        n_expl = None
+    items.append(_story_item(
+        "بلا شرحين", (n_expl <= 1) if n_expl is not None
+        else (None if not declared else False),
+        "شروح لازمة لفهم الفرضية: %s — شرحان = فرضية ضعيفة"
+        % (n_expl if n_expl is not None else "غير معلنة")))
+    title, hook = _clean(script.get("title")), _clean(
+        script.get("hook"))
+    head = title + " " + hook
+    open_q = _is_question(head) or head.startswith(
+        ("ماذا لو", "لو ", "لو كنت"))
+    leaked = [v for v in _ENDING_VERBS if v in head]
+    moral = _clean(script.get("moral"))
+    if moral and moral in title:
+        leaked.append("العبرة في العنوان")
+    items.append(_story_item(
+        "سؤال مفتوح لا يكشف النهاية",
+        bool(open_q and not leaked) if head else None,
+        "سؤال مفتوح: %s / كشف نهاية: %s"
+        % (open_q, "، ".join(leaked) or "لا")))
+    return _gate_result(declared, items)
+
+
+def _stage_rows(stages):
+    rows = []
+    for st in stages or []:
+        if isinstance(st, dict):
+            rows.append((_counter_number(
+                st.get("counter", st.get("label"))),
+                _clean(st.get("event") or st.get("text"))))
+        elif isinstance(st, (list, tuple)) and len(st) == 2:
+            rows.append((_counter_number(st[0]), _clean(st[1])))
+        else:
+            rows.append((None, ""))
+    return rows
+
+
+def numbered_escalation_gate(script, min_stages=3):
+    """تصعيد رقمي مرقّم بعدّاد بند 56: يصعد، وكل مرحلة حدث جديد.
+
+    حقول: escalation_stages [{counter, event}]، وعدّاد ظاهر
+    أسفل الصورة: counter_zone="bottom" أو counter_visible.
+    """
+    script = script if isinstance(script, dict) else {}
+    stages = script.get("escalation_stages") or script.get("stages")
+    declared = stages is not None
+    rows = _stage_rows(stages if isinstance(stages, list) else [])
+    items = [_story_item(
+        "مراحل كافية", len(rows) >= min_stages if declared else None,
+        "%d مراحل (الحد %d)" % (len(rows), min_stages))]
+    nums = [n for n, _e in rows]
+    items.append(_story_item(
+        "عدّاد يصعد",
+        bool(nums) and all(n is not None for n in nums) and all(
+            b > a for a, b in zip(nums, nums[1:]))
+        if declared else None,
+        "العدّاد: %s" % (nums or "—")))
+    events = [e for _n, e in rows]
+    items.append(_story_item(
+        "كل مرحلة حدث جديد",
+        bool(events) and all(events)
+        and len(set(events)) == len(events)
+        if declared else None,
+        "%d أحداث، مميزة %d" % (len(events), len(set(events)))))
+    zone = _clean(script.get("counter_zone")).lower()
+    visible = zone == "bottom" or script.get(
+        "counter_visible") is True
+    items.append(_story_item(
+        "عدّاد ظاهر أسفل الصورة (بند 56)",
+        visible if declared else None,
+        "منطقة العدّاد: %s — أسفل الصورة فقط، لا ينافس الوجه"
+        % (zone or "غير معلنة")))
+    return _gate_result(declared, items)
+
+
+def leak_climax_gate(script):
+    """تسرب القدرة للحياة العادية قبل ذروة بموعد نهائي.
+
+    حقول: ordinary_leak {text, fraction}، climax {deadline,
+    fraction}. التسرب في المنتصف وقبل الذروة حتمًا.
+    """
+    script = script if isinstance(script, dict) else {}
+    leak = script.get("ordinary_leak")
+    climax = script.get("climax")
+    declared = leak is not None or climax is not None
+    leak = leak if isinstance(leak, dict) else {}
+    climax = climax if isinstance(climax, dict) else {}
+    items = [_story_item(
+        "تسرب لحياة عادية معلن",
+        bool(_clean(leak.get("text"))) if declared else None,
+        "التسرب: %s" % (_clean(leak.get("text"))[:60] or "—"))]
+    lf, cf = leak.get("fraction"), climax.get("fraction")
+    lf = float(lf) if type(lf) in (int, float) \
+        and not isinstance(lf, bool) else None
+    cf = float(cf) if type(cf) in (int, float) \
+        and not isinstance(cf, bool) else None
+    order_ok = None
+    if lf is not None:
+        order_ok = 0.25 <= lf <= 0.85 and (cf is None or lf < cf)
+    elif declared:
+        order_ok = False
+    items.append(_story_item(
+        "التسرب قبل الذروة",
+        order_ok,
+        "موضع التسرب %s والذروة %s" % (lf, cf)))
+    items.append(_story_item(
+        "ذروة بموعد نهائي",
+        bool(_clean(climax.get("deadline"))) if declared else None,
+        "الموعد النهائي: %s"
+        % (_clean(climax.get("deadline")) or "—")))
+    return _gate_result(declared, items)
+
+
+def thumbnail_gate(thumbnail):
+    """مصغّرة برقم واحد ووجه واحد (تقوية بند 36).
+
+    thumbnail {text, faces}: رقم صادم واحد في النص بلا شرح
+    (≤3 كلمات) ووجه واحد بالضبط.
+    """
+    declared = thumbnail is not None
+    thumb = thumbnail if isinstance(thumbnail, dict) else {}
+    text = _clean(thumb.get("text"))
+    norm = "".join(_AR_DIGIT_MAP.get(c, c) for c in text)
+    numbers = re.findall(r"\d+(?:\.\d+)?", norm)
+    faces = thumb.get("faces")
+    items = [
+        _story_item("رقم واحد بلا شرح",
+                    len(numbers) == 1 and len(_words(text)) <= 3
+                    if declared else None,
+                    "نص المصغّرة: «%s» أرقام: %s"
+                    % (text or "—", numbers or "لا")),
+        _story_item("وجه واحد",
+                    faces == 1 and type(faces) is int
+                    if declared else None,
+                    "وجوه المصغّرة: %s" % (faces,)),
+    ]
+    return _gate_result(declared, items)
+
+
+def long_form_gate(script):
+    """طويل أسبوعي: فرضية واحدة ممتدة بمراحل مرقمة ومصغّرة.
+
+    حقول: format="long" أو long_form {premise,
+    premise_explanations, escalation_stages, counter_zone,
+    thumbnail, narration_voice}. صوت عمر الأصلي دائمًا:
+    صوت معلن غير omar = فشل.
+    """
+    script = script if isinstance(script, dict) else {}
+    lf = script.get("long_form")
+    declared = isinstance(lf, dict) or _clean(
+        script.get("format")).lower() in ("long", "weekly_long")
+    base = dict(script)
+    if isinstance(lf, dict):
+        base.update(lf)
+    items = []
+    prem = single_premise_gate(base)
+    items.append(_story_item(
+        "فرضية ممتدة واحدة",
+        prem["ok"] if prem["declared"] else (
+            False if declared else None),
+        "؛ ".join(i["detail"] for i in prem["items"])))
+    esc = numbered_escalation_gate(base, min_stages=4)
+    items.append(_story_item(
+        "مراحل مرقمة للطويل",
+        esc["ok"] if esc["declared"] else (
+            False if declared else None),
+        "؛ ".join(i["detail"] for i in esc["items"])))
+    thumb = thumbnail_gate(base.get("thumbnail"))
+    items.append(_story_item(
+        "مصغّرة رقم واحد ووجه واحد",
+        thumb["ok"] if thumb["declared"] else (
+            False if declared else None),
+        "؛ ".join(i["detail"] for i in thumb["items"])))
+    voice = _clean(base.get("narration_voice")).lower()
+    items.append(_story_item(
+        "صوت عمر الأصلي",
+        (voice == "omar") if voice else None,
+        "صوت الطويل المعلن: %s" % (voice or "غير معلن")))
+    return _gate_result(declared, items)
+
+
+def trend_adoption_gate(script):
+    """فحص تفعيل الربح وسياسة غير الأصيل قبل تقليد أي رائج.
+
+    حقول trend_adoption {monetization_verified,
+    monetization_evidence, inauthentic_policy_checked,
+    inauthentic_risk, original_adaptation, views}. مشاهدات
+    بلا تفعيل مثبت = لا تقليد (فشل مغلق).
+    """
+    script = script if isinstance(script, dict) else {}
+    trend = script.get("trend_adoption")
+    if trend is None and "monetization_verified" in script:
+        trend = script
+    declared = trend is not None
+    trend = trend if isinstance(trend, dict) else {}
+    items = [
+        _story_item(
+            "تفعيل ربح مثبت بدليل",
+            trend.get("monetization_verified") is True
+            and bool(_clean(trend.get("monetization_evidence")))
+            if declared else None,
+            "مفعّل: %s / دليل: %s / مشاهدات وحدها ليست دخلًا"
+            % (trend.get("monetization_verified"),
+               _clean(trend.get("monetization_evidence")) or "—")),
+        _story_item(
+            "ينجو من سياسة المحتوى غير الأصيل",
+            trend.get("inauthentic_policy_checked") is True
+            and _clean(trend.get("inauthentic_risk")).lower()
+            in ("low", "none", "منخفض")
+            if declared else None,
+            "فحص السياسة: %s / الخطر: %s"
+            % (trend.get("inauthentic_policy_checked"),
+               trend.get("inauthentic_risk") or "—")),
+        _story_item(
+            "تكييف أصيل لا نسخ قالب",
+            bool(_clean(trend.get("original_adaptation")))
+            if declared else None,
+            "التكييف: %s"
+            % (_clean(trend.get("original_adaptation"))[:60]
+               or "—")),
+    ]
+    return _gate_result(declared, items)
+
+
+# مسابير مصنوعة: كل مسبار يولّد حالة فاشلة عمدًا، والكاشف
+# المستقل يجب أن يمسكها (ok is False) قبل اعتماد البوابة.
+def probe_single_premise():
+    return {"title": "ماذا لو نجا في النهاية وانتصر؟",
+            "hook": "ماذا لو نجا وانتصر؟",
+            "premise_parts": ["ينام فيتدرب", "ويقرأ الأفكار"],
+            "premise_explanations": ["شرح أول", "شرح ثانٍ"]}
+
+
+def probe_numbered_escalation():
+    return {"counter_zone": "top", "escalation_stages": [
+        {"counter": "ليلة 30", "event": "يتدرب"},
+        {"counter": "ليلة 30", "event": "يتدرب"},
+        {"counter": "ليلة 10", "event": "يتدرب"}]}
+
+
+def probe_leak_climax():
+    return {"ordinary_leak": {"text": "ظهرت القدرة في السوق",
+                              "fraction": 0.95},
+            "climax": {"fraction": 0.8}}
+
+
+def probe_long_form():
+    return {"format": "long", "title": "ماذا لو فهم كل اللغات؟",
+            "hook": "ماذا لو فهم كل اللغات؟",
+            "premise": "يفهم كل لغات العالم فجأة",
+            "premise_explanations": ["شرح واحد"],
+            "counter_zone": "bottom",
+            "escalation_stages": [
+                {"counter": 1, "event": "يسمع السوق"}],
+            "thumbnail": {"text": "100 لغة في يوم واحد شرح",
+                          "faces": 3},
+            "narration_voice": "piper"}
+
+
+def probe_thumbnail():
+    return {"text": "1000 رطل و300 ميل شرح طويل", "faces": 2}
+
+
+def probe_trend_adoption():
+    return {"trend_adoption": {"views": 28000000,
+                               "monetization_verified": False}}
+
+
+PROBE_DETECTORS = {
+    "single_premise": (probe_single_premise, single_premise_gate),
+    "numbered_escalation": (probe_numbered_escalation,
+                            numbered_escalation_gate),
+    "leak_climax": (probe_leak_climax, leak_climax_gate),
+    "long_form": (probe_long_form, long_form_gate),
+    "thumbnail": (probe_thumbnail, thumbnail_gate),
+    "trend_adoption": (probe_trend_adoption, trend_adoption_gate),
+}
+
+
+def run_probe_selftest():
+    """كل مسبار مصنع يجب أن يمسكه كاشفه المستقل."""
+    results = {}
+    for name, (probe, detector) in PROBE_DETECTORS.items():
+        verdict = detector(probe())
+        results[name] = {"caught": verdict["ok"] is False,
+                         "verdict": verdict["ok"]}
+    return {"ok": all(r["caught"] for r in results.values()),
+            "results": results}
 
 
 def format_report(result):

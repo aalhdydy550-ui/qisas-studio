@@ -115,3 +115,131 @@ class TestHardware(unittest.TestCase):
                       p["banned_methods_rejected"])
         self.assertFalse(fm.reject_banned(
             "multi_account_quota_multiplication")["allowed"])
+
+
+class TestBetelgeuseMuseVideoPatterns(unittest.TestCase):
+    def test_negative_prompt_verbatim_every_motion_prompt(self):
+        pack = fm.prompt_pack("a shopkeeper opens his shop")
+        self.assertIn(fm.NEGATIVE_PROMPT, pack["prompt"])
+        for term in ("deformed face", "deformed hands",
+                     "extra fingers", "costume change",
+                     "no text", "no subtitles", "no logo",
+                     "no watermark"):
+            self.assertIn(term, fm.NEGATIVE_PROMPT)
+        self.assertTrue(fm.negative_prompt_present(pack["prompt"]))
+        self.assertFalse(fm.negative_prompt_present(
+            "no deformed face only"))
+        self.assertEqual(
+            fm.with_negative_prompt(pack["prompt"]), pack["prompt"])
+
+    def test_reference_limits_fail_closed(self):
+        self.assertTrue(fm.check_reference(
+            "video", seconds=8, size_bytes=1024)["ok"])
+        self.assertTrue(fm.check_reference(
+            "audio", seconds=15, size_bytes=1024)["ok"])
+        self.assertFalse(fm.check_reference(
+            "video", seconds=11, size_bytes=1024)["ok"])
+        self.assertFalse(fm.check_reference(
+            "audio", seconds=5,
+            size_bytes=fm.REFERENCE_LIMITS["audio"]["max_bytes"] + 1
+        )["ok"])
+        self.assertFalse(fm.check_reference("video")["ok"])
+        self.assertFalse(fm.check_reference(
+            "image", seconds=1, size_bytes=1)["ok"])
+        self.assertFalse(fm.check_reference(
+            "video", seconds=float("nan"), size_bytes=1)["ok"])
+
+    def test_cost_before_execution_failed_not_charged(self):
+        quote = fm.generation_quote("flow_veo_lite", clips=2)
+        self.assertTrue(quote["show_before_execution"])
+        self.assertEqual(quote["total_cost_credits"], 20)
+        self.assertEqual(quote["charged_on_failure"], 0)
+        self.assertEqual(
+            fm.settle_generation(quote, False)["charged_credits"], 0)
+        self.assertEqual(
+            fm.settle_generation(quote, True)["charged_credits"], 20)
+        self.assertEqual(
+            fm.settle_generation(quote, 1)["charged_credits"], 0)
+
+    def test_daily_counter_remaining_and_no_double_charge(self):
+        counter = fm.DailyCreditCounter("flow_veo_lite")
+        self.assertEqual(
+            counter.remaining()["remaining_credits"], 40)
+        quote = counter.quote(clips=1)
+        self.assertTrue(quote["allowed"])
+        failed = counter.settle(quote, False)
+        self.assertEqual(failed["remaining_credits"], 40)
+        quote2 = counter.quote(clips=1)
+        done = counter.settle(quote2, True)
+        self.assertEqual(done["remaining_credits"], 30)
+        with self.assertRaises(ValueError):
+            counter.settle(quote2, True)
+
+    def test_planning_on_worst_case_lowest_quota(self):
+        plan = fm.planning_credits(
+            "flow_veo_lite", observed_daily_credits=[50, 30, 45])
+        self.assertEqual(plan["planning_daily_credits"], 30)
+        self.assertEqual(plan["planning_clips"], 3)
+        cap = fm.daily_capacity(
+            {"flow_veo_lite": [20]})
+        self.assertEqual(cap["worst_case_flow_clips"], 2)
+        route = fm.route(
+            clips_needed=5, monetized=True,
+            observed_daily_credits={"flow_veo_lite": [20]})
+        flow = [p for p in route["plan"]
+                if p["provider"] == "flow_veo_lite"]
+        self.assertEqual(flow[0]["clips"], 2)
+        self.assertEqual(route["planning_basis"],
+                         "worst_case_lowest_quota")
+
+    def test_commercial_gate_fail_closed(self):
+        self.assertTrue(fm.commercial_terms_gate(
+            "flow_veo_lite")["allowed"])
+        self.assertFalse(fm.commercial_terms_gate(
+            "dreamina_seedance_mini")["allowed"])
+        self.assertFalse(fm.commercial_terms_gate(
+            "unknown_aggregator")["allowed"])
+        self.assertFalse(fm.commercial_terms_gate(
+            "unknown_aggregator", terms_verified=True)["allowed"])
+        self.assertTrue(fm.commercial_terms_gate(
+            "unknown_aggregator", terms_verified=True,
+            commercial_status="apache_2_0")["allowed"])
+        self.assertFalse(fm.prompt_pack(
+            "scene", provider_id="dreamina_seedance_mini"
+        )["commercial_gate"]["allowed"])
+
+    def test_assets_outside_install_dir(self):
+        home = os.path.expanduser("~")
+        inside = os.path.join(home, "tools", "app", "model.gguf")
+        install = os.path.join(home, "tools", "app")
+        self.assertFalse(fm.asset_location_check(
+            inside, install_dirs=[install], home=home)["ok"])
+        good = os.path.join(home, "workspace", "assets", "m.gguf")
+        self.assertTrue(fm.asset_location_check(
+            good, install_dirs=[install], home=home)["ok"])
+        self.assertFalse(fm.asset_location_check(
+            "/etc/model.gguf", home=home)["ok"])
+        audit = fm.workflow_manifest_audit(
+            [inside], [inside], install_dirs=[install], home=home)
+        self.assertFalse(audit["ok"])
+        self.assertEqual(audit["rejected_asset_paths"],
+                         [os.path.realpath(inside)])
+
+    def test_resource_accounting_separates_and_peak_sustained(self):
+        report = fm.resource_accounting(
+            total_size_gb=40, active_size_gb=3,
+            actual_memory_gb=11, throughput_samples=[60, 65, 195],
+            device="RTX test", conditions="coding, ctx 8k",
+            available_memory_gb=12)
+        self.assertEqual(report["total_size_gb"], 40)
+        self.assertEqual(report["active_size_gb"], 3)
+        self.assertEqual(report["actual_memory_gb"], 11)
+        self.assertTrue(report["fits_actual_memory"])
+        self.assertEqual(report["throughput"]["peak_rate"], 195)
+        self.assertEqual(
+            report["throughput"]["sustained_rate"], 65)
+        self.assertEqual(report["throughput"]["planning_rate"], 65)
+        with self.assertRaises(ValueError):
+            fm.throughput_report([10], "", "conditions")
+        with self.assertRaises(ValueError):
+            fm.resource_accounting(3, 4, 1, [10], "d", "c")

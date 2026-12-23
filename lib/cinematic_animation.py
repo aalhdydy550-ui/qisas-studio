@@ -40,6 +40,11 @@ FLOW_DAILY_CLIPS = 5
 FLOW_CLIP_SECONDS = 8.0
 CAPTION_BASELINE_PCT = 85.16
 GRADE = "match"
+# البرومبت السلبي الثابت نفسه في كل برومبت حركة (حرفيًا).
+NEGATIVE_PROMPT = _free_motion.NEGATIVE_PROMPT
+# حكم جودة بالإطارات: عدد مفحوص أدنى وعتبة قبول معلنة.
+FRAME_QC_MIN_FRAMES = 5
+FRAME_QC_ACCEPT_THRESHOLD = 0.80
 
 BEATS = ("hook", "second_beat", "escalation", "reveal", "moral")
 
@@ -133,15 +138,14 @@ def _beat_for(index, count):
 def _prompt(title, beat, moment):
     grammar = SHOT_GRAMMAR[beat]
     moment = _clean_text(moment) or _clean_text(title)
-    return (
+    return _free_motion.with_negative_prompt(
         "Vertical 9:16 cinematic film shot, photorealistic. "
         "Story moment: %s. %s; %s; %s. Same fictional "
         "characters, faces, costumes, place and props as the "
         "frozen reference sheet in every shot; natural human "
         "motion and facial acting, realistic hands, shallow "
         "depth of field, warm cinematic light, lower third "
-        "kept visually calm for captions, no text, no "
-        "captions, no watermark, no logo."
+        "kept visually calm for captions."
         % (moment, grammar["framing"], grammar["camera"],
            grammar["action"]))
 
@@ -163,6 +167,12 @@ def _shot(index, count, start, end, texts, title):
         "transition_in": grammar["transition_in"],
         "sfx": grammar["sfx"],
         "prompt_en": _prompt(title, beat, moment),
+        "negative_prompt": NEGATIVE_PROMPT,
+        "start_frame": "cinematic/C%02d_start.png" % (index + 1),
+        "end_frame": "cinematic/C%02d_end.png" % (index + 1),
+        "reference_limits": {
+            k: dict(v)
+            for k, v in _free_motion.REFERENCE_LIMITS.items()},
         "required_clip": "cinematic/C%02d.mp4" % (index + 1),
         "fallback": "still_same_continuity",
         "caption_rule": "bottom_only_85_16_percent",
@@ -228,6 +238,112 @@ def _scene_prompts(scene_plan):
     return prompts
 
 
+def verify_shot_list_deterministic(shot_list):
+    """تحقق حتمي من تخمين خطة لقطات قبل اعتماده.
+
+    لا ذوق هنا: ترتيب وتداخل، هوك أول وعبرة أخيرة، صدمة
+    كاميرا واحدة، برومبت سلبي ثابت حرفيًا في كل لقطة،
+    إطار بداية ونهاية، كابشن أسفل فقط، ورجوع ثابت. أي
+    كسر = رفض التخمين كله لا اعتماد جزئي.
+    """
+    problems = []
+    shots = shot_list.get("shots") \
+        if isinstance(shot_list, dict) else None
+    if not isinstance(shots, list) or not shots:
+        return {"ok": False, "problems": ["خطة بلا لقطات"]}
+    if len(shots) > 12:
+        problems.append("لقطات أكثر من 12: %d" % len(shots))
+    previous_end = None
+    crash = 0
+    for index, shot in enumerate(shots):
+        if not isinstance(shot, dict):
+            problems.append("لقطة %d ليست قاموسًا" % index)
+            continue
+        start, end = shot.get("start_s"), shot.get("end_s")
+        if type(start) not in (int, float) \
+                or type(end) not in (int, float) or end <= start:
+            problems.append("لقطة %d بلا زمن صالح" % index)
+        elif previous_end is not None and start < previous_end - 0.05:
+            problems.append("لقطة %d متداخلة مع سابقتها" % index)
+        if type(end) in (int, float):
+            previous_end = end
+        if not _free_motion.negative_prompt_present(
+                shot.get("prompt_en")):
+            problems.append(
+                "لقطة %d بلا البرومبت السلبي الثابت حرفيًا"
+                % index)
+        if not shot.get("start_frame") or not shot.get("end_frame"):
+            problems.append("لقطة %d بلا إطار بداية/نهاية" % index)
+        if shot.get("caption_rule") != "bottom_only_85_16_percent":
+            problems.append("لقطة %d كابشنها ليس أسفل فقط" % index)
+        if shot.get("fallback") != "still_same_continuity":
+            problems.append("لقطة %d بلا رجوع ثابت" % index)
+        if "crash zoom" in str(shot.get("camera") or ""):
+            crash += 1
+    if shots and isinstance(shots[0], dict) \
+            and shots[0].get("beat") != "hook":
+        problems.append("أول لقطة ليست هوك")
+    if len(shots) > 1 and isinstance(shots[-1], dict) \
+            and shots[-1].get("beat") != "moral":
+        problems.append("آخر لقطة ليست عبرة")
+    if crash > 1:
+        problems.append("صدمة كاميرا أكثر من واحدة: %d" % crash)
+    return {"ok": not problems, "problems": problems,
+            "shots_checked": len(shots)}
+
+
+def speculative_verify(candidates, verifier=None, max_workers=4):
+    """تخمين رخيص ثم تحقق حتمي بالتوازي قبل الاعتماد.
+
+    المرشحات تُخمَّن رخيصًا (تجميعات/مسودات) وتُتحقق كلها
+    بالتوازي، لكن الاختيار حتمي بترتيب المرشح لا بسرعة
+    الانتهاء: أول ناجح بالترتيب يُعتمد، وفشل التحقق يرفض
+    التخمين. لا ناجح = لا اعتماد (رفض مغلق).
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    items = list(candidates or [])
+    if not items:
+        return {"accepted": None, "accepted_index": None,
+                "verdicts": [], "detail_ar": "لا مرشحات للتحقق"}
+    check = verifier or verify_shot_list_deterministic
+    workers = max(1, min(int(max_workers), len(items)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        verdicts = list(pool.map(check, items))
+    accepted_index = None
+    for index, verdict in enumerate(verdicts):
+        if isinstance(verdict, dict) and verdict.get("ok") is True:
+            accepted_index = index
+            break
+    return {
+        "accepted": (items[accepted_index]
+                     if accepted_index is not None else None),
+        "accepted_index": accepted_index,
+        "verdicts": verdicts,
+        "candidates_tried": len(items),
+        "rejected": sum(1 for v in verdicts
+                        if not (isinstance(v, dict)
+                                and v.get("ok") is True)),
+        "detail_ar": ("اعتُمد أول تخمين ناجح بالترتيب بعد تحقق "
+                      "حتمي متوازٍ" if accepted_index is not None
+                      else "رُفضت كل التخمينات — فشل التحقق "
+                           "الحتمي فلا اعتماد"),
+    }
+
+
+def _shot_list_dict(shots, source, target):
+    total = shots[-1]["end_s"] - shots[0]["start_s"] if shots else 0
+    return {
+        "source": source,
+        "shot_count": len(shots),
+        "total_seconds": round(total, 3),
+        "target_seconds": target,
+        "shots": shots,
+        "crash_zoom_count": sum(
+            1 for shot in shots
+            if "crash zoom" in shot["camera"]),
+    }
+
+
 def build_shot_list(segments=None, scene_plan=None, title="",
                     target_seconds=TARGET_SECONDS):
     """سيناريو لقطات فيلم قصير من عبارات مقاسة أو مشاهد خطة.
@@ -241,15 +357,19 @@ def build_shot_list(segments=None, scene_plan=None, title="",
     target = _number(target_seconds, "target_seconds", minimum=10)
     title = _clean_text(title, limit=160)
     normalized = _normalize_segments(segments) if segments else []
-    shots = []
-    source = "measured_segments"
+    candidates = []
     if normalized:
-        groups = _group_segments(normalized)
-        for index, group in enumerate(groups):
-            shots.append(_shot(
+        # تخمينان رخيصان: التجميع الأساسي، وتجميع أزواج بديل.
+        for groups in (_group_segments(normalized),
+                       [normalized[i:i + 2]
+                        for i in range(0, len(normalized), 2)]):
+            shots = [_shot(
                 index, len(groups), group[0]["start"],
                 group[-1]["end"],
-                [item["text"] for item in group], title))
+                [item["text"] for item in group], title)
+                for index, group in enumerate(groups)]
+            candidates.append(_shot_list_dict(
+                shots, "measured_segments", target))
     else:
         source = "scene_plan_prompts"
         prompts = _scene_prompts(scene_plan)
@@ -259,21 +379,27 @@ def build_shot_list(segments=None, scene_plan=None, title="",
         count = min(len(prompts), FLOW_DAILY_CLIPS)
         prompts = prompts[:count]
         each = target / count
-        for index, prompt in enumerate(prompts):
-            shots.append(_shot(
-                index, count, index * each, (index + 1) * each,
-                [prompt], title))
-    total = shots[-1]["end_s"] - shots[0]["start_s"] if shots else 0
-    return {
-        "source": source,
-        "shot_count": len(shots),
-        "total_seconds": round(total, 3),
-        "target_seconds": target,
-        "shots": shots,
-        "crash_zoom_count": sum(
-            1 for shot in shots
-            if "crash zoom" in shot["camera"]),
+        shots = [_shot(index, count, index * each,
+                       (index + 1) * each, [prompt], title)
+                 for index, prompt in enumerate(prompts)]
+        candidates.append(_shot_list_dict(shots, source, target))
+    # لا اعتماد قبل التحقق الحتمي؛ فشل كل التخمينات رفض صريح.
+    outcome = speculative_verify(candidates)
+    if outcome["accepted"] is None:
+        raise ValueError(
+            "خطة اللقطات رُفضت بالتحقق الحتمي: %s"
+            % "; ".join(
+                problem
+                for verdict in outcome["verdicts"]
+                for problem in verdict.get("problems") or []))
+    accepted = outcome["accepted"]
+    accepted["speculative"] = {
+        "candidates_tried": outcome["candidates_tried"],
+        "accepted_index": outcome["accepted_index"],
+        "rejected": outcome["rejected"],
+        "verification": "deterministic_parallel",
     }
+    return accepted
 
 
 def continuity_bible(cfg=None, title=""):
@@ -300,6 +426,10 @@ def continuity_bible(cfg=None, title=""):
         "voice": voice_rule,
         "brand": "page logo; captions bottom only at 85.16%",
         "reference_rule": "frozen_asset_only_never_generated_output",
+        "negative_prompt": NEGATIVE_PROMPT,
+        "reference_limits": {
+            k: dict(v)
+            for k, v in _free_motion.REFERENCE_LIMITS.items()},
         "required_before_generation": [
             "character_sheet", "location_plate", "prop_sheet"],
     }
@@ -434,7 +564,48 @@ def assembly_manifest(shot_list, clip_paths=None, slot="evening",
     }
 
 
-def qc_gate(probe=None, manifest=None):
+def frame_quality_gate(frame_scores=None,
+                       threshold=FRAME_QC_ACCEPT_THRESHOLD,
+                       min_frames=FRAME_QC_MIN_FRAMES):
+    """حكم جودة بفحص إطارات لا برقم دقة وحده.
+
+    720 كافية لشورت عمودي عند مصدر نظيف؛ الحكم بعدد
+    إطارات مفحوصة فعليًا ونسبة الناجح منها عند عتبة قبول
+    معلنة. درجات ناقصة/غير صالحة أو إطارات أقل من الأدنى
+    رفض مغلق — لا قبول بلا فحص.
+    """
+    if type(threshold) not in (int, float) \
+            or isinstance(threshold, bool) \
+            or not 0 < threshold <= 1:
+        raise ValueError("threshold: عتبة قبول بين 0 و1")
+    if type(min_frames) is not int or min_frames < 1:
+        raise ValueError("min_frames: عدد صحيح موجب")
+    scores = list(frame_scores or [])
+    valid = [s for s in scores
+             if type(s) in (int, float)
+             and not isinstance(s, bool) and 0 <= s <= 1]
+    examined = len(valid)
+    passed = sum(1 for s in valid if s >= threshold)
+    ratio = passed / examined if examined else 0.0
+    ok = examined >= min_frames and len(valid) == len(scores) \
+        and ratio >= threshold
+    return {"ok": bool(ok), "frames_examined": examined,
+            "frames_passed": passed,
+            "pass_ratio": round(ratio, 4),
+            "acceptance_threshold": threshold,
+            "min_frames": min_frames,
+            "detail_ar": ("جودة مقبولة بفحص %d إطارًا (%.0f%% "
+                          "عند عتبة %.0f%%)"
+                          % (examined, ratio * 100,
+                             threshold * 100) if ok else
+                          "جودة غير مقبولة: فُحص %d إطارًا "
+                          "(الأدنى %d) ونسبة الناجح %.0f%% "
+                          "عند عتبة %.0f%%"
+                          % (examined, min_frames, ratio * 100,
+                             threshold * 100))}
+
+
+def qc_gate(probe=None, manifest=None, frame_scores=None):
     """فحص الفيلم النهائي قبل النشر؛ غياب القياس صريح."""
     if not isinstance(probe, dict) or not probe:
         return {
@@ -475,6 +646,9 @@ def qc_gate(probe=None, manifest=None):
             manifest.get("hook_animated") is True
             and manifest.get("reveal_animated") is True,
             "الهوك والكشف متحركان فعلًا")
+    if frame_scores is not None:
+        frames = frame_quality_gate(frame_scores)
+        add("frame_quality", frames["ok"], frames["detail_ar"])
     ok = all(check["ok"] for check in checks)
     return {
         "measured": True,
@@ -532,6 +706,10 @@ def plan_cinematic_animation(cfg=None, title="", slot="evening",
         "prompt_pack": [
             {"shot_id": shot["shot_id"], "beat": shot["beat"],
              "prompt_en": shot["prompt_en"],
+             "negative_prompt": shot["negative_prompt"],
+             "start_frame": shot["start_frame"],
+             "end_frame": shot["end_frame"],
+             "reference_limits": shot["reference_limits"],
              "required_clip": shot["required_clip"]}
             for shot in shot_list["shots"]],
         "fallback": "still_same_continuity",

@@ -155,3 +155,64 @@ class TestCinematicAnimation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSpeculativeAndFrameQc(unittest.TestCase):
+    def test_negative_prompt_and_start_end_frames_every_shot(self):
+        plan = c.build_shot_list(segments=_segments(),
+                                 title="قصة")
+        for shot in plan["shots"]:
+            self.assertIn(c.NEGATIVE_PROMPT, shot["prompt_en"])
+            self.assertTrue(shot["start_frame"].endswith(
+                "_start.png"))
+            self.assertTrue(shot["end_frame"].endswith("_end.png"))
+            self.assertIn("video", shot["reference_limits"])
+            self.assertIn("audio", shot["reference_limits"])
+
+    def test_cheap_guess_verified_deterministically_in_parallel(self):
+        plan = c.build_shot_list(segments=_segments(),
+                                 title="قصة")
+        self.assertEqual(plan["speculative"]["verification"],
+                         "deterministic_parallel")
+        self.assertGreaterEqual(
+            plan["speculative"]["candidates_tried"], 2)
+        self.assertEqual(plan["speculative"]["accepted_index"], 0)
+
+    def test_failed_verification_rejects_guess(self):
+        bad = c.build_shot_list(segments=_segments(), title="قصة")
+        bad["shots"][0]["prompt_en"] = "no negative prompt here"
+        verdict = c.verify_shot_list_deterministic(bad)
+        self.assertFalse(verdict["ok"])
+        outcome = c.speculative_verify([bad])
+        self.assertIsNone(outcome["accepted"])
+        self.assertEqual(outcome["rejected"], 1)
+
+    def test_speculative_choice_deterministic_by_order(self):
+        good = c.build_shot_list(segments=_segments(), title="قصة")
+        bad = {"shots": []}
+        outcome = c.speculative_verify([bad, good, good])
+        self.assertEqual(outcome["accepted_index"], 1)
+        self.assertEqual(outcome["candidates_tried"], 3)
+
+    def test_frame_quality_gate_count_and_threshold(self):
+        ok = c.frame_quality_gate([0.9, 0.85, 0.95, 0.9, 0.82])
+        self.assertTrue(ok["ok"])
+        self.assertEqual(ok["frames_examined"], 5)
+        self.assertEqual(ok["acceptance_threshold"], 0.80)
+        few = c.frame_quality_gate([0.99, 0.99])
+        self.assertFalse(few["ok"])
+        self.assertEqual(few["frames_examined"], 2)
+        weak = c.frame_quality_gate([0.9, 0.1, 0.1, 0.1, 0.1])
+        self.assertFalse(weak["ok"])
+        self.assertFalse(c.frame_quality_gate(
+            [0.9, 0.9, 0.9, 0.9, "bad"])["ok"])
+        qc = c.qc_gate(
+            {"duration": 56, "width": 720, "height": 1280,
+             "sample_rate": 48000, "channels": 2},
+            frame_scores=[0.9] * 5)
+        self.assertTrue(qc["ok"])
+        qc_bad = c.qc_gate(
+            {"duration": 56, "width": 720, "height": 1280,
+             "sample_rate": 48000, "channels": 2},
+            frame_scores=[0.9] * 2)
+        self.assertFalse(qc_bad["ok"])

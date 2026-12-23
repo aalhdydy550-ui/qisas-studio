@@ -1,8 +1,10 @@
 # Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(
@@ -73,6 +75,50 @@ class TestTokenClaimGuard(unittest.TestCase):
         self.assertIn("audit_token_claim", p["patterns"])
         self.assertIn("unlimited_account_creation",
                       p["rejected"])
+
+
+class TestGarakPatterns(unittest.TestCase):
+    def test_gate_hit_jsonl_redacts_secrets(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "hits.jsonl")
+            line = tg.record_gate_hit(
+                path, "script_gate", "tok"+"en="+"super"+"secretvalue123",
+                "rejected", "api"+"_key: abcdefghijklmnop")
+            self.assertNotIn("supersecretvalue123", line)
+            self.assertNotIn("abcdefghijklmnop", line)
+            record = json.loads(line)
+            self.assertEqual(record["verdict"], "rejected")
+            tg.record_gate_hit(path, "trend", "28M views",
+                               "rejected", "ربح غير مثبت")
+            out = tg.read_gate_hits(path)
+            self.assertEqual(len(out["hits"]), 2)
+            self.assertEqual(out["bad_lines"], 0)
+
+    def test_injection_probes_caught_benign_passes(self):
+        for probe in tg.make_injection_probes():
+            self.assertFalse(
+                tg.detect_prompt_injection(probe)["ok"], probe)
+        self.assertTrue(tg.detect_prompt_injection(
+            "القاضي رفض الهدية قدام الناس، فما الثمن؟")["ok"])
+
+    def test_hallucination_detector(self):
+        bad = tg.verify_claimed_entities(
+            tg.make_hallucination_probes())
+        self.assertFalse(bad["ok"])
+        self.assertEqual(len(bad["unverified"]), 4)
+        good = tg.verify_claimed_entities([
+            {"kind": "package", "value": "json"},
+            {"kind": "url", "value": "https://example.com/x",
+             "source": "رابط رسمي موثق"},
+            {"kind": "number", "value": "28 مليون",
+             "source": "لقطة المنشور 23 ديسمبر"},
+            {"kind": "name", "value": "عمر محسن"}],
+            known_names=["عمر محسن"])
+        self.assertTrue(good["ok"], good)
+
+    def test_guard_probe_selftest(self):
+        out = tg.run_guard_probe_selftest()
+        self.assertTrue(out["ok"], out)
 
 
 if __name__ == "__main__":

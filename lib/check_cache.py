@@ -37,6 +37,7 @@ import json
 import os
 import tempfile
 import time
+from collections import OrderedDict
 
 # ارفعها عند تغيير منطق الفحص بما يغيّر النتيجة على ملف ثابت.
 CACHE_VERSION = 1
@@ -46,6 +47,118 @@ _FALSEY = ("", "0", "false", "no", "off")
 _CHUNK = 64 * 1024
 _MAX_ENTRIES = 200
 _MAX_AGE_SECONDS = 30 * 24 * 3600
+# سقف حجم كلي لكاش القرص وكاش الأصول الساخنة: الساخن فقط
+# يبقى قريبًا، والبارد يُخلَى LRU ويُحمَّل عند الطلب.
+MAX_TOTAL_BYTES = 64 * 1024 * 1024
+HOT_ASSET_MAX_BYTES = 32 * 1024 * 1024
+
+
+class HotAssetCache:
+    """كاش أصول ساخنة محدود بإخلاء LRU بسقف حجم صريح.
+
+    قوالب/مشاهد/مؤثرات ساخنة تبقى في الذاكرة؛ عند تجاوز
+    سقف البايتات أو العدد يُخلَى الأقل استخدامًا مؤخرًا.
+    أصل أكبر من السقف وحده يُرفض ولا يطرد كل شيء.
+    """
+
+    def __init__(self, max_bytes=HOT_ASSET_MAX_BYTES,
+                 max_entries=_MAX_ENTRIES):
+        for name, value in (("max_bytes", max_bytes),
+                            ("max_entries", max_entries)):
+            if type(value) is not int or value < 1:
+                raise ValueError("%s: عدد صحيح موجب" % name)
+        self.max_bytes = max_bytes
+        self.max_entries = max_entries
+        self._items = OrderedDict()
+        self._bytes = 0
+        self.hits = 0
+        self.misses = 0
+        self.evictions = 0
+
+    def put(self, key, data):
+        if not isinstance(data, (bytes, bytearray)):
+            raise ValueError("data: بايتات الأصل")
+        payload = bytes(data)
+        if len(payload) > self.max_bytes:
+            return False
+        old = self._items.pop(key, None)
+        if old is not None:
+            self._bytes -= len(old)
+        self._items[key] = payload
+        self._bytes += len(payload)
+        while self._bytes > self.max_bytes \
+                or len(self._items) > self.max_entries:
+            _key, evicted = self._items.popitem(last=False)
+            self._bytes -= len(evicted)
+            self.evictions += 1
+        return key in self._items
+
+    def get(self, key):
+        payload = self._items.get(key)
+        if payload is None:
+            self.misses += 1
+            return None
+        self._items.move_to_end(key)
+        self.hits += 1
+        return payload
+
+    def stats(self):
+        return {"entries": len(self._items),
+                "bytes": self._bytes,
+                "max_bytes": self.max_bytes,
+                "max_entries": self.max_entries,
+                "hits": self.hits, "misses": self.misses,
+                "evictions": self.evictions,
+                "keys_lru_to_mru": list(self._items)}
+
+
+def prune_directory(directory, max_entries=_MAX_ENTRIES,
+                    max_total_bytes=MAX_TOTAL_BYTES,
+                    max_age_seconds=_MAX_AGE_SECONDS):
+    """قلّم كاش قرص: عمر ثم عدد ثم حجم، الأقدم (LRU) أولًا."""
+    evicted = 0
+    try:
+        names = [n for n in os.listdir(directory)
+                 if n.endswith(".json")]
+    except OSError:
+        return 0
+    entries = []
+    for name in names:
+        path = os.path.join(directory, name)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        entries.append([st.st_mtime, st.st_size, path])
+    entries.sort()
+    now = time.time()
+    kept = []
+    for mtime, size, path in entries:
+        if now - mtime > max_age_seconds:
+            try:
+                os.unlink(path)
+                evicted += 1
+            except OSError:
+                kept.append([mtime, size, path])
+        else:
+            kept.append([mtime, size, path])
+    while len(kept) > max_entries:
+        _mtime, _size, path = kept.pop(0)
+        try:
+            os.unlink(path)
+            evicted += 1
+        except OSError:
+            break
+    total = sum(size for _m, size, _p in kept)
+    while kept and total > max_total_bytes:
+        _mtime, size, path = kept.pop(0)
+        try:
+            os.unlink(path)
+            evicted += 1
+            total -= size
+        except OSError:
+            break
+    return evicted
 
 
 def cache_disabled(environ=None):
@@ -175,33 +288,8 @@ def get(fp, explicit_dir=None, environ=None):
 
 
 def _prune(directory):
-    """قلّم أقدم المدخلات فوق السقف أو العمر (أفضل جهد)."""
-    try:
-        names = [n for n in os.listdir(directory)
-                 if n.endswith(".json")]
-        entries = []
-        now = time.time()
-        for name in names:
-            path = os.path.join(directory, name)
-            try:
-                entries.append((os.path.getmtime(path), path))
-            except OSError:
-                continue
-        entries.sort()
-        for mtime, path in entries:
-            if now - mtime > _MAX_AGE_SECONDS:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
-        excess = len(entries) - _MAX_ENTRIES
-        for _mtime, path in entries[:max(0, excess)]:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-    except OSError:
-        pass
+    """قلّم أقدم المدخلات فوق سقف العمر/العدد/الحجم (LRU)."""
+    prune_directory(directory)
 
 
 def put(fp, result, explicit_dir=None, environ=None):

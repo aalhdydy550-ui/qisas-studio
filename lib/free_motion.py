@@ -99,6 +99,373 @@ BANNED_METHODS = (
 )
 
 
+# برومبت سلبي ثابت حرفيًا في كل برومبت حركة (مسح 2026-12-23):
+# تشوه وجه/يد، أصابع زائدة، تغيير ملابس، نص/ترجمة/شعار/علامة.
+NEGATIVE_PROMPT = (
+    "Negative prompt: no deformed face, no deformed hands, "
+    "no extra fingers, no costume change, no changing clothes, "
+    "no text, no subtitles, no logo, no watermark.")
+
+# حدود مرجع معلنة من عندنا (سياسة قبول، لا ادعاء عن مزود):
+# تجاوزها أو غياب قياسها رفض مغلق قبل أي توليد.
+REFERENCE_LIMITS = {
+    "video": {"max_seconds": 10.0, "max_bytes": 50 * 1024 * 1024},
+    "audio": {"max_seconds": 15.0, "max_bytes": 10 * 1024 * 1024},
+}
+
+# حالات تجارية مقبولة لخط الربح؛ أي غموض غيرها رفض مغلق.
+COMMERCIAL_OK = ("ok_no_ownership_claim", "apache_2_0")
+
+
+def negative_prompt_present(prompt):
+    """فحص حرفي: البرومبت السلبي الثابت موجود كما هو؟"""
+    return isinstance(prompt, str) and NEGATIVE_PROMPT in prompt
+
+
+def with_negative_prompt(prompt):
+    """ألحق البرومبت السلبي الثابت إن غاب؛ لا تكرار إن حضر."""
+    text = str(prompt or "").strip()
+    if negative_prompt_present(text):
+        return text
+    return (text + " " + NEGATIVE_PROMPT).strip()
+
+
+def _valid_number(value, name, minimum=0):
+    if isinstance(value, bool) \
+            or type(value) not in (int, float) \
+            or not math.isfinite(value) or value < minimum:
+        raise ValueError("%s: رقم منتهٍ لا يقل عن %s"
+                         % (name, minimum))
+    return float(value)
+
+
+def commercial_terms_gate(provider_id, monetized=True,
+                          terms_verified=None,
+                          commercial_status=None):
+    """بوابة شروط تجارية رفضها مغلق قبل أي مسار توليد.
+
+    خط الربح لا يقبل إلا حالة تجارية معروفة نظيفة وعلامة غير
+    مرئية؛ مزود مجهول (مجمّع مثلًا) مرفوض حتى تُثبت شروطه
+    كتابة (terms_verified=True مع حالة مقبولة صريحة). المسودة
+    غير التجارية تمر موسومة، ولا تدخل خط الربح بهذا المرور.
+    """
+    provider = PROVIDERS.get(provider_id)
+    if not monetized:
+        return {"allowed": True, "provider": provider_id,
+                "monetized_line": False, "draft_only": True,
+                "detail_ar": "مسودة/تجربة فقط — لا خط ربح"}
+    if terms_verified is False:
+        return {"allowed": False, "provider": provider_id,
+                "monetized_line": True,
+                "detail_ar": "مرفوض: الشروط التجارية غير مثبتة"}
+    if provider is None:
+        ok = terms_verified is True \
+            and commercial_status in COMMERCIAL_OK
+        return {"allowed": bool(ok), "provider": provider_id,
+                "monetized_line": True,
+                "detail_ar": ("شروط مثبتة كتابة وحالة مقبولة"
+                              if ok else
+                              "مرفوض مغلقًا: مزود مجهول وشروطه "
+                              "التجارية غير مثبتة كتابة")}
+    ok = provider["commercial"] in COMMERCIAL_OK \
+        and provider["watermark"] != "visible_on_free" \
+        and provider["monetized_line"] is True
+    return {"allowed": bool(ok), "provider": provider_id,
+            "monetized_line": True,
+            "commercial": provider["commercial"],
+            "watermark": provider["watermark"],
+            "detail_ar": ("شروط تجارية نظيفة لخط الربح" if ok
+                          else "مرفوض لخط الربح: شروط غير تجارية "
+                               "أو علامة مرئية — مسودة فقط")}
+
+
+def planning_credits(provider_id, observed_daily_credits=None):
+    """حصة التخطيط على الأسوأ: أقل حصة محتملة لا المعلنة.
+
+    إن وُجدت قياسات حصة فعلية فالأسوأ أدناها؛ وبلا قياس
+    نحتفظ احتياطي مقطع واحد من المعلن سياسةً داخلية معلنة
+    (لا ادعاء أن المزود خفّض حصته)، فلا يُبنى الخط على الرقم
+    التسويقي كاملًا.
+    """
+    provider = PROVIDERS[provider_id]
+    declared = provider["daily_credits"]
+    per_clip = provider["credit_per_clip"]
+    if not declared or not per_clip:
+        return {"provider": provider_id,
+                "declared_daily_credits": declared,
+                "planning_daily_credits": None,
+                "planning_clips": None,
+                "basis": "non_numeric_quota"}
+    if observed_daily_credits is not None:
+        values = observed_daily_credits \
+            if isinstance(observed_daily_credits, (list, tuple)) \
+            else [observed_daily_credits]
+        if not values:
+            raise ValueError("observed_daily_credits: قياس واحد "
+                             "على الأقل أو None")
+        worst = min(_valid_number(v, "observed_daily_credits")
+                    for v in values)
+        worst = min(worst, float(declared))
+        basis = "lowest_observed_quota"
+    else:
+        worst = float(max(0, declared - per_clip))
+        basis = "declared_minus_one_clip_reserve_policy"
+    return {"provider": provider_id,
+            "declared_daily_credits": declared,
+            "planning_daily_credits": int(worst),
+            "planning_clips": int(worst) // per_clip,
+            "credit_per_clip": per_clip, "basis": basis}
+
+
+def generation_quote(provider_id, clips=1, spent_credits=0,
+                     observed_daily_credits=None, monetized=True,
+                     terms_verified=None):
+    """كلفة التوليد ظاهرة قبل تنفيذه، على حصة الأسوأ.
+
+    الفاشل لا يُخصم (charged_on_failure=0 دائمًا)؛ الخصم
+    عند النجاح المؤكد فقط عبر settle_generation.
+    """
+    if isinstance(clips, bool) or type(clips) is not int \
+            or clips < 1:
+        raise ValueError("clips: عدد صحيح موجب")
+    spent = _valid_number(spent_credits, "spent_credits")
+    provider = PROVIDERS.get(provider_id) or {}
+    per_clip = provider.get("credit_per_clip")
+    plan = planning_credits(provider_id, observed_daily_credits) \
+        if provider else {"planning_daily_credits": None,
+                          "planning_clips": None,
+                          "basis": "unknown_provider"}
+    gate = commercial_terms_gate(
+        provider_id, monetized=monetized,
+        terms_verified=terms_verified)
+    cost = per_clip * clips if per_clip is not None else None
+    planning = plan["planning_daily_credits"]
+    remaining = (planning - spent) if planning is not None else None
+    affordable = cost is not None and remaining is not None \
+        and cost <= remaining
+    return {"provider": provider_id, "clips": clips,
+            "credit_per_clip": per_clip, "total_cost_credits": cost,
+            "show_before_execution": True,
+            "charged_on_failure": 0,
+            "planning_daily_credits": planning,
+            "planning_basis": plan["basis"],
+            "spent_credits": spent,
+            "remaining_before": remaining,
+            "remaining_after_success": (
+                remaining - cost if affordable else remaining),
+            "commercial_gate": gate,
+            "allowed": bool(gate["allowed"] and affordable),
+            "detail_ar": ("كلفة %s كريدت ظاهرة قبل التنفيذ؛ "
+                          "الفاشل لا يُخصم" % cost
+                          if cost is not None else
+                          "حصة غير رقمية — لا كلفة كريدت محسوبة")}
+
+
+def settle_generation(quote, succeeded):
+    """سوِّ توليدًا: الخصم عند نجاح مؤكد (True حرفيًا) فقط."""
+    if not isinstance(quote, dict) \
+            or "total_cost_credits" not in quote:
+        raise ValueError("quote: عرض كلفة من generation_quote")
+    cost = quote["total_cost_credits"] or 0
+    charged = cost if succeeded is True else 0
+    remaining = quote.get("remaining_before")
+    return {"charged_credits": charged,
+            "succeeded": succeeded is True,
+            "remaining_after": (remaining - charged
+                                if remaining is not None else None),
+            "detail_ar": ("خُصم عند النجاح المؤكد" if charged
+                          else "لا خصم — فشل أو نجاح غير مؤكد")}
+
+
+class DailyCreditCounter:
+    """عدّاد متبقٍ يومي ظاهر قبل جلسة الإنتاج.
+
+    التخطيط على الأسوأ، والعرض قبل التنفيذ، والتسوية لا
+    تخصم الفاشل ولا العرض نفسه مرتين.
+    """
+
+    def __init__(self, provider_id, observed_daily_credits=None,
+                 monetized=True):
+        self.provider_id = provider_id
+        self.observed = observed_daily_credits
+        self.monetized = monetized
+        self.spent_credits = 0
+        self._settled = set()
+
+    def remaining(self):
+        plan = planning_credits(self.provider_id, self.observed)
+        planning = plan["planning_daily_credits"]
+        return {"provider": self.provider_id,
+                "planning_daily_credits": planning,
+                "planning_basis": plan["basis"],
+                "spent_credits": self.spent_credits,
+                "remaining_credits": (
+                    planning - self.spent_credits
+                    if planning is not None else None)}
+
+    def quote(self, clips=1):
+        return generation_quote(
+            self.provider_id, clips=clips,
+            spent_credits=self.spent_credits,
+            observed_daily_credits=self.observed,
+            monetized=self.monetized)
+
+    def settle(self, quote, succeeded):
+        if id(quote) in self._settled:
+            raise ValueError("quote: سُوّي من قبل — لا خصم مكرر")
+        self._settled.add(id(quote))
+        result = settle_generation(quote, succeeded)
+        self.spent_credits += result["charged_credits"]
+        result["spent_credits"] = self.spent_credits
+        result["remaining_credits"] = \
+            self.remaining()["remaining_credits"]
+        return result
+
+
+def check_reference(kind, seconds=None, size_bytes=None, path=None):
+    """مرجع فيديو/صوت بحدود معلنة؛ التجاوز أو الغموض رفض مغلق."""
+    limits = REFERENCE_LIMITS.get(kind)
+    if limits is None:
+        return {"ok": False, "kind": kind, "reason": "unknown_kind",
+                "limits": dict(REFERENCE_LIMITS),
+                "detail_ar": "مرفوض: نوع مرجع غير معلن الحدود"}
+    problems = []
+    if seconds is None:
+        problems.append("مدة المرجع غير مقاسة")
+    else:
+        try:
+            seconds = _valid_number(seconds, "seconds")
+        except ValueError:
+            problems.append("مدة مرجع غير صالحة")
+            seconds = None
+        if seconds is not None and seconds > limits["max_seconds"]:
+            problems.append("مدة %.1fث فوق حد %.0fث"
+                            % (seconds, limits["max_seconds"]))
+    if path is not None:
+        full = os.path.expanduser(str(path))
+        if not os.path.isfile(full):
+            problems.append("ملف المرجع غير موجود")
+        elif size_bytes is None:
+            size_bytes = os.path.getsize(full)
+    if size_bytes is None:
+        problems.append("حجم المرجع غير مقاس")
+    else:
+        try:
+            size_bytes = _valid_number(size_bytes, "size_bytes")
+        except ValueError:
+            problems.append("حجم مرجع غير صالح")
+            size_bytes = None
+        if size_bytes is not None \
+                and size_bytes > limits["max_bytes"]:
+            problems.append("حجم %d بايت فوق حد %d"
+                            % (size_bytes, limits["max_bytes"]))
+    return {"ok": not problems, "kind": kind,
+            "seconds": seconds, "size_bytes": size_bytes,
+            "limits": dict(limits), "problems": problems,
+            "detail_ar": ("مرجع داخل الحدود المعلنة"
+                          if not problems else
+                          "مرفوض مغلقًا: " + "؛ ".join(problems))}
+
+
+def asset_location_check(path, install_dirs=(), home=None):
+    """أصول خارج مجلد التثبيت: داخل home/workspace فقط.
+
+    أصل داخل مجلد أداة مثبّتة يموت مع ترقيتها/إزالتها فيُرفض؛
+    وخارج الـhome أصلًا يُرفض أيضًا — لا مسار اعتباطي.
+    """
+    if not path or not str(path).strip():
+        return {"ok": False, "path": path, "reason": "empty_path"}
+    full = os.path.realpath(os.path.expanduser(str(path)))
+    home_dir = os.path.realpath(os.path.expanduser(
+        home or "~"))
+    for install in install_dirs or ():
+        root = os.path.realpath(os.path.expanduser(str(install)))
+        if full == root or full.startswith(root + os.sep):
+            return {"ok": False, "path": full,
+                    "reason": "inside_install_dir",
+                    "install_dir": root,
+                    "detail_ar": "مرفوض: أصل داخل مجلد تثبيت "
+                                 "أداة — انقله إلى home/workspace"}
+    if full != home_dir \
+            and not full.startswith(home_dir + os.sep):
+        return {"ok": False, "path": full,
+                "reason": "outside_home_workspace",
+                "detail_ar": "مرفوض: الأصول في home/workspace فقط"}
+    return {"ok": True, "path": full, "reason": "home_workspace",
+            "detail_ar": "أصل في home/workspace ينجو من ترقية "
+                         "الأدوات"}
+
+
+def validate_asset_paths(paths, install_dirs=(), home=None):
+    checks = [asset_location_check(p, install_dirs, home)
+              for p in (paths or [])]
+    return {"ok": all(c["ok"] for c in checks), "checks": checks,
+            "rejected": [c["path"] for c in checks if not c["ok"]]}
+
+
+def throughput_report(samples, device, conditions):
+    """ذروة مقابل مستدام منفصلين، بجهاز القياس وشروطه.
+
+    التخطيط على المستدام (الوسيط) لا الذروة التسويقية؛
+    قياس بلا جهاز/شروط مرفوض فلا رقم بلا سياق.
+    """
+    if not str(device or "").strip() \
+            or not str(conditions or "").strip():
+        raise ValueError("device/conditions: جهاز القياس وشروطه "
+                         "لازمان — لا رقم بلا سياق")
+    values = [_valid_number(s, "sample", minimum=0)
+              for s in (samples or [])]
+    values = [v for v in values if v > 0]
+    if not values:
+        raise ValueError("samples: قياسات موجبة لازمة")
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    sustained = ordered[mid] if len(ordered) % 2 else \
+        (ordered[mid - 1] + ordered[mid]) / 2
+    peak = max(values)
+    return {"device": str(device).strip(),
+            "conditions": str(conditions).strip(),
+            "samples": len(values), "peak_rate": peak,
+            "sustained_rate": sustained,
+            "planning_rate": sustained,
+            "peak_to_sustained_ratio": round(peak / sustained, 3)}
+
+
+def resource_accounting(total_size_gb, active_size_gb,
+                        actual_memory_gb, throughput_samples,
+                        device, conditions,
+                        available_memory_gb=None):
+    """فصل حجم/نشط/ذاكرة فعلية — ثلاثة أرقام لا رقم واحد.
+
+    الحجم الكلي على القرص، والنشط لكل خطوة، والذاكرة
+    الفعلية المقاسة وقت التشغيل؛ الحكم بالفعلية مقابل
+    المتاح، والتخطيط بالمستدام لا الذروة.
+    """
+    total = _valid_number(total_size_gb, "total_size_gb")
+    active = _valid_number(active_size_gb, "active_size_gb")
+    actual = _valid_number(actual_memory_gb, "actual_memory_gb")
+    if active > total:
+        raise ValueError("active_size_gb: النشط لا يتجاوز الكلي")
+    report = throughput_report(throughput_samples, device,
+                               conditions)
+    available = None
+    if available_memory_gb is not None:
+        available = _valid_number(available_memory_gb,
+                                  "available_memory_gb")
+    return {"total_size_gb": total, "active_size_gb": active,
+            "actual_memory_gb": actual,
+            "available_memory_gb": available,
+            "fits_actual_memory": (
+                actual <= available if available is not None
+                else None),
+            "memory_headroom_gb": (
+                round(available - actual, 3)
+                if available is not None else None),
+            "throughput": report,
+            "detail_ar": "حجم ونشط وذاكرة فعلية منفصلة؛ الحكم "
+                         "بالفعلية والتخطيط بالمستدام لا الذروة"}
+
+
 def reject_banned(method):
     """رفض صريح لأي طريقة ملتوية؛ المشروع فقط يمر."""
     if str(method).strip().lower() in BANNED_METHODS:
@@ -116,25 +483,45 @@ def clips_per_day(provider_id):
     return p["daily_credits"] // p["credit_per_clip"]
 
 
-def daily_capacity():
-    """السعة المشروعة اليومية بالأرقام مقابل حاجة الخط."""
+def daily_capacity(observed_daily_credits=None):
+    """السعة المشروعة اليومية بالأرقام مقابل حاجة الخط.
+
+    المعلن وحده لا يُخطط عليه: worst_case_* على أقل حصة
+    محتملة (أدنى قياس فعلي أو احتياطي مقطع من المعلن).
+    """
     flow = clips_per_day("flow_veo_lite")
     dreamina = clips_per_day("dreamina_seedance_mini")
+    observed = observed_daily_credits \
+        if isinstance(observed_daily_credits, dict) else {}
+    flow_worst = planning_credits(
+        "flow_veo_lite", observed.get("flow_veo_lite"))
+    dreamina_worst = planning_credits(
+        "dreamina_seedance_mini",
+        observed.get("dreamina_seedance_mini"))
     return {"flow_clips": flow, "dreamina_clips": dreamina,
             "total_numeric_clips": flow + dreamina,
             "monetized_line_clips": flow,
+            "worst_case_flow_clips": flow_worst["planning_clips"],
+            "worst_case_dreamina_clips":
+                dreamina_worst["planning_clips"],
+            "worst_case_total_clips":
+                flow_worst["planning_clips"]
+                + dreamina_worst["planning_clips"],
+            "planning_basis": "worst_case_lowest_quota",
             "line_need_per_day": 3,
             "surplus_for_retries": flow + dreamina - 3,
             "checked": CHECKED, "paid": False}
 
 
 def route(clips_needed=3, monetized=True, gpu_vram_gb=0,
-          spent=None):
+          spent=None, observed_daily_credits=None):
     """توزيع مقاطع اليوم على المشروع فقط، بترتيب أمان الربح.
 
     خط الربح: Flow أولًا (لا ادعاء ملكية)، ثم HF Wan، ثم محلي
     إن وُجد GPU، وDreamina أخيرًا وموسومًا غير تجاري. أي نقص
-    يُغطّى بصور ثابتة صراحة — لا دفع ولا التفاف.
+    يُغطّى بصور ثابتة صراحة — لا دفع ولا التفاف. السقوف على
+    الأسوأ (أقل حصة محتملة) لا المعلن، وبوابة الشروط
+    التجارية مغلقة قبل إدخال أي مزود في خط الربح.
     """
     if isinstance(clips_needed, bool) \
             or type(clips_needed) not in (int, float) \
@@ -147,11 +534,19 @@ def route(clips_needed=3, monetized=True, gpu_vram_gb=0,
         order.insert(0, "local_wan22")
     if not monetized:
         order.append("dreamina_seedance_mini")
+    observed = observed_daily_credits \
+        if isinstance(observed_daily_credits, dict) else {}
+    worst_case_caps = {}
     plan, remaining = [], clips_needed
     for pid in order:
         if remaining <= 0:
             break
-        cap = clips_per_day(pid)
+        if monetized and not commercial_terms_gate(
+                pid, monetized=True)["allowed"]:
+            continue  # رفض مغلق: لا يدخل خط الربح أصلًا
+        cap = planning_credits(
+            pid, observed.get(pid))["planning_clips"]
+        worst_case_caps[pid] = cap
         used = spent.get(pid, 0)
         if cap is None:
             take = remaining if pid == "local_wan22" else min(
@@ -173,26 +568,46 @@ def route(clips_needed=3, monetized=True, gpu_vram_gb=0,
         remaining = 0
     return {"plan": plan, "clips_needed": clips_needed,
             "uncovered": remaining, "paid": False,
+            "planning_basis": "worst_case_lowest_quota",
+            "worst_case_caps": worst_case_caps,
             "banned_methods_rejected": list(BANNED_METHODS)}
 
 
 def prompt_pack(scene_ar, provider_id="flow_veo_lite",
-                seconds=None):
-    """حزمة لصق فورية للواجهة الرسمية: برومبت + إعدادات."""
+                seconds=None, monetized=True, spent_credits=0,
+                observed_daily_credits=None, start_frame=None,
+                end_frame=None):
+    """حزمة لصق فورية للواجهة الرسمية: برومبت + إعدادات.
+
+    كل برومبت حركة يحمل البرومبت السلبي الثابت حرفيًا،
+    وكلفة التوليد ظاهرة قبل التنفيذ على حصة الأسوأ، وبوابة
+    الشروط التجارية مرفقة رفضها مغلق لخط الربح.
+    """
     p = PROVIDERS[provider_id]
     seconds = seconds or p["clip_seconds"]
-    prompt = (
+    prompt = with_negative_prompt(
         "Vertical 9:16 cinematic shot, %s. Same characters and "
         "costumes throughout, realistic faces, shallow depth of "
         "field, slow subtle camera push-in, natural character "
-        "motion, no text, no captions, no watermark, %d seconds."
+        "motion, %d seconds."
         % (str(scene_ar).strip().rstrip("."), seconds))
     return {"provider": provider_id, "prompt": prompt,
+            "negative_prompt": NEGATIVE_PROMPT,
             "settings_ar": "9:16 عمودي — %s — %d ثوانٍ — %s"
                            % (p["resolution"], seconds,
                               p["name_ar"]),
             "commercial": p["commercial"],
-            "watermark": p["watermark"]}
+            "watermark": p["watermark"],
+            "commercial_gate": commercial_terms_gate(
+                provider_id, monetized=monetized),
+            "cost_quote": generation_quote(
+                provider_id, clips=1,
+                spent_credits=spent_credits,
+                observed_daily_credits=observed_daily_credits,
+                monetized=monetized),
+            "reference_limits": {
+                k: dict(v) for k, v in REFERENCE_LIMITS.items()},
+            "start_frame": start_frame, "end_frame": end_frame}
 
 
 def check_clip(path, min_seconds=3.0, expect_vertical=True):
@@ -245,13 +660,14 @@ def plan_free_motion(cfg=None, clips_needed=3, gpu_vram_gb=0):
     return {"mode": "free_motion", "fallback": False, "paid": False,
             "capacity": cap, "route": r,
             "detail_ar": "حركة مجانية مشروعة: Flow ‏%d + Dreamina "
-                         "‏%d = %d مقطعًا/يوم مقابل حاجة %d؛ "
-                         "خط الربح على Flow أولًا، وDreamina "
-                         "تجربة لشروطه غير التجارية، والرجوع "
-                         "ثابت عند أي فشل"
+                         "‏%d = %d مقطعًا/يوم معلنًا مقابل حاجة "
+                         "%d، والتخطيط على الأسوأ %d؛ خط الربح "
+                         "على Flow أولًا، وDreamina تجربة لشروطه "
+                         "غير التجارية، والرجوع ثابت عند أي فشل"
                          % (cap["flow_clips"], cap["dreamina_clips"],
                             cap["total_numeric_clips"],
-                            cap["line_need_per_day"])}
+                            cap["line_need_per_day"],
+                            cap["worst_case_total_clips"])}
 
 
 # --- مسح GitHub المشروع (2026-12-18): نماذج مفتوحة فقط ---
@@ -339,20 +755,31 @@ def github_fit(gpu_vram_gb=0, monetized=True):
             "banned_methods_rejected": list(BANNED_METHODS)}
 
 
-def workflow_manifest_audit(workflow_models, manifest_models):
+def workflow_manifest_audit(workflow_models, manifest_models,
+                            install_dirs=(), home=None):
     """نمط ComfyUI workflows: كل ملف يحمّله الـworkflow معلن.
 
     يمنع «workflow يعمل عند صاحبه فقط»: أي نموذج غير معلن في
     المانيفست أو معلن غير مستخدم يظهر صراحة قبل أي تشغيل.
+    ومسارات الأصول المعلنة تُفحص موقعًا: داخل مجلد تثبيت
+    أداة أو خارج home/workspace رفض صريح (تنجو من الترقية
+    الأصول في الـhome فقط).
     """
     wf = {str(m).strip() for m in (workflow_models or []) if str(m).strip()}
     mf = {str(m).strip() for m in (manifest_models or []) if str(m).strip()}
-    return {"ok": wf == mf, "undeclared": sorted(wf - mf),
+    asset_paths = [m for m in sorted(mf) if "/" in m]
+    locations = validate_asset_paths(asset_paths, install_dirs,
+                                     home)
+    ok = wf == mf and locations["ok"]
+    return {"ok": ok, "undeclared": sorted(wf - mf),
             "unused_declared": sorted(mf - wf),
-            "detail_ar": ("مانيفست مطابق لما يحمّله الـworkflow"
-                          if wf == mf else
-                          "مانيفست ناقص/زائد — لا تشغيل قبل "
-                          "إعلانه كاملًا")}
+            "rejected_asset_paths": locations["rejected"],
+            "asset_location_checks": locations["checks"],
+            "detail_ar": ("مانيفست مطابق وأصوله في home/workspace"
+                          if ok else
+                          "مانيفست ناقص/زائد أو أصل داخل مجلد "
+                          "تثبيت — لا تشغيل قبل إعلانه كاملًا "
+                          "ونقل الأصول إلى home/workspace")}
 
 
 def section_plan(total_seconds=6, section_seconds=1.2):

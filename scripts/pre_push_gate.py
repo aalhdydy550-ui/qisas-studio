@@ -119,6 +119,10 @@ def main(argv=None):
                         help="حدّث العلامة الآن (بعد دفع ناجح فقط)")
     parser.add_argument("--dry-run", action="store_true",
                         help="اعرض الخطة بلا تشغيل اختبارات")
+    parser.add_argument("--scope", default="full",
+                        help="full افتراضيًا وإلزامي قبل الدفع؛ "
+                             "dev أو فئة خطر نطاق ضيق "
+                             "أثناء التطوير فقط")
     args = parser.parse_args(argv)
 
     if args.mark:
@@ -175,7 +179,15 @@ def main(argv=None):
     if args.dry_run:
         print("وضع جاف — لم تُشغَّل اختبارات.")
         return 0
-    result = gate.run_gate(args.root, changed)
+    if args.scope != "full":
+        print("تحذير: نطاق ضيق (%s) للتطوير فقط — "
+              "الدفع يستلزم --scope full." % args.scope)
+    try:
+        result = gate.run_gate(args.root, changed,
+                               scope=args.scope)
+    except gate.PrePushGateError as exc:
+        print("فشلت بوابة ما قبل الدفع: %s" % exc)
+        return 1
     if not result["ok"]:
         print("فشلت بوابة ما قبل الدفع (كود %d) — لا تدفع. "
               "أصلح الفشل ثم أعد البوابة."

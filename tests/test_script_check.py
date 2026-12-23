@@ -430,5 +430,70 @@ class TestReportAndCli(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
+class ToiGarakGatesTest(unittest.TestCase):
+    """أنماط TOI/garak 23 ديسمبر: مسبار مصنع وكاشف مستقل."""
+
+    def test_probe_selftest_all_caught(self):
+        out = script_check.run_probe_selftest()
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(len(out["results"]), 6)
+
+    def test_single_premise_good_and_undeclared(self):
+        good = {"title": "ماذا لو نام فتدرّب عشر سنين؟",
+                "hook": "ماذا لو نام فتدرّب عشر سنين؟",
+                "premise": "كل ليلة نوم تساوي عشر سنين تدريب",
+                "premise_explanations": ["قاعدة واحدة"]}
+        self.assertTrue(script_check.single_premise_gate(good)["ok"])
+        self.assertIsNone(
+            script_check.single_premise_gate({})["ok"])
+
+    def test_escalation_and_leak_good(self):
+        esc = {"counter_zone": "bottom", "escalation_stages": [
+            {"counter": "ليلة 1", "event": "يخسر مباراة"},
+            {"counter": "ليلة 30", "event": "يفوز على المدرب"},
+            {"counter": "ليلة ١٠٠", "event": "يواجه البطل"}]}
+        self.assertTrue(
+            script_check.numbered_escalation_gate(esc)["ok"])
+        leak = {"ordinary_leak": {"text": "رفع ثلاجة الجيران",
+                                  "fraction": 0.5},
+                "climax": {"deadline": "قبل الفجر",
+                           "fraction": 0.85}}
+        self.assertTrue(script_check.leak_climax_gate(leak)["ok"])
+
+    def test_long_thumbnail_trend_good(self):
+        long_script = {
+            "format": "long", "title": "ماذا لو فهم كل اللغات؟",
+            "hook": "ماذا لو فهم كل اللغات؟",
+            "premise": "يفهم كل لغات العالم فجأة",
+            "premise_explanations": ["قاعدة واحدة"],
+            "counter_zone": "bottom",
+            "escalation_stages": [
+                {"counter": n, "event": "حدث %d" % n}
+                for n in (1, 7, 30, 90)],
+            "thumbnail": {"text": "100 لغة", "faces": 1},
+            "narration_voice": "omar"}
+        self.assertTrue(
+            script_check.long_form_gate(long_script)["ok"])
+        trend = {"trend_adoption": {
+            "monetization_verified": True,
+            "monetization_evidence": "صفحة القناة الرسمية",
+            "inauthentic_policy_checked": True,
+            "inauthentic_risk": "low",
+            "original_adaptation": "فرضية داخل قصة تراثية أصلية"}}
+        self.assertTrue(
+            script_check.trend_adoption_gate(trend)["ok"])
+
+    def test_declared_failure_fails_check_script(self):
+        script = valid_script()
+        script.update(script_check.probe_single_premise())
+        result = script_check.check_script(script)
+        self.assertFalse(result["ok"])
+        self.assertIn("SC-PREMISE-001",
+                      [i["id"] for i in result["issues"]])
+        self.assertFalse(result["single_premise"]["ok"])
+        # انحدار: حلقة البوابات الفرعية لا تظلّل script_gate
+        self.assertIn("passed", result["script_gate"])
+
+
 if __name__ == "__main__":
     unittest.main()
