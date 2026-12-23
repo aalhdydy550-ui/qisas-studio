@@ -138,5 +138,106 @@ class TestYtOfficial(unittest.TestCase):
         self.assertIsNone(yo.parse_duration("junk"))
 
 
+class TestCleanShareUrl(unittest.TestCase):
+    def test_si_tracking_removed_id_and_path_kept(self):
+        self.assertEqual(
+            yo.clean_share_url(
+                "https://youtu.be/abcDEF123_-?si=sharetoken"),
+            "https://youtu.be/abcDEF123_-")
+        self.assertEqual(
+            yo.clean_share_url(
+                "https://www.youtube.com/watch?v=abcDEF123_-"
+                "&si=x&feature=share&t=42"),
+            "https://www.youtube.com/watch?v=abcDEF123_-&t=42")
+
+    def test_known_tracking_params_removed_content_kept(self):
+        self.assertEqual(
+            yo.clean_share_url(
+                "https://www.youtube.com/watch?utm_source=a"
+                "&v=abcDEF123_-&list=PLx&index=3&fbclid=f"
+                "&gclid=g&mc_cid=c&mc_eid=e&ref=r"),
+            "https://www.youtube.com/watch?v=abcDEF123_-"
+            "&list=PLx&index=3")
+
+    def test_clean_url_unchanged(self):
+        url = ("https://www.youtube.com/watch?v=abcDEF123_-"
+               "&list=PLx&t=42#chapter")
+        self.assertEqual(yo.clean_share_url(url), url)
+        shorts = "https://www.youtube.com/shorts/abcDEF123_-"
+        self.assertEqual(yo.clean_share_url(shorts), shorts)
+
+    def test_invalid_share_url_refused(self):
+        with self.assertRaises(yo.YtOfficialError) as ctx:
+            yo.clean_share_url("abcDEF123_-")
+        self.assertIn("invalid_share_url", str(ctx.exception))
+
+
+def _official(**overrides):
+    meta = {"source": "youtube_data_api",
+            "video_id": "abcDEF123_-",
+            "title": "قصة معرَّفة", "channel": "قناة قصص",
+            "duration": 90, "views": 1234,
+            "url": "https://www.youtube.com/watch?v=abcDEF123_-"}
+    meta.update(overrides)
+    return meta
+
+
+class TestIdentificationGate(unittest.TestCase):
+    def test_bare_id_and_link_refused_named(self):
+        for ref in ("abcDEF123_-",
+                    "https://youtu.be/abcDEF123_-?si=x",
+                    None, {}):
+            with self.assertRaises(
+                    yo.UnidentifiedVideoError) as ctx:
+                yo.require_identified_video(ref)
+            self.assertEqual(ctx.exception.reason,
+                             "unidentified_video")
+            self.assertIn("title", ctx.exception.missing)
+            self.assertIn("channel", ctx.exception.missing)
+
+    def test_missing_title_or_channel_refused(self):
+        for field in ("title", "channel"):
+            with self.assertRaises(
+                    yo.UnidentifiedVideoError) as ctx:
+                yo.require_identified_video(
+                    _official(**{field: "  "}))
+            self.assertIn(field, ctx.exception.missing)
+
+    def test_unofficial_source_refused(self):
+        with self.assertRaises(yo.UnidentifiedVideoError) as ctx:
+            yo.require_identified_video(
+                _official(source="third_party_scrape"))
+        self.assertIn("source", ctx.exception.missing)
+
+    def test_id_url_mismatch_refused(self):
+        with self.assertRaises(yo.UnidentifiedVideoError) as ctx:
+            yo.require_identified_video(_official(
+                url="https://youtu.be/zzzYYY987_-?si=x"))
+        self.assertEqual(ctx.exception.reason,
+                         "video_id_mismatch")
+
+    def test_identified_official_passes_url_cleaned(self):
+        video = yo.require_identified_video(_official(
+            url="https://www.youtube.com/watch"
+                "?v=abcDEF123_-&si=x"))
+        self.assertTrue(video["identified"])
+        self.assertEqual(
+            video["url"],
+            "https://www.youtube.com/watch?v=abcDEF123_-")
+
+    def test_video_api_reply_without_title_refused(self):
+        def empty(url):
+            return {"items": [_video_item(
+                "abcDEF123_-", "", 10, channel="")]}
+        client = yo.YtOfficial(key="TESTKEY", fetcher=empty)
+        with self.assertRaises(yo.UnidentifiedVideoError):
+            client.video("abcDEF123_-")
+
+    def test_video_api_reply_stamped_official(self):
+        client = yo.YtOfficial(key="TESTKEY", fetcher=FakeApi())
+        result = client.video("abcDEF123_-")
+        self.assertEqual(result["source"], "youtube_data_api")
+
+
 if __name__ == "__main__":
     unittest.main()

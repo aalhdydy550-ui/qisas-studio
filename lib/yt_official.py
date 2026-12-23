@@ -19,6 +19,7 @@
 `quota_units` المستهلكة فعلًا.
 """
 import json
+import math
 import os
 import re
 import stat
@@ -40,6 +41,135 @@ _DURATION = re.compile(
 
 class YtOfficialError(ValueError):
     """خطأ عربي واضح — بلا مفتاح ولا رابط طلب أبدًا."""
+
+
+class UnidentifiedVideoError(YtOfficialError):
+    """فيديو غير معرَّف رسميًا — يُرفض تحليله ولا يُستنتج منه.
+
+    `reason` سبب مسمّى ثابت للبرمجة عليه، و`missing` أسماء
+    الحقول الناقصة/المرفوضة كما هي، بلا تخمين أي محتوى.
+    """
+
+    def __init__(self, missing, reason="unidentified_video"):
+        self.reason = reason
+        self.missing = tuple(missing)
+        super().__init__(
+            "فيديو غير معرَّف رسميًا (%s): ينقص/يُرفض %s — "
+            "يُرفض التحليل صراحةً ولا يُبنى عليه أي استنتاج "
+            "حتى تتوفر بيانات رسمية (عنوان وقناة على الأقل)."
+            % (reason, ", ".join(self.missing) or "metadata"))
+
+
+# معاملات تتبع مشاركة معروفة في كود الاستوديو (نفس مجموعة
+# lib.rustxng_patterns) + feature=share الخاصة بروابط يوتيوب.
+# لا تُحذف معاملات المحتوى: v/list/t/index وغيرها تبقى.
+TRACKING_QUERY_KEYS = frozenset({
+    "si", "feature", "fbclid", "gclid", "mc_cid", "mc_eid", "ref",
+})
+OFFICIAL_SOURCE = "youtube_data_api"
+_VIDEO_ID = re.compile(r"^[\w-]{6,}$")
+_VIDEO_ID_IN_URL = re.compile(
+    r"(?:[?&]v=|youtu\.be/|/shorts/|/live/|/embed/)([\w-]{6,})")
+
+
+def clean_share_url(url):
+    """رابط مشاركة نظيف: حذف معاملات التتبع فقط.
+
+    المعرّف والمسار وباقي المعاملات (v/list/t/index) والجزء
+    (#...) تبقى كما هي وبنفس الترتيب؛ رابط بلا تتبع يرجع
+    حرفيًا كما هو. رابط غير http/https أو بلا مضيف يُرفض
+    مغلقًا بدل مشاركة رابط مشوّه.
+    """
+    text = str(url or "").strip()
+    parts = urllib.parse.urlsplit(text)
+    if parts.scheme.lower() not in ("http", "https") \
+            or not parts.hostname:
+        raise YtOfficialError(
+            "رابط مشاركة غير صالح (invalid_share_url): "
+            "يلزم رابط http/https كامل.")
+    kept, removed = [], False
+    for key, value in urllib.parse.parse_qsl(
+            parts.query, keep_blank_values=True):
+        lowered = key.lower()
+        if lowered in TRACKING_QUERY_KEYS \
+                or lowered.startswith("utm_"):
+            removed = True
+            continue
+        kept.append((key, value))
+    if not removed:
+        return text
+    return urllib.parse.urlunsplit((
+        parts.scheme, parts.netloc, parts.path,
+        urllib.parse.urlencode(kept), parts.fragment))
+
+
+def extract_video_id(ref):
+    """معرّف فيديو من رابط/معرّف مجرد، أو None — بلا شبكة."""
+    text = str(ref or "").strip()
+    if _VIDEO_ID.match(text):
+        return text
+    match = _VIDEO_ID_IN_URL.search(text)
+    return match.group(1) if match else None
+
+
+def _clean_str(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
+def require_identified_video(metadata, require_duration=False):
+    """بوابة تعريف مغلقة عند الفشل — قبل أي تحليل أو استنتاج.
+
+    يقبل فقط بيانات رسمية معرَّفة: `source` رسمي
+    (youtube_data_api كما يختمها `_video`) و`video_id`
+    و`title` و`channel` غير فارغة، و`duration` موجبة عند
+    `require_duration`، و`views` إن حضرت عدد صحيح >= 0.
+    رابط/معرّف مجرد أو أي نقص = UnidentifiedVideoError بسبب
+    مسمّى وقائمة الناقص — لا عنوان ولا قناة ولا محتوى يُخمَّن.
+    يرجع نسخة مطبّعة برابط مشاركة منظّف من التتبع.
+    """
+    if not isinstance(metadata, dict):
+        # رابط أو معرّف وحده لا يعرّف شيئًا مهما بدا سليمًا.
+        raise UnidentifiedVideoError(
+            ("source", "title", "channel"))
+    missing = []
+    if metadata.get("source") != OFFICIAL_SOURCE:
+        missing.append("source")
+    video_id = _clean_str(metadata.get("video_id"))
+    if not _VIDEO_ID.match(video_id):
+        missing.append("video_id")
+    title = _clean_str(metadata.get("title"))
+    if not title:
+        missing.append("title")
+    channel = _clean_str(metadata.get("channel"))
+    if not channel:
+        missing.append("channel")
+    duration = metadata.get("duration")
+    duration_ok = type(duration) in (int, float) \
+        and math.isfinite(duration) and duration > 0
+    if require_duration and not duration_ok:
+        missing.append("duration")
+    views = metadata.get("views")
+    if views is not None and not (type(views) is int and views >= 0):
+        missing.append("views")
+    url = _clean_str(metadata.get("url"))
+    url_id = extract_video_id(url) if url else None
+    if url and url_id and video_id and url_id != video_id:
+        raise UnidentifiedVideoError(
+            ("url",), reason="video_id_mismatch")
+    if missing:
+        raise UnidentifiedVideoError(missing)
+    if not url:
+        url = "https://www.youtube.com/watch?v=%s" % video_id
+    return {
+        "identified": True,
+        "source": OFFICIAL_SOURCE,
+        "video_id": video_id,
+        "title": title,
+        "channel": channel,
+        "duration": duration if duration_ok else None,
+        "views": views,
+        "url": clean_share_url(url),
+    }
 
 
 def api_key(environ=None, key_file=None):
@@ -145,6 +275,7 @@ class YtOfficial:
         except ValueError:
             pass
         return {
+            "source": OFFICIAL_SOURCE,
             "video_id": vid or "",
             "channel": sn.get("channelTitle") or "",
             "channel_id": sn.get("channelId") or "",
@@ -232,26 +363,28 @@ class YtOfficial:
         }
 
     def video(self, video_id):
-        """بيانات فيديو واحد بدقة."""
-        ref = str(video_id or "").strip()
-        m = re.search(r"(?:v=|youtu\.be/|shorts/)([\w-]{6,})", ref)
-        if m:
-            ref = m.group(1)
+        """بيانات فيديو واحد بدقة — معرَّفة رسميًا أو مرفوضة.
+
+        رد رسمي بلا عنوان/قناة لا يمر كبيانات ناقصة تُحلَّل:
+        بوابة التعريف ترفضه بسبب مسمّى (unidentified_video).
+        """
+        ref = extract_video_id(video_id) \
+            or str(video_id or "").strip()
         if not ref:
             raise YtOfficialError("الفيديو يحتاج معرّفًا أو رابطًا.")
         videos = self._videos_by_ids([ref])
         if not videos:
-            raise YtOfficialError("لا فيديو بهذا المعرّف: %s" % ref)
+            raise UnidentifiedVideoError(
+                ("source", "title", "channel"))
+        require_identified_video(videos[0])
         result = dict(videos[0])
         result["quota_units"] = self.quota_units
         return result
 
     def top_comments(self, video_id, max_results=20):
         """أهم التعليقات — مدخل تعدين أسئلة الجمهور."""
-        ref = str(video_id or "").strip()
-        m = re.search(r"(?:v=|youtu\.be/|shorts/)([\w-]{6,})", ref)
-        if m:
-            ref = m.group(1)
+        ref = extract_video_id(video_id) \
+            or str(video_id or "").strip()
         if not ref:
             raise YtOfficialError("التعليقات تحتاج معرّف فيديو أو رابطًا.")
         payload = self._get(

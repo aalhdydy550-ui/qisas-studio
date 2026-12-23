@@ -724,3 +724,287 @@ def referral_reward(product_exists=False, terms_written=False):
     return {"ok": ok, "deferred": not ok,
             "detail": "منتج فعلي وشروط مكتوبة" if ok else
             "مؤجلة: لا منتج/شروط بعد — لا حصاد إحالات"}
+
+
+
+# --- أنماط JellyKit/مدفوع-مقابل-مجاني من الصفر (23 ديسمبر 2026) ---
+# المصدر: studio-work/jellykit-paid-vs-free-2026-12-23/REPORT-AR.md
+# لا تثبيت ولا تسجيل ولا رفع: معالجة محلية قاعدة، وادعاء
+# «محلي/بلا رفع» يُتحقق منه بفحص شبكة لا يُصدَّق، ونطاق رسمي
+# واحد ضد الانتحال، ومجاني أولًا بترقية مقاسة وبوابة مبلغ،
+# وفصل سطح عن سعر وإصدار وترخيص وحيوية مشروع برفض مغلق،
+# وثمن خصوصية وجدول حدود صريح في أي مقارنة.
+
+
+def _is_number(value):
+    return type(value) in (int, float) and value == value and \
+        value not in (float("inf"), float("-inf"))
+
+
+def processing_route(sensitivity, local_available):
+    """قاعدة الخصوصية: المعالجة المحلية بلا رفع هي الأصل.
+
+    حساس/داخلي: محلي فقط، وغياب المحلي = توقف لا رفع.
+    عام مع محلي متاح: محلي أيضًا (المحلي هو المجاني
+    الحقيقي). عام بلا محلي: خارجي مشروط بفحص شبكة ونطاق
+    رسمي (verify_no_upload_claim + official_domain_gate).
+    حساسية مجهولة = حساسة (رفض مغلق).
+    """
+    if sensitivity not in ("public", "internal", "sensitive"):
+        sensitivity = "sensitive"
+    if sensitivity != "public":
+        if local_available is True:
+            return {"ok": True, "route": "local",
+                    "detail": "%s: محلي بلا رفع" % sensitivity}
+        return {"ok": False, "route": None,
+                "detail": "%s بلا أداة محلية — توقف، لا رفع "
+                          "لموقع" % sensitivity}
+    if local_available is True:
+        return {"ok": True, "route": "local",
+                "detail": "محلي متاح فهو الأصل ولو الملف عامًا"}
+    return {"ok": True, "route": "external_conditional",
+            "detail": "عام بلا محلي: فحص شبكة ونطاق رسمي قبل "
+                      "أي ثقة"}
+
+
+def verify_no_upload_claim(requests, page_host):
+    """ادعاء «يعمل محليًا بلا رفع» يُتحقق منه لا يُصدَّق.
+
+    requests: طلبات الشبكة المرصودة أثناء استخدام الأداة
+    [{"method", "url", "bytes_sent"}]. أي طلب غير GET أو
+    جسم مرسل أو مضيف غير مضيف الصفحة نفسه (تتبع/رفع لطرف
+    ثالث) = الادعاء كاذب ورفض مغلق. قائمة فارغة أو غير
+    صالحة = لم يُتحقق، لا ثقة. الفحص نفسه رصد خارجي
+    (أدوات مطور المتصفح) — هذه الدالة تحكم على الرصد.
+    """
+    if not isinstance(requests, list) or not requests or \
+            not isinstance(page_host, str) or not page_host.strip():
+        return {"ok": False, "verified_local": False,
+                "detail": "لا رصد شبكة — ادعاء «محلي» غير متحقق"}
+    host = page_host.strip().lower()
+    violations = []
+    for req in requests:
+        if not isinstance(req, dict):
+            violations.append("طلب غير مقروء")
+            continue
+        method = str(req.get("method") or "").upper()
+        url_host = urllib.parse.urlparse(
+            str(req.get("url") or "")).hostname or ""
+        sent = req.get("bytes_sent") or 0
+        if method != "GET":
+            violations.append("%s إلى %s" % (method, url_host))
+        elif url_host.lower() != host:
+            violations.append("طلب لطرف ثالث %s" % url_host)
+        elif _is_number(sent) and sent > 0:
+            violations.append("جسم مرسل %s بايت" % sent)
+    if violations:
+        return {"ok": False, "verified_local": False,
+                "violations": violations,
+                "detail": "ادعاء بلا رفع كاذب: %s"
+                % "؛ ".join(violations)}
+    return {"ok": True, "verified_local": True, "violations": [],
+            "detail": "رصد نظيف: GET لمضيف الصفحة فقط بلا جسم"}
+
+
+def official_domain_gate(url, official_domains):
+    """نطاق رسمي واحد ضد الانتحال — الشبيه/المختلف رفض مغلق.
+
+    يقبل المضيف الرسمي نفسه أو نطاقه الفرعي فقط، https فقط،
+    بلا بيانات دخول في الرابط وبلا punycode. jellykit.ai
+    مقابل الرسمي jellykit.site = انتحال محتمل يُرفض ولو
+    ادّعى أنه الأصلي. قائمة رسمية فارغة = رفض مغلق.
+    """
+    officials = [d.strip().lower() for d in official_domains or []
+                 if isinstance(d, str) and d.strip()]
+    if not officials or not isinstance(url, str):
+        return {"ok": False, "detail": "لا نطاق رسمي معلن — رفض"}
+    parsed = urllib.parse.urlparse(url.strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host or \
+            parsed.username or parsed.password or \
+            "xn--" in host:
+        return {"ok": False, "host": host or None,
+                "detail": "رابط غير آمن الشكل — رفض مغلق"}
+    for official in officials:
+        if host == official or host.endswith("." + official):
+            return {"ok": True, "host": host,
+                    "official": official,
+                    "detail": "النطاق الرسمي نفسه"}
+    return {"ok": False, "host": host,
+            "detail": "%s ليس النطاق الرسمي %s — شبيه/مختلف "
+                      "يُرفض ولو ادّعى الأصالة"
+            % (host, "، ".join(officials))}
+
+
+def free_first_gate(free_tried, measured_minutes_saved=None,
+                    monthly_price=None, approved_amount=None,
+                    value_per_hour=None):
+    """جرّب المجاني أولًا؛ الترقية لمدفوع بتوفير مقاس وبوابة مبلغ.
+
+    لا ترقية بلا تجربة مجانية فعلية وتوفير وقت مقاس بالأرقام
+    (دقائق/شهر) يتجاوز سعره بقيمة ساعة معلنة، وموافقة مبلغ
+    صريحة تساوي السعر أو تزيد (approved_amount رقم لا
+    «اعمل الأحسن»). أي نقص = بقاء على المجاني، رفض مغلق.
+    """
+    if free_tried is not True:
+        return {"ok": False, "upgrade": False,
+                "detail": "لم يُجرَّب المجاني أولًا — لا ترقية"}
+    if not _is_number(measured_minutes_saved) or \
+            measured_minutes_saved <= 0:
+        return {"ok": False, "upgrade": False,
+                "detail": "توفير غير مقاس بالأرقام — لا ترقية"}
+    if not _is_number(monthly_price) or monthly_price <= 0 or \
+            not _is_number(value_per_hour) or value_per_hour <= 0:
+        return {"ok": False, "upgrade": False,
+                "detail": "سعر/قيمة ساعة غير معلنة — لا حساب"}
+    monthly_value = measured_minutes_saved / 60.0 * value_per_hour
+    if monthly_value <= monthly_price:
+        return {"ok": False, "upgrade": False,
+                "monthly_value": round(monthly_value, 2),
+                "detail": "التوفير المقاس %.2f لا يغطي السعر "
+                          "%.2f — ابقَ مجانيًا"
+                % (monthly_value, monthly_price)}
+    if not _is_number(approved_amount) or \
+            approved_amount < monthly_price:
+        return {"ok": False, "upgrade": False,
+                "monthly_value": round(monthly_value, 2),
+                "detail": "بوابة مبلغ: لا موافقة صريحة على "
+                          "%.2f" % monthly_price}
+    return {"ok": True, "upgrade": True,
+            "monthly_value": round(monthly_value, 2),
+            "detail": "توفير مقاس يغطي السعر ومبلغ معتمد"}
+
+
+# تراخيص مقبولة للاعتماد التجاري عندنا؛ غيرها أو المجهول رفض.
+_ALLOWED_LICENSES = frozenset({
+    "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause",
+    "LGPL-2.1", "LGPL-3.0", "CC0-1.0", "MPL-2.0",
+})
+
+
+def surface_license_gate(surfaces, version, license_id,
+                         commercial_allowed):
+    """فصل سطح الاستخدام عن السعر وفحص إصدار وترخيص مغلق.
+
+    surfaces: {"chat": "free", "api": "paid"} — «مجاني» بلا
+    تسمية سطح مرفوض (محادثة مجانية لا تعني API مجانيًا).
+    الإصدار المحدد وترخيصه هما الحكم لا اسم العائلة (Wan
+    2.2 مفتوح والأحدث مستضاف): إصدار/ترخيص مجهول أو ترخيص
+    خارج المقبول أو تجاري غير مصرّح = رفض مغلق.
+    """
+    if not isinstance(surfaces, dict) or not surfaces or \
+            any(v not in ("free", "paid", "quota")
+                for v in surfaces.values()):
+        return {"ok": False,
+                "detail": "أسطح/أسعار غير مسماة — «مجاني» بلا "
+                          "سطح مرفوض"}
+    if not isinstance(version, str) or not version.strip():
+        return {"ok": False,
+                "detail": "إصدار غير محدد — اسم العائلة لا يكفي"}
+    if license_id not in _ALLOWED_LICENSES:
+        return {"ok": False,
+                "detail": "ترخيص %s مجهول/غير مقبول — رفض مغلق"
+                % (license_id or "؟")}
+    if commercial_allowed is not True:
+        return {"ok": False,
+                "detail": "استخدام تجاري غير مصرّح لهذا الإصدار"}
+    return {"ok": True, "surfaces": dict(surfaces),
+            "version": version.strip(), "license": license_id,
+            "detail": "سطح مسمّى وإصدار وترخيص متحققان"}
+
+
+def project_vitality_gate(archived, read_only, last_activity_days,
+                          owner=None, owner_changed=False,
+                          max_stale_days=365):
+    """حيوية المشروع وملكيته قبل الاعتماد — المجهول رفض مغلق.
+
+    مؤرشف أو للقراءة فقط (Continue بعد الاستحواذ) = رفض.
+    آخر نشاط مجهول أو أقدم من الحد = رفض. مالك غير مسمّى =
+    رفض؛ تغيّر الملكية مع نشاط حديث يُسجَّل تحذيرًا لا رفضًا.
+    """
+    if archived is True or read_only is True:
+        return {"ok": False,
+                "detail": "مشروع مؤرشف/للقراءة فقط — لا اعتماد "
+                          "جديد"}
+    if not isinstance(owner, str) or not owner.strip():
+        return {"ok": False, "detail": "مالك غير مسمّى — رفض"}
+    if not _is_number(last_activity_days) or \
+            last_activity_days < 0:
+        return {"ok": False,
+                "detail": "آخر نشاط مجهول — رفض مغلق"}
+    if last_activity_days > max_stale_days:
+        return {"ok": False,
+                "detail": "آخر نشاط قبل %s يومًا فوق حد %s — "
+                          "مشروع خامل" % (last_activity_days,
+                                           max_stale_days)}
+    return {"ok": True, "owner": owner.strip(),
+            "owner_changed": owner_changed is True,
+            "detail": "حيّ ومالكه مسمّى" +
+            (" (تغيّرت الملكية — راقب الصيانة)"
+             if owner_changed is True else "")}
+
+
+# حقول جدول الحدود الصريح الواجبة لكل خيار في أي مقارنة؛
+# خيار ناقص حقلًا يُستبعد لا يُخمَّن له.
+_COMPARE_FIELDS = ("name", "price_monthly", "limits",
+                   "privacy_cost", "local", "watermark",
+                   "account_required")
+
+
+def compare_options(options):
+    """مقارنة بجدول حدود صريح وثمن خصوصية بندًا لكل خيار.
+
+    كل خيار بلا حدود معلنة أو بلا ثمن خصوصية صريح (أين
+    تُخزن البيانات ومن يراها) يُستبعد برفض مغلق. قاعدة
+    القرار: المحلي هو المجاني الحقيقي فيتصدر الترتيب، ثم
+    الأرخص؛ وثمن الخصوصية يظهر سطرًا في كل خيار مقبول.
+    """
+    accepted, rejected = [], []
+    for opt in options or []:
+        if not isinstance(opt, dict) or \
+                any(opt.get(f) is None or
+                    (isinstance(opt.get(f), str) and
+                     not opt[f].strip())
+                    for f in _COMPARE_FIELDS) or \
+                not _is_number(opt.get("price_monthly")) or \
+                opt["price_monthly"] < 0 or \
+                type(opt.get("local")) is not bool:
+            rejected.append(
+                (opt or {}).get("name") or "خيار بلا اسم")
+            continue
+        accepted.append({
+            "name": opt["name"],
+            "price_monthly": opt["price_monthly"],
+            "limits": opt["limits"],
+            "privacy_cost": opt["privacy_cost"],
+            "local": opt["local"],
+            "watermark": opt["watermark"],
+            "account_required": opt["account_required"],
+            "true_free": opt["local"] is True and
+            opt["price_monthly"] == 0,
+        })
+    accepted.sort(key=lambda o: (not o["true_free"],
+                                 o["price_monthly"]))
+    return {"ok": bool(accepted), "options": accepted,
+            "rejected": rejected,
+            "decision_rule": "المحلي هو المجاني الحقيقي أولًا، "
+                             "وثمن الخصوصية بند صريح لا هامش"}
+
+
+def languagetool_candidate(measured_need=False):
+    """LanguageTool مرشح عند حاجة مثبتة فقط — لا تثبيت الآن.
+
+    تدقيق لغوي عربي للكتب/الروايات: نواة LGPL قابلة
+    للاستضافة الذاتية، والمجاني على الويب بحد 2000 حرف
+    والإضافة Premium. الاعتماد مشروط بحاجة مقاسة على نص
+    حقيقي وفحص ساكن وترخيص — قبلها يبقى مرشحًا موثقًا.
+    """
+    if measured_need is not True:
+        return {"ok": False, "candidate": True,
+                "installed": False,
+                "detail": "مرشح موثق فقط — لا حاجة مقاسة بعد، "
+                          "لا تثبيت"}
+    return {"ok": True, "candidate": True, "installed": False,
+            "detail": "حاجة مقاسة: فحص ساكن وترخيص LGPL وقياس "
+                      "على نص حقيقي قبل أي اعتماد ذاتي "
+                      "الاستضافة"}

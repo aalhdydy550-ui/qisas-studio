@@ -18,6 +18,10 @@
   الكلمات) ولحظات ذروة. لا تنزيل نصوص فيديوهات الغير.
 - **دفتر حصص**: حساب طلبات مقابل حد ساعة/يوم وإعادة ضبط
   UTC — لأي واجهة مجانية محدودة، قبل أن يفاجئك الحد.
+- **خط تحليل عند التعريف**: `analysis_plan` لا يقبل إلا
+  بيانات رسمية معرَّفة (بوابة `yt_official`) ويخرج خطوات
+  هوك/عنوان/احتفاظ/تقليد مشروع بلا شبكة؛ غير المعرَّف
+  يُرفض مغلقًا ولا يُستنتج منه شيء.
 """
 import re
 from collections import Counter
@@ -170,6 +174,74 @@ def quota_status(events, now=None, per_hour=50, per_day=200):
             "left_day": max(per_day - day, 0),
             "allowed": hour < per_hour and day < per_day,
             "resets_at_utc": reset.isoformat()}
+
+
+def analysis_plan(metadata):
+    """خط تحليل جاهز عند التعريف الرسمي فقط — بلا شبكة.
+
+    المدخل بيانات معرَّفة رسميًا (عنوان، قناة، مدة، ومشاهدات
+    إن توفرت) كما ترجع من `yt_official.YtOfficial.video`.
+    أي نقص تعريف يفشل مغلقًا بـUnidentifiedVideoError بسبب
+    مسمّى، فلا خطوات ولا استنتاج عن فيديو مجهول. الخطة
+    خطوات فحص معتادة (هوك/عنوان/احتفاظ/تقليد مشروع) تُنفَّذ
+    بمشاهدة مشروعة وبيانات رسمية — لا تنزيل ولا تجاوز،
+    ولا ادعاء عن محتوى لم يُشاهد.
+    """
+    from lib import yt_official as _yo
+    video = _yo.require_identified_video(
+        metadata, require_duration=True)
+    duration = video["duration"]
+    views = video["views"]
+    steps = [
+        {"key": "hook", "title_ar": "الهوك",
+         "action_ar": "شاهد أول 5 ثوانٍ مشاهدة مشروعة وسجّل "
+                      "الجملة/الصورة الأولى حرفيًا، وقارنها بوعد "
+                      "العنوان: فعل ونتيجة وخطر/موعد أم جملة عامة؟"},
+        {"key": "title", "title_ar": "العنوان",
+         "action_ar": "حلّل «%s» (%d حرفًا): كلمة بحث واحدة "
+                      "واضحة؟ فضول بلا كذب؟ أول 40 حرفًا تحمل "
+                      "التوتر لا التصنيف؟"
+                      % (video["title"], len(video["title"]))},
+        {"key": "retention", "title_ar": "الاحتفاظ",
+         "action_ar": "المدة %s ثانية%s: حدّد نقاط التسرب "
+                      "المحتملة (خلفية قبل الثانية 10، تكرار، "
+                      "عبرة مبكرة) وقارنها بأرقام احتفاظنا "
+                      "المقاسة لا بانطباع."
+                      % (("%g" % duration),
+                         (" والمشاهدات %d" % views)
+                         if views is not None
+                         else " والمشاهدات غير متوفرة رسميًا "
+                              "فلا تُقدَّر")},
+        {"key": "lawful_imitation", "title_ar": "التقليد المشروع",
+         "action_ar": "خذ النمط فقط (بنية هوك/إيقاع/سؤال مفتوح) "
+                      "وأعد بناءه من الصفر بقصة ونص وصوت "
+                      "ومشاهد خاصة بنا — لا نسخ نص/صورة/صوت "
+                      "ولا تنزيل من الفيديو."},
+    ]
+    return {
+        "identified": True,
+        "network": False,
+        "video_id": video["video_id"],
+        "title": video["title"],
+        "channel": video["channel"],
+        "duration": duration,
+        "views": views,
+        "share_url": video["url"],
+        "steps": steps,
+        "conclusions": [],
+        "note_ar": "خطة فحص فقط: لا استنتاج عن المحتوى قبل "
+                   "المشاهدة المشروعة والقياس.",
+    }
+
+
+def format_analysis_plan(plan):
+    lines = ["تحليل معرَّف: %s | %s | %s"
+             % (plan["title"], plan["channel"], plan["share_url"])]
+    for step in plan["steps"]:
+        lines.append("- %s: %s"
+                     % (step["title_ar"], step["action_ar"]))
+    lines.append(plan["note_ar"])
+    return "\n".join(lines)
 
 
 def format_questions(result):

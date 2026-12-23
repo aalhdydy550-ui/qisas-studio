@@ -58,5 +58,47 @@ class TestQuota(unittest.TestCase):
         self.assertTrue(q["allowed"])
 
 
+class TestAnalysisPlan(unittest.TestCase):
+    OFFICIAL = {"source": "youtube_data_api",
+                "video_id": "abcDEF123_-",
+                "title": "الذئب عاد ليلًا", "channel": "قناة قصص",
+                "duration": 55, "views": 999,
+                "url": "https://youtu.be/abcDEF123_-?si=x"}
+
+    def test_plan_from_identified_official_no_network(self):
+        plan = yr.analysis_plan(dict(self.OFFICIAL))
+        self.assertTrue(plan["identified"])
+        self.assertFalse(plan["network"])
+        self.assertEqual(
+            [s["key"] for s in plan["steps"]],
+            ["hook", "title", "retention", "lawful_imitation"])
+        self.assertEqual(plan["conclusions"], [])
+        self.assertEqual(plan["share_url"],
+                         "https://youtu.be/abcDEF123_-")
+        self.assertIn("الهوك", yr.format_analysis_plan(plan))
+
+    def test_views_optional_not_estimated(self):
+        meta = dict(self.OFFICIAL)
+        del meta["views"]
+        plan = yr.analysis_plan(meta)
+        self.assertIsNone(plan["views"])
+        self.assertIn("لا تُقدَّر", plan["steps"][2]["action_ar"])
+
+    def test_unidentified_refused_closed(self):
+        from lib import yt_official as yo
+        for bad in ("abcDEF123_-",
+                    "https://youtu.be/abcDEF123_-?si=x",
+                    None, {},
+                    dict(self.OFFICIAL, title=""),
+                    dict(self.OFFICIAL, channel=""),
+                    dict(self.OFFICIAL, source="guess"),
+                    dict(self.OFFICIAL, duration=None),
+                    dict(self.OFFICIAL, duration=0),
+                    dict(self.OFFICIAL, views=-1),
+                    dict(self.OFFICIAL, views=True)):
+            with self.assertRaises(yo.UnidentifiedVideoError):
+                yr.analysis_plan(bad)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -173,5 +173,109 @@ class TestCheckCommands(unittest.TestCase):
             set(REFERENCED_COMMANDS))
 
 
+class TestDropRoute(unittest.TestCase):
+    """موجّه «اسحب أي ملف» (JellyKit، 23 ديسمبر 2026)."""
+
+    def test_each_type_one_tool_one_task_local(self):
+        from lib.capabilities import drop_route
+        cases = {"صورة.PNG": "grade", "clip.mp4":
+                 "compress-output", "صوت.wav": "whisper-ass",
+                 "قصة.txt": "script-check", "sub.srt": "srt-ass"}
+        for name, command in cases.items():
+            result = drop_route(name)
+            self.assertTrue(result["ok"], name)
+            self.assertEqual(result["command"], command)
+            self.assertTrue(result["task"])
+            self.assertIs(result["local"], True)
+
+    def test_unknown_extension_rejected_no_external(self):
+        from lib.capabilities import drop_route
+        for name in ("book.pdf", "archive.zip", "noext", "", None):
+            result = drop_route(name)
+            self.assertFalse(result["ok"], name)
+            self.assertIsNone(result["command"])
+
+    def test_spoofed_content_rejected(self):
+        from lib.capabilities import drop_route
+        self.assertFalse(drop_route(
+            "photo.png", header=b"MZ\x90\x00")["ok"])
+        self.assertTrue(drop_route(
+            "photo.png", header=b"\x89PNG\r\n\x1a\nrest")["ok"])
+
+
+class TestCapabilityIndex(unittest.TestCase):
+    """فهرس مقروء آليًا متزامن مع الأوامر الفعلية."""
+
+    def test_index_built_from_schema_and_in_sync(self):
+        from lib.capabilities import (build_capability_index,
+                                      check_index_sync)
+        schema = build_mock_schema(REFERENCED_COMMANDS)
+        index = build_capability_index(schema)
+        self.assertTrue(index["ok"], index)
+        self.assertEqual(
+            {e["command"] for e in index["entries"]},
+            set(REFERENCED_COMMANDS))
+        self.assertTrue(check_index_sync(index, schema)["ok"])
+        grade = [e for e in index["entries"]
+                 if e["command"] == "grade"][0]
+        self.assertIn("lut-grading", grade["capabilities"])
+
+    def test_drift_fails_missing_extra_duplicate(self):
+        from lib.capabilities import (build_capability_index,
+                                      check_index_sync)
+        schema = build_mock_schema(REFERENCED_COMMANDS)
+        index = build_capability_index(schema)
+        index["entries"] = index["entries"][:-1]
+        result = check_index_sync(index, schema)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["missing"])
+        index = build_capability_index(schema)
+        index["entries"].append(dict(index["entries"][0]))
+        result = check_index_sync(index, schema)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["duplicates"])
+        index = build_capability_index(schema)
+        index["entries"][0]["command"] = "ghost-command"
+        result = check_index_sync(index, schema)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["extra"], ["ghost-command"])
+
+    def test_invalid_schema_fails_closed(self):
+        from lib.capabilities import (build_capability_index,
+                                      check_index_sync)
+        self.assertFalse(build_capability_index(None)["ok"])
+        self.assertFalse(build_capability_index(
+            {"commands": [{"name": "x"}, {"name": "x"}]})["ok"])
+        self.assertFalse(check_index_sync(None, None)["ok"])
+
+
+class TestSaveBenefitGate(unittest.TestCase):
+    """لا حفظ بلا منفعة مسماة."""
+
+    def test_save_with_named_benefit_passes(self):
+        from lib.capabilities import save_benefit_gate
+        result = save_benefit_gate(
+            ["احفظ القصة دي", "يرجع لها لما ابنك يخاف من الظلمة"])
+        self.assertTrue(result["ok"], result)
+        self.assertIn("يخاف", result["benefit"])
+        self.assertTrue(save_benefit_gate(
+            ["احفظ الفيديو"],
+            benefit="لما تحتاج قصة قبل النوم لأولادك")["ok"])
+
+    def test_generic_save_rejected(self):
+        from lib.capabilities import save_benefit_gate
+        for lines in (["احفظ الفيديو"], ["احفظ لأنه سينفعك"],
+                      ["حطها في المفضلة"]):
+            self.assertFalse(save_benefit_gate(lines)["ok"], lines)
+        self.assertFalse(save_benefit_gate(
+            ["احفظ الفيديو"], benefit="سينفعك")["ok"])
+
+    def test_no_save_line_is_not_failure(self):
+        from lib.capabilities import save_benefit_gate
+        result = save_benefit_gate(["سؤال مفتوح عن القصة؟"])
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["save"])
+
+
 if __name__ == "__main__":
     unittest.main()

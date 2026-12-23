@@ -493,5 +493,137 @@ class TestRedirectLocalServer(unittest.TestCase):
         self.assertEqual(hits, [])
 
 
+class TestJellyKitPaidVsFree(unittest.TestCase):
+    """أنماط JellyKit/مدفوع-مقابل-مجاني (23 ديسمبر 2026)."""
+
+    def test_processing_route_local_first_fail_closed(self):
+        self.assertEqual(fp.processing_route(
+            "sensitive", True)["route"], "local")
+        self.assertFalse(fp.processing_route(
+            "sensitive", False)["ok"])
+        self.assertFalse(fp.processing_route(
+            "internal", False)["ok"])
+        self.assertFalse(fp.processing_route("؟؟", False)["ok"])
+        self.assertEqual(fp.processing_route(
+            "public", True)["route"], "local")
+        self.assertEqual(fp.processing_route(
+            "public", False)["route"], "external_conditional")
+
+    def test_no_upload_claim_verified_not_trusted(self):
+        clean = [{"method": "GET",
+                  "url": "https://jellykit.site/app.js",
+                  "bytes_sent": 0}]
+        self.assertTrue(fp.verify_no_upload_claim(
+            clean, "jellykit.site")["verified_local"])
+        upload = clean + [{"method": "POST",
+                           "url": "https://jellykit.site/up",
+                           "bytes_sent": 999}]
+        self.assertFalse(fp.verify_no_upload_claim(
+            upload, "jellykit.site")["ok"])
+        tracker = clean + [{"method": "GET",
+                            "url": "https://tracker.example/p",
+                            "bytes_sent": 0}]
+        self.assertFalse(fp.verify_no_upload_claim(
+            tracker, "jellykit.site")["ok"])
+        self.assertFalse(fp.verify_no_upload_claim(
+            [], "jellykit.site")["ok"])
+        self.assertFalse(fp.verify_no_upload_claim(
+            None, "jellykit.site")["ok"])
+
+    def test_official_domain_gate_rejects_lookalike(self):
+        official = ["jellykit.site"]
+        self.assertTrue(fp.official_domain_gate(
+            "https://jellykit.site/tools", official)["ok"])
+        self.assertTrue(fp.official_domain_gate(
+            "https://www.jellykit.site/", official)["ok"])
+        for url in ("https://jellykit.ai/", "https://jellykit.net/",
+                    "https://jellykit.site.evil.com/",
+                    "http://jellykit.site/",
+                    "https://user:pw@jellykit.site/"):
+            self.assertFalse(fp.official_domain_gate(
+                url, official)["ok"], url)
+        self.assertFalse(fp.official_domain_gate(
+            "https://jellykit.site/", [])["ok"])
+
+    def test_free_first_upgrade_needs_measured_saving_and_amount(self):
+        base = dict(free_tried=True, measured_minutes_saved=600,
+                    monthly_price=20, approved_amount=20,
+                    value_per_hour=10)
+        self.assertTrue(fp.free_first_gate(**base)["upgrade"])
+        for change in ({"free_tried": False},
+                       {"measured_minutes_saved": None},
+                       {"measured_minutes_saved": 0},
+                       {"measured_minutes_saved": 30},
+                       {"approved_amount": None},
+                       {"approved_amount": 5}):
+            args = dict(base, **change)
+            self.assertFalse(
+                fp.free_first_gate(**args)["upgrade"], change)
+
+    def test_surface_and_license_gate_fail_closed(self):
+        ok = fp.surface_license_gate(
+            {"chat": "free", "api": "paid"}, "2.2",
+            "Apache-2.0", True)
+        self.assertTrue(ok["ok"], ok)
+        self.assertFalse(fp.surface_license_gate(
+            {}, "2.2", "Apache-2.0", True)["ok"])
+        self.assertFalse(fp.surface_license_gate(
+            {"chat": "free"}, "", "Apache-2.0", True)["ok"])
+        self.assertFalse(fp.surface_license_gate(
+            {"chat": "free"}, "3.0", "proprietary", True)["ok"])
+        self.assertFalse(fp.surface_license_gate(
+            {"chat": "free"}, "2.2", "Apache-2.0", False)["ok"])
+        self.assertFalse(fp.surface_license_gate(
+            {"chat": "free"}, "2.2", None, True)["ok"])
+
+    def test_project_vitality_gate(self):
+        self.assertTrue(fp.project_vitality_gate(
+            False, False, 30, owner="Vane")["ok"])
+        self.assertFalse(fp.project_vitality_gate(
+            True, False, 30, owner="Continue")["ok"])
+        self.assertFalse(fp.project_vitality_gate(
+            False, True, 30, owner="Continue")["ok"])
+        self.assertFalse(fp.project_vitality_gate(
+            False, False, None, owner="X")["ok"])
+        self.assertFalse(fp.project_vitality_gate(
+            False, False, 900, owner="X")["ok"])
+        self.assertFalse(fp.project_vitality_gate(
+            False, False, 30, owner=None)["ok"])
+        changed = fp.project_vitality_gate(
+            False, False, 30, owner="Cursor", owner_changed=True)
+        self.assertTrue(changed["ok"])
+        self.assertTrue(changed["owner_changed"])
+
+    def test_compare_options_privacy_and_limits_explicit(self):
+        local = {"name": "Whisper محلي", "price_monthly": 0,
+                 "limits": "بلا حد، CPU", "privacy_cost":
+                 "لا يغادر الجهاز", "local": True,
+                 "watermark": "لا", "account_required": "لا"}
+        cloud = {"name": "خدمة سحابية", "price_monthly": 0,
+                 "limits": "2000 حرف", "privacy_cost":
+                 "نص يُخزن عند المزود", "local": False,
+                 "watermark": "لا", "account_required": "نعم"}
+        incomplete = {"name": "مجاني مجهول", "price_monthly": 0}
+        result = fp.compare_options([cloud, incomplete, local])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["rejected"], ["مجاني مجهول"])
+        self.assertEqual(result["options"][0]["name"],
+                         "Whisper محلي")
+        self.assertIs(result["options"][0]["true_free"], True)
+        for opt in result["options"]:
+            self.assertTrue(opt["privacy_cost"])
+            self.assertTrue(opt["limits"])
+        self.assertFalse(fp.compare_options([])["ok"])
+
+    def test_languagetool_candidate_not_installed(self):
+        result = fp.languagetool_candidate()
+        self.assertTrue(result["candidate"])
+        self.assertFalse(result["installed"])
+        self.assertFalse(result["ok"])
+        measured = fp.languagetool_candidate(measured_need=True)
+        self.assertTrue(measured["ok"])
+        self.assertFalse(measured["installed"])
+
+
 if __name__ == "__main__":
     unittest.main()
