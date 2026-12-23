@@ -190,3 +190,69 @@ def measure_audio_qc(path, duration=None):
                            long_silences=silences)
     result["path"] = path
     return result
+
+
+# --- استقبال تسجيل عمر مقاس لا معدِّل + بريست مسمى (23 ديسمبر) ---
+_LOSSLESS = {"wav", "flac", "aiff", "pcm_s16le", "pcm_s24le"}
+_LOSSY = {"mp3", "aac", "opus", "vorbis", "amr", "m4a", "ogg"}
+
+# بريستات مسماة بمعاملات للموسيقى/المؤثرات فقط — لا الراوي أبدًا؛
+# صوت عمر الأصلي المطابق لا يُعدَّل ولا يُعاد ترميزه بهذه البريستات.
+AUDIO_PRESETS = {
+    "music-under-narrator": {"target_db": -26.0, "applies_to": "music"},
+    "sfx-sparse-low": {"target_db": -30.0, "applies_to": "sfx"},
+    "listening-room-ab": {"target_db": -26.0, "applies_to": "music+sfx"},
+}
+
+
+def eval_intake(codec=None, silence_ratio=None, noise_floor_db=None,
+                peak_db=None):
+    """حكم استقبال تسجيل: قبول أو طلب إعادة، بلا أي تعديل."""
+    fmt = ("lossless" if codec in _LOSSLESS else
+           "lossy" if codec in _LOSSY else "unknown")
+    reasons = []
+    if silence_ratio is not None and silence_ratio > 0.45:
+        reasons.append("سكوت %.0f%% من التسجيل" % (silence_ratio * 100))
+    if noise_floor_db is not None and noise_floor_db > -35.0:
+        reasons.append("أرضية ضوضاء عالية %.0f dB" % noise_floor_db)
+    if peak_db is not None and peak_db > -0.3:
+        reasons.append("ذروة قريبة من القصّ %.1f dB" % peak_db)
+    return {"ok": not reasons, "format": fmt, "codec": codec,
+            "silence_ratio": silence_ratio,
+            "noise_floor_db": noise_floor_db, "peak_db": peak_db,
+            "decision": "قبول" if not reasons else "طلب إعادة تسجيل",
+            "reasons": reasons, "modified": False}
+
+
+def intake_report(path):
+    """قياس استقبال ملف صوت عبر ffprobe/ffmpeg — قراءة فقط."""
+    codec = None
+    try:
+        proc = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0",
+             "-show_entries", "stream=codec_name",
+             "-of", "json", path],
+            capture_output=True, timeout=60)
+        streams = json.loads(proc.stdout.decode("utf-8") or "{}").get("streams") or []
+        if streams:
+            codec = streams[0].get("codec_name")
+    except (FileNotFoundError, subprocess.TimeoutExpired,
+            ValueError, UnicodeDecodeError):
+        codec = None
+    measured = measure_audio_qc(path)
+    silences = measured.get("longest_silence_seconds")
+    return eval_intake(codec=codec, peak_db=measured.get("max_db")) | {
+        "path": path, "loudness_lufs": measured.get("loudness_lufs"),
+        "longest_silence_seconds": silences}
+
+
+def preset_before_after(name, before_lufs, after_lufs):
+    """مقياس قبل/بعد لبريست مسمى — للموسيقى/المؤثرات فقط."""
+    preset = AUDIO_PRESETS.get(name)
+    if preset is None:
+        return {"ok": False, "detail": "بريست غير معروف: %s" % name}
+    return {"ok": True, "preset": name, "params": preset,
+            "before_lufs": before_lufs, "after_lufs": after_lufs,
+            "delta": None if before_lufs is None or after_lufs is None
+            else round(after_lufs - before_lufs, 2),
+            "narrator_touched": False}

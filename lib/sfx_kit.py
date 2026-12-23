@@ -941,3 +941,60 @@ def summary_ar(catalog=BUILTIN_CATALOG):
             "محليًا بلا مكتبة منزّلة، كتالوج بيانات لكل مؤثر "
             "(استخدام/منع/مدة/تزامن بالفريم/dB/رخصة) وبوابة رخصة "
             "fail-closed وخطة دمج لا تعطّل النشر")
+
+
+# --- مصدر ثانٍ: مكتبة CC0 موثقة بجانب المحلي (23 ديسمبر 2026) ---
+# 320 مؤثرًا متحققًا منها (بصمات 320/320، CC0-1.0 من المصدر) في
+# ~/workspace/studio-work/sfx-kit/. النمط من الصفر: اختيار
+# بالوسوم/use_for مع احترام avoid_for، تركيب sync.at و
+# under_voiceover_db، ورجوع للمحلي عند الغياب — النشر لا يتعطل.
+EXTERNAL_SFX_DIR = os.path.expanduser(
+    "~/workspace/studio-work/sfx-kit")
+
+
+def load_external_catalog(base_dir=None):
+    """حمّل sounds.json الخارجي؛ غيابه = قائمة فارغة لا خطأ."""
+    path = os.path.join(base_dir or EXTERNAL_SFX_DIR, "sounds.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    if "CC0" not in str(data.get("license", "")):
+        return []
+    return data.get("sounds") or []
+
+
+def select_external(tags, context="", catalog=None, base_dir=None):
+    """اختر مؤثرًا خارجيًا بالوسوم محترمًا avoid_for والسياق."""
+    wanted = {str(t).lower() for t in tags or []}
+    ctx = (context or "").lower()
+    best = None
+    for snd in catalog if catalog is not None else \
+            load_external_catalog(base_dir):
+        avoid = " ".join(snd.get("avoid_for") or []).lower()
+        if ctx and any(w in avoid for w in ctx.split() if len(w) > 3):
+            continue
+        score = len(wanted & {str(t).lower()
+                              for t in snd.get("tags") or []})
+        if score and (best is None or score > best[0]):
+            best = (score, snd)
+    return best[1] if best else None
+
+
+def plan_external_cue(sound, event_time_s, base_dir=None):
+    """خطة تركيب: البداية = الحدث − sync.at، حجم تحت الراوي."""
+    if not sound:
+        return {"ok": False, "fallback": "local",
+                "detail": "لا مؤثر خارجي مناسب — رجوع للمحلي"}
+    sync_at = float((sound.get("sync") or {}).get("at") or 0.0)
+    start = max(0.0, float(event_time_s) - sync_at)
+    path = os.path.join(base_dir or EXTERNAL_SFX_DIR,
+                        sound.get("file", ""))
+    if not os.path.isfile(path):
+        return {"ok": False, "fallback": "local",
+                "detail": "ملف غائب: %s" % path}
+    return {"ok": True, "file": path, "start_s": round(start, 3),
+            "adelay_ms": int(round(start * 1000)),
+            "volume_db": sound.get("under_voiceover_db", -30.0),
+            "amix_normalize": 0, "narrator_touched": False}

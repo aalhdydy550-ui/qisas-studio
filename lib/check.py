@@ -1468,3 +1468,32 @@ def format_report(result):
     else:
         lines.append("النتيجة: فشل في %s" % "، ".join(failed))
     return "\n".join(lines) + "\n"
+
+
+# --- فحص تصدير فشل مغلق + إيقاع مقاس (Cinetic، 23 ديسمبر) ---
+def eval_export(width=None, height=None, fps=None,
+                caption_position=None, external_audio_license=None):
+    """قبل الرفع لا بعده: مقاس وفريمات وكابشن أسفل وترخيص صوت."""
+    checks = []
+    def _add(name, ok, detail):
+        checks.append({"name": name, "ok": ok, "detail": detail})
+    _add("المقاس العمودي", (width, height) == (720, 1280),
+         "%sx%s" % (width, height))
+    _add("الفريمات", fps in (24, 25, 30, 60), str(fps))
+    _add("الكابشن أسفل الصورة", caption_position == "below-picture",
+         str(caption_position))
+    _add("ترخيص الصوت الخارجي",
+         external_audio_license in (None, "CC0", "local", "owned"),
+         str(external_audio_license))
+    return {"ok": all(c["ok"] for c in checks), "checks": checks}
+
+
+def rhythm_report(cut_times, duration):
+    """إيقاع مقاس: قطع/دقيقة وأطول hold — يُقاس بالاحتفاظ 48س."""
+    cuts = sorted(float(t) for t in cut_times or [])
+    points = [0.0] + cuts + [float(duration or 0.0)]
+    holds = [b - a for a, b in zip(points, points[1:])]
+    return {"cuts_per_minute": round(
+                len(cuts) * 60.0 / duration, 2) if duration else None,
+            "longest_hold_s": round(max(holds), 2) if holds else None,
+            "cuts": len(cuts)}

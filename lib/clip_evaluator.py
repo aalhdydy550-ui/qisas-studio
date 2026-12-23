@@ -997,3 +997,61 @@ __all__ = [
     "score_window",
     "to_json",
 ]
+
+
+# --- أنماط Auto Reels من الصفر (23 ديسمبر 2026) ---
+EXTRACTION_PROMPT = (
+    "اختر مقاطع من الفيديو الطويل بمعايير قصص وعبر فقط: خصم "
+    "مسمّى وثمن واضح، هوك فعل+نتيجة قابل لإعادة كتابة سطر أول "
+    "جديد، قصة مكتملة بلا إحالة لخارج المقطع، ونهاية لا تحرق "
+    "العبرة. الحكم باحتفاظ 48 ساعة لا بذوق النموذج.")
+
+
+def parse_manual_timestamps(text, duration=None):
+    """قائمة توقيتات يدوية «بداية-نهاية» بالثواني — فشل مغلق.
+
+    كل سطر start-end أو start end؛ حدود سالبة أو مقلوبة أو خارج
+    مدة الطويل تُرفض بالاسم، والتداخل يُرفض.
+    """
+    clips, errors = [], []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = line.replace("-", " ").split()
+        try:
+            start, end = float(parts[0]), float(parts[1])
+        except (IndexError, ValueError):
+            errors.append(line)
+            continue
+        if start < 0 or end <= start or (
+                duration is not None and end > duration):
+            errors.append(line)
+            continue
+        clips.append({"start": start, "end": end,
+                      "duration": round(end - start, 3)})
+    clips.sort(key=lambda c: c["start"])
+    for a, b in zip(clips, clips[1:]):
+        if b["start"] < a["end"]:
+            errors.append("تداخل %.1f-%.1f" % (a["start"], b["end"]))
+    return {"ok": bool(clips) and not errors, "clips": clips,
+            "errors": errors}
+
+
+def batch_project_manifest(clips, project="long-clips"):
+    """مجلد مشروع دفعة واحدة: مقاطع بعناوين وكابشن وحالة نشر.
+
+    مصدر قابل للتعديل: تغيير عنوان/هوك وإعادة رندر مقطع واحد بلا
+    إعادة إنتاج كاملة (نمط Cinetic/Explainer من الصفر).
+    """
+    entries = []
+    for i, clip in enumerate(clips or [], 1):
+        entries.append({
+            "index": i, "file": "clip-%02d.mp4" % i,
+            "start": clip.get("start"), "end": clip.get("end"),
+            "title": clip.get("title", ""),
+            "caption": clip.get("caption", ""),
+            "status": clip.get("status", "ready"),
+            "editable_source": True})
+    return {"project": project, "clips": entries,
+            "extraction_prompt": EXTRACTION_PROMPT}

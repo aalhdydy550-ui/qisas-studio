@@ -35,6 +35,7 @@
   خاص أو خارج السماح تُرفض بلا أي اتصال به.
 """
 import logging
+import os
 import socket
 import time
 import urllib.error
@@ -407,3 +408,32 @@ def fetch_public(url, allowlist=DEFAULT_ALLOWLIST,
     retry_lib.log_rate_limit(host, resp_headers, logger=log)
     return {"url": current, "status": status,
             "headers": dict(resp_headers or {}), "body": body}
+
+
+# --- أنماط Browser Use الصغيرة من الصفر (23 ديسمبر 2026) ---
+# لا تثبيت كامل: حكم ما بعد التشغيل، نتيجة مهيكلة، telemetry
+# مطفأ افتراضيًا. قائمة النطاقات وحظر IP الخاصة قائمتان أعلاه.
+TELEMETRY_ENV = {"ANONYMIZED_TELEMETRY": "false",
+                 "TELEMETRY": "false"}
+
+
+def judge_run(success, failure_reason="", injected=False,
+              lessons=None):
+    """حكم ما بعد تشغيل مهمة متصفح/جلب — يُسجَّل في سجل المهام."""
+    return {"success": bool(success),
+            "failure_reason": failure_reason or None,
+            "prompt_injection_detected": bool(injected),
+            "lessons": list(lessons or []),
+            "telemetry": "off"}
+
+
+def structured_result(kind, payload, ok=True):
+    """نتيجة مهيكلة بنوع محدد بدل نص حر."""
+    return {"kind": kind, "ok": bool(ok), "payload": payload}
+
+
+def telemetry_off_env(base=None):
+    """بيئة أي أداة خارجية: telemetry مطفأ افتراضيًا دائمًا."""
+    env = dict(base if base is not None else os.environ)
+    env.update(TELEMETRY_ENV)
+    return env

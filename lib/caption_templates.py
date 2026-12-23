@@ -401,3 +401,49 @@ def build_overlays(spec, timings):
         else:
             overlays.append(cta_overlay(cta, timings))
     return overlays
+
+
+# --- بريستات كابشن عربية مسماة + إبراز كلمة الهوك (23 ديسمبر) ---
+# داخل بريست match الحالي: خط الأساس 85.16% (MarginV=190 عند
+# 720×1280) ثابت لا يتغير بأي بريست، والنص أسفل الصورة فقط.
+CAPTION_BASELINE_PCT = 85.16
+CAPTION_MARGIN_V = 190
+ARABIC_CAPTION_PRESETS = {
+    "match": {"font": "match", "size": "match", "outline": "match",
+              "opacity": 1.0},
+    "match-soft": {"font": "match", "size": "match",
+                   "outline": "match", "opacity": 0.92},
+    "match-bold-hook": {"font": "match", "size": "match",
+                        "outline": "match", "opacity": 1.0,
+                        "hook_word_color": "accent"},
+}
+
+
+def arabic_caption_preset(name="match"):
+    """بريست مسمى بمعاملاته وخط الأساس الثابت — فشل مغلق."""
+    preset = ARABIC_CAPTION_PRESETS.get(name)
+    if preset is None:
+        raise CaptionTemplateError("بريست كابشن غير معروف: %s" % name)
+    return dict(preset, name=name, position="below-picture",
+                baseline_pct=CAPTION_BASELINE_PCT,
+                margin_v=CAPTION_MARGIN_V)
+
+
+def highlight_hook_word(phrase, hook_word):
+    """إبراز كلمة هوك واحدة داخل عبارة الكابشن أسفل الصورة.
+
+    يرجع مقاطع {text, highlighted} بلا تغيير نص العبارة؛ كلمة
+    غائبة = لا إبراز مسجل، لا اختراع.
+    """
+    text = _clean(phrase)
+    word = _clean(hook_word)
+    if not word or word not in text:
+        return [{"text": text, "highlighted": False}]
+    before, _, after = text.partition(word)
+    out = []
+    if before:
+        out.append({"text": before, "highlighted": False})
+    out.append({"text": word, "highlighted": True})
+    if after:
+        out.append({"text": after, "highlighted": False})
+    return out

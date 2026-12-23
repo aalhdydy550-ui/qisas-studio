@@ -135,6 +135,8 @@ _ISSUE_META = {
     "script_gate_hook": ("SC-GATE-001", "high"),
     "script_gate_beat": ("SC-GATE-002", "high"),
     "script_gate_preamble": ("SC-GATE-003", "high"),
+    "fierce_critic": ("SC-CRITIC-001", "high"),
+    "showability": ("SC-SHOW-001", "high"),
 }
 
 # إصلاحات بوابة السكربت قبل الإنتاج حسب نوع الفشل.
@@ -1318,6 +1320,33 @@ def check_script(script, timed_phrases=None, narration_audio=None,
             "بوابة السكربت قبل الإنتاج: %s" % failure["message"],
             _GATE_FIXES[failure["kind"]]))
 
+    # 12) بوابة الناقد الشرس (بند 48) + قابلية العرض (بند 49):
+    # المعلن الفاشل يُفشل، والغائب غير مقاس مسجل.
+    critic = fierce_critic_gate(script)
+    checks.append(_check(
+        "بوابة الناقد الشرس", critic["ok"],
+        "؛ ".join("%s: %s" % (i["name"], i["detail"])
+                  for i in critic["items"])))
+    if critic["ok"] is False:
+        issues.append(_issue(
+            "fierce_critic",
+            "بوابة الناقد الشرس: «لا» واحدة على الأقل قبل التجميد",
+            "أعد كتابة الافتتاح/العنوان/الكابشن أو استبدل القصة؛ "
+            "لا تسجيل بصوت عمر قبل اجتياز الأسئلة الثمانية."))
+    show = showability_gate(script.get("scenes") or [])
+    if any(isinstance(sc, dict)
+           for sc in script.get("scenes") or []):
+        checks.append(_check(
+            "قابلية العرض والحقوق", show["ok"],
+            "نبضات مرفوضة: %s" % (", ".join(show["rejected"])
+                                    or "لا")))
+        if not show["ok"]:
+            issues.append(_issue(
+                "showability",
+                "نبضة بلا مشهد مشروع قابل للعرض: %s"
+                % ", ".join(show["rejected"]),
+                "أعد صياغتها مشهدًا مولّدًا نظيفًا أو ارفض القصة "
+                "قبل تجميد السكربت."))
     ok = all(c["ok"] is not False for c in checks)
     return {
         "ok": ok,
@@ -1330,9 +1359,165 @@ def check_script(script, timed_phrases=None, narration_audio=None,
         "story_checklist": story,
         "question_cadence": cadence,
         "script_gate": gate,
+        "fierce_critic": critic,
+        "showability": show,
         "checks": checks,
         "issues": issues,
     }
+
+
+
+# --- بوابة الناقد الشرس + أنماط عنقود الخمسة (23 ديسمبر 2026) ---
+# أنماط من الصفر من نقد الخط اليومي ومنشور «50 نيتش»: فحص نصي
+# حتمي قبل تجميد السكربت وتسجيل عمر، لأن النص بعد التسجيل لا
+# يتغير. الحقول المعلنة تُحسم فشلًا مغلقًا؛ الغائبة «غير مقاسة»
+# مسجلة لا نجاح صامت، وقائمة الفحص بند 48 تفرض إعلانها.
+_ENDING_VERBS = ("أعطاها", "أعطاه", "سامحه", "سامحها", "نجا", "نجت",
+                 "انتصر", "مات", "رجع له", "رجعت له", "كافأه",
+                 "عفا عنه", "تزوجها", "اغتنى")
+_PERSONAL_MARKERS = ("لو كنت", "لو اتعرضت", "لو حصل", "تعمل إيه",
+                     "هتعمل", "مكانك", "في حياتك", "حصلك")
+
+
+def fierce_critic_gate(script):
+    """بوابة الناقد الشرس: 8 أسئلة فشل مغلق قبل التجميد.
+
+    يقرأ حقولًا معلنة اختيارية: opponent, opponent_threat, price,
+    phrases (قائمة عبارات الافتتاح)، save_reason, caption_lines
+    أو caption_text, comment_question, moral_family, families_today,
+    families_72h, mute_test_ok. يرجع {ok, declared, items[8]}؛
+    ok=None إن لم يُعلن شيء، وFalse عند أي «لا» معلنة.
+    """
+    title = _clean(script.get("title"))
+    hook = _clean(script.get("hook"))
+    phrases = script.get("phrases") or []
+    phrases = [_clean(x) for x in phrases if _is_str(x)]
+    declared = any(script.get(k) for k in (
+        "opponent", "price", "save_reason", "moral_family",
+        "mute_test_ok", "phrases"))
+    items = []
+
+    def _item(name, ok, detail):
+        items.append({"name": name, "ok": ok, "detail": detail})
+
+    opp, threat = _clean(script.get("opponent")), _clean(
+        script.get("opponent_threat"))
+    _item("الخصم", bool(opp and threat) if declared else None,
+          "المعارض: %s / تهديده: %s" % (opp or "—", threat or "—"))
+    price = _clean(script.get("price"))
+    price_phrase = next((i + 1 for i, ph in enumerate(phrases[:3])
+                         if price and price in ph), None)
+    _item("الثمن بحلول العبارة الثالثة",
+          bool(price and (price_phrase or not phrases))
+          if declared else None,
+          "الثمن: %s (عبارة %s)" % (price or "—", price_phrase or "—"))
+    head = title[:40]
+    leaked = [v for v in _ENDING_VERBS if v in head]
+    _item("العنوان يخفي النهاية", not leaked if title else None,
+          "فعل نتيجة في أول 40 حرفًا: %s" % (", ".join(leaked) or "لا"))
+    hook_tokens = set(_tokens(hook))
+    esc_ok, esc_detail = None, "لا عبارات معلنة"
+    if len(phrases) >= 2:
+        esc_ok = True
+        for ph in phrases[1:4]:
+            new = set(_tokens(ph)) - hook_tokens
+            if len(new) < 2 or (_is_question(ph) and
+                                len(new) < 4):
+                esc_ok = False
+        esc_detail = "%d عبارات افتتاح مفحوصة" % len(phrases[:4])
+    _item("التصعيد حقيقة جديدة كل عبارة", esc_ok, esc_detail)
+    mute = script.get("mute_test_ok")
+    _item("اختبار الصمت", mute if isinstance(mute, bool) else None,
+          "إطار 0.5ث مفهوم بلا صوت: %s" % mute)
+    save = _clean(script.get("save_reason"))
+    lines = script.get("caption_lines") or _clean(
+        script.get("caption_text")).splitlines()
+    line2 = lines[1] if len(lines) > 1 else ""
+    _item("سبب الحفظ وسطر ثانٍ",
+          bool(save and "احفظ القصة دي" in line2)
+          if declared else None,
+          "يرجع لها لما %s / سطر2: %s" % (save or "—", line2 or "—"))
+    q = _clean(script.get("comment_question")) or _clean(
+        script.get("closing_question"))
+    _item("سؤال تعليق قرار شخصي",
+          bool(q and _is_question(q) and any(
+              m in q for m in _PERSONAL_MARKERS)) if q else None,
+          "السؤال: %s" % (q or "—"))
+    fam = _clean(script.get("moral_family"))
+    clash = fam and (fam in (script.get("families_today") or [])
+                     or fam in (script.get("families_72h") or []))
+    _item("لا تكرار عائلة اليوم/72 ساعة",
+          (not clash) if fam else None,
+          "العائلة: %s" % (fam or "—"))
+    if not declared:
+        ok = None
+    else:
+        ok = all(i["ok"] is not False for i in items)
+    return {"ok": ok, "declared": declared, "items": items}
+
+
+def showability_gate(scenes):
+    """كل نبضة لها مشهد مشروع قابل للعرض قبل تجميد السكربت.
+
+    scenes: قائمة {beat, source, rights_ok}. مصادر مشروعة:
+    flow/vids/still/generated؛ لقطة واقعية بلا حقوق = رفض.
+    """
+    allowed = {"flow", "vids", "still", "generated"}
+    bad = []
+    for sc in scenes or []:
+        if not isinstance(sc, dict):
+            continue  # مشهد نصي بلا مصدر معلن — غير مقاس
+        src = _clean(sc.get("source")).lower()
+        if src not in allowed or sc.get("rights_ok") is False:
+            bad.append(_clean(sc.get("beat")) or src or "؟")
+    declared = [sc for sc in scenes or [] if isinstance(sc, dict)]
+    return {"ok": bool(declared) and not bad, "rejected": bad,
+            "beats": len(scenes or [])}
+
+
+def sustainability_check(ideas_count, capacity_videos):
+    """لا سلسلة في موعد ثابت قبل 20 فكرة وقدرة 50 فيديو."""
+    return {"ok": ideas_count >= 20 and capacity_videos >= 50,
+            "ideas": ideas_count, "capacity": capacity_videos}
+
+
+def cluster_verdict(retentions):
+    """حكم عنقود الخمسة بوسيط الاستمرار بعد 48 ساعة لا بفيديو."""
+    vals = sorted(float(x) for x in retentions or [])
+    if len(vals) < 5:
+        return {"ok": None, "median": None, "n": len(vals),
+                "detail": "العنقود لم يكتمل خمسة بعد"}
+    med = vals[len(vals) // 2] if len(vals) % 2 else (
+        vals[len(vals) // 2 - 1] + vals[len(vals) // 2]) / 2
+    return {"ok": med >= 9.98, "median": round(med, 2),
+            "n": len(vals),
+            "detail": "وسيط العنقود مقابل خط 9.98% (21 ديسمبر)"}
+
+
+_SPAM_MARKERS = ("اشترك", "واتساب", "whatsapp", "رابط", "http",
+                 "تبادل", "قناتي")
+
+
+def mine_comment_questions(comments):
+    """تنقيب أسئلة التعليقات الحقيقية إلى مداخل طابور.
+
+    يستبعد السبام/الترويج وتبادل الاشتراكات؛ السؤال وحده مدخل
+    والقصة أصلية لا منسوخة من تعليق أحد.
+    """
+    seen, out = set(), []
+    for c in comments or []:
+        text = _clean(c)
+        low = text.lower()
+        if not _is_question(text) or any(
+                m in low for m in _SPAM_MARKERS):
+            continue
+        key = " ".join(_tokens(text))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"question": text, "source": "تعليقات",
+                    "use": "سؤال بحثي للطويل أو عبارة بحث للشورت"})
+    return out
 
 
 def format_report(result):
