@@ -1884,6 +1884,56 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             "detail_ar": "تعذّرت خطة الحواس (%s) والنشر "
                          "لا يتوقف" % e}
     print("   %s" % result["steps"]["senses_patterns"]["detail_ar"])
+    # أنماط روابط 24 ديسمبر (موشن/MoneyPrinter/Chartavia):
+    # بوابات من الصفر، فشلها لا يعطّل النشر.
+    try:
+        from lib import motion_direction as _md
+        result["steps"]["motion_direction"] = (
+            _md.plan_motion_direction(cfg=cfg))
+    except Exception as e:
+        result["steps"]["motion_direction"] = {
+            "paid": False, "network": False,
+            "reason": "motion_direction_error",
+            "detail_ar": "تعذّرت خطة إخراج الحركة (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s" % result["steps"]["motion_direction"]["detail_ar"])
+    try:
+        from lib import moneyprinter_patterns as _mp
+        result["steps"]["moneyprinter_patterns"] = (
+            _mp.plan_moneyprinter_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["moneyprinter_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "moneyprinter_patterns_error",
+            "detail_ar": "تعذّرت خطة خط الكلمة (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["moneyprinter_patterns"]["detail_ar"])
+    try:
+        from lib import chartavia_patterns as _ch
+        result["steps"]["chartavia_patterns"] = (
+            _ch.plan_chartavia_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["chartavia_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "chartavia_patterns_error",
+            "detail_ar": "تعذّرت خطة تدقيق المجاني (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["chartavia_patterns"]["detail_ar"])
+    # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
+    # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
+    # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.
+    try:
+        from lib import auto_select as _as
+        result["steps"]["auto_select"] = _as.plan_auto_select(cfg=cfg)
+    except Exception as e:
+        result["steps"]["auto_select"] = {
+            "paid": False, "network": False,
+            "reason": "auto_select_error",
+            "detail_ar": "تعذّر الاختيار التلقائي (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s" % result["steps"]["auto_select"]["detail_ar"])
     # أنماط RustXNG المشروعة (2026-12-20): بحث تجميعي
     # بأهم 5 نتائج وشرح درجة، قراءة روابط الجلسة فقط،
     # Markdown بسقف حمولة، وأدلة مستقلة — AGPL أنماط

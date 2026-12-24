@@ -139,6 +139,10 @@ STEPS_EXCEPTIONS = {
                   "test_daily* فقط، و" + _RECORD_ONLY,
     "self_improvement": _PLAN_ONLY,
     "senses_patterns": _PLAN_ONLY,
+    "motion_direction": _PLAN_ONLY,
+    "moneyprinter_patterns": _PLAN_ONLY,
+    "chartavia_patterns": _PLAN_ONLY,
+    "auto_select": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
     "similarity": _RECORD_ONLY,
@@ -415,6 +419,20 @@ STEP_SHAPES = {
     "senses_patterns": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "inventory": "list"}),
+    "auto_select": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "selected": "list",
+            "excluded": "list", "verdict_ar": "str"}),
+    "motion_direction": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "gates": "list"}),
+    "moneyprinter_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "gates": "list"}),
+    "chartavia_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str", "rejected": "list",
+            "gates": "list", "voice_rule_ar": "str"}),
     "ypp_funnel": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "progress": "dict",
