@@ -310,6 +310,34 @@ def _tests_importing(root, lib_stem):
     return found
 
 
+def _tests_referencing_source(root, filename):
+    """اختبارات تذكر ملف مصدر باسمه نصيًا (حارس يقرأ المصدر).
+
+    درس CI #530 (2026-12-24): test_scene_motion قرأ
+    lib/daily.py بمسار نصي دون استيراده، فلم يدخل نطاق
+    البوابة رغم تغيير daily.py وأسقط CI. أي اختبار يذكر
+    "daily.py" مقتبسًا يُعدّ متأثرًا بتغييره — إيجابي كاذب
+    محتمل أرخص من ثقب نطاق.
+    """
+    pattern = re.compile(r"[\"'](?:[^\"']*[/\\])?%s[\"']"
+                         % re.escape(filename))
+    found = []
+    tests_dir = os.path.join(root, "tests")
+    if not os.path.isdir(tests_dir):
+        return found
+    for name in sorted(os.listdir(tests_dir)):
+        if not (name.startswith("test_") and name.endswith(".py")):
+            continue
+        try:
+            with open(os.path.join(tests_dir, name),
+                      encoding="utf-8", errors="ignore") as f:
+                if pattern.search(f.read()):
+                    found.append("tests." + name[:-3])
+        except OSError:
+            continue
+    return found
+
+
 def _affected_modules(root, changed_files):
     """(وحدات مرتبة، بلا تغطية) للمتأثر بالتغيير وحده،
     بلا ALWAYS_TESTS — أساس نطاق التطوير الضيق."""
@@ -323,12 +351,17 @@ def _affected_modules(root, changed_files):
             modules.add(module)
             continue
         if rel == "studio.py":
-            # عدّ/مساعدة/مخطط/ترخيص ضمن ALWAYS أصلًا.
+            # عدّ/مساعدة/مخطط/ترخيص ضمن ALWAYS أصلًا، وحراس
+            # يقرؤون studio.py نصيًا يدخلون بالإحالة النصية.
+            modules.update(
+                _tests_referencing_source(root, "studio.py"))
             continue
         if rel.startswith("lib" + os.sep) and rel.endswith(".py"):
             stem = os.path.basename(rel)[:-3]
             linked = list(LIB_TEST_MAP.get(stem, ()))
             linked.extend(_tests_importing(root, stem))
+            linked.extend(_tests_referencing_source(
+                root, os.path.basename(rel)))
             tests_dir = os.path.join(root, "tests")
             if os.path.isdir(tests_dir):
                 for name in os.listdir(tests_dir):
@@ -344,6 +377,8 @@ def _affected_modules(root, changed_files):
                 and rel.endswith(".py"):
             stem = os.path.basename(rel)[:-3]
             linked = _tests_importing(root, stem)
+            linked.extend(_tests_referencing_source(
+                root, os.path.basename(rel)))
             if linked:
                 modules.update(linked)
             continue

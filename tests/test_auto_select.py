@@ -116,7 +116,7 @@ class TestToolPlanOrdered(unittest.TestCase):
         p = self._plan()
         self.assertEqual([s["key"] for s in p["stages"]],
                          ["hook", "scenes_film", "caption",
-                          "evaluation"])
+                          "assembly", "evaluation"])
         for s in p["stages"]:
             roles = [t["role_ar"] for t in s["tools"]]
             self.assertEqual(roles.count("أساسي"), 1)
@@ -126,6 +126,24 @@ class TestToolPlanOrdered(unittest.TestCase):
                 for t in p["stages"][1]["tools"]}
         self.assertEqual(film["flow-look"], "مستبعد")
         self.assertEqual(film["google-vids-patterns"], "أساسي")
+
+    def test_assembly_primary_ours_moneyprinter_backup(self):
+        p = self._plan()
+        assembly = {t["tool"]: t for t in p["stages"][3]["tools"]}
+        self.assertEqual(p["stages"][3]["key"], "assembly")
+        self.assertEqual(assembly["studio_produce"]["role_ar"],
+                         "أساسي")
+        self.assertEqual(assembly["moneyprinterturbo"]["role_ar"],
+                         "احتياطي")
+        # حدوده موثقة في الخطة نفسها لا في تقرير جانبي
+        self.assertIn("كابشن عبارات مجمّدة",
+                      assembly["moneyprinterturbo"]["limit_ar"])
+        self.assertIn("لا نشر مباشر",
+                      assembly["moneyprinterturbo"]["limit_ar"])
+        names = [s["name"] for s in a.select_tools(
+            {"video_type": "daily_story", "platform": "facebook",
+             "omar_recording": True})["selected"]]
+        self.assertIn("moneyprinterturbo", names)
 
     def test_flow_primary_when_clips_available(self):
         p = self._plan(film_clips_available=True)
@@ -162,4 +180,4 @@ class TestToolPlanOrdered(unittest.TestCase):
         self.assertIn("سجل التنفيذ الفعلي", text)
         self.assertEqual(a.plan_auto_select()["stages"],
                          ["hook", "scenes_film", "caption",
-                          "evaluation"])
+                          "assembly", "evaluation"])

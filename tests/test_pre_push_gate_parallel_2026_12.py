@@ -226,5 +226,31 @@ class TestTagsAndScope(unittest.TestCase):
                           module_runner=fake)
 
 
+class TestSourceReferenceScope(unittest.TestCase):
+    """ثقب CI #530: حارس يقرأ مصدرًا نصيًا دون استيراده."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.root = self._td.name
+        self.addCleanup(self._td.cleanup)
+        os.makedirs(os.path.join(self.root, "tests"))
+        os.makedirs(os.path.join(self.root, "lib"))
+        with open(os.path.join(self.root, "tests",
+                               "test_guard.py"), "w") as f:
+            f.write('import os\n'
+                    'src = open(os.path.join("lib", "daily.py"))\n')
+        with open(os.path.join(self.root, "tests",
+                               "test_studio_guard.py"), "w") as f:
+            f.write('src = open("studio.py")\n')
+
+    def test_lib_change_pulls_source_reading_guard(self):
+        modules, _ = gate.map_tests(self.root, ["lib/daily.py"])
+        self.assertIn("tests.test_guard", modules)
+
+    def test_studio_change_pulls_source_reading_guard(self):
+        modules, _ = gate.map_tests(self.root, ["studio.py"])
+        self.assertIn("tests.test_studio_guard", modules)
+
+
 if __name__ == "__main__":
     unittest.main()

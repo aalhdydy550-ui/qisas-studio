@@ -124,15 +124,71 @@ class TestTermsRightsSubtitles(unittest.TestCase):
 
     def test_subtitle_priority(self):
         self.assertEqual(mp.subtitle_source(
-            {"omar_phrase_timings": True,
-             "whisper_local": True})["chosen"], "omar_phrase_timings")
+            {"frozen_phrases_asr_timing": True,
+             "whisper_local": True})["chosen"],
+            "frozen_phrases_asr_timing")
         self.assertTrue(mp.subtitle_source(
+            {"frozen_phrases_asr_timing": True})["publishable"])
+        # نص ASR وحده مسودة لا نشر (24 ديسمبر 2026: يخد/سكة).
+        self.assertFalse(mp.subtitle_source(
             {"whisper_local": True})["publishable"])
         self.assertFalse(mp.subtitle_source(
             {"proportional_estimate": True})["publishable"])
         self.assertFalse(mp.subtitle_source(
             {"tts_timing": True, "whisper_local": True})["ok"])
         self.assertFalse(mp.subtitle_source({})["ok"])
+
+
+class TestFrozenCaptionAlignment(unittest.TestCase):
+    # مقتطف تجربة «هدية قبل الحكم» 24 ديسمبر 2026: إشارات
+    # ASR بأخطاء «سكة/يخد» وعبارة مدمجة، والسكربت مجمّد.
+    SCRIPT = ("الست الفقيرة ممكن تخسر أرضها لو القاضي سكت. "
+              "الست اشتكت إن الوالي خد أرضها الصغيرة وضمها لقصره. "
+              "وطلب ورق الأرض، ولقى الحق مع الست.")
+    ASR_SRT = (
+        "1\n00:00:05,820 --> 00:00:08,500\n"
+        "الست الفقيرة ممكن تخسر أرضها لو القاضي سكة\n\n"
+        "2\n00:00:09,060 --> 00:00:11,980\n"
+        "الست اشتكت إن الوالي يخد أرضها صغيرة وضمها لقصره\n\n"
+        "3\n00:00:28,160 --> 00:00:30,660\n"
+        "وطلب ورق الأرض ولقي الحق مع ست\n")
+
+    def test_frozen_text_verbatim_no_asr_errors(self):
+        r = mp.frozen_caption_srt(
+            self.SCRIPT, mp.parse_srt_cues(self.ASR_SRT))
+        self.assertTrue(r["ok"], r)
+        self.assertFalse(r["asr_text_used"])
+        texts = [c["text"] for c in r["cues"]]
+        self.assertEqual(texts, mp.split_frozen_phrases(
+            self.SCRIPT))
+        self.assertIn("سكت", r["srt"])
+        self.assertIn("خد أرضها الصغيرة", r["srt"])
+        self.assertNotIn("يخد", r["srt"])
+        self.assertNotIn("سكة", r["srt"])
+
+    def test_phrase_count_mismatch_and_timing_from_audio(self):
+        # 4 عبارات مجمّدة مقابل 3 إشارات ASR (دمج وطلب/ولقى)
+        # — ما أسقط تصحيح الأداة الداخلي لا يكسر المحاذاة.
+        r = mp.align_frozen_phrases(
+            self.SCRIPT, mp.parse_srt_cues(self.ASR_SRT))
+        self.assertEqual(len(r["cues"]), 4)
+        starts = [c["start"] for c in r["cues"]]
+        self.assertEqual(starts, sorted(starts))
+        self.assertAlmostEqual(r["cues"][0]["start"], 5.82,
+                               places=2)
+        for c in r["cues"]:
+            self.assertGreater(c["end"], c["start"])
+        # العبارتان المدمجتان في إشارة واحدة تتقاسمان توقيتها
+        self.assertGreaterEqual(r["cues"][2]["start"], 28.16)
+        self.assertLessEqual(r["cues"][3]["end"], 30.66 + 0.4)
+
+    def test_fail_closed_without_phrases_or_timing(self):
+        cues = mp.parse_srt_cues(self.ASR_SRT)
+        self.assertFalse(mp.align_frozen_phrases("", cues)["ok"])
+        self.assertFalse(mp.align_frozen_phrases(
+            self.SCRIPT, [])["ok"])
+        self.assertEqual(mp.frozen_caption_srt(
+            self.SCRIPT, [])["srt"], "")
 
 
 class TestBatchManifest(unittest.TestCase):

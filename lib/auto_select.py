@@ -39,6 +39,12 @@ CATALOG = (
     ("persona-video-kit", "مهارة", "هوية بصرية وكتلة استمرارية بند 64"),
     ("pipeline-kit", "مهارة", "حزمة منصات من فكرة بند 66"),
     ("moneyprinter-patterns", "مهارة", "موضوع إلى موجز بحدودنا بند 68"),
+    ("moneyprinterturbo", "مشروع",
+     "مساعد تجميع احتياطي معزول ~/opt/moneyprinterturbo "
+     "صفر-مفتاح: سكربت مجمّد+مشاهد محلية+صوت عمر الأصلي+"
+     "كابشن عبارات مجمّدة حرفيًا بتوقيت ASR؛ حدوده مشهد "
+     "مكرر وبلا موسيقى/شعار ولا مدخل CLI لترجمة مخصصة، "
+     "فلا نشر مباشر منه"),
     ("ypp-funnel-patterns", "مهارة", "قمع YPP وعين المراجع بند 63"),
     ("studio_produce", "مهارة", "إنتاج الاستوديو اليومي"),
     ("studio_thumbnail", "مهارة", "مصغرة رقم+وجه بند 36/58"),
@@ -137,6 +143,9 @@ def select_tools(features=None) -> dict:
               "مؤثرات متناثرة منخفضة وغيابها لا يعطل")
         _pick(selected, excluded, "pipeline-kit",
               "حزمة منصات واحدة من الفكرة")
+        _pick(selected, excluded, "moneyprinterturbo",
+              "مساعد تجميع احتياطي مرتب بعد خطنا الأصلي "
+              "الأساسي، بكابشن عبارات مجمّدة حرفيًا")
         if film:
             _pick(selected, excluded, "flow-look",
                   "فيلم متحرك أساسي مشروع")
@@ -236,7 +245,8 @@ GATE_CHECKS = (
     ("opening_frame", "إطار افتتاح: وجه/رهان (YOLO مساعد + عين)",
      "استبدال إطار من مشاهد الحزمة وإعادة قياس"),
     ("caption_sync", "كابشن أسفل الصورة متزامن عبارة عبارة",
-     "إعادة توقيت من الصوت الفعلي بـwhisper المحلي"),
+     "عبارات السكربت المجمّد حرفيًا بمحاذاة توقيت الصوت "
+     "الفعلي (whisper للتوقيت فقط، لا نص ASR)"),
     ("save_line_second", "سطر الحفظ ثاني سطر كابشن حرفيًا",
      "نقل سطر الحفظ للسطر الثاني في قالب الكابشن"),
     ("title_first40", "عنوان أول 40 حرفًا توتر بلا كشف نهاية",
@@ -349,6 +359,8 @@ STAGE_CHAINS = (
     ("caption", "الكابشن والصوت",
      ("studio_whisper-ass", "studio_karaoke-ass", "senses-kit",
       "studio_fx")),
+    ("assembly", "التجميع",
+     ("studio_produce", "moneyprinterturbo", "pipeline-kit")),
     ("evaluation", "التقييم قبل النشر",
      ("yolo", "senses-kit", "facebook_caption_compliance_check",
       "fb-posts-patterns", "youtube-agent-skill",

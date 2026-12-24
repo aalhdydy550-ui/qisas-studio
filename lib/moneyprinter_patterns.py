@@ -26,9 +26,14 @@
    والصوت عمر الأصلي فقط (أي TTS رفض)، والمواد بحقوق موثقة.
 4. ``material_terms`` + ``rights_gate`` — مصطلحات بصرية لكل
    عبارة سرد حتميًا بلا نموذج، ولا مادة بلا ترخيص مسجل.
-5. ``subtitle_source`` — أولوية توقيت الكابشن: عبارات عمر
-   المقاسة ثم whisper المحلي؛ تقدير تناسبي مسودة لا نشر،
-   وتوقيت TTS مرفوض لأنه لا يطابق صوت عمر.
+5. ``subtitle_source`` + ``align_frozen_phrases`` — نص
+   الكابشن عبارات السكربت المجمّد حرفيًا دائمًا، والتوقيت
+   وحده من الصوت الفعلي: محاذاة كلمات العبارات المجمّدة
+   على طوابع ASR المحلي (whisper) دون أخذ أي كلمة من نص
+   ASR؛ نص ASR وحده مسودة لا نشر (تجربة 24 ديسمبر 2026:
+   «يخد/سكة» بدل «خد/سكت» لأن تصحيح الأداة الداخلي نفدت
+   إشاراته فحفظ نص ASR)، وتقدير تناسبي مسودة، وتوقيت TTS
+   مرفوض لأنه لا يطابق صوت عمر.
 6. ``batch_manifest`` — بيان دفعة JSON/JSONL بسقف صغير ضد
    الإغراق، بلا أسرار داخل البيان، بلا تكرار موضوع/موعد،
    وبلا تكرار عائلة عبرة في اليوم نفسه (بندا 45 و62)،
@@ -237,18 +242,219 @@ def rights_gate(materials):
             "count": len(materials or [])}
 
 
+_PHRASE_SPLIT_RE = re.compile(r"[؟?!.:،؛\n]+")
+_SRT_TIME_RE = re.compile(
+    r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*"
+    r"(\d+):(\d+):(\d+)[,.](\d+)")
+_MATCH_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا",
+                             "ى": "ي", "ة": "ه", "ؤ": "و",
+                             "ئ": "ي"})
+
+
+def split_frozen_phrases(script):
+    """عبارات السكربت المجمّد حرفيًا (تقسيم بعلامات الترقيم
+    فقط؛ لا كلمة تُضاف أو تُبدَّل)."""
+    return [p.strip() for p in _PHRASE_SPLIT_RE.split(
+        str(script or "")) if p.strip()]
+
+
+def parse_srt_cues(text):
+    """إشارات SRT إلى [{start,end,text}] بالثواني؛ نصها
+    للتوقيت والمحاذاة فقط لا للعرض."""
+    cues, block = [], []
+    for line in str(text or "").splitlines() + [""]:
+        if line.strip():
+            block.append(line.strip())
+            continue
+        if block:
+            m = next((_SRT_TIME_RE.search(b) for b in block
+                      if _SRT_TIME_RE.search(b)), None)
+            if m:
+                g = [int(x) for x in m.groups()]
+                cues.append({
+                    "start": g[0] * 3600 + g[1] * 60 + g[2]
+                             + g[3] / 1000.0,
+                    "end": g[4] * 3600 + g[5] * 60 + g[6]
+                           + g[7] / 1000.0,
+                    "text": " ".join(
+                        b for b in block
+                        if not _SRT_TIME_RE.search(b)
+                        and not b.isdigit())})
+            block = []
+    return cues
+
+
+def _match_norm(word):
+    return _norm(word).translate(_MATCH_FOLD).strip(
+        "؟?!.:،؛\"'«»()")
+
+
+def _word_similarity(a, b):
+    a, b = _match_norm(a), _match_norm(b)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    # مسافة تحرير مقيسة: «سكت/سكه» و«خد/يخد» قريبتان بما
+    # يكفي للمحاذاة، ونص العرض يبقى المجمّد حرفيًا.
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                           prev[j - 1] + (ca != cb)))
+        prev = cur
+    return 1.0 - prev[-1] / max(len(a), len(b))
+
+
+def align_frozen_phrases(phrases, asr_cues):
+    """محاذاة عبارات مجمّدة على توقيت ASR الفعلي.
+
+    ``phrases``: سكربت مجمّد (نص) أو قائمة عباراته.
+    ``asr_cues``: إشارات SRT من الصوت الفعلي (نصها لا
+    يُعرض أبدًا). محاذاة كلمات رتيبة (برمجة ديناميكية):
+    كل كلمة مجمّدة تأخذ طابع الكلمة المقابلة في ASR
+    (مستوفًى داخل إشارتها)، وعبارة الكابشن نصها المجمّد
+    حرفيًا من أول كلماتها إلى آخرها. اختلاف عدد العبارات
+    عن عدد إشارات ASR لا يكسر شيئًا — وهو ما أسقط تصحيح
+    MoneyPrinterTurbo الداخلي في تجربة 24 ديسمبر 2026.
+    فشل مغلق: بلا عبارات أو بلا إشارات صالحة لا كابشن.
+    """
+    if isinstance(phrases, str):
+        phrases = split_frozen_phrases(phrases)
+    phrases = [str(p).strip() for p in (phrases or [])
+               if str(p).strip()]
+    cues = [c for c in (asr_cues or [])
+            if isinstance(c, dict)
+            and type(c.get("start")) in (int, float)
+            and type(c.get("end")) in (int, float)
+            and c["end"] > c["start"] and _norm(c.get("text"))]
+    if not phrases:
+        return {"ok": False, "cues": [],
+                "problems": ["لا عبارات سكربت مجمّد"]}
+    if not cues:
+        return {"ok": False, "cues": [],
+                "problems": ["لا إشارات توقيت من الصوت الفعلي"]}
+    frozen = []  # (phrase_index, word)
+    for i, phrase in enumerate(phrases):
+        frozen.extend((i, w) for w in phrase.split())
+    timed = []  # (word, start, end) من ASR — توقيت فقط
+    for cue in cues:
+        words = str(cue["text"]).split()
+        span = (cue["end"] - cue["start"]) / max(len(words), 1)
+        for j, w in enumerate(words):
+            timed.append((w, cue["start"] + j * span,
+                          cue["start"] + (j + 1) * span))
+    # محاذاة رتيبة: تشابه كلمة بكلمة، وفجوة بغرامة ثابتة.
+    n, m, gap = len(frozen), len(timed), -0.6
+    score = [[0.0] * (m + 1) for _ in range(n + 1)]
+    move = [[None] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        score[i][0], move[i][0] = i * gap, "frozen_gap"
+    for j in range(1, m + 1):
+        score[0][j], move[0][j] = j * gap, "asr_gap"
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            sim = _word_similarity(frozen[i - 1][1],
+                                   timed[j - 1][0])
+            options = (
+                (score[i - 1][j - 1] + 2.0 * sim - 0.5, "pair"),
+                (score[i - 1][j] + gap, "frozen_gap"),
+                (score[i][j - 1] + gap, "asr_gap"))
+            score[i][j], move[i][j] = max(options)
+    pairs, i, j = {}, n, m
+    while i > 0 and j > 0:
+        step = move[i][j]
+        if step == "pair":
+            pairs[i - 1] = j - 1
+            i, j = i - 1, j - 1
+        elif step == "frozen_gap":
+            i -= 1
+        else:
+            j -= 1
+    if not pairs:
+        return {"ok": False, "cues": [],
+                "problems": ["المحاذاة لم تجد أي كلمة مقابلة"]}
+    # طابع كل كلمة مجمّدة: مقابلتها، أو استيفاء بين جارتيها.
+    stamps = [None] * n
+    for fi, tj in pairs.items():
+        stamps[fi] = (timed[tj][1], timed[tj][2])
+    known = sorted(pairs)
+    for fi in range(n):
+        if stamps[fi] is not None:
+            continue
+        before = [k for k in known if k < fi]
+        after = [k for k in known if k > fi]
+        if before and after:
+            t0, t1 = stamps[before[-1]][1], stamps[after[0]][0]
+            frac = (fi - before[-1]) / (after[0] - before[-1])
+            at = t0 + frac * max(t1 - t0, 0.0)
+            stamps[fi] = (at, at)
+        elif before:
+            stamps[fi] = (stamps[before[-1]][1],) * 2
+        else:
+            stamps[fi] = (stamps[after[0]][0],) * 2
+    out, pos = [], 0
+    for i, phrase in enumerate(phrases):
+        count = len(phrase.split())
+        start = stamps[pos][0]
+        end = stamps[pos + count - 1][1]
+        pos += count
+        if out and start < out[-1]["end"]:
+            start = out[-1]["end"]
+        out.append({"start": round(start, 3),
+                    "end": round(max(end, start + 0.4), 3),
+                    "text": phrase})
+    for i in range(len(out) - 1):
+        if out[i]["end"] > out[i + 1]["start"]:
+            out[i]["end"] = out[i + 1]["start"]
+    return {"ok": True, "cues": out, "problems": [],
+            "aligned_words": len(pairs), "frozen_words": n,
+            "asr_text_used": False,
+            "detail_ar": ("كابشن %d عبارة مجمّدة حرفيًا "
+                          "بتوقيت الصوت الفعلي (%d/%d كلمة "
+                          "محاذاة)؛ نص ASR لم يُستخدم"
+                          % (len(out), len(pairs), n))}
+
+
+def _srt_stamp(seconds):
+    ms = int(round(max(seconds, 0.0) * 1000))
+    return "%02d:%02d:%02d,%03d" % (
+        ms // 3600000, ms // 60000 % 60, ms // 1000 % 60,
+        ms % 1000)
+
+
+def frozen_caption_srt(phrases, asr_cues):
+    """SRT جاهز للتجميع: نص مجمّد حرفيًا، توقيت فعلي."""
+    aligned = align_frozen_phrases(phrases, asr_cues)
+    if not aligned["ok"]:
+        return dict(aligned, srt="")
+    blocks = ["%d\n%s --> %s\n%s" % (
+        i, _srt_stamp(c["start"]), _srt_stamp(c["end"]),
+        c["text"]) for i, c in enumerate(aligned["cues"], 1)]
+    return dict(aligned, srt="\n\n".join(blocks) + "\n")
+
+
 def subtitle_source(sources):
-    """اختيار مصدر توقيت الكابشن بفشل مغلق للنشر."""
+    """اختيار مصدر كابشن بفشل مغلق للنشر: النص مجمّد دائمًا،
+    والتوقيت من الصوت الفعلي وحده."""
     sources = sources or {}
     if sources.get("tts_timing"):
         return {"ok": False, "chosen": None, "publishable": False,
                 "problems": ["توقيت TTS لا يطابق صوت عمر — مرفوض"]}
+    if sources.get("frozen_phrases_asr_timing"):
+        return {"ok": True,
+                "chosen": "frozen_phrases_asr_timing",
+                "publishable": True, "problems": []}
     if sources.get("omar_phrase_timings"):
         return {"ok": True, "chosen": "omar_phrase_timings",
                 "publishable": True, "problems": []}
     if sources.get("whisper_local"):
-        return {"ok": True, "chosen": "whisper_local",
-                "publishable": True, "problems": []}
+        return {"ok": True, "chosen": "whisper_local_asr_text",
+                "publishable": False,
+                "problems": ["نص ASR وحده مسودة لا نشر — "
+                             "الكابشن عبارات مجمّدة حرفيًا "
+                             "وwhisper للتوقيت فقط"]}
     if sources.get("proportional_estimate"):
         return {"ok": True, "chosen": "proportional_estimate",
                 "publishable": False,
@@ -353,8 +559,10 @@ def plan_moneyprinter_patterns(cfg=None):
     return {
         "paid": False, "network": False,
         "gates": ["topic_to_brief", "stage_plan", "zero_key_route",
-                  "rights_gate", "subtitle_source", "batch_manifest"],
+                  "rights_gate", "subtitle_source",
+                  "align_frozen_phrases", "batch_manifest"],
         "detail_ar": ("موضوع لموجز فشل مغلق ولا إنتاج بلا سكربت "
                       "مجمّد وتسجيل عمر؛ مسار بلا مفتاح/حساب/TTS "
-                      "وبوابة حقوق لقطات وترجمة من عبارات عمر"),
+                      "وبوابة حقوق لقطات وكابشن عبارات مجمّدة "
+                      "حرفيًا بتوقيت الصوت الفعلي لا نص ASR"),
     }
