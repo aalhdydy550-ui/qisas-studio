@@ -46,6 +46,40 @@ class TestYppFunnel(unittest.TestCase):
                       plan["rejected"])
         self.assertIn("sub4sub_groups", plan["rejected"])
 
+class TestReviewerEyeAndAppeal(unittest.TestCase):
+    def test_top_template_video_blocks_readiness(self):
+        vids = [
+            {"title": "old slideshow", "views": 9000,
+             "watch_hours": 3000, "template_only": True,
+             "human_fingerprint": False},
+            {"title": "new original", "views": 100,
+             "watch_hours": 5, "template_only": False,
+             "human_fingerprint": True},
+        ]
+        audit = y.reviewer_eye_audit(vids)
+        self.assertFalse(audit["ready"])
+        self.assertEqual(audit["flagged"][0]["title"],
+                         "old slideshow")
+
+    def test_original_channel_ready(self):
+        vids = [{"title": "a", "views": 10, "watch_hours": 1,
+                 "template_only": False,
+                 "human_fingerprint": True}]
+        self.assertTrue(y.reviewer_eye_audit(vids)["ready"])
+        self.assertFalse(y.reviewer_eye_audit([])["ready"])
+
+    def test_appeal_only_when_original_and_in_window(self):
+        a = y.appeal_path(0.9, 3)
+        self.assertEqual(a["path"], "appeal")
+        self.assertTrue(a["do_not_delete_before_appeal"])
+        self.assertEqual(y.appeal_path(0.9, 22)["path"],
+                         "fix_and_reapply")
+        self.assertEqual(y.appeal_path(0.4, 3)["wait_days"],
+                         30)
+        self.assertEqual(
+            y.appeal_path(0.4, 3, first_rejection=False)
+            ["wait_days"], 90)
+
 
 if __name__ == "__main__":
     unittest.main()

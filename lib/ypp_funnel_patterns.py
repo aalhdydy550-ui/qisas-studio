@@ -148,3 +148,74 @@ def plan_ypp_funnel(cfg=None, metrics=None, today=None):
         "funnel": funnel_plan(),
         "rejected": list(REJECTED),
     }
+
+
+def reviewer_eye_audit(videos, top_n=5):
+    """تدقيق القناة بعين مراجع الربح قبل التقديم (2026-12-24).
+
+    المراجع البشري يحكم على القناة كلها من: الفكرة الأساسية،
+    أحدث الفيديوهات، الأكثر مشاهدة، الأكبر حصة ساعات،
+    والعناوين والمصغرات والوصف (صفحات مساعدة يوتيوب).
+    فيديو قمة واحد قالب مكرر بلا بصمة بشرية يوقّع القناة
+    حتى لو الأحدث ممتاز. كل فيديو: dict فيه views و
+    watch_hours وhuman_fingerprint (صوت/سرد/إخراج أصيل
+    موثق) وtemplate_only. الحكم فشل مغلق: أي فيديو في
+    قمة المشاهدات أو قمة الساعات قالب فقط = غير جاهز.
+    """
+    vids = list(videos or [])
+    if not vids:
+        return {"ready": False, "reason": "no_videos",
+                "flagged": []}
+    def _key(v, field):
+        return _strict.require_number(v.get(field, 0), field,
+                                      min=0)
+    by_views = sorted(vids, key=lambda v: -_key(v, "views"))
+    by_hours = sorted(vids,
+                      key=lambda v: -_key(v, "watch_hours"))
+    flagged = []
+    for group, ranked in (("most_viewed", by_views),
+                          ("watch_hours", by_hours)):
+        for v in ranked[:top_n]:
+            weak = bool(v.get("template_only")) or not bool(
+                v.get("human_fingerprint"))
+            if weak:
+                flagged.append({
+                    "title": str(v.get("title", "")),
+                    "seen_via": group,
+                    "views": _key(v, "views"),
+                    "watch_hours": _key(v, "watch_hours"),
+                })
+    return {"ready": not flagged, "flagged": flagged,
+            "checked": len(vids)}
+
+
+def appeal_path(original_work_share, days_since_rejection,
+                first_rejection=True):
+    """قرار الاستئناف أو الإصلاح وإعادة التقديم بعد رفض YPP.
+
+    رسميًا: الاستئناف خلال 21 يومًا بفيديو غير مدرج أقل من
+    5 دقائق ورابط القناة في أول 30 ثانية والرد خلال 14
+    يومًا، ولا حذف قبل الاستئناف لأن القناة تُقيَّم بحالتها؛
+    إعادة التقديم بعد 30 يومًا من أول رفض و90 بعد رفض
+    لاحق أو استئناف مرفوض. حصة عمل أصيل موثق >= 0.8
+    وحدها تبرر حرق الاستئناف؛ غيرها إصلاح ثم إعادة تقديم.
+    """
+    share = _strict.require_number(
+        original_work_share, "original_work_share", min=0)
+    if share > 1:
+        raise ValueError("original_work_share must be <= 1")
+    days = _strict.require_number(
+        days_since_rejection, "days_since_rejection", min=0)
+    if share >= 0.8 and days <= 21:
+        return {"path": "appeal", "deadline_days": 21,
+                "answer_within_days": 14,
+                "do_not_delete_before_appeal": True,
+                "video": {"unlisted": True, "max_minutes": 5,
+                          "channel_url_first_30s": True,
+                          "show_process_not_claims": True}}
+    wait = 30 if first_rejection else 90
+    return {"path": "fix_and_reapply", "wait_days": wait,
+            "do_not_delete_before_appeal": False,
+            "fix_first": ["most_viewed", "watch_hours",
+                          "newest"],
+            "hours_lost_if_deleted": True}
