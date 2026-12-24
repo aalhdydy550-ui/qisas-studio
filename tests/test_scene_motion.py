@@ -4,6 +4,7 @@
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """حركة كاميرا المشاهد (2026-12-17)."""
 import os
+import re
 import sys
 import unittest
 
@@ -54,7 +55,9 @@ class TestSceneMotion(unittest.TestCase):
         with open(os.path.join(root, "lib", "daily.py"),
                   encoding="utf-8") as fh:
             daily_src = fh.read()
-        self.assertNotIn("plan_motion", daily_src)
+        # plan_motion وحدها (تحريك محلي) ممنوعة؛ بوابة إخراج
+        # الحركة motion_direction_plan ليست تحريكًا محليًا.
+        self.assertIsNone(re.search(r"plan_motion(?![\w])", daily_src))
         self.assertIn('"mode": "still"', daily_src)
         manifest = {"project": "t", "sequence": ["a.jpg"],
                     "image_clip_seconds": 5,

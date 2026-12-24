@@ -103,3 +103,63 @@ class TestGate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestToolPlanOrdered(unittest.TestCase):
+    def _plan(self, **kw):
+        f = {"video_type": "top_shorts", "platform": "facebook",
+             "omar_recording": True, "has_number_or_deadline": True}
+        f.update(kw)
+        return a.tool_plan(f)
+
+    def test_stages_ordered_primary_fallback_excluded(self):
+        p = self._plan()
+        self.assertEqual([s["key"] for s in p["stages"]],
+                         ["hook", "scenes_film", "caption",
+                          "evaluation"])
+        for s in p["stages"]:
+            roles = [t["role_ar"] for t in s["tools"]]
+            self.assertEqual(roles.count("أساسي"), 1)
+            self.assertTrue(all(t["reason_ar"]
+                                for t in s["tools"]))
+        film = {t["tool"]: t["role_ar"]
+                for t in p["stages"][1]["tools"]}
+        self.assertEqual(film["flow-look"], "مستبعد")
+        self.assertEqual(film["google-vids-patterns"], "أساسي")
+
+    def test_flow_primary_when_clips_available(self):
+        p = self._plan(film_clips_available=True)
+        film = {t["tool"]: t["role_ar"]
+                for t in p["stages"][1]["tools"]}
+        self.assertEqual(film["flow-look"], "أساسي")
+        self.assertEqual(film["google-vids-patterns"], "مستبعد")
+
+    def test_execution_log_proves_actual_use(self):
+        p = self._plan()
+        log = a.execution_log(p, {
+            "evaluation": {"tool": "yolo", "ok": True,
+                           "metric_ar": "شخص 91%"}})
+        self.assertEqual(log["used_count"], 1)
+        self.assertFalse(log["publish_blocked"])
+        self.assertIn("لم تُنفذ بعد",
+                      [r["status_ar"] for r in log["rows"]])
+
+    def test_execution_log_rejects_excluded_tool(self):
+        p = self._plan()
+        log = a.execution_log(p, {
+            "scenes_film": {"tool": "flow-look", "ok": True}})
+        self.assertEqual(log["used_count"], 0)
+        self.assertTrue(log["invalid_ar"])
+
+    def test_no_omar_blocks_publish_in_log(self):
+        p = self._plan(omar_recording=False)
+        self.assertTrue(a.execution_log(p)["publish_blocked"])
+
+    def test_render_and_plan_shape(self):
+        p = self._plan()
+        text = a.render_tool_plan_ar(p, a.execution_log(p))
+        self.assertIn("أساسي", text)
+        self.assertIn("سجل التنفيذ الفعلي", text)
+        self.assertEqual(a.plan_auto_select()["stages"],
+                         ["hook", "scenes_film", "caption",
+                          "evaluation"])

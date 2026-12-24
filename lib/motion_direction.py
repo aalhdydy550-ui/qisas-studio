@@ -305,7 +305,7 @@ def route_engine(job, team_size=1):
             "install": False}
 
 
-def plan_motion_direction(cfg=None):
+def motion_direction_plan(cfg=None):
     """خطة إخراج الحركة اليومية: بوابة قبل الرندر، بلا شبكة/إنفاق."""
     return {
         "paid": False, "network": False,

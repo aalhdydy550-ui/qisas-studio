@@ -1889,7 +1889,7 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     try:
         from lib import motion_direction as _md
         result["steps"]["motion_direction"] = (
-            _md.plan_motion_direction(cfg=cfg))
+            _md.motion_direction_plan(cfg=cfg))
     except Exception as e:
         result["steps"]["motion_direction"] = {
             "paid": False, "network": False,

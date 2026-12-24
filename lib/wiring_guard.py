@@ -422,7 +422,8 @@ STEP_SHAPES = {
     "auto_select": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "selected": "list",
-            "excluded": "list", "verdict_ar": "str"}),
+            "excluded": "list", "verdict_ar": "str",
+            "stages": "list"}),
     "motion_direction": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "gates": "list"}),

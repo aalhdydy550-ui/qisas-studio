@@ -113,7 +113,7 @@ snapshot with restore test.
   plus improvement suggestions derived from those numbers.
 
 **Quality and trust**
-- **7933/7933 automated tests green** (current tree, unreleased after v0.2.1) and CI on GitHub.
+- **7939/7939 automated tests green** (current tree, unreleased after v0.2.1) and CI on GitHub.
   `doctor` runs 40 checks; on a fresh machine expect honest
   FAIL/warn lines naming
   each missing tool until `setup.sh` installs it. That is the point:
@@ -253,7 +253,7 @@ studio/
 ├── studio.py            # Entry point (CLI)
 ├── config.example.yaml  # Sample settings (no secrets)
 ├── lib/                 # Pipeline stages (omniroute / openmontage / concat / ...)
-├── tests/               # 7933 automated tests (standard library only)
+├── tests/               # 7939 automated tests (standard library only)
 ├── .github/workflows/
 │   └── ci.yml           # py_compile + tests on every push
 ├── .github/
@@ -545,6 +545,6 @@ the counts above are the unreleased tree after it.
   `groups`, `contract`, `capabilities`, and `skillgen` discovery
   commands.
 
-Full test suite **7933/7933**; `doctor` 40 checks (a fresh
+Full test suite **7939/7939**; `doctor` 40 checks (a fresh
 machine reports its missing tools instead of passing them). The tool has **212
 top-level commands** (verified with `python3 studio.py --help`).

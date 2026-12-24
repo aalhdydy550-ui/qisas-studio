@@ -315,7 +315,12 @@ def plan_auto_select(cfg=None, features=None, evidence=None) -> dict:
         "omar_recording": True, "film_clips_available": False,
         "has_number_or_deadline": True})
     gate = pre_publish_gate(evidence) if evidence else None
+    plan = tool_plan(features or {
+        "video_type": "daily_story", "platform": "facebook",
+        "omar_recording": True, "film_clips_available": False,
+        "has_number_or_deadline": True})
     return {
+        "stages": [st["key"] for st in plan["stages"]],
         "paid": False, "network": False,
         "selected": [s["name"] for s in sel["selected"]],
         "excluded": [e["name"] for e in sel["excluded"]],
@@ -324,3 +329,158 @@ def plan_auto_select(cfg=None, features=None, evidence=None) -> dict:
             "؛ " + gate["detail_ar"] if gate else
             "؛ بوابة التقييم تنتظر دليل الفيديو قبل كل نشر"),
     }
+
+
+# ترتيب تنفيذ المراحل وأولوية الأدوات داخل كل مرحلة
+# (2026-12-24، أمر المستخدم «خلي المساعد المهارات والمشاريع
+# لعمل الفيديوهات» ثم «يرتب»): المساعد يستخدم فعليًا لا
+# يختار نظريًا — لكل مرحلة أساسي أولًا ثم احتياطي مرتب عند
+# فشل الأساسي ثم مستبعد بسبب، وسجل تنفيذ يثبت ما استُخدم
+# فعلًا. فشل أداة = بديلها المشروع الموثق ولا توقف نشر؛
+# الموقوف الوحيد غياب تسجيل عمر المطابق أو حكم بوابة موقوف.
+STAGE_CHAINS = (
+    ("hook", "الهوك والسكربت",
+     ("hook-kit", "antialgorithm", "moneyprinter-patterns")),
+    ("scenes_film", "المشاهد والفيلم",
+     ("flow-look", "google-vids-patterns", "cinematic-animation",
+      "higgsfield-patterns", "persona-video-kit", "scene-style",
+      "explainer-video", "motion-direction-patterns",
+      "studio_produce")),
+    ("caption", "الكابشن والصوت",
+     ("studio_whisper-ass", "studio_karaoke-ass", "senses-kit",
+      "studio_fx")),
+    ("evaluation", "التقييم قبل النشر",
+     ("yolo", "senses-kit", "facebook_caption_compliance_check",
+      "fb-posts-patterns", "youtube-agent-skill",
+      "ypp-funnel-patterns", "pipeline-kit", "studio_thumbnail",
+      "take-kit")),
+)
+
+
+def tool_plan(features=None) -> dict:
+    """خطة أدوات ملزمة مرتبة لكل فيديو: مراحل بترتيب تنفيذ،
+    وداخل كل مرحلة أساسي/احتياطي مرتب/مستبعد بسبب وحد."""
+    sel = select_tools(features)
+    chosen = {s["name"]: s["reason_ar"] for s in sel["selected"]}
+    dropped = {e["name"]: e["reason_ar"] for e in sel["excluded"]}
+    limits = {c[0]: c[2] for c in CATALOG}
+    stages = []
+    for order, (key, name_ar, chain) in enumerate(STAGE_CHAINS, 1):
+        entries, primary_taken = [], False
+        for tool in chain:
+            if tool in chosen:
+                role = "احتياطي" if primary_taken else "أساسي"
+                primary_taken = True
+                entries.append({
+                    "tool": tool, "role_ar": role,
+                    "reason_ar": chosen[tool],
+                    "limit_ar": limits.get(tool, "")})
+            else:
+                entries.append({
+                    "tool": tool, "role_ar": "مستبعد",
+                    "reason_ar": dropped.get(
+                        tool, "غير مناسب لخصائص هذا الفيديو"),
+                    "limit_ar": limits.get(tool, "")})
+        stages.append({"order": order, "key": key,
+                       "name_ar": name_ar, "tools": entries})
+    return {
+        "ok": sel["ok"], "video_type": sel["video_type"],
+        "platform": sel["platform"], "stages": stages,
+        "always_excluded": [
+            {"tool": n, "role_ar": "مستبعد دائمًا",
+             "reason_ar": r} for n, r in ALWAYS_EXCLUDED],
+        "blocked_ar": sel["blocked_ar"],
+        "voice_rule_ar": sel["voice_rule_ar"],
+        "detail_ar": ("خطة أدوات مرتبة %s/%s: %d مراحل بترتيب "
+                      "تنفيذ، أساسي ثم احتياطي مرتب ثم مستبعد "
+                      "بسبب لكل مرحلة"
+                      % (sel["video_type"], sel["platform"],
+                         len(stages))),
+    }
+
+
+def execution_log(plan, outcomes=None) -> dict:
+    """سجل تنفيذ يثبت ما استُخدم فعلًا لا ما خُطط فقط.
+
+    outcomes: مفتاح المرحلة -> {"tool": الاسم, "ok": bool,
+    "metric_ar": نتيجة مقاسة, "primary_failed_ar": سبب فشل
+    الأساسي إن استُخدم احتياطي}. أداة خارج خطة مرحلتها أو
+    مستبعدة = سجل باطل يُسمّى. مرحلة بلا نتيجة = «لم تُنفذ
+    بعد» بصدق. فشل أداة ببديل موثق لا يوقف النشر؛ الموقوف
+    غياب تسجيل عمر في الخطة فقط.
+    """
+    out = dict(outcomes or {})
+    rows, used, invalid = [], 0, []
+    for stage in plan.get("stages") or []:
+        raw = out.get(stage["key"])
+        if not raw:
+            rows.append({"stage": stage["key"],
+                         "name_ar": stage["name_ar"],
+                         "status_ar": "لم تُنفذ بعد", "tool": None})
+            continue
+        tool = raw.get("tool")
+        entry = next((t for t in stage["tools"]
+                      if t["tool"] == tool), None)
+        if entry is None or entry["role_ar"] == "مستبعد":
+            invalid.append("%s: %s خارج خطة المرحلة أو مستبعد"
+                           % (stage["name_ar"], tool))
+            rows.append({"stage": stage["key"],
+                         "name_ar": stage["name_ar"],
+                         "status_ar": "سجل باطل", "tool": tool})
+            continue
+        used += 1
+        rows.append({
+            "stage": stage["key"], "name_ar": stage["name_ar"],
+            "status_ar": "نُفذت" if raw.get("ok") else "فشلت ببديل",
+            "tool": tool, "role_ar": entry["role_ar"],
+            "metric_ar": str(raw.get("metric_ar") or ""),
+            "primary_failed_ar": str(
+                raw.get("primary_failed_ar") or "")})
+    blocked = list(plan.get("blocked_ar") or [])
+    return {
+        "rows": rows, "used_count": used, "invalid_ar": invalid,
+        "publish_blocked": bool(blocked), "blocked_ar": blocked,
+        "detail_ar": ("سجل تنفيذ: %d مرحلة بأداة مستخدمة فعلًا، "
+                      "%d باطل، النشر %s"
+                      % (used, len(invalid),
+                         "موقوف لغياب تسجيل عمر" if blocked
+                         else "لا يتوقف بفشل أداة")),
+    }
+
+
+def render_tool_plan_ar(plan, log=None) -> str:
+    """خطة الأدوات وسجلها نصًا يُرفق بحزمة إنتاج الفيديو دون
+    مساس بمحتواها المجمّد."""
+    lines = ["# خطة أدوات مرتبة وسجل تنفيذ (بند 70)",
+             "",
+             "- النوع/المنصة: %s / %s"
+             % (plan["video_type"], plan["platform"]),
+             "- %s" % plan["voice_rule_ar"],
+             "- فشل أداة = بديلها الاحتياطي المرتب التالي، "
+             "ولا يتوقف النشر؛ الموقوف غياب تسجيل عمر فقط.",
+             ""]
+    for stage in plan["stages"]:
+        lines.append("## %d. %s" % (stage["order"],
+                                     stage["name_ar"]))
+        for t in stage["tools"]:
+            lines.append("- [%s] %s — %s (الحد: %s)"
+                         % (t["role_ar"], t["tool"],
+                            t["reason_ar"], t["limit_ar"]))
+        lines.append("")
+    lines.append("## مستبعد دائمًا")
+    for t in plan["always_excluded"]:
+        lines.append("- %s — %s" % (t["tool"], t["reason_ar"]))
+    lines += ["", "## سجل التنفيذ الفعلي"]
+    if log:
+        for r in log["rows"]:
+            extra = (" — " + r["metric_ar"]) if r.get(
+                "metric_ar") else ""
+            lines.append("- %s: %s%s%s"
+                         % (r["name_ar"], r["status_ar"],
+                            (" بأداة " + r["tool"]) if r.get(
+                                "tool") else "", extra))
+        lines.append("- %s" % log["detail_ar"])
+    else:
+        lines.append("- لم يُسجل تنفيذ بعد؛ يُملأ عند إنتاج "
+                     "كل مرحلة بما استُخدم فعلًا ونتيجته المقاسة.")
+    return "\n".join(lines) + "\n"

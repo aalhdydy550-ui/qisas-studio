@@ -105,6 +105,10 @@ ALWAYS_TESTS = (
     # حارس الكود الميت (2026-12-21): استيراد غير مستخدم في
     # cinematic_animation أسقط CI #515/#516 رغم نجاح البوابة.
     "tests.test_dead_code_guard_2026_12",
+    # حارس حظر التحريك المحلي في الخط اليومي (2026-12-24):
+    # plan_motion_direction احتوت plan_motion فأسقطت CI #530
+    # رغم نجاح البوابة لأن الوحدة لم تكن في النطاق.
+    "tests.test_scene_motion",
 )
 
 # وسوم تصنيف لكل وحدة دائمة (2026-12-23، نمط garak):
@@ -134,6 +138,8 @@ MODULE_TAGS = {
         {"risk": "guards", "checklist": "AGENTS §23 الحواجز الدائمة"},
     "tests.test_dead_code_guard_2026_12":
         {"risk": "dead-code", "checklist": "حارس الكود الميت"},
+    "tests.test_scene_motion":
+        {"risk": "motion-ban", "checklist": "حظر التحريك المحلي اليومي"},
 }
 
 _DEFAULT_TAG = {"risk": "affected",
