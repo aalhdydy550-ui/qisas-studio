@@ -53,11 +53,13 @@ STUDIO-<العائلة>-<رقم من 3 خانات> معرّفات عامة ثا�
 نفسه `~/.qisas-studio` (أو `QISAS_KEYS_DIR` في الاختبارات)،
 المجلد 0700 والملف 0600 وكتابة ذرية على نمط `lib/license.py`.
 """
+import contextlib
 import fnmatch
 import json
 import math
 import os
 import re
+import tempfile
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -305,6 +307,10 @@ def _is_hex_only(value):
 
 
 def _load_gitignore_patterns(root):
+    """أنماط .gitignore؛ غياب الملف طبيعي (لا أنماط)، أما
+    وجوده غير مقروء فخطأ صريح ينتشر (راتشت 2026-12-24):
+    ابتلاعه صامتًا كان يمسح ملفات الأسرار المغطاة ويُغرق
+    التقرير بإصابات وهمية بدل تسمية العطل الحقيقي."""
     patterns = []
     path = os.path.join(root, ".gitignore")
     try:
@@ -314,8 +320,8 @@ def _load_gitignore_patterns(root):
                 if not line or line.startswith("#"):
                     continue
                 patterns.append(line)
-    except OSError:
-        pass
+    except FileNotFoundError:
+        return []
     return patterns
 
 
@@ -652,21 +658,31 @@ def _save_store(store, directory=None):
     ومجلد المخزن 700. ترجع نسخة من المخزن المحفوظ."""
     directory = directory or keys_dir()
     os.makedirs(directory, exist_ok=True)
+    # فشل قفل المجلد على 0700 فشل مغلق لا صامت (راتشت
+    # 2026-12-24): مخزن مفاتيح في مجلد مفتوح للغير لا يُكتب.
     try:
         os.chmod(directory, 0o700)
-    except OSError:
-        pass
+    except OSError as exc:
+        raise KeyStoreError(
+            "تعذّر قفل مجلد مخزن المفاتيح على 0700: %s (%s) — "
+            "لا تُكتب مفاتيح في مجلد غير مقفل" % (directory, exc))
     path = keys_path(directory)
-    tmp = path + ".tmp"
     payload = {"keys": store["keys"]}
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2, allow_nan=False)
-        fh.write("\n")
+    # مؤقت عشوائي 0600 من لحظة إنشائه (mkstemp) بدل اسم
+    # متوقع يُكتب بصلاحية افتراضية ثم يُقفل بعد الكتابة:
+    # لا نافذة مقروءة للغير ولا اتباع لرابط مزروع بالاسم.
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".keys-",
+                               suffix=".part")
     try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    os.replace(tmp, path)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2,
+                      allow_nan=False)
+            fh.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
     return {"keys": dict(store["keys"])}
 
 

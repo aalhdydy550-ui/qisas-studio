@@ -43,6 +43,12 @@
   إعداد يدوي بلا القسم = مطفأ فلا شبكة في الاختبارات).
   الوضع التجريبي في CLI لا ينفق افتراضيًا — ``--ai``
   للمعاينة الحية و``--no-ai`` للإيقاف الصريح.
+- بوابات الخصوصية (JellyKit 2026-12-23، موصولة
+  2026-12-24): ``privacy_gate_daily`` يحكم في كل خطة على
+  studio-ai وVeo/Flow وأي موقع خارجي مقترح في
+  ``cfg["privacy"]`` والفيديو الجاهز — محلي بلا رفع أصل،
+  وفحص شبكة + نطاق رسمي قبل ثقة أي موقع، وغموض = رفض
+  مغلق ببديل يدوي/محلي. الحكم في ``plan["privacy"]``.
 - إعلان نتيجة المعضلة أُوقف 2026-12-17 مع حذف الصيغة: ملف
   معلَّق قديم لا يُقرأ ولا يُحقن في كابشن/أول تعليق جديد
   (أداة القياس التاريخية lib.dilemma_votes تبقى للماضي فقط).
@@ -316,6 +322,183 @@ def ai_config(cfg):
     }
 
 
+# ─── بوابات الخصوصية في الخطة اليومية (أنماط JellyKit
+# 2026-12-23 موصولة بالمستهلك الإنتاجي 2026-12-24) ───
+# المعالجة المحلية بلا رفع هي الأصل (lib.fetch_public.
+# processing_route)، وادعاء موقع «محلي/بلا رفع» لا يُصدَّق
+# إلا بفحص شبكة (verify_no_upload_claim) ونطاق رسمي واحد
+# ضد الانتحال (official_domain_gate)، والملف الجاهز يُوجَّه
+# لأداة محلية واحدة ببصمة محتوى (lib.capabilities.
+# drop_route). الغموض رفض مغلق: حساسية معلنة بقيمة غير
+# مفهومة = حساسة، وموقع خارجي بلا دليل شبكة/نطاق = محجوب
+# من الخطة (لا يُقترح ولا يُوثق به) مع بقاء البديل المحلي.
+# غياب قسم cfg["privacy"] كليًا ليس غموضًا: مادة اليوم
+# (عنوان/عبرة/ملاحظة قصة في طابور النشر) معدة للنشر
+# العام، فمسارها الخارجي القائم المعتمد (studio-ai/Flow)
+# يبقى كما هو مسجلًا external_conditional في الخطة؛ وأي
+# تصنيف داخلي/حساس معلن يقلب المسار محليًا أو يحجبه.
+
+
+def _privacy_sensitivity(cfg):
+    """(الحساسية، مصدرها) من cfg["privacy"] برفض مغلق.
+
+    قسم غائب = public معدة للنشر؛ قيمة معلنة صالحة تُحترم؛
+    قسم/قيمة مشوهة = sensitive (غموض لا يُخمَّن له إذن)."""
+    if not isinstance(cfg, dict) or "privacy" not in cfg:
+        return "public", "default_public_intended"
+    raw = cfg.get("privacy")
+    if not isinstance(raw, dict):
+        return "sensitive", "ambiguous_fail_closed"
+    if "sensitivity" not in raw:
+        return "public", "default_public_intended"
+    value = raw.get("sensitivity")
+    if value in ("public", "internal", "sensitive"):
+        return value, "declared"
+    return "sensitive", "ambiguous_fail_closed"
+
+
+def _external_site_verdict(site, sensitivity, local_default):
+    """حكم موقع خارجي مقترح في خطة اليوم — ثقة بدليل فقط."""
+    from lib import fetch_public as _fp
+    if not isinstance(site, dict):
+        return {"name": "موقع بلا وصف", "approved": False,
+                "route": None, "trusted_site": False,
+                "detail": "وصف موقع غير صالح — رفض مغلق"}
+    name = str(site.get("name") or "").strip() or "موقع بلا اسم"
+    site_sens = site.get("sensitivity", sensitivity)
+    if site_sens not in ("public", "internal", "sensitive"):
+        site_sens = "sensitive"
+    local_available = site.get("local_available", local_default)
+    route = _fp.processing_route(site_sens,
+                                 local_available is True)
+    if not route["ok"]:
+        return {"name": name, "approved": False, "route": None,
+                "trusted_site": False,
+                "detail": route["detail"]}
+    if route["route"] == "local":
+        # المحلي متاح فلا حاجة لثقة موقع أصلًا — لا رفع.
+        return {"name": name, "approved": True,
+                "route": "local", "trusted_site": False,
+                "detail": route["detail"] +
+                " — الموقع غير مطلوب ولا موثوق به"}
+    # خارجي مشروط: نطاق رسمي + فحص شبكة قبل أي ثقة.
+    domain = _fp.official_domain_gate(
+        site.get("url"), site.get("official_domains"))
+    if not domain["ok"]:
+        return {"name": name, "approved": False, "route": None,
+                "trusted_site": False, "domain": domain,
+                "detail": domain["detail"]}
+    claims_local = site.get("claims_local")
+    if claims_local is True:
+        network = _fp.verify_no_upload_claim(
+            site.get("network_requests"),
+            site.get("page_host") or domain.get("host"))
+        if not network["ok"]:
+            return {"name": name, "approved": False,
+                    "route": None, "trusted_site": False,
+                    "domain": domain, "network": network,
+                    "detail": network["detail"]}
+        return {"name": name, "approved": True,
+                "route": "external_verified_local",
+                "trusted_site": True, "domain": domain,
+                "network": network,
+                "detail": "نطاق رسمي وفحص شبكة نظيف — "
+                          "ادعاء بلا رفع متحقق"}
+    if claims_local is False:
+        if site.get("upload_acknowledged") is not True:
+            return {"name": name, "approved": False,
+                    "route": None, "trusted_site": False,
+                    "domain": domain,
+                    "detail": "موقع يرفع الملف بلا إقرار رفع "
+                              "صريح — رفض مغلق"}
+        return {"name": name, "approved": True,
+                "route": "external_conditional",
+                "trusted_site": True, "domain": domain,
+                "detail": "نطاق رسمي ورفع مُقَرّ صراحة لمادة "
+                          "عامة"}
+    return {"name": name, "approved": False, "route": None,
+            "trusted_site": False, "domain": domain,
+            "detail": "ادعاء المحلية غامض (claims_local غير "
+                      "مسمى) — رفض مغلق قبل أي ثقة"}
+
+
+def privacy_gate_daily(cfg, ai_enabled=False, path="openmontage"):
+    """بوابة خصوصية خطة اليوم: حكم كل خطوة خارجية/محلية.
+
+    يرجع قاموسًا يُحفظ في plan["privacy"]: حساسية المادة
+    ومصدرها، حكم studio-ai (مسموح/محلي خاص/محجوب)، حكم
+    Veo/Flow، وأحكام أي مواقع خارجية مقترحة في
+    cfg["privacy"]["external_sites"] مع قائمة المحجوب.
+    لا شبكة هنا: الفحص يحكم على رصد مُدخل، لا يرصد بنفسه."""
+    from lib import fetch_public as _fp
+    raw = cfg.get("privacy") if isinstance(cfg, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    sensitivity, source = _privacy_sensitivity(cfg)
+    local_ai = raw.get("local_ai_available") is True
+    local_processing = raw.get("local_processing_available") is True
+    if ai_enabled:
+        route = _fp.processing_route(sensitivity, local_ai)
+        ai = {"allowed": bool(route["ok"]),
+              "route": route["route"],
+              "private": route["route"] == "local",
+              "detail": route["detail"]}
+    else:
+        ai = {"allowed": False, "route": None, "private": False,
+              "detail": "studio-ai مطفأ — لا إرسال خارجي"}
+    if path == "veo":
+        # Flow خارجي بلا بديل محلي مكافئ للمسار نفسه؛
+        # البديل عند الحجب OpenMontage المحلي في plan_daily.
+        route = _fp.processing_route(sensitivity, False)
+        veo = {"allowed": bool(route["ok"]),
+               "route": route["route"],
+               "detail": route["detail"]}
+    else:
+        veo = None
+    sites = []
+    blocked = []
+    declared = raw.get("external_sites")
+    if declared is not None and not isinstance(declared, list):
+        blocked.append("external_sites")
+        sites.append({
+            "name": "external_sites", "approved": False,
+            "route": None, "trusted_site": False,
+            "detail": "قائمة مواقع خارجية مشوهة — رفض مغلق"})
+    else:
+        for site in declared or []:
+            verdict = _external_site_verdict(
+                site, sensitivity, local_processing)
+            sites.append(verdict)
+            if not verdict["approved"]:
+                blocked.append(verdict["name"])
+    return {
+        "sensitivity": sensitivity,
+        "sensitivity_source": source,
+        "ai": ai,
+        "veo": veo,
+        "video_local_route": None,
+        "external_sites": sites,
+        "blocked_sites": blocked,
+        "ok": not blocked and (not ai_enabled or ai["allowed"])
+        and (veo is None or veo["allowed"]),
+    }
+
+
+def video_local_route(video_path):
+    """توجيه الفيديو الجاهز لأداة محلية واحدة ببصمة محتوى.
+
+    امتداد مجهول/متنكر = رفض مغلق: لا يُقترح موقع خارجي
+    لمعالجته أبدًا. ملف غائب/غير مقروء = None (لا حكم)."""
+    if not video_path or not os.path.isfile(video_path):
+        return None
+    from lib import capabilities as _cap
+    try:
+        with open(video_path, "rb") as f:
+            header = f.read(16)
+    except OSError:
+        return None
+    return _cap.drop_route(os.path.basename(video_path), header)
+
+
 def _ai_prompt(task, story, slot, moral, question, parts):
     """برومبت حتمي لقصة اليوم — نفس المدخلات = نفس مفتاح
     الكاش، فإعادة تشغيل اليوم لا تنفق ثانية."""
@@ -395,7 +578,7 @@ def _is_quota_error(exc):
 
 
 def daily_ai_pieces(cfg, story, slot, moral="", question="",
-                    parts=1, ai_fn=None):
+                    parts=1, ai_fn=None, private=False):
     """ولّد هوك وكابشن اليوم عبر studio-ai بfallback مستقل.
 
     يرجع (hook أو None، جسم كابشن أو None، قاموس حالة لكل
@@ -425,6 +608,9 @@ def daily_ai_pieces(cfg, story, slot, moral="", question="",
         try:
             outcome = ai_fn(
                 task, prompt,
+                # private من بوابة الخصوصية: محلي وحده بلا
+                # أي رجوع سحابي (studio_ai.route_plan).
+                private=private is True,
                 use_context=conf["use_context"],
                 context=conf["context"],
                 use_cache=conf["use_cache"],
@@ -597,10 +783,45 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
                 "use_context": conf["use_context"],
                 "hook": {"status": "disabled"},
                 "caption": {"status": "disabled"}}
-    if ai_enabled:
+    # بوابة الخصوصية قبل أي إرسال/ثقة موقع (JellyKit
+    # 2026-12-23): حساس/داخلي بلا محلي يحجب studio-ai
+    # وVeo معًا برفض مغلق وبديل يدوي/محلي، وموقع خارجي
+    # مقترح بلا نطاق رسمي وفحص شبكة يُحجب بالاسم.
+    privacy = privacy_gate_daily(cfg, ai_enabled=bool(ai_enabled),
+                                 path=path)
+    for site in privacy["external_sites"]:
+        if not site["approved"]:
+            warnings.append(
+                "موقع خارجي محجوب بالخصوصية: %s — %s"
+                % (site["name"], site["detail"]))
+    if path == "veo" and privacy["veo"] and \
+            not privacy["veo"]["allowed"]:
+        path = "openmontage"
+        scene_plan = None
+        path_reason += (" — بوابة الخصوصية حجبت Veo/Flow "
+                        "(%s) فالبديل المحلي OpenMontage"
+                        % privacy["veo"]["detail"])
+        warnings.append(
+            "Veo/Flow محجوب بالخصوصية: %s — المسار محلي "
+            "OpenMontage بلا رفع" % privacy["veo"]["detail"])
+    if ai_enabled and not privacy["ai"]["allowed"]:
+        ai_state["privacy_blocked"] = True
+        for task in ("hook", "caption"):
+            ai_state[task] = {
+                "status": "blocked_privacy", "provider": None,
+                "score": None, "cached": False,
+                "error": privacy["ai"]["detail"]}
+        hook_source = "title-fallback"
+        caption_source = "manual-fallback"
+        warnings.append(
+            "studio-ai محجوب بالخصوصية: %s — هوك العنوان "
+            "والعبرة اليدوية بلا أي إرسال"
+            % privacy["ai"]["detail"])
+    elif ai_enabled:
         ai_hook, ai_caption, pieces = daily_ai_pieces(
             cfg, story, slot, moral=caption_text,
-            question=question, parts=parts, ai_fn=ai_fn)
+            question=question, parts=parts, ai_fn=ai_fn,
+            private=privacy["ai"]["private"])
         ai_state.update(pieces)
         if ai_hook:
             hook, hook_source = ai_hook, "studio-ai"
@@ -702,6 +923,15 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         planned_video = os.path.abspath(os.path.expanduser(video))
     elif slug:
         planned_video = os.path.join(videos_dir, "%s-daily.mp4" % slug)
+    # الفيديو الجاهز: توجيه محلي واحد ببصمة محتوى؛ متنكر/
+    # مجهول الامتداد يُسمّى في الخطة ولا يُقترح له موقع
+    # خارجي لمعالجته (النشر المقصود نفسه ليس معالجة).
+    privacy["video_local_route"] = video_local_route(planned_video)
+    if privacy["video_local_route"] and \
+            not privacy["video_local_route"]["ok"]:
+        warnings.append(
+            "الفيديو الجاهز بلا توجيه محلي آمن: %s"
+            % privacy["video_local_route"]["detail"])
     from lib import hook_gate as _hg
     # فيلم متحرك زي الأفلام داخل خط الإنتاج اليومي
     # (2026-12-21): سيناريو لقطات واتساق وبيان تجميع
@@ -729,6 +959,7 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
         "balance_units": balance,
         "scene_plan": scene_plan,
         "cinematic_animation": cinematic_animation,
+        "privacy": privacy,
         "video": planned_video,
         "video_ready": bool(planned_video
                             and os.path.isfile(planned_video)),
@@ -819,6 +1050,25 @@ def format_plan(plan):
             if piece.get("cached"):
                 detail += " — من الكاش"
             lines.append("studio-ai %s: %s" % (label, detail))
+    privacy = plan.get("privacy") or {}
+    if privacy:
+        ai_priv = privacy.get("ai") or {}
+        lines.append(
+            "الخصوصية: مادة %s (%s) — studio-ai %s؛ مواقع "
+            "خارجية محجوبة: %s"
+            % (privacy.get("sensitivity"),
+               privacy.get("sensitivity_source"),
+               ai_priv.get("route") or ai_priv.get("detail")
+               or "—",
+               "، ".join(privacy.get("blocked_sites") or [])
+               or "لا شيء"))
+        for site in privacy.get("external_sites") or []:
+            lines.append(
+                "موقع مقترح %s: %s — %s"
+                % (site.get("name"),
+                   "معتمد (%s)" % site.get("route")
+                   if site.get("approved") is True else "محجوب",
+                   site.get("detail")))
     surfaces = plan.get("dilemma_surfaces") or {}
     if surfaces:
         lines.append(
@@ -1060,6 +1310,9 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
               "hook_source": plan.get("hook_source"),
               "caption_source": plan.get("caption_source"),
               "ai": plan.get("ai"),
+              # حكم الخصوصية خارج steps (عقد شكلها في
+              # wiring_guard) ويُحفظ مع نتيجة اليوم.
+              "privacy": plan.get("privacy"),
               "steps": {}}
     video = plan["video"]
     # أمان إعادة التشغيل (جولة الأنماط v0.1.68): مفتاح مستقر

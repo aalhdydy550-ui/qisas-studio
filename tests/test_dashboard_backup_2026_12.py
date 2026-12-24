@@ -7,6 +7,7 @@ import os
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta
 
 from lib import backup_snapshot as bs
@@ -102,6 +103,39 @@ class TestBackupSnapshot(unittest.TestCase):
                     out_dir=os.path.join(root, "backups"),
                     studio_dir=studio, workspace_dir=root)
 
+
+class TestPruneRatchet20261224(unittest.TestCase):
+    def _snap(self, out, stamp, sha=True):
+        path = os.path.join(
+            out, bs.PREFIX + stamp + ".tar.gz")
+        _write(path, "x")
+        if sha:
+            _write(path + ".sha256", "y")
+        return path
+
+    def test_prune_missing_sha_is_fine(self):
+        with tempfile.TemporaryDirectory() as out:
+            old = self._snap(out, "20260101-000000", sha=False)
+            self._snap(out, "20260108-000000")
+            removed = bs.prune(out, keep=1)
+            self.assertEqual(removed, [old])
+            self.assertFalse(os.path.exists(old))
+
+    def test_prune_failure_is_loud_not_swallowed(self):
+        with tempfile.TemporaryDirectory() as out:
+            self._snap(out, "20260101-000000")
+            self._snap(out, "20260108-000000")
+            real_remove = os.remove
+
+            def flaky(path):
+                if path.endswith(".sha256"):
+                    raise PermissionError("locked")
+                return real_remove(path)
+
+            with unittest.mock.patch.object(
+                    bs.os, "remove", side_effect=flaky):
+                with self.assertRaises(bs.SnapshotError):
+                    bs.prune(out, keep=1)
 
 if __name__ == "__main__":
     unittest.main()

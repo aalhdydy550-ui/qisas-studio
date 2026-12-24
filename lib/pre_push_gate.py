@@ -49,7 +49,20 @@ git diff محلي يفرض فحصًا — هذه البوابة تسد الفج�
    بلا حاجة هو ما جعل البوابة 15–17 دقيقة. النطاق
    الكامل (``scope="full"``) هو الافتراضي في ``run_gate``
    ويبقى إلزاميًا قبل أي دفع — النطاق الضيق للتطوير فقط
-   ولا يصلح بديلًا عن بوابة الدفع أبدًا.
+   ولا يصلح بديلًا عن بوابة الدفع أبدًا. عزل كل عامل لا
+   يقف عند TMPDIR: XDG_CACHE_HOME/XDG_CONFIG_HOME/
+   XDG_DATA_HOME/XDG_STATE_HOME وPYTHONPYCACHEPREFIX
+   وMPLCONFIGDIR مجلدات خاصة بالعامل تحت مجلده المؤقت
+   (انظر ``_clean_env`` لسبب إبقاء HOME الحقيقي وحدّ
+   الحالة المشتركة الباقي).
+6. سجل إصابة JSONL (2026-12-24، توصيل نمط garak في
+   ``lib/token_claim_guard.py`` بمستدعٍ إنتاجي): كل رفض
+   بوابة — وحدة اختبار فاشلة، أو نطاق مجهول، أو تعذر
+   التحقق من البعيد في سكربت البوابة — يُلحق سطرًا منقّح
+   الأسرار بـ``~/.config/qisas-studio/gate-hits.jsonl``
+   (يُبدَّل بـ``QISAS_GATE_HIT_LOG``، وقيمته الفارغة
+   تعطيل صريح). النجاح لا يكتب شيئًا، وفشل كتابة السجل
+   تحذير ظاهر لا يخفي حكم البوابة ولا يقلبه.
 
 الاستخدام (إلزامي قبل push-files — AGENTS.md §9)::
 
@@ -71,6 +84,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+
+from lib import token_claim_guard as _token_claim_guard
 
 # مجموعات تُشغَّل دائمًا مهما تغيّر — عدّ الأوامر الأربعة
 # وحارس الترخيص وتغطية المساعدة العربية.
@@ -189,6 +204,15 @@ DEFAULT_REMOTE_CACHE = os.path.join(
 REMOTE_CACHE_TTL = 15 * 60          # عمر الكاش المقبول
 RATE_LIMIT_BASE_COOLDOWN = 15 * 60  # أول تهدئة بعد 429
 RATE_LIMIT_MAX_COOLDOWN = 2 * 3600  # سقف التضاعف
+
+# سجل إصابة البوابة JSONL — بجوار العلامة وكاش البعيد.
+# المستدعي الإنتاجي record_gate_rejection أدناه (رفض
+# run_gate وسكربت scripts/pre_push_gate.py)؛ الكتابة
+# والتنقيح في lib/token_claim_guard.record_gate_hit.
+GATE_HIT_LOG_NAME = "gate-hits.jsonl"
+DEFAULT_GATE_HIT_LOG = os.path.join(
+    os.path.dirname(DEFAULT_MARKER), GATE_HIT_LOG_NAME)
+GATE_HIT_LOG_ENV = "QISAS_GATE_HIT_LOG"
 
 # البعيد الذي تُقارَن ضده البصمات — مصدر الحقيقة، لا العلامة.
 DEFAULT_OWNER = "aalhdydy550-ui"
@@ -386,16 +410,50 @@ def _default_workers():
     return min(4, os.cpu_count() or 1)
 
 
+# مجلدات حالة خاصة بكل عامل تحت مجلده المؤقت: متغير
+# بيئة ← مجلد فرعي. الكاش والإعداد والبيانات والحالة
+# (XDG) وبايت كود بايثون وكاش matplotlib كانت كلها
+# مشتركة بين العمال المتوازين رغم عزل TMPDIR وحده —
+# تزاحم __pycache__ في شجرة المستودع وكاش ~/.cache
+# (منه check_cache) أخطرها.
+_WORKER_ENV_DIRS = {
+    "XDG_CACHE_HOME": "cache",
+    "XDG_CONFIG_HOME": "config",
+    "XDG_DATA_HOME": "data",
+    "XDG_STATE_HOME": "state",
+    "PYTHONPYCACHEPREFIX": "pycache",
+    "MPLCONFIGDIR": "mplconfig",
+}
+
+
 def _clean_env(tmpdir):
-    """بيئة عامل نظيفة: بلا PYTHONNOUSERSITE (درس حزم
+    """بيئة عامل معزولة: بلا PYTHONNOUSERSITE (درس حزم
     ~/.local)، وSTUDIO_ENV_RESTORED=1، وTMPDIR خاص بالعامل
-    وحده فلا تتزاحم ملفات tempfile بين العمليات المتوازية."""
+    وحده فلا تتزاحم ملفات tempfile بين العمليات المتوازية،
+    ومجلدات _WORKER_ENV_DIRS الخاصة بالعامل تحت tmpdir.
+
+    HOME يبقى الحقيقي قصدًا لا سهوًا: HOME مؤقت يخفي حزم
+    ~/.local (سبب حذف PYTHONNOUSERSITE أصلًا)، ويشغّل
+    حارس HOME المؤقت في ensure-env/setup-env (فحص فقط/
+    رفض، AGENTS §23)، ويمنع studio.py من إضافة مجلدات
+    أدوات الـhome إلى PATH. الحد الباقي بصراحة: حالة
+    مكتوبة بمسارات expanduser مباشرة (~/.qisas-studio
+    و~/.config/qisas-studio في وحدات قديمة) تبقى مشتركة
+    بين العمال — عزلها يستلزم HOME مؤقتًا أو ترحيل تلك
+    الوحدات إلى XDG، وكلاهما خارج إصلاح آمن بلا كسر.
+    QISAS_CHECK_CACHE_DIR يُحذف حتى يسري XDG_CACHE_HOME
+    الخاص بالعامل على check_cache بدل كاش مشترك مفروض
+    من بيئة الأب.
+    """
     env = dict(os.environ)
     env.pop("PYTHONNOUSERSITE", None)
+    env.pop("QISAS_CHECK_CACHE_DIR", None)
     env["STUDIO_ENV_RESTORED"] = "1"
     env["TMPDIR"] = tmpdir
     env["TEMP"] = tmpdir
     env["TMP"] = tmpdir
+    for var, subdir in _WORKER_ENV_DIRS.items():
+        env[var] = os.path.join(tmpdir, subdir)
     return env
 
 
@@ -410,6 +468,11 @@ def _run_one_module(index, module, root, tmp_root,
     tmpdir = os.path.join(
         tmp_root, "%03d-%s" % (index, module))
     os.makedirs(tmpdir, exist_ok=True)
+    # مجلدات العزل موجودة فعلًا قبل الإطلاق: أدوات كثيرة
+    # تفترض وجود XDG_*/MPLCONFIGDIR ولا تنشئها بنفسها.
+    for subdir in _WORKER_ENV_DIRS.values():
+        os.makedirs(os.path.join(tmpdir, subdir),
+                    exist_ok=True)
     cmd = build_command([module])
     env = _clean_env(tmpdir)
     started = time.perf_counter()
@@ -444,16 +507,19 @@ def _run_one_module(index, module, root, tmp_root,
 
 def _run_modules_parallel(modules, root, max_workers=None,
                           module_runner=None):
-    """شغّل كل الوحدات متوازية بحد عمال وعزل TMPDIR.
+    """شغّل كل الوحدات متوازية بحد عمال وعزل لكل عامل.
 
     كل وحدة عملية subprocess مستقلة (module_runner منفذ
     حقن للاختبارات: module_runner(module, cmd, cwd, env)
-    يرجع كود خروج). كل الوحدات تُشغَّل دائمًا — فشل وحدة
-    لا يلغي الباقي (لا إضعاف للبوابة) — وأي فشل يجعل
-    الكود الكلي غير صفري. مجلدات العمال المؤقتة تحت مجلد
-    واحد يُنظَّف كله عند الانتهاء مهما كانت النتيجة.
-    يرجع {ok, returncode, failed_modules, timings, workers}
-    وfailed_modules بترتيب الوحدات الأصلي لا ترتيب الانتهاء.
+    يرجع كود خروج) ببيئة _clean_env المعزولة (TMPDIR
+    ومجلدات XDG/PYTHONPYCACHEPREFIX خاصة بها). كل
+    الوحدات تُشغَّل دائمًا — فشل وحدة لا يلغي الباقي
+    (لا إضعاف للبوابة) — وأي فشل يجعل الكود الكلي غير
+    صفري. مجلدات العمال المؤقتة تحت مجلد واحد يُنظَّف
+    كله عند الانتهاء مهما كانت النتيجة.
+    يرجع {ok, returncode, failed_modules, timings,
+    workers, returncodes} وfailed_modules بترتيب
+    الوحدات الأصلي لا ترتيب الانتهاء.
     """
     modules = list(modules)
     if max_workers is None:
@@ -477,15 +543,64 @@ def _run_modules_parallel(modules, root, max_workers=None,
             "failed_modules": failed,
             "timings": {r["module"]: r["seconds"]
                         for r in results},
-            "workers": workers}
+            "workers": workers,
+            "returncodes": {r["module"]: r["returncode"]
+                            for r in results}}
+
+
+def _resolve_hit_log_path(hit_log_path, injected=False):
+    """مسار سجل الإصابة الفعلي أو None للتعطيل.
+
+    صريح ("" تعطيل) ← QISAS_GATE_HIT_LOG ("" تعطيل) ←
+    الافتراضي بجوار العلامة. injected=True (runner أو
+    module_runner محقون، أي منفذ اختبار) بلا صريح وبلا
+    متغير بيئة = بلا كتابة، فلا تلوث اختبارات الوحدات
+    سجل الإنتاج؛ المسار الإنتاجي الحقيقي (سكربت البوابة
+    بلا حقن) يسجل تلقائيًا عند كل رفض.
+    """
+    if hit_log_path is not None:
+        return hit_log_path or None
+    env_value = os.environ.get(GATE_HIT_LOG_ENV)
+    if env_value is not None:
+        return env_value or None
+    if injected:
+        return None
+    return DEFAULT_GATE_HIT_LOG
+
+
+def record_gate_rejection(input_summary, reason,
+                          hit_log_path=None,
+                          gate_name="pre_push_gate"):
+    """سجّل رفض بوابة سطرَ إصابة JSONL منقّح الأسرار.
+
+    المستدعي الإنتاجي لسجل garak في token_claim_guard:
+    run_gate عند فشل وحدة/نطاق مجهول، وسكربت البوابة
+    عند تعذر التحقق من البعيد. يرجع المسار المكتوب أو
+    None عند التعطيل/فشل الكتابة — فشل السجل تحذير
+    ظاهر على stderr ولا يرفع استثناء يخفي حكم البوابة
+    الأصلي (الرفض قائم أصلًا، والسجل تدقيق لا حكم).
+    """
+    path = _resolve_hit_log_path(hit_log_path)
+    if not path:
+        return None
+    try:
+        _token_claim_guard.record_gate_hit(
+            path, gate_name, input_summary, "rejected",
+            reason)
+    except OSError as exc:
+        print("تحذير: تعذر كتابة سجل إصابة البوابة %s: %s"
+              % (path, exc), file=sys.stderr, flush=True)
+        return None
+    return path
 
 
 def run_gate(root, changed_files, runner=None,
              max_workers=None, module_runner=None,
-             scope=SCOPE_FULL):
+             scope=SCOPE_FULL, hit_log_path=None):
     """شغّل البوابة: يرجع {ok, modules, uncovered,
     returncode, command, failed_modules, timings, workers,
-    parallel, scope, tags}.
+    parallel, scope, tags, returncodes, hit_log_path,
+    gate_hits_logged}.
 
     scope: "full" افتراضيًا وهو الإلزامي قبل الدفع؛
     "dev" أو فئة/فئات خطر نطاق ضيق أثناء التطوير فقط
@@ -493,33 +608,69 @@ def run_gate(root, changed_files, runner=None,
 
     الافتراضي توازٍ آمن (2026-12-23): كل وحدة اختبار في
     عملية subprocess مستقلة بحد عمال min(4, الأنوية)
-    وTMPDIR خاص بكل عامل يُنظَّف بعده، وبيئة نظيفة
-    (PYTHONNOUSERSITE محذوف — درس حزم ~/.local —
-    وSTUDIO_ENV_RESTORED=1). كل الوحدات تُشغَّل، واسم
-    الفاشل يظهر فور انتهاء وحدته، وأي فشل = كود غير
-    صفري. كان التشغيل عملية unittest واحدة متسلسلة
-    (15–17 دقيقة) وتوازيها بلا عزل غير آمن.
+    وبيئة معزولة لكل عامل (_clean_env: TMPDIR ومجلدات
+    XDG/PYTHONPYCACHEPREFIX خاصة، PYTHONNOUSERSITE
+    محذوف — درس حزم ~/.local — وSTUDIO_ENV_RESTORED=1)
+    تُنظَّف بعده. كل الوحدات تُشغَّل، واسم الفاشل يظهر
+    فور انتهاء وحدته، وأي فشل = كود غير صفري. كان
+    التشغيل عملية unittest واحدة متسلسلة (15–17 دقيقة)
+    وتوازيها بلا عزل غير آمن.
+
+    كل رفض يُسجَّل سطر إصابة JSONL منقّحًا (رأس الوحدة
+    بند 6): وحدة فاشلة لكل وحدة، ونطاق مجهول قبل أي
+    تشغيل. hit_log_path صريح يفرض المسار ("" تعطيل)؛
+    بلا صريح يسري QISAS_GATE_HIT_LOG ثم الافتراضي في
+    المسار الإنتاجي وحده — الحقن الاختباري بلا صريح
+    وبلا متغير بيئة لا يكتب سجل الإنتاج.
 
     runner المحقون للاختبارات يبقى المسار القديم كما هو
     حرفيًا: runner(cmd, cwd, env=None) مرة واحدة بالأمر
     الكامل ويرجع كود خروج. module_runner منفذ حقن
     للمسار المتوازي وحده (انظر _run_modules_parallel).
     """
-    modules, uncovered = select_scope(
-        root, changed_files, scope)
+    injected = runner is not None or module_runner is not None
+    resolved_hit_log = _resolve_hit_log_path(
+        hit_log_path, injected=injected)
+    try:
+        modules, uncovered = select_scope(
+            root, changed_files, scope)
+    except PrePushGateError as exc:
+        record_gate_rejection(
+            "scope=%s changed=%d"
+            % (scope, len(changed_files or [])),
+            str(exc), hit_log_path=resolved_hit_log or "")
+        raise
     cmd = build_command(modules)
     root = os.path.abspath(root)
     if runner is not None:
         rc = runner(cmd, root, None)
+        logged = 0
+        if rc != 0 and record_gate_rejection(
+                "scope=%s modules=%d" % (scope, len(modules)),
+                "runner رجع بكود %d — الدفع مرفوض" % rc,
+                hit_log_path=resolved_hit_log or ""):
+            logged = 1
         return {"ok": rc == 0, "modules": modules,
                 "uncovered": uncovered, "returncode": rc,
                 "command": cmd, "failed_modules": [],
                 "timings": {}, "workers": 1,
                 "parallel": False, "scope": scope,
-                "tags": tags_for(modules)}
+                "tags": tags_for(modules),
+                "returncodes": {},
+                "hit_log_path": resolved_hit_log,
+                "gate_hits_logged": logged}
     result = _run_modules_parallel(
         modules, root, max_workers=max_workers,
         module_runner=module_runner)
+    logged = 0
+    for module in result["failed_modules"]:
+        if record_gate_rejection(
+                "%s scope=%s changed=%d"
+                % (module, scope, len(changed_files or [])),
+                "وحدة اختبار فشلت بكود %d — الدفع مرفوض"
+                % result["returncodes"].get(module, 1),
+                hit_log_path=resolved_hit_log or ""):
+            logged += 1
     return {"ok": result["ok"], "modules": modules,
             "uncovered": uncovered,
             "returncode": result["returncode"],
@@ -528,7 +679,10 @@ def run_gate(root, changed_files, runner=None,
             "timings": result["timings"],
             "workers": result["workers"],
             "parallel": True, "scope": scope,
-            "tags": tags_for(modules)}
+            "tags": tags_for(modules),
+            "returncodes": result["returncodes"],
+            "hit_log_path": resolved_hit_log,
+            "gate_hits_logged": logged}
 
 
 def read_marker(marker_path=DEFAULT_MARKER):

@@ -11,6 +11,7 @@
 """
 import json
 import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -209,6 +210,14 @@ class TestFormat(unittest.TestCase):
         self.assertIn("الموعد: 2026-11-30", text)
         self.assertIn("حساب Yahoo", text)
 
+
+    def test_tracker_file_is_0600(self):
+        # mkstemp ينشئ 0600؛ لا قفل لاحق صامت الفشل (2026-12-24).
+        with tempfile.TemporaryDirectory() as runs_dir:
+            pending_tracker.add_decision("قرار", runs_dir=runs_dir)
+            path = pending_tracker.tracker_path(runs_dir)
+            self.assertEqual(
+                stat.S_IMODE(os.stat(path).st_mode), 0o600)
 
 if __name__ == "__main__":
     unittest.main()

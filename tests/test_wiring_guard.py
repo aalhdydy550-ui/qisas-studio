@@ -337,6 +337,10 @@ class LiveStudio(unittest.TestCase):
         # مفاتيح أساسية مستهلكة بالاسم فعلًا في اختبارات daily.
         for key in ("produce", "check", "publish", "first_comment"):
             self.assertIn(key, contract["consumed"])
+        # omar_stock أُغلق 2026-12-24 بمستهلك حقيقي في runlog.
+        self.assertNotIn("omar_stock", wg.STEPS_EXCEPTIONS)
+        self.assertIn("lib/runlog.py",
+                      contract["consumed"]["omar_stock"])
         self.assertEqual(contract["unconsumed"],
                          sorted(wg.STEPS_EXCEPTIONS))
         for key, reason in wg.STEPS_EXCEPTIONS.items():

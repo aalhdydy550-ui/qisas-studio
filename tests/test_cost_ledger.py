@@ -3,10 +3,13 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """اختبارات سجل تكاليف Veo — على مجلد مؤقت فقط."""
+import contextlib
+import io
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -69,6 +72,30 @@ class TestRecord(unittest.TestCase):
             self.assertIn("220 وحدة", text)
             self.assertIn("11 مقطعًا", text)
 
+
+class TestRatchet20261224(unittest.TestCase):
+    def test_budget_scalar_types(self):
+        self.assertEqual(cost_ledger._budget_scalar("120"), 120)
+        self.assertEqual(cost_ledger._budget_scalar("1.5"), 1.5)
+        self.assertEqual(cost_ledger._budget_scalar("abc"), "abc")
+        self.assertEqual(cost_ledger._budget_scalar('"120"'), "120")
+        self.assertEqual(cost_ledger._budget_scalar(""), "")
+
+    def test_mirror_failure_warns_but_entry_saved(self):
+        # فشل عكس SQLite لا يُبتلع صامتًا ولا يكسر التسجيل.
+        with tempfile.TemporaryDirectory() as td:
+            err = io.StringIO()
+            with mock.patch(
+                    "lib.job_registry.record_generation",
+                    side_effect=RuntimeError("db down")):
+                with contextlib.redirect_stderr(err):
+                    entry = cost_ledger.record_generation_cost(
+                        td, "فيديو", 100, credits_after=90,
+                        job_id="job-7")
+            self.assertEqual(entry["credits_used"], 10)
+            self.assertIn("job-7", err.getvalue())
+            self.assertIn("db down", err.getvalue())
+            self.assertEqual(len(cost_ledger.history(td)), 1)
 
 if __name__ == "__main__":
     unittest.main()

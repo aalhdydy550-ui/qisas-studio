@@ -94,5 +94,55 @@ class TestCollectRuns(unittest.TestCase):
             self.assertIn("تحليل", text)
 
 
+class TestDailyResultEntries(unittest.TestCase):
+    """نتيجة daily المحفوظة تظهر في logs وإنذار عمر مستهلَك."""
+
+    def _write_daily(self, runs, name, payload):
+        (runs / name).write_text(
+            json.dumps(payload, ensure_ascii=False),
+            encoding="utf-8")
+
+    def test_daily_entry_surfaces_omar_stock_warning(self):
+        with tempfile.TemporaryDirectory() as td:
+            runs = Path(td) / "runs"
+            runs.mkdir()
+            self._write_daily(runs, "daily-20261224-090000-1-7.json", {
+                "date": "2026-12-24 09:00:00", "slot": "morning",
+                "story": {"number": 7, "title": "حاتم الطائي"},
+                "exit_code": 0,
+                "steps": {"omar_stock": {
+                    "paid": False, "network": False,
+                    "level": "critical", "ready_count": 0,
+                    "detail_ar": "مخزون عمر فارغ — سجّل حاتم"}}})
+            self._write_daily(runs, "daily-20261223-203000-2-8.json", {
+                "date": "2026-12-23 20:30:00", "slot": "evening",
+                "story": {"number": 8, "title": "قصة أخرى"},
+                "exit_code": 1,
+                "steps": {"omar_stock": {
+                    "paid": False, "network": False, "level": "ok",
+                    "detail_ar": "المخزون يكفي"}}})
+            self._write_daily(runs, "daily-20261222-090000-3-9.json", {
+                "date": "2026-12-22 09:00:00", "slot": "morning",
+                "story": {"number": 9, "title": "ثالثة"},
+                "error": "RuntimeError: انفجر"})
+            (runs / "daily-bad.json").write_text(
+                "{not json", encoding="utf-8")
+            entries = runlog.collect_runs(
+                str(runs), today_only=False, include_jobs=False)
+            self.assertEqual(len(entries), 3)
+            newest = entries[0]
+            self.assertEqual(newest["kind"], "يومي")
+            self.assertEqual(newest["title"], "حاتم الطائي")
+            self.assertEqual(newest["status"], "ناجح")
+            self.assertIn("مخزون عمر فارغ", newest["detail"])
+            self.assertEqual(
+                newest["omar_stock"]["level"], "critical")
+            failed = entries[1]
+            self.assertEqual(failed["status"], "فشل")
+            self.assertNotIn("المخزون يكفي", failed["detail"])
+            crashed = entries[2]
+            self.assertEqual(crashed["status"], "فشل")
+            self.assertIn("انفجر", crashed["detail"])
+
 if __name__ == "__main__":
     unittest.main()

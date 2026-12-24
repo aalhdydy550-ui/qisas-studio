@@ -14,6 +14,7 @@
 تحذف اللقطة وتفشل بصوت عالٍ (فشل مغلق). بصمة SHA-256 تُكتب
 بجانب اللقطة، والاحتفاظ بآخر 4 لقطات أسبوعية فقط.
 """
+import contextlib
 import glob
 import hashlib
 import os
@@ -149,16 +150,28 @@ def _sha256(path):
 
 
 def prune(out_dir, keep=KEEP):
-    """احتفظ بآخر keep لقطات أسبوعية (وبصماتها) فقط."""
+    """احتفظ بآخر keep لقطات أسبوعية (وبصماتها) فقط.
+
+    غياب ملف البصمة طبيعي (لقطة قديمة بلا بصمة) فيُتخطى
+    بالاسم؛ أي فشل حذف آخر يُجمَع ويُرفع SnapshotError بعد
+    محاولة الكل (راتشت 2026-12-24) — ابتلاعه صامتًا كان
+    يترك اللقطات تتراكم بلا حد ولا إنذار."""
     snaps = sorted(glob.glob(os.path.join(out_dir, PREFIX + "*.tar.gz")))
     removed = []
+    failures = []
     for old in snaps[:-keep] if keep > 0 else snaps:
         for victim in (old, old + ".sha256"):
             try:
                 os.remove(victim)
                 removed.append(victim)
-            except OSError:
-                pass
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                failures.append("%s (%s)" % (victim, exc))
+    if failures:
+        raise SnapshotError(
+            "تعذّر حذف لقطات قديمة أثناء التقليم: %s"
+            % "، ".join(failures))
     return removed
 
 
@@ -195,10 +208,9 @@ def make_snapshot(out_dir=None, studio_dir=None, workspace_dir=None,
         os.chmod(tmp_path, 0o600)
         os.replace(tmp_path, snap_path)
     except BaseException:
-        try:
+        # تنظيف أفضل-جهد: فشل الحذف لا يحجب الخطأ الأصلي.
+        with contextlib.suppress(OSError):
             os.unlink(tmp_path)
-        except OSError:
-            pass
         raise
     digest = _sha256(snap_path)
     fd, sha_tmp = tempfile.mkstemp(
@@ -210,10 +222,8 @@ def make_snapshot(out_dir=None, studio_dir=None, workspace_dir=None,
         os.chmod(sha_tmp, 0o600)
         os.replace(sha_tmp, snap_path + ".sha256")
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(sha_tmp)
-        except OSError:
-            pass
         raise
     removed = prune(out_dir, keep)
     return {

@@ -13,6 +13,7 @@
 import json
 import math
 import os
+import sys
 import time
 
 
@@ -339,12 +340,10 @@ def _budget_scalar(value):
     try:
         return int(value)
     except ValueError:
-        pass
-    try:
-        return float(value)
-    except ValueError:
-        pass
-    return value
+        try:
+            return float(value)
+        except ValueError:
+            return value
 
 
 def load_budget_config(path=None):
@@ -578,7 +577,9 @@ def record_generation_cost(studio_root, video, credits_before,
     finally:
         os.close(fd)
     # عكس best-effort في مخزن SQLite الموحّد (لا يكسر التسجيل
-    # إن تعذّر — الدفتر JSONL هو السجل الأساسي هنا).
+    # إن تعذّر — الدفتر JSONL هو السجل الأساسي هنا)، لكن فشله
+    # لا يُبتلع صامتًا (راتشت 2026-12-24): تحذير stderr يسمّي
+    # المهمة حتى يُعرف أن العكس ناقص ولا يُظن مكتملًا.
     if job_id:
         try:
             from lib import job_registry as _jr
@@ -590,6 +591,8 @@ def record_generation_cost(studio_root, video, credits_before,
                 credits_certain=certain,
                 model=model,
                 duration_seconds=duration_seconds)
-        except Exception:
-            pass
+        except Exception as exc:
+            print("⚠️ تعذّر عكس تكلفة التوليد في مخزن المهام "
+                  "(job_id=%s): %s — دفتر JSONL هو السجل الأساسي"
+                  % (job_id, exc), file=sys.stderr)
     return entry

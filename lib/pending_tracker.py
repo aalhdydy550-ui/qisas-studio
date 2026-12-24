@@ -27,6 +27,7 @@
     ],
   }
 """
+import contextlib
 import fcntl
 import json
 import os
@@ -167,16 +168,13 @@ def _write_locked(path, tracker):
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(tracker, fh, ensure_ascii=False, indent=2, allow_nan=False)
             fh.write("\n")
-        try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
+        # mkstemp ينشئ الملف 0600 من لحظته؛ قفل لاحق صامت
+        # الفشل كان زائدًا ومضللًا (راتشت 2026-12-24).
         os.replace(tmp, path)
     except BaseException:
-        try:
+        # تنظيف أفضل-جهد: فشل الحذف لا يحجب الخطأ الأصلي.
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
 
 

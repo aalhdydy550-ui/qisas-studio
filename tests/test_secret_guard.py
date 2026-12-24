@@ -634,6 +634,42 @@ class TestWriteOnlyKeys(unittest.TestCase):
         self.assertFalse(secret_guard.has_key("groq"))
 
 
+class TestRatchet20261224(unittest.TestCase):
+    def test_missing_gitignore_is_no_patterns(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(
+                secret_guard._load_gitignore_patterns(td), [])
+
+    def test_unreadable_gitignore_is_loud(self):
+        # .gitignore مجلد = موجود غير مقروء: خطأ صريح لا ابتلاع.
+        with tempfile.TemporaryDirectory() as td:
+            os.mkdir(os.path.join(td, ".gitignore"))
+            with self.assertRaises(OSError):
+                secret_guard._load_gitignore_patterns(td)
+
+    def test_store_dir_chmod_failure_fails_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            store_dir = os.path.join(td, "keys")
+            with mock.patch.object(
+                    secret_guard.os, "chmod",
+                    side_effect=OSError("no chmod")):
+                with self.assertRaises(
+                        secret_guard.KeyStoreError):
+                    secret_guard._save_store(
+                        {"keys": {}}, directory=store_dir)
+            self.assertFalse(os.path.exists(
+                secret_guard.keys_path(store_dir)))
+
+    def test_store_save_leaves_no_temp_behind(self):
+        with tempfile.TemporaryDirectory() as td:
+            secret_guard._save_store({"keys": {}}, directory=td)
+            self.assertEqual(
+                sorted(os.listdir(td)),
+                [secret_guard.KEYS_FILENAME])
+            path = secret_guard.keys_path(td)
+            self.assertEqual(
+                stat.S_IMODE(os.stat(path).st_mode), 0o600)
+
 REAL_KEYS = os.path.expanduser("~/.qisas-studio/keys.json")
 
 

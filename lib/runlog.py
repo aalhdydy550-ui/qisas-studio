@@ -4,9 +4,13 @@
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """سجل التشغيلات — `studio.py logs` (قراءة فقط من runs/).
 
-يجمع نوعين: مجلدات الإنتاج `<slug>-<ts>/run-log.json` (حالته من
-خطواته: أي خطوة فاشلة تعني فشل التشغيل كله، مع أول خطأ) وملفات
-`analyze-*.json` (تحليل أداء آخر فيديو). ملف JSON تالف يُتخطى
+يجمع ثلاثة أنواع: مجلدات الإنتاج `<slug>-<ts>/run-log.json`
+(حالته من خطواته: أي خطوة فاشلة تعني فشل التشغيل كله، مع أول
+خطأ) وملفات `analyze-*.json` (تحليل أداء آخر فيديو) وملفات
+`daily-*.json` (نتيجة تنفيذ اليومي المحفوظة من lib/daily —
+كانت تُكتب ولا يقرأها أحد فلا تظهر في logs ولا الموجز؛
+مستهلكها هنا يعرض حالتها وإنذار مخزون تسجيل عمر
+`steps.omar_stock` حين يستحق التنبيه). ملف JSON تالف يُتخطى
 ولا يُسقط القائمة كلها. الترتيب الأحدث أولًا، واليوم افتراضيًا.
 """
 import datetime
@@ -154,6 +158,54 @@ def _parse_analyze(path):
             "title": caption or "آخر فيديو",
             "status": "ناجح" if (fb or yt) else "؟",
             "detail": " / ".join(parts)}
+
+
+def _parse_daily_result(path):
+    """نتيجة daily محفوظة `daily-*.json`: حالة + إنذار مخزون عمر.
+
+    الحالة من `exit_code` المحفوظ (أو `error` في سجل الاستثناء
+    الذي لا خطوات فيه) لا من خطوات الخطة — خطط steps قاموسات
+    بلا status فاشتقاق الحالة منها يسمّي كل يوم فشلًا.
+    `steps.omar_stock` مستهلَك بالاسم هنا: تفصيله يظهر حين
+    مستواه warn/critical/unknown (ok/notice لا ضجيج)، وحقله
+    المنظم يبقى في المدخل لمستهلك لاحق كالموجز اليومي."""
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    if not isinstance(d, dict):
+        return None
+    date = d.get("date") or ""
+    story = d.get("story") if isinstance(d.get("story"), dict) else {}
+    title = story.get("title") or (
+        "قصة %s" % story["number"] if story.get("number") is not None
+        else "يومي")
+    if d.get("error"):
+        status = "فشل"
+    elif d.get("exit_code") == 0:
+        status = "ناجح"
+    elif isinstance(d.get("exit_code"), int) \
+            and not isinstance(d.get("exit_code"), bool):
+        status = "فشل"
+    else:
+        status = "؟"
+    steps = d.get("steps") or {}
+    if not isinstance(steps, dict):
+        steps = {}
+    omar_stock = steps.get("omar_stock")
+    if not isinstance(omar_stock, dict):
+        omar_stock = {}
+    parts = []
+    if d.get("slot"):
+        parts.append("موعد %s" % d["slot"])
+    if d.get("error"):
+        parts.append(str(d["error"])[:120])
+    if omar_stock.get("level") in ("warn", "critical", "unknown") \
+            and omar_stock.get("detail_ar"):
+        parts.append(str(omar_stock["detail_ar"])[:160])
+    return {"date": date[:16], "date_key": date[:10],
+            "kind": "يومي", "title": title, "status": status,
+            "detail": " — ".join(parts), "run_id": "",
+            "started_at": date, "outputs": [],
+            "omar_stock": omar_stock}
 
 
 def clip_text(text, limit=CLIP_LIMIT):
@@ -310,6 +362,13 @@ def collect_runs(runs_dir, today_only=False, limit=20, today=None,
     for path in glob.glob(os.path.join(runs_dir, "analyze-*.json")):
         try:
             e = _parse_analyze(path)
+        except (ValueError, OSError):
+            continue
+        if e:
+            entries.append(e)
+    for path in glob.glob(os.path.join(runs_dir, "daily-*.json")):
+        try:
+            e = _parse_daily_result(path)
         except (ValueError, OSError):
             continue
         if e:

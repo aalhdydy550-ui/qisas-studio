@@ -70,9 +70,15 @@ YOUTUBE_SUBSCRIBE_LINE = ("اشترك في القناة عشان قصة جديد
 TIKTOK_DILEMMA_QUESTION = "لو كنت مكانه، كنت هتعمل إيه؟"
 # محفز حفظ صريح (بند 37 في قائمة ما قبل النشر): الحفظ صفر
 # في أحدث 6 فيديوهات وغاب السطر 4 أيام لأنه كان يدويًا فقط،
-# فصار جزءًا من القالب نفسه لا خطوة تُنسى قبل الرفع.
+# فصار جزءًا من القالب نفسه لا خطوة تُنسى قبل الرفع. موضعه
+# السطر الثاني مباشرة بعد الهوك (نُقل من بعد العبرة 22
+# ديسمبر؛ قياس 23 ديسمبر: الحفظ صفر ثاني يوم والسطر ما زال
+# رابعًا/خامسًا في أحدث 3، والقالب نفسه كان يضعه بعد الملخص
+# والعبرة فيخالف بوابة script_check للسطر الثاني).
 TIKTOK_SAVE_PROMPT = ("احفظ القصة دي وارجع لها كل ما تحتاج "
                       "تفتكر العبرة دي.")
+_SAVE_PROMPT_SENTENCE_RE = re.compile(
+    r"احفظ القصة دي[^.؟!\n]*[.؟!]?\s*")
 
 # صيغة «اكتب 1 أو 2» محذوفة نهائيًا من كل المنصات 2026-12-17
 # (صفر إجابات مقاسة فيسبوك/يوتيوب) — أي سطر يحملها في مدخل
@@ -191,18 +197,22 @@ def _render_youtube(title, caption, moral="", ai_voice=False,
 
 def _render_tiktok(title, caption, moral="", part_tag=None,
                    ai_voice=False):
-    """قالب TikTok — كابشن قصير يبدأ بالهوك ثم سؤال مفتوح."""
+    """قالب TikTok — هوك، محفز حفظ سطرًا ثانيًا، ثم ملخص.
+
+    محفز حفظ يحمله المدخل (ملخص/عبرة) يُحذف من موضعه حتى
+    لا يتكرر ولا يتأخر عن السطر الثاني (بند 37)."""
     hook = title or _first_sentence(caption)
     lines = []
     if hook:
         lines.append(hook)
-    excerpt = _short_excerpt(caption)
+    lines.append(TIKTOK_SAVE_PROMPT)
+    excerpt = _SAVE_PROMPT_SENTENCE_RE.sub(
+        "", _short_excerpt(caption)).strip()
     if excerpt and excerpt != hook:
         lines.append(excerpt)
+    moral = _SAVE_PROMPT_SENTENCE_RE.sub("", moral).strip()
     if moral:
         lines.append("العبرة: %s" % moral)
-    if "احفظ القصة دي" not in "\n".join(lines):
-        lines.append(TIKTOK_SAVE_PROMPT)
     if part_tag:
         lines.append(part_tag)
     lines.append(TIKTOK_DILEMMA_QUESTION)

@@ -13,8 +13,12 @@ GitHub (لا علامة آخر دفع وحدها — درس 2026-12-16: العل
 بصمات البعيد تُكاش 15 دقيقة فالتشغيلات المتقاربة لا تنادي
 GitHub، وعند 429 تهدئة محفوظة متصاعدة بلا محاولات متقاربة
 (--refresh-remote يجبر إعادة جلب ولا يتجاوز التهدئة).
-أي فشل اختبار = خروج 1 ولا دفع. بعد دفع ناجح متحقق: ``--mark``
-(ويبطل الكاش لأن البعيد تغيّر).
+أي فشل اختبار = خروج 1 ولا دفع. كل رفض (فشل وحدة، نطاق
+مجهول، تعذر التحقق من البعيد) يُسجَّل سطر إصابة JSONL
+منقّح الأسرار في ``gate-hits.jsonl`` بجوار العلامة
+(``QISAS_GATE_HIT_LOG`` يبدّله، وقيمته الفارغة تعطّله).
+بعد دفع ناجح متحقق: ``--mark`` (ويبطل الكاش لأن البعيد
+تغيّر).
 """
 import argparse
 import os
@@ -154,6 +158,13 @@ def main(argv=None):
                 allow_unverified=args.allow_unverified_remote,
                 refresh_remote=args.refresh_remote)
         except gate.PrePushGateError as exc:
+            # رفض بوابة إنتاجي: سطر إصابة JSONL منقّح
+            # (QISAS_GATE_HIT_LOG أو الافتراضي بجوار
+            # العلامة) قبل الخروج — فشل السجل تحذير
+            # فقط ولا يغيّر كود الخروج.
+            gate.record_gate_rejection(
+                "resolve_changed %s/%s" % (owner, repo),
+                str(exc))
             print("فشلت بوابة ما قبل الدفع: %s" % exc)
             return 1
         changed = resolved["changed"]

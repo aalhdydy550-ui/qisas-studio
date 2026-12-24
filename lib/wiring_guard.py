@@ -87,7 +87,6 @@ DEAD_ALLOWLIST = {
                       "اختباراته في ALWAYS_TESTS ببوابة الدفع",
     "doc_to_md": "تحويل مستندات إلى Markdown (W6) بلا مستهلك إنتاجي",
     "export_verify": "حارس تحقق تصدير لم يُوصل بمسار الإنتاج أو النشر",
-    "fetch_public": "جلب صفحات عامة (W1) بلا مستهلك إنتاجي",
     "grade_presets": "درجات جهد أصول سرد (W5) نموذج إعدادات فقط",
     "hook_motion": "عنوان هوك متحرك تجريبي (W1) لم يُعتمد في الخط اليومي",
     "html_to_md": "منظف HTML إلى Markdown (W6) بلا مستهلك إنتاجي",
@@ -112,6 +111,8 @@ _RECORD_ONLY = ("سجل نتيجة/حالة في نتيجة daily للقراءة
 # مفاتيح steps مكتوبة في daily بلا ذكر في tests/test_daily*.py
 # ولا مستهلك إنتاجي بالاسم — كل واحد بسبب. مفتاح جديد بلا ذكر
 # ولا بند هنا = فشل، وبند صار مذكورًا أو لم يعد يُكتب = فشل.
+# أُغلق omar_stock في 2026-12-24: lib/runlog.py صار يقرأ ملفات
+# نتيجة daily المحفوظة ويستهلكه بالاسم (إنذار المخزون في logs).
 STEPS_EXCEPTIONS = {
     "alphacode_audit": _PLAN_ONLY,
     "botark_patterns": _PLAN_ONLY,
@@ -136,8 +137,6 @@ STEPS_EXCEPTIONS = {
     "scene_motion": _PLAN_ONLY,
     "scene_plan": "خطة مشاهد وإنفاق؛ مذكورة في اختبار خارج "
                   "test_daily* فقط، و" + _RECORD_ONLY,
-    "omar_stock": "إنذار مخزون تسجيل عمر قبل المواعيد؛ "
-                  + _PLAN_ONLY,
     "self_improvement": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
