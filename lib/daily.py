@@ -1921,6 +1921,36 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "لا يتوقف" % e}
     print("   %s"
           % result["steps"]["chartavia_patterns"]["detail_ar"])
+    # أنماط Reelzatk (منشور 24 ديسمبر 2026): مقارنة مسار
+    # مباشر مقابل وسيط بمعادلة التوكن وبوابة BYOK من
+    # الصفر، بلا شبكة ولا دفع، وفشلها لا يعطّل النشر.
+    try:
+        from lib import reelzatk_patterns as _rz
+        result["steps"]["reelzatk_patterns"] = (
+            _rz.plan_reelzatk_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["reelzatk_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "reelzatk_patterns_error",
+            "detail_ar": "تعذّرت خطة مقارنة المسارات (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["reelzatk_patterns"]["detail_ar"])
+    # أنماط بوابة نماذج بمفتاح واحد (منشور Arena API
+    # 24 ديسمبر 2026): بوابات انضباط من الصفر، لا حساب
+    # ولا استدعاء تلقائي، وفشلها لا يعطّل النشر.
+    try:
+        from lib import model_gateway_patterns as _mg
+        result["steps"]["model_gateway_patterns"] = (
+            _mg.plan_model_gateway_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["model_gateway_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "model_gateway_patterns_error",
+            "detail_ar": "تعذّرت خطة بوابة النماذج (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["model_gateway_patterns"]["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.
