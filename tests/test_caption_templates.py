@@ -68,7 +68,9 @@ class TestRenderPlatformCaption(unittest.TestCase):
     def test_tiktok_save_prompt_always_once(self):
         # بند 37: محفز الحفظ في القالب نفسه (غاب يدويًا 4 أيام
         # والحفظ صفر في أحدث 6) — مرة واحدة دائمًا، بلا تكرار
-        # إن حمله المدخل، وقبل الوسوم الختامية.
+        # إن حمله المدخل، وفي السطر الثاني مباشرة بعد الهوك
+        # لا بعد الملخص والعبرة (قياس 23 ديسمبر: صفر حفظ
+        # ثاني يوم والسطر رابع/خامس في أحدث 3).
         cases = ((TITLE, CAPTION, MORAL, PART_TAG),
                  (TITLE, "قصة قصيرة.", "", None),
                  ("", "أول جملة هنا. وباقي القصة.", MORAL, None),
@@ -79,6 +81,8 @@ class TestRenderPlatformCaption(unittest.TestCase):
                 "tiktok", title, caption, moral=moral,
                 part_tag=part)
             self.assertEqual(text.count("احفظ القصة دي"), 1)
+            self.assertIn("احفظ القصة دي",
+                          text.splitlines()[1])
             self.assertLess(text.index("احفظ القصة دي"),
                             text.index("#قصص_وعبر"))
 
