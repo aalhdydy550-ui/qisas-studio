@@ -1871,6 +1871,19 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             "detail_ar": "تعذّر قمع يوتيوب (%s) والنشر "
                          "لا يتوقف" % e}
     print("   %s" % result["steps"]["ypp_funnel"]["detail_ar"])
+    # أنماط الحواس المحلية (2026-12-24): جرد YOLO/OCR/
+    # Whisper/VAD/CosyVoice/Piper وبوابات ترخيص وخصوصية
+    # ونص صورة وVAD طاقة من الصفر — فشلها لا يعطّل النشر.
+    try:
+        from lib import senses_patterns as _sp
+        result["steps"]["senses_patterns"] = _sp.plan_senses(cfg=cfg)
+    except Exception as e:
+        result["steps"]["senses_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "senses_patterns_error",
+            "detail_ar": "تعذّرت خطة الحواس (%s) والنشر "
+                         "لا يتوقف" % e}
+    print("   %s" % result["steps"]["senses_patterns"]["detail_ar"])
     # أنماط RustXNG المشروعة (2026-12-20): بحث تجميعي
     # بأهم 5 نتائج وشرح درجة، قراءة روابط الجلسة فقط،
     # Markdown بسقف حمولة، وأدلة مستقلة — AGPL أنماط

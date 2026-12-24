@@ -83,5 +83,24 @@ class TestGate(unittest.TestCase):
         self.assertFalse(r["checks"]["text_below_picture_only"])
 
 
+
+class MoonReelPatterns(unittest.TestCase):
+    def test_cookie_bridge_rejected(self):
+        self.assertFalse(pk.session_bridge_gate(True, False)["pass"])
+        self.assertTrue(pk.session_bridge_gate(False, True)["pass"])
+
+    def test_package_needs_omar_first(self):
+        m = pk.package_manifest("قصة الدين", False)
+        self.assertFalse(m["ready"])
+        self.assertTrue(m["review_before_production"])
+        self.assertEqual(len(m["outputs"]), 2)
+
+    def test_style_dna_measured_not_copied(self):
+        d = pk.style_dna_profile(12.0, 4.5, 6)
+        self.assertFalse(d["copy_content"])
+        with self.assertRaises(ValueError):
+            pk.style_dna_profile(0, 4.5, 6)
+
+
 if __name__ == "__main__":
     unittest.main()

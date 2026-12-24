@@ -224,5 +224,50 @@ def register(subparsers):
     return p
 
 
+# أنماط MoonReel (24 ديسمبر 2026) من الصفر: حزمة واحدة من فكرة،
+# وبصمة أسلوب مقاسة، وبوابة ترفض جسور كوكيز الجلسة غير الرسمية.
+
+def session_bridge_gate(uses_session_cookies: bool,
+                        official_api: bool) -> dict:
+    """أي جسر يأتمت موقعًا بكوكيز جلسة حساب مرفوض فشلًا مغلقًا.
+
+    البديل المشروع: API رسمي أو استخدام الموقع يدويًا بحساب
+    المستخدم نفسه، لا حساب فرعي للالتفاف ولا تدوير حسابات.
+    """
+    ok = official_api and not uses_session_cookies
+    return {"pass": ok,
+            "reason": ("API رسمي بلا كوكيز جلسة" if ok else
+                       "جسر غير رسمي بكوكيز جلسة: خطر حساب ومخالفة شروط")}
+
+
+def package_manifest(idea: str, omar_recording_ready: bool) -> dict:
+    """حزمة منصات من فكرة واحدة، صوت عمر أولًا ومراجعة قبل الإنتاج."""
+    idea = (idea or "").strip()
+    if not idea:
+        raise ValueError("الفكرة فارغة")
+    return {
+        "idea": idea,
+        "voice_first": "عمر محسن الأصلي المطابق حرفيًا",
+        "ready": bool(omar_recording_ready),
+        "review_before_production": True,
+        "outputs": [
+            {"format": "vertical 9:16", "platforms": ["facebook", "youtube-shorts", "tiktok"]},
+            {"format": "horizontal 16:9", "platforms": ["youtube-long"]},
+        ],
+        "subtitles": "أسفل الصورة فقط متزامنة مع الصوت الفعلي",
+    }
+
+
+def style_dna_profile(cuts_per_minute: float, avg_shot_s: float,
+                      hook_words: int) -> dict:
+    """بصمة أسلوب مقاسة بأرقام إيقاع فقط، لا نسخ محتوى مرجعي."""
+    if cuts_per_minute <= 0 or avg_shot_s <= 0 or hook_words <= 0:
+        raise ValueError("قياسات الأسلوب يجب أن تكون موجبة")
+    return {"cuts_per_minute": cuts_per_minute,
+            "avg_shot_s": avg_shot_s, "hook_words": hook_words,
+            "copy_content": False}
+
+
 __all__ = ["STAGES", "TOOL_MATRIX", "SLOTS", "FORMATS", "plan",
-           "queue", "review", "gate", "dispatch", "register"]
+           "queue", "review", "gate", "dispatch", "register",
+           "session_bridge_gate", "package_manifest", "style_dna_profile"]

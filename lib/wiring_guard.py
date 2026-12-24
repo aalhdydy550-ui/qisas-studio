@@ -138,6 +138,7 @@ STEPS_EXCEPTIONS = {
     "scene_plan": "خطة مشاهد وإنفاق؛ مذكورة في اختبار خارج "
                   "test_daily* فقط، و" + _RECORD_ONLY,
     "self_improvement": _PLAN_ONLY,
+    "senses_patterns": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
     "similarity": _RECORD_ONLY,
@@ -411,6 +412,9 @@ STEP_SHAPES = {
             "total_projects": "int", "by_route": "dict",
             "categories": "list", "coverage_ok": "bool",
             "problems": "list", "daily_needs": "dict"}),
+    "senses_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "inventory": "list"}),
     "ypp_funnel": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "progress": "dict",
