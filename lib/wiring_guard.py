@@ -146,6 +146,8 @@ STEPS_EXCEPTIONS = {
     "model_gateway_patterns": _PLAN_ONLY,
     "context_compress_patterns": _PLAN_ONLY,
     "ultron_patterns": _PLAN_ONLY,
+    "tts_direction_patterns": _PLAN_ONLY,
+    "link_relay_patterns": _PLAN_ONLY,
     "auto_select": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
@@ -455,6 +457,14 @@ STEP_SHAPES = {
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "checked": "str", "rejected": "list",
             "gates": "list", "voice_rule_ar": "str"}),
+    "tts_direction_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str", "rejected": "list",
+            "gates": "list", "voice_rule_ar": "str"}),
+    "link_relay_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str", "rejected": "list",
+            "gates": "list", "approval_rule_ar": "str"}),
     "ypp_funnel": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "progress": "dict",

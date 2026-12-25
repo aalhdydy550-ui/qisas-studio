@@ -1983,6 +1983,38 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s"
           % result["steps"]["ultron_patterns"]["detail_ar"])
+    # أنماط توجيه الصوت (ريل Gemini بالعامية 25 ديسمبر
+    # 2026): ورقة توجيه منفصلة ومساعدة نطق وبوابة تمنع
+    # استبدال عمر، بلا توليد ولا شبكة، وفشلها لا يعطّل
+    # النشر.
+    try:
+        from lib import tts_direction_patterns as _td
+        result["steps"]["tts_direction_patterns"] = (
+            _td.plan_tts_direction_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["tts_direction_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "tts_direction_patterns_error",
+            "detail_ar": "تعذّرت خطة توجيه الصوت (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["tts_direction_patterns"]["detail_ar"])
+    # أنماط سلسلة ترحيل الوكلاء (منشور Link 25 ديسمبر
+    # 2026): جرد قفزات وموافقة محفوظة للمستخدم وحده
+    # وحلقة اختبار مضبوط، بلا تحكم في جهاز ولا تجاوز
+    # بطاقة موافقة، وفشلها لا يعطّل النشر.
+    try:
+        from lib import link_relay_patterns as _lr
+        result["steps"]["link_relay_patterns"] = (
+            _lr.plan_link_relay_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["link_relay_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "link_relay_patterns_error",
+            "detail_ar": "تعذّرت خطة سلسلة الترحيل (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["link_relay_patterns"]["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.
