@@ -274,6 +274,83 @@ def evaluate_candidate(candidate):
     }
 
 
+LATE_THRESHOLD_MINUTES = 15
+
+
+def _minutes_of_day(value):
+    """«HH:MM» إلى دقائق من منتصف الليل؛ غير الصالح None."""
+    text = str(value or "").strip()
+    parts = text.split(":")
+    if len(parts) != 2:
+        return None
+    try:
+        hour, minute = int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return hour * 60 + minute
+
+
+def publish_lateness(slots=None,
+                     threshold_minutes=LATE_THRESHOLD_MINUTES):
+    """قياس انضباط مواعيد النشر: مخطط مقابل فعلي.
+
+    24 ديسمبر 2026 نُشر «القاتل» 16:23 بدل 15:00 (تأخر
+    83 دقيقة سببه غير موثق) وفات موعد 09:00، ولم يكن في
+    الاستوديو قياس بنيوي يسمّي التأخر أو الفوات، فمرّ
+    بلا سبب مسجل. كل موعد: {"slot": اسم, "planned":
+    "HH:MM", "actual": "HH:MM" أو None إن فات}. الحكم:
+    on_time ضمن العتبة، late فوقها، missed بلا فعلي،
+    unknown لمدخل غير صالح (fail-closed لا يُحسب نجاحًا).
+    بلا مواعيد: غير مقاس صراحة لا صفر مخترع.
+    """
+    threshold = _integer(threshold_minutes, "threshold", 0)
+    if threshold is None:
+        threshold = LATE_THRESHOLD_MINUTES
+    rows = []
+    counts = {"on_time": 0, "late": 0, "missed": 0,
+              "unknown": 0}
+    for raw in list(slots or []):
+        item = raw if isinstance(raw, dict) else {}
+        planned = _minutes_of_day(item.get("planned"))
+        actual_raw = item.get("actual")
+        actual = _minutes_of_day(actual_raw)
+        if planned is None or (
+                actual_raw is not None and actual is None):
+            status, delay = "unknown", None
+        elif actual is None:
+            status, delay = "missed", None
+        else:
+            delay = actual - planned
+            status = "late" if delay > threshold else "on_time"
+        counts[status] += 1
+        rows.append({
+            "slot": _clean_text(item.get("slot"), 60),
+            "planned": _clean_text(item.get("planned"), 10),
+            "actual": (_clean_text(actual_raw, 10)
+                       if actual_raw is not None else None),
+            "delay_minutes": delay,
+            "status": status,
+        })
+    measured = counts["on_time"] + counts["late"] + counts["missed"]
+    return {
+        "threshold_minutes": threshold,
+        "slots": rows,
+        "counts": counts,
+        "measured": measured,
+        "on_time_rate": (round(counts["on_time"] / measured, 4)
+                         if measured else None),
+        "detail_ar": (
+            "انضباط النشر: %d في الموعد، %d متأخر، %d فائت "
+            "من %d موعدًا مقاسًا" % (
+                counts["on_time"], counts["late"],
+                counts["missed"], measured)
+            if measured else
+            "انضباط النشر غير مقاس: لا مواعيد مدخلة"),
+    }
+
+
 def schedule_policy():
     """سياسة الحلقة اليومية وحدودها غير القابلة للتجاوز."""
     return {
@@ -303,7 +380,8 @@ def schedule_policy():
 
 def plan_self_improvement(cfg=None, metrics=None, candidates=(),
                           critical_domain=None,
-                          known_fingerprints=()):
+                          known_fingerprints=(),
+                          publish_slots=None):
     """خطة تحسين اليوم لخط النشر: قياس واختيار، بلا شبكة.
 
     التنفيذ الفعلي يقوم به تشغيل 06:30 اليومي؛ هذه الخطة
@@ -390,6 +468,7 @@ def plan_self_improvement(cfg=None, metrics=None, candidates=(),
         "drafts": drafts,
         "rejected_buffer": rejected,
         "rejected": list(REJECTED),
+        "publish_timing": publish_lateness(publish_slots),
         "detail_ar": (
             "تحسين ذاتي يومي 06:30: تركيز «%s»، %s؛ "
             "مرشح واحد كحد أقصى وبلا دفع تلقائي"

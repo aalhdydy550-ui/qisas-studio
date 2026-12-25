@@ -366,7 +366,7 @@ STEP_SHAPES = {
             "rejected_count": "int", "duplicates": "int",
             "already_known": "int", "adopted": "list",
             "drafts": "list", "rejected_buffer": "list",
-            "rejected": "list"}),
+            "rejected": "list", "publish_timing": "dict"}),
     "sfx_kit": _dict_shape(_PLAN_REQ, {
         **_PLAN_ERROR, "status": "str",
         "blocks_publishing": "bool", "cues": "list",

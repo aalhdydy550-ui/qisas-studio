@@ -120,6 +120,48 @@ class TestSelfImprovement(unittest.TestCase):
         self.assertFalse(plan["paid"])
         self.assertFalse(plan["network"])
 
+
+    def test_publish_lateness_names_late_and_missed(self):
+        # حاجز دائم: تأخر 24 ديسمبر (83 دقيقة) وفوات 09:00
+        # يجب أن يُسمّيا بنيويًا لا يمرّا بلا سبب موثق.
+        result = si.publish_lateness([
+            {"slot": "morning", "planned": "09:00",
+             "actual": None},
+            {"slot": "top_shorts", "planned": "15:00",
+             "actual": "16:23"},
+            {"slot": "evening", "planned": "20:30",
+             "actual": "20:30"},
+        ])
+        self.assertEqual(
+            [row["status"] for row in result["slots"]],
+            ["missed", "late", "on_time"])
+        self.assertEqual(result["slots"][1]["delay_minutes"], 83)
+        self.assertEqual(result["on_time_rate"], round(1 / 3, 4))
+
+    def test_publish_lateness_heldout_and_fail_closed(self):
+        result = si.publish_lateness([
+            {"slot": "early", "planned": "09:00",
+             "actual": "08:50"},
+            {"slot": "edge", "planned": "09:00",
+             "actual": "09:15"},
+            {"slot": "bad", "planned": "25:99",
+             "actual": "09:00"},
+            {"slot": "bad_actual", "planned": "09:00",
+             "actual": "soon"},
+        ])
+        self.assertEqual(
+            [row["status"] for row in result["slots"]],
+            ["on_time", "on_time", "unknown", "unknown"])
+        self.assertEqual(result["measured"], 2)
+        empty = si.publish_lateness()
+        self.assertIsNone(empty["on_time_rate"])
+        self.assertEqual(empty["measured"], 0)
+        plan = si.plan_self_improvement(publish_slots=[
+            {"slot": "evening", "planned": "20:30",
+             "actual": "21:00"}])
+        self.assertEqual(
+            plan["publish_timing"]["counts"]["late"], 1)
+
     def test_secret_shaped_title_is_redacted(self):
         item = si.evaluate_candidate(candidate(
             title="token=abc123 تحسين"))
