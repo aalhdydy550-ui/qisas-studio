@@ -2015,6 +2015,81 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s"
           % result["steps"]["link_relay_patterns"]["detail_ar"])
+    # أنماط نموذج هاتف محلي (منشور DeepSeek 4B
+    # 25 ديسمبر 2026): نسب واسم صادق واختيار تكميم
+    # بجهاز وبوابة إزالة رقابة، بلا تنزيل نموذج،
+    # وفشلها لا يعطّل النشر.
+    try:
+        from lib import phone_model_patterns as _pm
+        result["steps"]["phone_model_patterns"] = (
+            _pm.plan_phone_model_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["phone_model_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "phone_model_patterns_error",
+            "detail_ar": "تعذّرت خطة نموذج الهاتف (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["phone_model_patterns"]["detail_ar"])
+    # أنماط وكيل بهوية خاصة (منشور Cue 25 ديسمبر
+    # 2026): هوية منفصلة محدودة وتدقيق مجاني
+    # بمكوّناته وعمل خلفي بموافقة، بلا تسجيل باسمه
+    # ولا كود إحالة، وفشلها لا يعطّل النشر.
+    try:
+        from lib import cue_agent_patterns as _ca
+        result["steps"]["cue_agent_patterns"] = (
+            _ca.plan_cue_agent_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["cue_agent_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "cue_agent_patterns_error",
+            "detail_ar": "تعذّرت خطة وكيل الهوية (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["cue_agent_patterns"]["detail_ar"])
+    # أنماط توليد فيديو Vivix (منشور 25 ديسمبر
+    # 2026): رصيد بثوانيه وانتهائه وعملتان منفصلتان
+    # وتكلفة شاملة المراجع، بلا تسجيل باسمه ولا صوت
+    # مولّد بديل عن عمر، وفشلها لا يعطّل النشر.
+    try:
+        from lib import vivix_patterns as _vv
+        result["steps"]["vivix_patterns"] = (
+            _vv.plan_vivix_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["vivix_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "vivix_patterns_error",
+            "detail_ar": "تعذّرت خطة Vivix (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["vivix_patterns"]["detail_ar"])
+    # أنماط وكلاء ADK ولغة Blood (منشوران 25 ديسمبر
+    # 2026): بوابات وكلاء واختبار تزايدي، بلا تسجيل
+    # باسمه ولا تثبيت، وفشلهما لا يعطّل النشر.
+    try:
+        from lib import adk_agent_patterns as _adk
+        result["steps"]["adk_agent_patterns"] = (
+            _adk.plan_adk_agent_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["adk_agent_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "adk_agent_patterns_error",
+            "detail_ar": "تعذّرت خطة وكلاء ADK (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["adk_agent_patterns"]["detail_ar"])
+    try:
+        from lib import blood_patterns as _bl
+        result["steps"]["blood_patterns"] = (
+            _bl.plan_blood_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["blood_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "blood_patterns_error",
+            "detail_ar": "تعذّرت خطة Blood (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["blood_patterns"]["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.

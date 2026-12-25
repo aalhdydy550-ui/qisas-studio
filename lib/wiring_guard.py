@@ -148,6 +148,11 @@ STEPS_EXCEPTIONS = {
     "ultron_patterns": _PLAN_ONLY,
     "tts_direction_patterns": _PLAN_ONLY,
     "link_relay_patterns": _PLAN_ONLY,
+    "phone_model_patterns": _PLAN_ONLY,
+    "cue_agent_patterns": _PLAN_ONLY,
+    "vivix_patterns": _PLAN_ONLY,
+    "adk_agent_patterns": _PLAN_ONLY,
+    "blood_patterns": _PLAN_ONLY,
     "auto_select": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
@@ -465,6 +470,24 @@ STEP_SHAPES = {
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "checked": "str", "rejected": "list",
             "gates": "list", "approval_rule_ar": "str"}),
+    "phone_model_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str", "rejected": "list",
+            "gates": "list", "download_rule_ar": "str"}),
+    "cue_agent_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str", "rejected": "list",
+            "gates": "list", "identity_rule_ar": "str"}),
+    "vivix_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str", "rejected": "list",
+            "gates": "list", "audio_rule_ar": "str"}),
+    "adk_agent_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "gates": "list"}),
+    "blood_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "gates": "list"}),
     "ypp_funnel": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "progress": "dict",
