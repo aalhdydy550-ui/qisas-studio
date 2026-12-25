@@ -2090,6 +2090,51 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s"
           % result["steps"]["blood_patterns"]["detail_ar"])
+    # أنماط تصميم واجهة (منشور 25 ديسمبر 2026): موجز
+    # ونظام واحد وتباين مقاس وRTL، بلا تثبيت مهارة
+    # خارجية، وفشلها لا يعطّل النشر.
+    try:
+        from lib import ui_design_patterns as _ud
+        result["steps"]["ui_design_patterns"] = (
+            _ud.plan_ui_design_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["ui_design_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "ui_design_patterns_error",
+            "detail_ar": "تعذّرت خطة تصميم الواجهة (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["ui_design_patterns"]["detail_ar"])
+    # أنماط تفكيك فيديو مرجعي rea-video (منشور 25 ديسمبر
+    # 2026): مشاهَد منفصل عن مستنتَج وملخص طبقي وإعادة
+    # بأصولنا، بلا تثبيت ولا تقليد مواد، وفشلها لا يعطّل.
+    try:
+        from lib import rea_video_patterns as _rv
+        result["steps"]["rea_video_patterns"] = (
+            _rv.plan_rea_video_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["rea_video_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "rea_video_patterns_error",
+            "detail_ar": "تعذّرت خطة تفكيك المرجع (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["rea_video_patterns"]["detail_ar"])
+    # أنماط كتالوج فيديو كود opus (رابط 25 ديسمبر 2026):
+    # نسب وحقوق منفصلة وحقائق مقفلة وثابت قبل الرندر،
+    # بلا نسخ برومبتات/وسائط، وفشلها لا يعطّل النشر.
+    try:
+        from lib import opus_video_patterns as _ov
+        result["steps"]["opus_video_patterns"] = (
+            _ov.plan_opus_video_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["opus_video_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "opus_video_patterns_error",
+            "detail_ar": "تعذّرت خطة كتالوج فيديو الكود "
+                         "(%s) والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["opus_video_patterns"]["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.
