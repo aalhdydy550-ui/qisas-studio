@@ -144,6 +144,8 @@ STEPS_EXCEPTIONS = {
     "chartavia_patterns": _PLAN_ONLY,
     "reelzatk_patterns": _PLAN_ONLY,
     "model_gateway_patterns": _PLAN_ONLY,
+    "context_compress_patterns": _PLAN_ONLY,
+    "ultron_patterns": _PLAN_ONLY,
     "auto_select": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
@@ -442,6 +444,14 @@ STEP_SHAPES = {
             "gates": "list", "voice_rule_ar": "str",
             "example_measured_ratio": "number"}),
     "model_gateway_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str", "rejected": "list",
+            "gates": "list", "voice_rule_ar": "str"}),
+    "context_compress_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "checked": "str", "rejected": "list",
+            "gates": "list", "voice_rule_ar": "str"}),
+    "ultron_patterns": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "checked": "str", "rejected": "list",
             "gates": "list", "voice_rule_ar": "str"}),

@@ -1951,6 +1951,38 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "لا يتوقف" % e}
     print("   %s"
           % result["steps"]["model_gateway_patterns"]["detail_ar"])
+    # أنماط ضغط السياق (منشور RTK/Headroom 25 ديسمبر
+    # 2026): توجيه بلا ضغط مزدوج وJSON يبقي الحرج ومكسب
+    # صادق بالتخفيف، بلا تثبيت ولا خطاف، وفشلها لا
+    # يعطّل النشر.
+    try:
+        from lib import context_compress_patterns as _cc
+        result["steps"]["context_compress_patterns"] = (
+            _cc.plan_context_compress_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["context_compress_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "context_compress_patterns_error",
+            "detail_ar": "تعذّرت خطة ضغط السياق (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["context_compress_patterns"]["detail_ar"])
+    # أنماط Open Ultron (منشور 24 ديسمبر 2026): بوابة
+    # أتمتة واجهة فشل مغلق وإدراك بالأسماء وأوامر فورية
+    # ومستمع واحد وذاكرة بلا أسرار من الصفر، بلا تثبيت
+    # APK ولا وصولية على حساباته، وفشلها لا يعطّل النشر.
+    try:
+        from lib import ultron_patterns as _ul
+        result["steps"]["ultron_patterns"] = (
+            _ul.plan_ultron_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["ultron_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "ultron_patterns_error",
+            "detail_ar": "تعذّرت خطة بوابة الأتمتة (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["ultron_patterns"]["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.
