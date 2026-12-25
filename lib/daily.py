@@ -2135,6 +2135,21 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "(%s) والنشر لا يتوقف" % e}
     print("   %s"
           % result["steps"]["opus_video_patterns"]["detail_ar"])
+    # أنماط دليل برومبتات Google الرسمي (منشور 24 ديسمبر
+    # 2026): مصدر مؤرخ وقالب بمكوّنات وفحص مصدر وسائط،
+    # بلا أكواد تعليقات، وفشلها لا يعطّل النشر.
+    try:
+        from lib import google_guide_patterns as _gg
+        result["steps"]["google_guide_patterns"] = (
+            _gg.plan_google_guide_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["google_guide_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "google_guide_patterns_error",
+            "detail_ar": "تعذّرت خطة دليل البرومبتات (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["google_guide_patterns"]["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.
