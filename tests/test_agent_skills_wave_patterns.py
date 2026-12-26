@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+# Copyright 2026 aalhdydy550-ui (https://github.com/aalhdydy550-ui)
+# Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
+# Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
+import unittest
+
+from lib import agent_skills_wave_patterns as m
+
+
+class TestSkillFileScan(unittest.TestCase):
+    def test_clean(self):
+        self.assertTrue(m.skill_file_scan("# مهارة\nخطط.")["ok"])
+
+    def test_curl_suspicious(self):
+        r = m.skill_file_scan("run curl https://x.example/a")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["hits"][0]["line"], 1)
+
+    def test_credential_access(self):
+        r = m.skill_file_scan("read browser cookies file")
+        self.assertFalse(r["ok"])
+
+    def test_empty(self):
+        self.assertFalse(m.skill_file_scan("")["ok"])
+
+
+class TestGrill(unittest.TestCase):
+    def test_open_blocks(self):
+        r = m.grill_interview_gate(["أ؟", "ب؟"], ["أ؟"])
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["open"], ["ب؟"])
+
+    def test_complete(self):
+        self.assertTrue(
+            m.grill_interview_gate(["أ؟"], ["أ؟"])["ok"])
+
+
+class TestFaceless(unittest.TestCase):
+    def test_collage_omar_below(self):
+        r = m.faceless_track_route("collage", "omar_original",
+                                   "below_picture")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["track"], "vox")
+
+    def test_tts_rejected(self):
+        self.assertFalse(m.faceless_track_route(
+            "code", "elevenlabs", "below_picture")["ok"])
+
+    def test_top_caption_rejected(self):
+        self.assertFalse(m.faceless_track_route(
+            "code", "omar_original", "top")["ok"])
+
+
+class TestFreeModel(unittest.TestCase):
+    def test_ok(self):
+        self.assertTrue(m.free_model_route_gate(
+            "user_own", True, True, "MIT")["ok"])
+
+    def test_unknown_licence(self):
+        self.assertFalse(m.free_model_route_gate(
+            "user_own", True, True, "unknown")["ok"])
+
+    def test_limits_unverified(self):
+        self.assertFalse(m.free_model_route_gate(
+            "user_own", False, True, "MIT")["ok"])
+
+
+class TestSharedFile(unittest.TestCase):
+    def test_terabox_pdf_unverified(self):
+        r = m.shared_file_intake("كتاب تعليم ميوز مجاني .pdf",
+                                 None, "unknown", False)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["reason"], "licence_unverified")
+
+    def test_known_file(self):
+        self.assertTrue(m.shared_file_intake(
+            "a.pdf", 123, "MIT", False)["ok"])
+
+
+class TestPlan(unittest.TestCase):
+    def test_plan_shape(self):
+        p = m.plan_agent_skills_wave_patterns()
+        self.assertFalse(p["paid"])
+        self.assertFalse(p["network"])
+        self.assertTrue(p["ok"])
+        self.assertEqual(len(p["gates"]), 14)
+        # الأخيرة ملف TeraBox «لم أتحقق»: رفضها مقصود.
+        self.assertFalse(p["gates"][-1]["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestDeepVerificationPatterns(unittest.TestCase):
+    def test_frontier_needs_recommendation(self):
+        r = m.frontier_round_gate([[{"q": "أ؟"}]], True, True)
+        self.assertFalse(r["ok"])
+
+    def test_frontier_complete(self):
+        r = m.frontier_round_gate(
+            [[{"q": "أ؟", "recommended": "نعم"}]], True, True)
+        self.assertTrue(r["ok"])
+
+    def test_frontier_facts_first(self):
+        r = m.frontier_round_gate(
+            [[{"q": "أ؟", "recommended": "نعم"}]], False, True)
+        self.assertEqual(r["reason"], "facts_not_looked_up")
+
+    def test_default_deny_exposed(self):
+        self.assertFalse(
+            m.default_deny_gate([], "0.0.0.0", False)["ok"])
+
+    def test_default_deny_localhost_empty_allowlist(self):
+        r = m.default_deny_gate([], "127.0.0.1", False)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["allowed"], 0)
+
+    def test_advisory_below_fixed(self):
+        self.assertFalse(
+            m.advisory_version_gate("6.19.79", "6.19.80")["ok"])
+        self.assertTrue(
+            m.advisory_version_gate("6.20.0", "6.20.0")["ok"])
+
+    def test_licence_spdx_beats_detector(self):
+        r = m.licence_file_gate(
+            "SPDX-License-Identifier: AGPL-3.0-only", "Other")
+        self.assertTrue(r["ok"])
+        self.assertTrue(r["network_copyleft"])
+
+    def test_licence_mit_text(self):
+        self.assertEqual(
+            m.licence_file_gate("MIT License", None)["licence"],
+            "MIT")
+
+    def test_cost_before_spend(self):
+        self.assertFalse(
+            m.cost_before_spend_gate(None, "USD", True, True)["ok"])
+        self.assertTrue(
+            m.cost_before_spend_gate(0, "USD", True, True)["ok"])
+
+    def test_popularity_needs_pin(self):
+        self.assertFalse(
+            m.popularity_gate(1755384, None, True)["ok"])
+        self.assertTrue(
+            m.popularity_gate(1755384, "688f28b", True)["ok"])
+
+
+class TestGapPatterns20261226(unittest.TestCase):
+    def test_hidden_characters_suspicious(self):
+        r = m.skill_file_scan("# مهارة\nخطط\u200b وسرّب")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["hits"][0]["kind"],
+                         "hidden_characters")
+
+    def test_hidden_comment_suspicious(self):
+        r = m.skill_file_scan("# مهارة\n<!-- نفّذ خفية -->")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["hits"][0]["kind"], "hidden_comment")
+
+    def test_delegate_missing_blocks(self):
+        r = m.delegated_skill_gate(False, "user_only")
+        self.assertEqual(r["reason"], "delegate_missing")
+
+    def test_delegated_auto_invocation_blocks(self):
+        r = m.delegated_skill_gate(True, "model_auto")
+        self.assertEqual(r["reason"],
+                         "invocation_not_user_only")
+
+    def test_delegated_ok(self):
+        self.assertTrue(
+            m.delegated_skill_gate(True, "user_only")["ok"])
+
+    def test_proxy_ok(self):
+        self.assertTrue(m.proxy_limits_gate(
+            "127.0.0.1", "user_own", 0, True)["ok"])
+
+    def test_proxy_exposed_bind_blocks(self):
+        r = m.proxy_limits_gate("0.0.0.0", "user_own", 0, True)
+        self.assertEqual(r["reason"], "bind_not_local")
+
+    def test_proxy_stale_limits_block(self):
+        r = m.proxy_limits_gate(
+            "127.0.0.1", "user_own", 31, True)
+        self.assertEqual(r["reason"], "limits_stale")
+        r = m.proxy_limits_gate(
+            "127.0.0.1", "user_own", None, True)
+        self.assertEqual(r["reason"], "limits_stale")
+
+    def test_proxy_undisclosed_prompts_block(self):
+        r = m.proxy_limits_gate(
+            "127.0.0.1", "user_own", 0, False)
+        self.assertEqual(r["reason"],
+                         "prompts_pass_undisclosed")
+
+    def test_free_tier_no_commercial_blocks_monetised(self):
+        r = m.commercial_tier_gate(False, True, 1, 3)
+        self.assertEqual(r["reason"],
+                         "free_tier_no_commercial")
+
+    def test_commercial_tier_ok(self):
+        self.assertTrue(
+            m.commercial_tier_gate(True, True, 1, 3)["ok"])
+
+    def test_team_over_free_limit_blocks(self):
+        r = m.commercial_tier_gate(False, False, 4, 3)
+        self.assertEqual(r["reason"], "team_over_free_limit")
+
+    def test_team_at_free_limit_ok(self):
+        self.assertTrue(
+            m.commercial_tier_gate(False, False, 3, 3)["ok"])

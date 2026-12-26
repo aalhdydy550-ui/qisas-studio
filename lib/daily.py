@@ -2284,6 +2284,21 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s"
           % result["steps"]["claude_reel_patterns"]["detail_ar"])
+    # أنماط موجة مهارات الوكيل (26 ديسمبر 2026، بند 97):
+    # موصولة بلا أمر جديد، وفشلها لا يعطّل النشر.
+    try:
+        from lib import agent_skills_wave_patterns as _wave
+        result["steps"]["agent_skills_wave_patterns"] = (
+            _wave.plan_agent_skills_wave_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["agent_skills_wave_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "agent_skills_wave_patterns_error",
+            "detail_ar": "تعذّرت خطة موجة مهارات الوكيل (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["agent_skills_wave_patterns"]
+          ["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.
