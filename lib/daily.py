@@ -2150,6 +2150,53 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s"
           % result["steps"]["google_guide_patterns"]["detail_ar"])
+    # أنماط مسلسل AI متسلسل (منشور 24 ديسمبر 2026):
+    # ادعاء «100 حلقة ببلاش» بوحدات كريدت/صلاحية/علامة/
+    # ترخيص أو «لم أتحقق»، إفصاح وأصالة قبل نشر مولّد،
+    # بلا تعليق طُعم ولا صوت بديل عن عمر، وفشلها لا
+    # يعطّل النشر.
+    try:
+        from lib import ai_series_patterns as _ais
+        result["steps"]["ai_series_patterns"] = (
+            _ais.plan_ai_series_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["ai_series_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "ai_series_patterns_error",
+            "detail_ar": "تعذّرت خطة مسلسل AI (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["ai_series_patterns"]["detail_ar"])
+    # أنماط فرصة كلمة يوتيوب (منشور 25 ديسمبر 2026):
+    # درجة شفافة بمدخلات مسمّاة، بلا تثبيت إضافة وبلا
+    # كشط، وفشلها لا يعطّل النشر.
+    try:
+        from lib import yt_opportunity_patterns as _yo
+        result["steps"]["yt_opportunity_patterns"] = (
+            _yo.plan_yt_opportunity_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["yt_opportunity_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "yt_opportunity_patterns_error",
+            "detail_ar": "تعذّرت خطة فرصة الكلمة (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["yt_opportunity_patterns"]["detail_ar"])
+    # أنماط رابط وكيل آمن PCP (منشور 26 ديسمبر 2026):
+    # قراءة افتراضيًا وكتابة معلّقة بموافقة داخل التطبيق
+    # وتوكن قابل للإلغاء ومحلي فقط، وفشلها لا يعطّل النشر.
+    try:
+        from lib import pcp_link_patterns as _pcp
+        result["steps"]["pcp_link_patterns"] = (
+            _pcp.plan_pcp_link_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["pcp_link_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "pcp_link_patterns_error",
+            "detail_ar": "تعذّرت خطة رابط الوكيل (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["pcp_link_patterns"]["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.

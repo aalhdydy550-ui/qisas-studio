@@ -181,6 +181,29 @@ class TestBuildProject(unittest.TestCase):
         self.assertEqual(len(intro_hook), 1)
         self.assertEqual(intro_hook[0]["position"], "above")
 
+    def test_no_intro_outro_single_recording(self):
+        # انحدار 2026-12-26 (جريج 25 ديسمبر): تسجيل عمر الأصلي
+        # الواحد الكامل بلا مقدمة/خاتمة منفصلتين — غيابهما
+        # تخطٍّ نظيف لا فشل، والمجموع فصول فقط: (3+2)+(3+2)=10.
+        spec = dict(self.spec)
+        spec["intro"] = None
+        spec["outro"] = None
+        project, meta = long_video.build_project(spec)
+        self.assertAlmostEqual(meta["total_duration"], 10.0)
+        self.assertEqual(meta["intro"], {"start": 0.0, "end": 0.0})
+        self.assertEqual(meta["outro"]["start"], 10.0)
+        self.assertEqual(meta["chapters"][0]["start"], 0.0)
+        audios = [t for t in project["tracks"] if t["type"] == "audio"]
+        self.assertEqual(len(audios), 2)
+
+    def test_intro_dict_without_narration_still_raises(self):
+        # قاموس مقدمة غير فارغ بلا سرد = خطأ صريح fail-closed،
+        # لا تخطٍّ صامت يخفي مقدمة مقصودة مكسورة.
+        spec = dict(self.spec)
+        spec["intro"] = {"text": "مقدمة مقصودة بلا سرد"}
+        with self.assertRaises(long_video.LongVideoError):
+            long_video.build_project(spec)
+
     def test_music_track_is_background(self):
         spec = dict(self.spec)
         spec["music"] = self.intro_wav

@@ -38,6 +38,24 @@ _RECORD_STATUSES = {"running": "جارٍ", "crashed": "تعطّل",
                     "cancelled": "ملغى", "skipped": "متخطى"}
 
 
+def _clip_word(text, limit):
+    """قصّ عند كلمة كاملة مع «…» — لا كسر كلمة ولا قصّ صامت.
+
+    كان القصّ الساذج ``text[:160]`` يقطع داخل الكلمة بلا علامة
+    حذف (موجز 2026-12-26: «...كما سيُنطق (ا»). نص عند الحد أو
+    أقصر يرجع كما هو؛ ونص بلا مسافة داخل الحد (رمز واحد طويل)
+    يُقصّ عند الحد مع «…» وحدها.
+    """
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    if not text[limit].isspace() and not cut[-1].isspace() \
+            and " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip() + "…"
+
+
 def _unknown_status(raw):
     """حالة مجهولة للعرض: عربية مع الخام تشخيصًا — لا خام وحده."""
     return "غير معروفة (%s)" % raw if raw else "؟"
@@ -60,7 +78,7 @@ def _parse_run_record(path):
         detail = ("آخر نقطة: %s — استأنف بـ run --resume %s"
                   % (checkpoint["step"], d.get("run_id") or "؟"))
     elif d.get("error"):
-        detail = str(d.get("error"))[:120]
+        detail = _clip_word(d.get("error"), 120)
     started = d.get("started_at") or ""
     outputs = d.get("outputs") or []
     if isinstance(outputs, str):
@@ -90,7 +108,7 @@ def _first_error(steps):
     for name, s in (steps or {}).items():
         if isinstance(s, dict) and s.get("status") not in _OK_STATUSES:
             err = (s.get("error") or "").strip().splitlines()
-            return name, (err[0][:120] if err else "")
+            return name, (_clip_word(err[0], 120) if err else "")
     return None, None
 
 
@@ -120,7 +138,7 @@ def _parse_run_log(path):
         if step:
             detail = "خطوة %s: %s" % (step, err)
         elif d.get("error"):
-            detail = str(d.get("error"))[:120]
+            detail = _clip_word(d.get("error"), 120)
     elif d.get("cost_usd") is not None:
         detail = "تكلفة $%s" % d.get("cost_usd")
     run_dir = os.path.dirname(path)
@@ -151,7 +169,7 @@ def _parse_analyze(path):
         parts.append("فيسبوك %s مشاهدة" % fb["views"])
     if isinstance(yt, dict) and yt.get("views") is not None:
         parts.append("يوتيوب %s مشاهدة" % yt["views"])
-    caption = (fb.get("caption") or "")[:40] if isinstance(fb, dict) else ""
+    caption = _clip_word(fb.get("caption") or "", 40) if isinstance(fb, dict) else ""
     return {"date": date[:16] if date else "؟",
             "date_key": date[:10] if date else "",
             "kind": "تحليل",
@@ -197,10 +215,10 @@ def _parse_daily_result(path):
     if d.get("slot"):
         parts.append("موعد %s" % d["slot"])
     if d.get("error"):
-        parts.append(str(d["error"])[:120])
+        parts.append(_clip_word(d["error"], 120))
     if omar_stock.get("level") in ("warn", "critical", "unknown") \
             and omar_stock.get("detail_ar"):
-        parts.append(str(omar_stock["detail_ar"])[:160])
+        parts.append(_clip_word(omar_stock["detail_ar"], 160))
     return {"date": date[:16], "date_key": date[:10],
             "kind": "يومي", "title": title, "status": status,
             "detail": " — ".join(parts), "run_id": "",
@@ -279,7 +297,7 @@ def _job_entries(runs_dir, existing, now=None):
         if job.get("stale"):
             detail = job.get("stale_note") or "عالقة"
         elif job.get("error"):
-            detail = str(job["error"])[:120]
+            detail = _clip_word(job["error"], 120)
         elif outputs:
             detail = outputs[0]
         entries.append({

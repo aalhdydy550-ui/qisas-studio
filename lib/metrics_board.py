@@ -496,8 +496,12 @@ def _fb_lines(section):
 
 # --- تيك توك (من سجلات التحليل اليومية) ---------------------------
 
-_FOLLOWERS = re.compile(r"المتابعون:\s*\*\*([\d,]+)\*\*")
-_LIKES = re.compile(r"تسجيلات الإعجاب:\s*\*\*([\d,]+)\*\*")
+# العريض اختياري: سجلات حتى 2026-12-23 كتبت «**24**» ومن
+# 2026-12-24 «24» بلا عريض فكان الرقم يُقرأ «غير متاح» رغم
+# وجوده في السجل (عيب 2026-12-26). النقطتان والرقم مباشرة
+# بعدهما شرط، فلا يُلتقط رقم لاحق في سطر «غير متاح اليوم».
+_FOLLOWERS = re.compile(r"المتابعون:\s*(?:\*\*)?([\d,]+)(?:\*\*)?")
+_LIKES = re.compile(r"تسجيلات الإعجاب:\s*(?:\*\*)?([\d,]+)(?:\*\*)?")
 
 
 def tiktok_section(directory=None, username=None):
@@ -531,14 +535,22 @@ def tiktok_section(directory=None, username=None):
                           % (name, type(e).__name__)}
     followers = _FOLLOWERS.search(text)
     likes = _LIKES.search(text)
-    return {"available": True, "source": "tiktok",
-            "username": username or "",
-            "record_date": name[:-3],
-            "followers": (int(followers.group(1).replace(",", ""))
-                          if followers else None),
-            "likes": (int(likes.group(1).replace(",", ""))
-                      if likes else None),
-            "note": "من سجل التحليل اليومي، لا قراءة حية"}
+    section = {"available": True, "source": "tiktok",
+               "username": username or "",
+               "record_date": name[:-3],
+               "followers": (int(followers.group(1).replace(",", ""))
+                             if followers else None),
+               "likes": (int(likes.group(1).replace(",", ""))
+                         if likes else None),
+               "note": "من سجل التحليل اليومي، لا قراءة حية"}
+    if followers is None or likes is None:
+        # سجل موجود بلا رقم قابل للقراءة (كابتشا/صيغة أخرى):
+        # السبب يُقال صراحة بدل «غير متاح» المجردة.
+        section["reason"] = (
+            "الأرقام غير مذكورة بصيغة قابلة للقراءة في سجل %s "
+            "(لا «المتابعون: N» ولا «تسجيلات الإعجاب: N»)"
+            % name[:-3])
+    return section
 
 
 def _tiktok_lines(section):
@@ -546,12 +558,20 @@ def _tiktok_lines(section):
         return ["تيك توك: %s" % section.get("reason", "غير متاح")]
     who = ("@%s " % section["username"]
            if section.get("username") else "")
+    if section.get("followers") is None \
+            and section.get("likes") is None:
+        return ["تيك توك %s(سجل %s): غير متاح — %s"
+                % (who, section.get("record_date"),
+                   section.get("reason")
+                   or "لا أرقام في السجل")]
     return ["تيك توك %s(سجل %s): %s متابع، %s إعجاب"
             % (who, section.get("record_date"),
                section.get("followers")
-               if section.get("followers") is not None else "غير متاح",
+               if section.get("followers") is not None
+               else "غير متاح (غير مذكور في السجل)",
                section.get("likes")
-               if section.get("likes") is not None else "غير متاح")]
+               if section.get("likes") is not None
+               else "غير متاح (غير مذكور في السجل)")]
 
 
 # --- اللوحة الموحدة ------------------------------------------------
@@ -612,7 +632,11 @@ def verdict_line(board):
     decline = board.get("decline") or {}
     alerts = decline.get("alerts") or []
     if alerts:
-        return "الحكم: ⚠ %s" % alerts[0]
+        # الحكم يشير فقط؛ نص التنبيه الكامل مرة واحدة في قسم
+        # «تنبيه التراجع الأسبوعي» أسفل اللوحة (لا تكرار).
+        return ("الحكم: ⚠ تنبيه تراجع أسبوعي (%d) — التفاصيل "
+                "الكاملة في قسم «تنبيه التراجع الأسبوعي» أسفل."
+                % len(alerts))
     sections = [board.get(k) or {}
                 for k in ("youtube", "facebook", "tiktok")]
     available = sum(1 for s in sections if s.get("available"))
@@ -662,11 +686,19 @@ def format_board(board):
         if snap.get("recorded"):
             lines.append("لقطة اليوم (%s) ثُبّتت في سجل الأرقام "
                          "— لا تُستبدل اليوم." % snap.get("date"))
+        elif str(snap.get("reason") or "").startswith("غير متاح"):
+            # فشل كتابة اللقطة: سببه وحده سطرًا واحدًا.
+            lines.append("لقطة اليوم (%s): %s"
+                         % (snap.get("date"), snap["reason"]))
         else:
-            lines.append("لقطة اليوم (%s) ثابتة من عرض أبكر "
-                         "اليوم — لم تُستبدل. %s"
+            # سطر واحد موحّد (كان المعنى مكررًا: جملة اللوحة +
+            # سبب record_snapshot بالمعنى نفسه).
+            lines.append("لقطة اليوم (%s) ثابتة من أول عرض "
+                         "اليوم (%s) — لم تُستبدل ولا تُستبدل "
+                         "في اليوم نفسه."
                          % (snap.get("date"),
-                            snap.get("reason") or ""))
+                            str(snap.get("ts") or "")[:16]
+                            or "؟"))
     if board.get("decline") is not None:
         lines.append("")
         lines.append(format_decline(board["decline"]))
@@ -785,6 +817,10 @@ def snapshot_from_board(board, now=None):
             unavailable[key] = ("غير متاح: %s"
                                 % (section.get("reason")
                                    or "لا بيانات"))
+    tt = board.get("tiktok") or {}
+    if tt.get("available") and tt.get("followers") is None \
+            and tt.get("reason"):
+        unavailable["tiktok"] = "غير متاح: %s" % tt["reason"]
     if unavailable:
         snap["unavailable"] = unavailable
     return snap

@@ -83,7 +83,13 @@ def one_line(s, limit=120):
     text = " ".join(("" if s is None else str(s)).split())
     if len(text) <= limit:
         return text
-    return text[:limit] + "…"
+    cut = text[:limit]
+    # حد عند كلمة كاملة إن أمكن — لا كسر كلمة (عيب موجز
+    # 2026-12-26)؛ رمز واحد بلا مسافات يُقصّ عند الحد.
+    if not text[limit].isspace() and not cut[-1].isspace() \
+            and " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip() + "…"
 
 
 def _redact_text(text):

@@ -304,6 +304,11 @@ def publish_lateness(slots=None,
     on_time ضمن العتبة، late فوقها، missed بلا فعلي،
     unknown لمدخل غير صالح (fail-closed لا يُحسب نجاحًا).
     بلا مواعيد: غير مقاس صراحة لا صفر مخترع.
+    25 ديسمبر 2026 فات موعدان بسببين معروفين (كابتشا
+    تيك توك 09:00 ودخول Business Suite 21:00) ولم يكن
+    للسبب مكان في الصف فمرّ الفوات بلا سبب مسجل بنيويًا:
+    «reason» اختياري يُحفظ منظفًا، وكل متأخر/فائت/مجهول
+    بلا سبب يُعدّ في reason_missing لا يمر صامتًا.
     """
     threshold = _integer(threshold_minutes, "threshold", 0)
     if threshold is None:
@@ -325,6 +330,7 @@ def publish_lateness(slots=None,
             delay = actual - planned
             status = "late" if delay > threshold else "on_time"
         counts[status] += 1
+        reason = _clean_text(item.get("reason"), 120) or None
         rows.append({
             "slot": _clean_text(item.get("slot"), 60),
             "planned": _clean_text(item.get("planned"), 10),
@@ -332,12 +338,17 @@ def publish_lateness(slots=None,
                        if actual_raw is not None else None),
             "delay_minutes": delay,
             "status": status,
+            "reason": reason,
         })
     measured = counts["on_time"] + counts["late"] + counts["missed"]
     return {
         "threshold_minutes": threshold,
         "slots": rows,
         "counts": counts,
+        "reason_missing": sum(
+            1 for row in rows
+            if row["status"] != "on_time"
+            and row["reason"] is None),
         "measured": measured,
         "on_time_rate": (round(counts["on_time"] / measured, 4)
                          if measured else None),

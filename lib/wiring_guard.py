@@ -157,6 +157,9 @@ STEPS_EXCEPTIONS = {
     "rea_video_patterns": _PLAN_ONLY,
     "opus_video_patterns": _PLAN_ONLY,
     "google_guide_patterns": _PLAN_ONLY,
+    "ai_series_patterns": _PLAN_ONLY,
+    "yt_opportunity_patterns": _PLAN_ONLY,
+    "pcp_link_patterns": _PLAN_ONLY,
     "auto_select": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
@@ -503,6 +506,15 @@ STEP_SHAPES = {
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "gates": "list"}),
     "google_guide_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "gates": "list"}),
+    "ai_series_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "gates": "list"}),
+    "yt_opportunity_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "gates": "list"}),
+    "pcp_link_patterns": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "gates": "list"}),
     "ypp_funnel": _dict_shape(

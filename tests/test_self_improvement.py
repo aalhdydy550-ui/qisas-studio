@@ -162,6 +162,25 @@ class TestSelfImprovement(unittest.TestCase):
         self.assertEqual(
             plan["publish_timing"]["counts"]["late"], 1)
 
+    def test_publish_lateness_records_miss_reason(self):
+        # حاجز دائم: فواتا 25 ديسمبر (كابتشا/دخول) بسببين
+        # معروفين يجب أن يُحفظ السبب بنيويًا، وبلا سبب يُعدّ.
+        result = si.publish_lateness([
+            {"slot": "tiktok", "planned": "09:00",
+             "actual": None, "reason": "captcha"},
+            {"slot": "novel", "planned": "21:00",
+             "actual": None},
+            {"slot": "evening", "planned": "20:30",
+             "actual": "21:30", "reason": "render slow"},
+            {"slot": "morning", "planned": "09:00",
+             "actual": "09:00"},
+        ])
+        self.assertEqual(result["slots"][0]["reason"], "captcha")
+        self.assertIsNone(result["slots"][1]["reason"])
+        self.assertEqual(
+            result["slots"][2]["reason"], "render slow")
+        self.assertEqual(result["reason_missing"], 1)
+
     def test_secret_shaped_title_is_redacted(self):
         item = si.evaluate_candidate(candidate(
             title="token=abc123 تحسين"))

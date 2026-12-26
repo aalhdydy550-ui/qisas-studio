@@ -577,6 +577,11 @@ def build_project(spec):
 
     spec: {"title", "hook", "intro": {"text","narration","duration"},
     "outro": {...}, "chapters": [فصل], "music": مسار|None,
+    والمقدمة/الخاتمة اختياريتان: غيابهما أو None أو {} يعني تخطيهما
+    بلا بطاقة ولا سرد (تسجيل عمر الأصلي الواحد الكامل — 2026-12-26:
+    كان long-video يفشل بعد نجاح الفصل لأنه يركّب مقدمة/خاتمة من
+    نص افتراضي بلا تسجيل عمر منفصل لهما)؛ أما قاموس غير فارغ بلا
+    سرد موجود فيبقى خطأ صريحًا fail-closed.
     "width": 1280, "height": 720, "fps": 30,
     "motion": "clips"|"still"|"kenburns"|"youtube-long"
     (الافتراضي FAST_MOTION_DEFAULT = "still" — صور ثابتة بلا تحرك، والمسار السريع بلا
@@ -600,10 +605,13 @@ def build_project(spec):
     width = int(spec.get("width", 1280))
     height = int(spec.get("height", 720))
     fps = int(spec.get("fps", 30))
-    intro = spec.get("intro") or {}
-    outro = spec.get("outro") or {}
+    intro = spec.get("intro") or None
+    outro = spec.get("outro") or None
     for label, part in (("المقدمة", intro), ("الخاتمة", outro)):
-        if not part.get("narration") or not os.path.isfile(part["narration"]):
+        if part is None:
+            continue
+        if not isinstance(part, dict) or not part.get("narration") \
+                or not os.path.isfile(part["narration"]):
             raise LongVideoError("سرد %s غير موجود" % label)
         # إصلاح اختبار اختراق 2026-11-22 (M4): مدة غير مسقوفة
         # هنا أيضًا قبل توليد أي مقاطع.
@@ -633,27 +641,31 @@ def build_project(spec):
     title_cards = []
     meta_chapters = []
     cursor = 0.0
-    intro_dur = max(float(intro["duration"]), MIN_CARD_SECONDS)
-    intro_img = chapters[0]["images"][0]
-    intro_track = {"type": "image", "src": intro_img, "start": 0.0,
-                   "duration": round(intro_dur, 3),
-                   "transition_in": "none"}
-    if motion == "kenburns":
-        intro_track["ken_burns"] = "in"
-    tracks.append(intro_track)
-    tracks.append({"type": "audio", "src": intro["narration"], "start": 0.0,
-                   "duration": round(float(intro["duration"]), 3),
-                   "volume": 1.0})
-    tracks.append({"type": "text", "text": spec.get("hook") or spec["title"],
-                   "start": 0.0, "end": round(intro_dur, 3),
-                   # "above" = أسفل الشاشة فوق الكابشن (قاعدة دائمة
-                   # 2026-11-22: لا نص أعلى الشاشة أبدًا).
-                   "position": "above", "fontsize": HOOK_FONTSIZE})
-    title_cards.append({"text": spec.get("hook") or spec["title"],
-                        "start": 0.0, "end": round(intro_dur, 3),
-                        "position": "above"})
-    intro_meta = {"start": 0.0, "end": round(intro_dur, 3)}
-    cursor = intro_dur
+    intro_meta = {"start": 0.0, "end": 0.0}
+    if intro is not None:
+        intro_dur = max(float(intro["duration"]), MIN_CARD_SECONDS)
+        intro_img = chapters[0]["images"][0]
+        intro_track = {"type": "image", "src": intro_img, "start": 0.0,
+                       "duration": round(intro_dur, 3),
+                       "transition_in": "none"}
+        if motion == "kenburns":
+            intro_track["ken_burns"] = "in"
+        tracks.append(intro_track)
+        tracks.append({"type": "audio", "src": intro["narration"],
+                       "start": 0.0,
+                       "duration": round(float(intro["duration"]), 3),
+                       "volume": 1.0})
+        tracks.append({"type": "text",
+                       "text": spec.get("hook") or spec["title"],
+                       "start": 0.0, "end": round(intro_dur, 3),
+                       # "above" = أسفل الشاشة فوق الكابشن (قاعدة دائمة
+                       # 2026-11-22: لا نص أعلى الشاشة أبدًا).
+                       "position": "above", "fontsize": HOOK_FONTSIZE})
+        title_cards.append({"text": spec.get("hook") or spec["title"],
+                            "start": 0.0, "end": round(intro_dur, 3),
+                            "position": "above"})
+        intro_meta = {"start": 0.0, "end": round(intro_dur, 3)}
+        cursor = intro_dur
 
     for idx, ch in enumerate(chapters):
         ch_start = cursor
@@ -739,29 +751,30 @@ def build_project(spec):
             "content_start": round(content_start, 3),
             "motion": ch_motion})
 
-    outro_dur = max(float(outro["duration"]), MIN_CARD_SECONDS)
-    outro_img = chapters[-1]["images"][-1]
     outro_start = cursor
-    outro_track = {"type": "image", "src": outro_img,
-                   "start": round(cursor, 3),
-                   "duration": round(outro_dur, 3),
-                   "transition_in": "none"}
-    if motion == "kenburns":
-        outro_track["ken_burns"] = "out"
-    tracks.append(outro_track)
-    tracks.append({"type": "audio", "src": outro["narration"],
-                   "start": round(cursor, 3),
-                   "duration": round(float(outro["duration"]), 3),
-                   "volume": 1.0})
-    tracks.append({"type": "text", "text": outro["text"],
-                   "start": round(cursor, 3),
-                   "end": round(cursor + outro_dur, 3),
-                   "position": "middle", "fontsize": OUTRO_FONTSIZE})
-    title_cards.append({"text": outro["text"],
-                        "start": round(cursor, 3),
-                        "end": round(cursor + outro_dur, 3),
-                        "position": "middle"})
-    cursor += outro_dur
+    if outro is not None:
+        outro_dur = max(float(outro["duration"]), MIN_CARD_SECONDS)
+        outro_img = chapters[-1]["images"][-1]
+        outro_track = {"type": "image", "src": outro_img,
+                       "start": round(cursor, 3),
+                       "duration": round(outro_dur, 3),
+                       "transition_in": "none"}
+        if motion == "kenburns":
+            outro_track["ken_burns"] = "out"
+        tracks.append(outro_track)
+        tracks.append({"type": "audio", "src": outro["narration"],
+                       "start": round(cursor, 3),
+                       "duration": round(float(outro["duration"]), 3),
+                       "volume": 1.0})
+        tracks.append({"type": "text", "text": outro.get("text") or "",
+                       "start": round(cursor, 3),
+                       "end": round(cursor + outro_dur, 3),
+                       "position": "middle", "fontsize": OUTRO_FONTSIZE})
+        title_cards.append({"text": outro.get("text") or "",
+                            "start": round(cursor, 3),
+                            "end": round(cursor + outro_dur, 3),
+                            "position": "middle"})
+        cursor += outro_dur
     total = round(cursor, 3)
     if music:
         tracks.append({"type": "audio", "src": music, "start": 0.0,
