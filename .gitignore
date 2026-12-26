@@ -60,3 +60,5 @@ dashboard.html
 !assets/music/*.mp3
 !assets/music/LICENSE.md
 .ruff_cache/
+# مؤقتات بوابة ما قبل الدفع على قرص مساحة العمل (2026-12-26) — لا تُنشر
+.gate-tmp/
