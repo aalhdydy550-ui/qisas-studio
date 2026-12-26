@@ -24,6 +24,8 @@ import json
 import re
 import subprocess
 
+from lib import metrics_fallback as metrics_fallback_lib
+
 FB_BIN_CANDIDATES = ("facebook-cli", "/opt/hatch/bin/facebook-cli")
 INT_RE = re.compile(r"^\d+$")
 
@@ -305,3 +307,22 @@ def suggest(fb, yt, index=None, embed_fn=None):
 def format_value(value):
     """اطبع رقمًا أو «غير معروف» — بلا اختراع أرقام."""
     return str(value) if value is not None else "غير معروف"
+
+
+def fallback_metrics(youtube_ref=None, tiktok_handle=None,
+                     facebook_page_id=None, **ports):
+    """بدائل قياس مشروعة عند نقص vidIQ/كابتشا تيك توك.
+
+    المستهلك الإنتاجي لـ``lib.metrics_fallback`` (26 ديسمبر
+    2026: رصيد vidIQ صفر حتى 28 ديسمبر 09:04 وكابتشا
+    تيك توك أحيانًا): يوتيوب Data API الرسمي بالمفتاح
+    المحفوظ ضمن سقف حصة، وتيك توك من الملف العام بلا
+    دخول حيث تسمح المنصة، وفيسبوك عبر facebook-cli —
+    وكل ناقص «غير متاح» بسببه لا صفر ولا رقم مخترع،
+    ولا VPH بلا مصدر. دمجها في لوحة الأرقام توصيل
+    المنسّق؛ لا أمر CLI جديد هنا.
+    """
+    return metrics_fallback_lib.fallback_report(
+        youtube_ref=youtube_ref,
+        tiktok_handle=tiktok_handle,
+        facebook_page_id=facebook_page_id, **ports)

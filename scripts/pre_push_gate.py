@@ -18,11 +18,17 @@ GitHub، وعند 429 تهدئة محفوظة متصاعدة بلا محاولا
 منقّح الأسرار في ``gate-hits.jsonl`` بجوار العلامة
 (``QISAS_GATE_HIT_LOG`` يبدّله، وقيمته الفارغة تعطّله).
 بعد دفع ناجح متحقق: ``--mark`` (ويبطل الكاش لأن البعيد
-تغيّر).
+تغيّر). TMPDIR يُثبَّت افتراضيًا على قرص مساحة العمل
+(``<parent>/.<root-name>-gate-tmp``، شقيقة للجذر خارج
+شجرته) داخل البوابة نفسها — لا /tmp (tmpfs ‏512M
+عطّلها مرتين 2026-12-26) ولا داخل الشجرة (نسخ متداخلة
+أسقطت test_doctor/test_license_headers) ولا حاجة
+لتوجيه يدوي؛ قيمة صريحة خارج /tmp وخارج الشجرة تُحترم.
 """
 import argparse
 import os
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(
@@ -93,7 +99,7 @@ def _annotate_files(root, changed, owner, repo,
             print("  ~ %s (مختلف عن البعيد)" % rel)
 
 
-def main(argv=None):
+def _main(argv=None):
     parser = argparse.ArgumentParser(
         description="بوابة اختبار ما قبل الدفع")
     parser.add_argument("--root", default=os.path.dirname(
@@ -128,6 +134,9 @@ def main(argv=None):
                              "dev أو فئة خطر نطاق ضيق "
                              "أثناء التطوير فقط")
     args = parser.parse_args(argv)
+    # TMPDIR على قرص مساحة العمل قبل أي عمل (جلب البعيد
+    # وأبناء الاختبارات يرثونه) — انظر رأس الوحدة.
+    gate.ensure_gate_tmpdir(args.root)
 
     if args.mark:
         path = gate.write_marker(args.marker)
@@ -207,6 +216,29 @@ def main(argv=None):
     print("نجحت بوابة ما قبل الدفع — الدفع مسموح، وبعده "
           "شغّل: python3 scripts/pre_push_gate.py --mark")
     return 0
+
+
+def main(argv=None):
+    """غلاف يستعيد بيئة TMPDIR بعد الانتهاء.
+
+    ensure_gate_tmpdir يوجّه TMPDIR لقرص مساحة العمل
+    أثناء عمل البوابة وأبنائها؛ عند استدعاء main داخل
+    عملية أطول عمرًا (اختبارات) لا يجوز أن يبقى التوجيه
+    عالقًا لمسار قد يُحذف — تُستعاد القيم الأصلية وكاش
+    tempfile في finally مهما كانت النتيجة.
+    """
+    saved = {var: os.environ.get(var)
+             for var in ("TMPDIR", "TEMP", "TMP")}
+    saved_tempdir = tempfile.tempdir
+    try:
+        return _main(argv)
+    finally:
+        for var, value in saved.items():
+            if value is None:
+                os.environ.pop(var, None)
+            else:
+                os.environ[var] = value
+        tempfile.tempdir = saved_tempdir
 
 
 if __name__ == "__main__":

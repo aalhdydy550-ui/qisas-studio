@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 from lib import notify as notify_lib
 from lib import publish_guard as publish_guard_lib
+from lib import publish_readiness as publish_readiness_lib
 
 __all__ = [
     "PrepublishReminderError",
@@ -38,6 +39,7 @@ __all__ = [
     "checklist_text",
     "normalize_slot",
     "remind",
+    "readiness_for_slot",
     "format_reminder",
 ]
 
@@ -284,3 +286,26 @@ def format_reminder(result):
                      % (asset_status.get("error")
                         or "فحص الحارس رفض الأصل"))
     return "\n".join(lines)
+
+
+def readiness_for_slot(slot, spec, now=None, log_path=None,
+                       **readiness_kwargs):
+    """فحص جاهزية قبل الموعد بوقت كافٍ — بلا نشر فعلي.
+
+    المستهلك الإنتاجي لـ``publish_readiness.check_readiness``
+    (درس تأخر 25 ديسمبر 2026: العائق يُكتشف قبل الموعد لا
+    عنده): يدمج اسم الموعد/وقته من ``normalize_slot`` في
+    spec إن غابا، ويسجّل أي تعثر سطر JSONL بصيغة
+    ``publish_lateness`` إن أُعطي ``log_path``. جدولة
+    الاستدعاء قبل كل موعد (كرون/يومي) توصيل المنسّق —
+    لا أمر CLI جديد هنا.
+    """
+    normalized = normalize_slot(slot)
+    merged = dict(spec or {})
+    merged.setdefault("slot", normalized["label"])
+    merged.setdefault("planned", normalized["time"])
+    result = publish_readiness_lib.check_readiness(
+        merged, now=now, **readiness_kwargs)
+    if log_path:
+        publish_readiness_lib.log_readiness(result, log_path)
+    return result

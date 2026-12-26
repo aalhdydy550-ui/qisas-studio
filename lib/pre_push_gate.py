@@ -64,6 +64,22 @@ git diff محلي يفرض فحصًا — هذه البوابة تسد الفج�
    تعطيل صريح). النجاح لا يكتب شيئًا، وفشل كتابة السجل
    تحذير ظاهر لا يخفي حكم البوابة ولا يقلبه.
 
+7. TMPDIR على قرص مساحة العمل (2026-12-26): مجلد عمال
+   البوابة المؤقت كان يُنشأ في ``/tmp`` (tmpfs ‏512M) فامتلأ
+   مرتين في يوم واحد وعطّل البوابة، ونجحت يدويًا بـTMPDIR
+   على قرص مساحة العمل. الآن القاعدة افتراضيًا
+   ``<parent>/.<root-name>-gate-tmp`` (قرص مساحة العمل
+   نفسه لكن خارج شجرة الاستوديو: داخلها التقطت فحوص
+   الشجرة الحية نسخًا متداخلة وأسقطت test_doctor و
+   test_license_headers، 26 ديسمبر 2026) ويُبدَّل بـ
+   ``QISAS_GATE_TMPDIR`` خارج الشجرة؛ و
+   ``ensure_gate_tmpdir`` يثبّت TMPDIR/TEMP/TMP لعملية
+   البوابة نفسها إن غاب أو أشار إلى ``/tmp``، ويحترم قيمة
+   صريحة خارج ``/tmp``. التنظيف: مجلد التشغيل يُحذف كله
+   عند الانتهاء، ومخلفات تشغيلات مقتولة (بادئة
+   ``pre-push-gate-`` وحدها داخل قاعدتنا وعمرها فوق 6
+   ساعات) تُنظَّف — لا يُلمس أي ملف آخر أبدًا.
+
 الاستخدام (إلزامي قبل push-files — AGENTS.md §9)::
 
     python3 scripts/pre_push_gate.py            # مقارنة ضد البعيد
@@ -77,6 +93,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -192,7 +209,7 @@ LIB_TEST_MAP = {
 
 # ما لا يُعدّ تغييرًا قابلًا للدفع أبدًا.
 _SKIP_DIRS = {"__pycache__", ".git", "runs", "backups",
-              ".ruff_cache", "queue"}
+              ".ruff_cache", "queue", ".gate-tmp"}
 _SKIP_FILES = {"config.yaml"}
 _SKIP_SUFFIXES = (".pyc", ".log", ".tmp")
 
@@ -227,7 +244,11 @@ DEFAULT_GITHUB_CLI = "/opt/hatch/bin/github"
 
 
 def _is_skipped_dir(name):
-    return name in _SKIP_DIRS or name.startswith(".venv")
+    # مؤقتات بوابة قديمة داخل الشجرة (.gate-tmp) أو
+    # متداخلة (pre-push-gate-*) لا تُعدّ تغييرًا أبدًا.
+    return (name in _SKIP_DIRS or name.startswith(".venv")
+            or name.endswith("-gate-tmp")
+            or name.startswith(GATE_TMP_PREFIX))
 
 
 class PrePushGateError(Exception):
@@ -467,6 +488,118 @@ _WORKER_ENV_DIRS = {
 }
 
 
+# قاعدة مؤقتات البوابة على قرص مساحة العمل (بند 7 أعلاه):
+# شقيقة للجذر خارج شجرته افتراضيًا، QISAS_GATE_TMPDIR
+# يبدّلها بشرط خارج الشجرة (داخلها يُتجاهل ويُرجع
+# للافتراضي فلا تعود النسخ المتداخلة).
+GATE_TMP_ENV = "QISAS_GATE_TMPDIR"
+GATE_TMP_DIRNAME = ".gate-tmp"
+GATE_TMP_PREFIX = "pre-push-gate-"
+GATE_TMP_STALE_SECONDS = 6 * 3600
+
+
+def _inside_tree(path, root):
+    """هل path هو root أو داخله؟ (بعد تطبيع المسارين)."""
+    root_abs = os.path.abspath(root)
+    path_abs = os.path.abspath(path)
+    return path_abs == root_abs or path_abs.startswith(
+        root_abs + os.sep)
+
+
+def _default_gate_tmp_base(root):
+    """الافتراضي: شقيقة للجذر على قرصه، خارج شجرته.
+
+    ``<parent>/.<root-name>-gate-tmp`` — لاستوديو في
+    ``~/workspace/studio`` يعني ``~/workspace/.studio-
+    gate-tmp``: قرص مساحة العمل لا tmpfs ‏/tmp، وخارج
+    الشجرة فلا تلتقطها فحوص الشجرة الحية ولا تُنسخ
+    متداخلة في نسخ ci-tree (26 ديسمبر 2026).
+    """
+    root_abs = os.path.abspath(root)
+    parent = os.path.dirname(root_abs) or root_abs
+    name = os.path.basename(root_abs) or "studio"
+    return os.path.join(parent, ".%s-gate-tmp" % name)
+
+
+def gate_tmp_base(root, environ=None):
+    """قاعدة مؤقتات البوابة: تجاوز البيئة أو الشقيقة.
+
+    الافتراضي شقيقة للجذر خارج شجرته على قرص مساحة العمل
+    لا tmpfs ‏/tmp (512M) الذي عطّل البوابة مرتين
+    2026-12-26، ولا داخل الشجرة (نسخ متداخلة أسقطت
+    test_doctor/test_license_headers في اليوم نفسه).
+    تجاوز صريح فارغ أو داخل الشجرة يُتجاهل ويُرجع
+    للافتراضي، لا يُفسَّر مسارًا داخل الشجرة أبدًا.
+    """
+    env = os.environ if environ is None else environ
+    override = str(env.get(GATE_TMP_ENV) or "").strip()
+    if override:
+        resolved = os.path.abspath(os.path.expanduser(override))
+        if not _inside_tree(resolved, root):
+            return resolved
+    return _default_gate_tmp_base(root)
+
+
+def _prepare_gate_tmp_base(base, now=None):
+    """أنشئ القاعدة ونظّف مخلفاتنا القديمة وحدها.
+
+    يُحذف فقط مجلد (لا رابط رمزي) داخل قاعدتنا اسمه يبدأ
+    ببادئة تشغيلاتنا وعمره فوق GATE_TMP_STALE_SECONDS —
+    مخلفات تشغيل مقتول. أي اسم آخر، وأي تشغيل حديث (قد
+    يكون بوابة متوازية جارية)، لا يُلمس أبدًا.
+    """
+    os.makedirs(base, exist_ok=True)
+    now = time.time() if now is None else now
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return base
+    for name in names:
+        if not name.startswith(GATE_TMP_PREFIX):
+            continue
+        path = os.path.join(base, name)
+        try:
+            if os.path.islink(path) or not os.path.isdir(path):
+                continue
+            if now - os.path.getmtime(path) \
+                    <= GATE_TMP_STALE_SECONDS:
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+    return base
+
+
+def ensure_gate_tmpdir(root, environ=None):
+    """ثبّت TMPDIR لعملية البوابة على قرص مساحة العمل.
+
+    إن غاب TMPDIR أو أشار إلى /tmp (tmpfs الصغير) أو إلى
+    داخل شجرة الاستوديو (نسخ متداخلة) يُوجَّه
+    TMPDIR/TEMP/TMP إلى gate_tmp_base ويُصفَّر كاش
+    tempfile (لا يُثبَّت) فيُعاد قراءته من البيئة ويسري
+    على العملية نفسها وأبنائها؛ قيمة صريحة خارج /tmp
+    وخارج الشجرة تُحترم كما هي (تجاوز يدوي مقصود).
+    يرجع المسار الساري فعليًا.
+    """
+    env = os.environ if environ is None else environ
+    current = str(env.get("TMPDIR") or "").strip()
+    if current:
+        resolved = os.path.abspath(os.path.expanduser(current))
+        if resolved != "/tmp" and not resolved.startswith(
+                "/tmp" + os.sep) \
+                and not _inside_tree(resolved, root):
+            return resolved
+    base = _prepare_gate_tmp_base(gate_tmp_base(root, env))
+    for var in ("TMPDIR", "TEMP", "TMP"):
+        env[var] = base
+    if environ is None:
+        # تصفير الكاش لا تثبيته: gettempdir يعيد قراءة
+        # TMPDIR من البيئة، فلا يبقى مسار محذوف عالقًا
+        # إن استُعيدت البيئة لاحقًا (استدعاء داخل عملية).
+        tempfile.tempdir = None
+    return base
+
+
 def _clean_env(tmpdir):
     """بيئة عامل معزولة: بلا PYTHONNOUSERSITE (درس حزم
     ~/.local)، وSTUDIO_ENV_RESTORED=1، وTMPDIR خاص بالعامل
@@ -547,7 +680,7 @@ def _run_one_module(index, module, root, tmp_root,
 
 
 def _run_modules_parallel(modules, root, max_workers=None,
-                          module_runner=None):
+                          module_runner=None, tmp_base=None):
     """شغّل كل الوحدات متوازية بحد عمال وعزل لكل عامل.
 
     كل وحدة عملية subprocess مستقلة (module_runner منفذ
@@ -558,9 +691,12 @@ def _run_modules_parallel(modules, root, max_workers=None,
     (لا إضعاف للبوابة) — وأي فشل يجعل الكود الكلي غير
     صفري. مجلدات العمال المؤقتة تحت مجلد واحد يُنظَّف
     كله عند الانتهاء مهما كانت النتيجة.
+    مجلد التشغيل تحت tmp_base أو gate_tmp_base(root)
+    (قرص مساحة العمل، لا /tmp — بند 7) ويُنظَّف كله عند
+    الانتهاء مهما كانت النتيجة فلا مخلفات.
     يرجع {ok, returncode, failed_modules, timings,
-    workers, returncodes} وfailed_modules بترتيب
-    الوحدات الأصلي لا ترتيب الانتهاء.
+    workers, returncodes, tmp_base} وfailed_modules
+    بترتيب الوحدات الأصلي لا ترتيب الانتهاء.
     """
     modules = list(modules)
     if max_workers is None:
@@ -569,8 +705,12 @@ def _run_modules_parallel(modules, root, max_workers=None,
         workers = int(max_workers)
     workers = max(1, min(workers, len(modules) or 1))
     print_lock = threading.Lock()
+    if tmp_base and _inside_tree(tmp_base, root):
+        tmp_base = None  # داخل الشجرة: الافتراضي الخارجي
+    base = _prepare_gate_tmp_base(
+        tmp_base or gate_tmp_base(root))
     with tempfile.TemporaryDirectory(
-            prefix="pre-push-gate-") as tmp_root:
+            prefix=GATE_TMP_PREFIX, dir=base) as tmp_root:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(
                 lambda item: _run_one_module(
@@ -586,7 +726,8 @@ def _run_modules_parallel(modules, root, max_workers=None,
                         for r in results},
             "workers": workers,
             "returncodes": {r["module"]: r["returncode"]
-                            for r in results}}
+                            for r in results},
+            "tmp_base": base}
 
 
 def _resolve_hit_log_path(hit_log_path, injected=False):
@@ -699,7 +840,8 @@ def run_gate(root, changed_files, runner=None,
                 "tags": tags_for(modules),
                 "returncodes": {},
                 "hit_log_path": resolved_hit_log,
-                "gate_hits_logged": logged}
+                "gate_hits_logged": logged,
+                "tmp_base": None}
     result = _run_modules_parallel(
         modules, root, max_workers=max_workers,
         module_runner=module_runner)
@@ -723,7 +865,8 @@ def run_gate(root, changed_files, runner=None,
             "tags": tags_for(modules),
             "returncodes": result["returncodes"],
             "hit_log_path": resolved_hit_log,
-            "gate_hits_logged": logged}
+            "gate_hits_logged": logged,
+            "tmp_base": result.get("tmp_base")}
 
 
 def read_marker(marker_path=DEFAULT_MARKER):

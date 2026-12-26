@@ -451,7 +451,8 @@ class TestDoctorBareEnv(unittest.TestCase):
             "runs", "backups", "queue", "client-orders",
             "*.log", "config.yaml", "config.yml",
             "client_secrets.json", "youtube-token.json",
-            "*.sqlite", "*.db", "storage")
+            "*.sqlite", "*.db", "storage",
+            ".gate-tmp", ".*-gate-tmp", "pre-push-gate-*")
         shutil.copytree(STUDIO_DIR, tree, dirs_exist_ok=True,
                         ignore=ignore)
         proc = self._run_doctor_json(tree)

@@ -35,7 +35,7 @@ HTML_HEADER = (
 # يولّده التشغيل فيها ليس ملف مشروع ولا يجب أن يُسقط الحارس.
 SKIP_DIRS = {"__pycache__", "backups", "runs", "queue",
              "whisper-test-results", ".ruff_cache", ".git",
-             "memory"}
+             "memory", ".gate-tmp"}  # مؤقتات بوابة قديمة
 # مستثنى بقرار موثق: قانوني/طرف ثالث/خاص/بيانات
 EXCLUDED = {
     "LICENSE", "LICENSE-COMMERCIAL-TEMPLATE.md",
@@ -67,7 +67,9 @@ class TestLicenseHeaders(unittest.TestCase):
         for root, dirs, files in os.walk(ROOT):
             dirs[:] = [d for d in dirs
                        if d not in SKIP_DIRS
-                       and not d.startswith(".venv-")]
+                       and not d.startswith(".venv-")
+                       and not d.endswith("-gate-tmp")
+                       and not d.startswith("pre-push-gate-")]
             for name in files:
                 path = os.path.join(root, name)
                 rel = os.path.relpath(path, ROOT)

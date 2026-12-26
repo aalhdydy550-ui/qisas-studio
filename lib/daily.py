@@ -2197,6 +2197,21 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s"
           % result["steps"]["pcp_link_patterns"]["detail_ar"])
+    # أنماط تطبيق كسب/استطلاعات (26 ديسمبر 2026، بند 89):
+    # بوابة ادعاء فشلًا مغلقًا قبل أي توصية، وإجابة صاحب
+    # الحساب وحده، وفشلها لا يعطّل النشر.
+    try:
+        from lib import earn_app_patterns as _earn
+        result["steps"]["earn_app_patterns"] = (
+            _earn.plan_earn_app_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["earn_app_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "earn_app_patterns_error",
+            "detail_ar": "تعذّرت خطة تطبيق الكسب (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["earn_app_patterns"]["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.
