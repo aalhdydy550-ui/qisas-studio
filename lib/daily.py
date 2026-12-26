@@ -2212,6 +2212,78 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s"
           % result["steps"]["earn_app_patterns"]["detail_ar"])
+    # أنماط استوديو 13 مشروعًا (منشور 26 ديسمبر 2026،
+    # بند 94): رقم كتالوج بنسبته وترخيص بفئته ومهارة وكيل
+    # بصلاحياتها ومؤثر أصلي أسفل الصورة، وفشلها لا يعطّل.
+    try:
+        from lib import video_studio13_patterns as _vs13
+        result["steps"]["video_studio13_patterns"] = (
+            _vs13.plan_video_studio13_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["video_studio13_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "video_studio13_patterns_error",
+            "detail_ar": "تعذّرت خطة استوديو الـ13 (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["video_studio13_patterns"]
+          ["detail_ar"])
+    # أنماط استوديو MCP (26 ديسمبر 2026، بند 92):
+    # موصولة بلا أمر جديد، وفشلها لا يعطّل النشر.
+    try:
+        from lib import mcp_studio_patterns as _mcp
+        result["steps"]["mcp_studio_patterns"] = (
+            _mcp.plan_mcp_studio_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["mcp_studio_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "mcp_studio_patterns_error",
+            "detail_ar": "تعذّرت خطة استوديو MCP (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["mcp_studio_patterns"]["detail_ar"])
+    # أنماط انحدار القناة (26 ديسمبر 2026، بند 93):
+    # موصولة بلا أمر جديد، وفشلها لا يعطّل النشر.
+    try:
+        from lib import channel_decline_patterns as _decline
+        result["steps"]["channel_decline_patterns"] = (
+            _decline.plan_channel_decline_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["channel_decline_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "channel_decline_patterns_error",
+            "detail_ar": "تعذّرت خطة انحدار القناة (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["channel_decline_patterns"]["detail_ar"])
+    # أنماط النموذج المفتوح (26 ديسمبر 2026، بند 95):
+    # موصولة بلا أمر جديد، وفشلها لا يعطّل النشر.
+    try:
+        from lib import open_model_patterns as _om
+        result["steps"]["open_model_patterns"] = (
+            _om.plan_open_model_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["open_model_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "open_model_patterns_error",
+            "detail_ar": "تعذّرت خطة النموذج المفتوح (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["open_model_patterns"]["detail_ar"])
+    # أنماط مونتاج الريلز (26 ديسمبر 2026، بند 96):
+    # موصولة بلا أمر جديد، وفشلها لا يعطّل النشر.
+    try:
+        from lib import claude_reel_patterns as _reel
+        result["steps"]["claude_reel_patterns"] = (
+            _reel.plan_claude_reel_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["claude_reel_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "claude_reel_patterns_error",
+            "detail_ar": "تعذّرت خطة مونتاج الريلز (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["claude_reel_patterns"]["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.

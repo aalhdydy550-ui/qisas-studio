@@ -161,6 +161,11 @@ STEPS_EXCEPTIONS = {
     "yt_opportunity_patterns": _PLAN_ONLY,
     "pcp_link_patterns": _PLAN_ONLY,
     "earn_app_patterns": _PLAN_ONLY,
+    "video_studio13_patterns": _PLAN_ONLY,
+    "mcp_studio_patterns": _PLAN_ONLY,
+    "channel_decline_patterns": _PLAN_ONLY,
+    "open_model_patterns": _PLAN_ONLY,
+    "claude_reel_patterns": _PLAN_ONLY,
     "auto_select": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
@@ -519,6 +524,21 @@ STEP_SHAPES = {
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "gates": "list"}),
     "earn_app_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "ok": "bool", "gates": "list"}),
+    "video_studio13_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "ok": "bool", "gates": "list"}),
+    "mcp_studio_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "ok": "bool", "gates": "list"}),
+    "channel_decline_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "ok": "bool", "gates": "list"}),
+    "open_model_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "ok": "bool", "gates": "list"}),
+    "claude_reel_patterns": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "ok": "bool", "gates": "list"}),
     "ypp_funnel": _dict_shape(

@@ -80,6 +80,16 @@ git diff محلي يفرض فحصًا — هذه البوابة تسد الفج�
    ``pre-push-gate-`` وحدها داخل قاعدتنا وعمرها فوق 6
    ساعات) تُنظَّف — لا يُلمس أي ملف آخر أبدًا.
 
+8. حارس اكتمال الدفعة وترتيب بطاقاتها (2026-12-26،
+   ``lib/push_batch_guard.py`` موصول هنا وفي السكربت):
+   بعد تحديد الدفعة وقبل أي اختبار، كل وحدة موصولة في
+   ملفات توصيل الدفعة يجب أن تكون فيها أو على البعيد
+   (درس CI #541)، وخطة بطاقات ``--cards`` تُفحص كاملة
+   قبل البطاقة الأولى فلا حالة وسيطة مكسورة. تعذر
+   التحقق من البعيد = فشل مغلق لهذا الفحص أيضًا —
+   ``--allow-unverified-remote`` لا يعفيه، لأن «فحص
+   اختباري فقط» هو ما مرّر توصيلًا بلا وحدته.
+
 الاستخدام (إلزامي قبل push-files — AGENTS.md §9)::
 
     python3 scripts/pre_push_gate.py            # مقارنة ضد البعيد
@@ -102,6 +112,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 
+from lib import push_batch_guard as _push_batch_guard
 from lib import token_claim_guard as _token_claim_guard
 
 # مجموعات تُشغَّل دائمًا مهما تغيّر — عدّ الأوامر الأربعة
@@ -126,6 +137,10 @@ ALWAYS_TESTS = (
     # plan_motion_direction احتوت plan_motion فأسقطت CI #530
     # رغم نجاح البوابة لأن الوحدة لم تكن في النطاق.
     "tests.test_scene_motion",
+    # حارس اكتمال دفعة الدفع وترتيب بطاقاتها (2026-12-26):
+    # توصيل بلا وحدته أسقط CI #541، وترتيب بطاقتين كسر
+    # حالة وسيطة — فحصه في كل دفعة مهما كانت الملفات.
+    "tests.test_push_batch_guard_2026_12",
 )
 
 # وسوم تصنيف لكل وحدة دائمة (2026-12-23، نمط garak):
@@ -157,6 +172,9 @@ MODULE_TAGS = {
         {"risk": "dead-code", "checklist": "حارس الكود الميت"},
     "tests.test_scene_motion":
         {"risk": "motion-ban", "checklist": "حظر التحريك المحلي اليومي"},
+    "tests.test_push_batch_guard_2026_12":
+        {"risk": "push-batch",
+         "checklist": "اكتمال الدفعة وترتيب بطاقاتها (CI #541)"},
 }
 
 _DEFAULT_TAG = {"risk": "affected",
@@ -776,6 +794,50 @@ def record_gate_rejection(input_summary, reason,
     return path
 
 
+def check_batch_completeness(root, changed_files,
+                             remote_files, cards=None):
+    """حارس اكتمال الدفعة قبل أي بطاقة — فشل مغلق.
+
+    يلفّ ``lib.push_batch_guard``: فحص الوحدات الموصولة
+    في ملفات توصيل الدفعة (فيها أو على البعيد)، وإن
+    أُعطيت خطة ``cards`` (قائمة قوائم بترتيب الدفع)
+    فحص ترتيبها كاملة ومطابقة اتحادها للدفعة نفسها —
+    خطة لغير هذه الدفعة لا تحرسها. ``remote_files``
+    None (لم يُتحقق من البعيد) مشكلة صريحة لا إعفاء.
+    يرجع {ok, problems, wired, card_plan} ولا يرفع؛
+    الرفض والخروج مسؤولية سكربت البوابة.
+    """
+    problems = []
+    wired = None
+    card_plan = None
+    if remote_files is None:
+        problems.append(
+            "لم يُتحقق من البعيد فلا يمكن فحص اكتمال "
+            "الدفعة (وحدة موصولة بلا ملفها في الدفعة أو "
+            "على البعيد درس CI #541) — البوابة تفشل "
+            "مغلقة قبل أي بطاقة، و--allow-unverified-"
+            "remote لا يعفي هذا الفحص")
+        return {"ok": False, "problems": problems,
+                "wired": None, "card_plan": None}
+    wired = _push_batch_guard.check_wired_modules_in_batch(
+        root, changed_files, remote_files)
+    problems.extend(wired["problems"])
+    if cards is not None:
+        planned = [rel for card in cards for rel in card]
+        if sorted(set(planned)) != sorted(set(changed_files)):
+            problems.append(
+                "خطة البطاقات لا تطابق الدفعة: في الخطة "
+                "لا الدفعة %s، وفي الدفعة لا الخطة %s — "
+                "افحص خطة الدفعة نفسها قبل أي بطاقة"
+                % (sorted(set(planned) - set(changed_files)),
+                   sorted(set(changed_files) - set(planned))))
+        card_plan = _push_batch_guard.check_card_plan(
+            root, cards, remote_files)
+        problems.extend(card_plan["problems"])
+    return {"ok": not problems, "problems": problems,
+            "wired": wired, "card_plan": card_plan}
+
+
 def run_gate(root, changed_files, runner=None,
              max_workers=None, module_runner=None,
              scope=SCOPE_FULL, hit_log_path=None):
@@ -1290,6 +1352,7 @@ def resolve_changed(root, since_ts=None, owner=DEFAULT_OWNER,
         return {"changed": marker_changed,
                 "source": "marker-unverified",
                 "remote_verified": False,
+                "remote_files": [],
                 "remote_source": None,
                 "remote_cache_age_seconds": None,
                 "warning": warning,
@@ -1305,6 +1368,10 @@ def resolve_changed(root, since_ts=None, owner=DEFAULT_OWNER,
     return {"changed": changed,
             "source": "remote",
             "remote_verified": True,
+            # مجموعة البعيد لحارس اكتمال الدفعة
+            # (lib.push_batch_guard): ما توصّله ملفات
+            # الدفعة يجب أن يكون فيها أو على البعيد.
+            "remote_files": sorted(remote_shas),
             "remote_source": remote_info["source"],
             "remote_cache_age_seconds":
                 remote_info["cache_age_seconds"],

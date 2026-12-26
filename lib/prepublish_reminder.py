@@ -289,6 +289,7 @@ def format_reminder(result):
 
 
 def readiness_for_slot(slot, spec, now=None, log_path=None,
+                       youtube_session_source=None,
                        **readiness_kwargs):
     """فحص جاهزية قبل الموعد بوقت كافٍ — بلا نشر فعلي.
 
@@ -296,16 +297,24 @@ def readiness_for_slot(slot, spec, now=None, log_path=None,
     (درس تأخر 25 ديسمبر 2026: العائق يُكتشف قبل الموعد لا
     عنده): يدمج اسم الموعد/وقته من ``normalize_slot`` في
     spec إن غابا، ويسجّل أي تعثر سطر JSONL بصيغة
-    ``publish_lateness`` إن أُعطي ``log_path``. جدولة
-    الاستدعاء قبل كل موعد (كرون/يومي) توصيل المنسّق —
-    لا أمر CLI جديد هنا.
+    ``publish_lateness`` إن أُعطي ``log_path``. لموعد
+    يوتيوب يُمرَّر ``youtube_session_source`` (مصدر دليل
+    browser_check لحظي قبل الموعد، اختياري) إلى
+    ``check_readiness`` فيصل مجسّ الجلسة عبر
+    ``as_session_probe``؛ بلاه الحكم «غير متاح» صراحة
+    بالسبب — لا مفتاح API ولا توكن قديم يثبتان الجلسة
+    (التفصيل في ``publish_readiness._youtube_session_probe``).
+    جدولة الاستدعاء قبل كل موعد (كرون/يومي) توصيل
+    المنسّق — لا أمر CLI جديد هنا.
     """
     normalized = normalize_slot(slot)
     merged = dict(spec or {})
     merged.setdefault("slot", normalized["label"])
     merged.setdefault("planned", normalized["time"])
     result = publish_readiness_lib.check_readiness(
-        merged, now=now, **readiness_kwargs)
+        merged, now=now,
+        youtube_session_source=youtube_session_source,
+        **readiness_kwargs)
     if log_path:
         publish_readiness_lib.log_readiness(result, log_path)
     return result

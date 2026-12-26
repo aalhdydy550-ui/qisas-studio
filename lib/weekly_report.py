@@ -105,8 +105,12 @@ def build_weekly_report(board=None, records=None, backup_dir=None,
              % metrics_board.cairo_day(now), ""]
     if board is None:
         try:
+            # fallback=True: بديل تيك توك العام عند نقص
+            # السجل/الحفظ (مصدر الحفظ الوحيد) — ناقصه
+            # «غير متاح» بسببه لا صفر.
             board = metrics_board.build_board(
-                record_history=record_history, now=now)
+                record_history=record_history, now=now,
+                fallback=True)
         except Exception as exc:  # قسم مستقل الفشل
             board = None
             parts.append("لوحة الأرقام: غير متاحة (%s)" % exc)

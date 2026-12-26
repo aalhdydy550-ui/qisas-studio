@@ -34,6 +34,22 @@
    الثلاث ومصدر كل رقم، وغياب أي رقم يُسجَّل «غير متاح»
    بسببه في حقل ``unavailable``.
 
+4. **بدائل القياس** (`merge_fallback_report`، أو
+   ``build_board(fallback=...)``): تقرير
+   ``lib.metrics_fallback`` (عبر ``analyze.fallback_metrics``)
+   يُدمج في الأقسام الثلاثة — قيمة البديل تظهر مكان الناقص
+   بمصدرها، وحقله الناقص «غير متاح» بسببه في مكانه
+   (احتفاظ/VPH يوتيوب، حفظ تيك توك، حقول فيسبوك الغائبة/
+   المختصرة)، والغائب لا يتحول صفرًا أبدًا (الصفر المقاس
+   وحده يظهر صفرًا). وضع الجلب (``fallback=True`` أو
+   ``fallback_ports``) يجلب تيك توك من الملف العام عند
+   نقص السجل اليومي أو غياب الحفظ منه (السجل لا يحمل
+   حفظًا أصلًا، فبلا هذا الشرط لا يُقاس الحفظ أبدًا)،
+   لأنه المصدر المختلف فعلًا؛ بديلا
+   يوتيوب وفيسبوك هما مصدر الأساسي نفسه (Data API
+   وfacebook-cli) فلا يُعاد نداؤهما حرقًا للحصة أو تكرارًا
+   للأداة — قيمهما تصل عبر تقرير جاهز.
+
 مسار يوتيوب الأساسي مؤقتًا هو مفتاح YouTube Data API
 الرسمي (محفوظ مقفولًا خارج المستودع) حتى عودة رصيد vidIQ
 في 2026-12-28 — التفاصيل في ``docs/metrics-snapshot-ar.md``.
@@ -263,24 +279,80 @@ def rate_label(entry):
     return entry.get("rate_note") or "المعدل/يوم غير متاح"
 
 
+def _show(value):
+    """قيمة للعرض: الغائب «غير متاح» صراحة، والصفر المقاس صفر."""
+    return "غير متاح" if value is None else value
+
+
+def _known_number(value):
+    """رقم مقاس فعلًا (لا bool) أو None — الغائب لا يصير صفرًا."""
+    return value if type(value) in (int, float) else None
+
+
+# حقول يوتيوب التي لا يصلها Data API بالمفتاح وحده: تظهر
+# «غير متاح» في مكانها باللوحة بدل غياب صامت أو تقدير.
+YOUTUBE_UNAVAILABLE_FIELDS = {
+    "retention": ("غير متاح: الاحتفاظ بيانات Analytics تحتاج "
+                  "OAuth مالك القناة وتتأخر ~3 أيام؛ مفتاح "
+                  "Data API وحده لا يصلها"),
+    "traffic_sources": ("غير متاح: مصادر الزيارات Analytics "
+                        "فقط (تأخر ~3 أيام)"),
+    "vph": ("غير متاح: لا مصدر VPH فعليًا؛ لا يُستنتج بقسمة "
+            "المشاهدات على العمر"),
+}
+
+# أسماء عربية لحقول «غير متاح» الجزئية من بدائل القياس.
+UNAVAILABLE_FIELD_LABELS_AR = {
+    "retention": "الاحتفاظ",
+    "traffic_sources": "مصادر الزيارات",
+    "vph": "VPH (سرعة المشاهدة)",
+    "saves": "الحفظ",
+}
+
+
+def _unavailable_lines(section):
+    """أسطر الحقول الناقصة جزئيًا: «غير متاح» بسببه في مكانه."""
+    lines = []
+    for field, reason in sorted(
+            (section.get("unavailable") or {}).items()):
+        label = UNAVAILABLE_FIELD_LABELS_AR.get(
+            field, fb_field_label(field))
+        text = str(reason or "غير متاح")
+        if not text.startswith("غير متاح"):
+            text = "غير متاح: %s" % text
+        lines.append("- %s: %s" % (label, text))
+    if section.get("fallback_reason"):
+        text = str(section["fallback_reason"])
+        if not text.startswith("غير متاح"):
+            text = "غير متاح: %s" % text
+        lines.append("- بديل القياس: %s" % text)
+    return lines
+
+
 def summarize_channel(channel, now=None):
     """ملخص قناة من نتيجة yt_official.channel: أحدث فيديو
     ومعدله، وسيط المشاهدات، والشواذ (≥2× الوسيط).
 
     معدل الفيديو الحديث (<24 ساعة) محجوب ومعلَّم «حديث»
     (انظر MIN_RATE_AGE_HOURS) — في الأحدث والشواذ معًا.
+    مشاهدات غائبة (None) لا تدخل الوسيط ولا تظهر صفرًا:
+    الوسيط من المقاس فقط، وبلا مقاس هو None («غير متاح»).
     """
     videos = channel.get("latest_videos") or []
-    views = [v.get("views") or 0 for v in videos]
+    views = [_known_number(v.get("views")) for v in videos]
+    views = [v for v in views if v is not None]
     median = statistics.median(views) if views else None
     outliers = []
     if median:
         for v in videos:
-            mult = (v.get("views") or 0) / median
+            known = _known_number(v.get("views"))
+            if known is None:
+                continue
+            mult = known / median
             if mult >= 2:
                 entry = {
                     "title": v.get("title") or "",
-                    "views": v.get("views") or 0,
+                    "views": known,
                     "multiplier": round(mult, 2),
                     "url": v.get("url") or ""}
                 entry.update(_rate_fields(v, now))
@@ -291,7 +363,7 @@ def summarize_channel(channel, now=None):
     if latest:
         latest_entry = {
             "title": latest.get("title") or "",
-            "views": latest.get("views") or 0,
+            "views": _known_number(latest.get("views")),
             "published_at": latest.get("published_at") or "",
             "url": latest.get("url") or ""}
         latest_entry.update(_rate_fields(latest, now))
@@ -353,33 +425,42 @@ def pre_upload_summary(channel=None, client=None,
     ledger_record(units, "pre-upload-channel", ledger_path, now)
     summary = summarize_channel(result, now=now)
     summary.update({"available": True, "source": "youtube",
+                    "unavailable": dict(
+                        YOUTUBE_UNAVAILABLE_FIELDS),
                     "quota": quota_status(cap, ledger_path, now)})
     return summary
 
 
 def format_pre_upload(summary):
     if not summary.get("available"):
-        return "يوتيوب قبل الرفع: %s" % summary.get("reason", "غير متاح")
+        lines = ["يوتيوب قبل الرفع: %s"
+                 % summary.get("reason", "غير متاح")]
+        lines.extend(_unavailable_lines(summary))
+        return "\n".join(lines)
     lines = ["يوتيوب قبل الرفع: قناة %s — %s مشترك، %s فيديو"
              % (summary.get("title") or summary.get("handle"),
-                summary.get("subscribers"), summary.get("video_count"))]
+                _show(summary.get("subscribers")),
+                _show(summary.get("video_count")))]
     latest = summary.get("latest_video")
     if latest:
-        # الحديث يُعلَّم ولا يُعرض له معدل مستقرأ مضلل.
+        # الحديث يُعلَّم ولا يُعرض له معدل مستقرأ مضلل،
+        # ومشاهدات غائبة «غير متاح» لا صفر.
         lines.append("- أحدث فيديو: %s | %s مشاهدة | %s"
-                     % (latest["title"], latest["views"],
+                     % (latest["title"], _show(latest.get("views")),
                         rate_label(latest)))
-    if summary.get("median_views_latest") is not None:
-        lines.append("- وسيط مشاهدات الأحدث: %s"
-                     % summary["median_views_latest"])
+    lines.append("- وسيط مشاهدات الأحدث: %s"
+                 % _show(summary.get("median_views_latest")))
     for o in summary.get("outliers") or []:
         lines.append("- فيديو طفرة (أعلى بكثير من المعتاد) ×%s: "
                          "%s (%s مشاهدة، %s)"
                      % (o["multiplier"], o["title"], o["views"],
                         rate_label(o)))
     q = summary.get("quota") or {}
-    lines.append("- حصة اليوم: %s/%s وحدة (سقف الاستوديو)"
-                 % (q.get("used_today"), q.get("studio_cap")))
+    if q:
+        lines.append("- حصة اليوم: %s/%s وحدة (سقف الاستوديو)"
+                     % (q.get("used_today"), q.get("studio_cap")))
+    # الاحتفاظ/المصادر/VPH وأي ناقص بديل: في مكانه صراحة.
+    lines.extend(_unavailable_lines(summary))
     return "\n".join(lines)
 
 
@@ -462,12 +543,40 @@ def fb_field_label(field):
     return FB_FIELD_LABELS_AR.get(str(field or ""), str(field or "?"))
 
 
+# قيمة فيسبوك مختصرة (1.2K): «غير متاح» لا تحويل تخميني
+# (قاعدة lib.metrics_fallback نفسها).
+_FB_ABBREVIATED = re.compile(r"^\s*\d+(?:\.\d+)?\s*[KMBkmb]\s*$")
+
+
 def _fb_lines(section):
     if not section.get("available"):
-        return ["فيسبوك: %s" % section.get("reason", "غير متاح")]
-    lines = ["فيسبوك (صفحة %s، %s):"
+        lines = ["فيسبوك: %s" % section.get("reason", "غير متاح")]
+        lines.extend(_unavailable_lines(section))
+        return lines
+    source = (" — بديل قياس" if section.get("fallback") else "")
+    lines = ["فيسبوك (صفحة %s، %s%s):"
              % (section.get("page_id", "?"),
-                section.get("time_range"))]
+                section.get("time_range"), source)]
+    metrics = section.get("metrics")
+    if isinstance(metrics, dict):
+        # شكل بديل القياس: قيمة صريحة أو «غير متاح» بسببه
+        # في مكان الحقل — لا صفر مكان الناقص.
+        unavailable = section.get("unavailable") or {}
+        for field, value in metrics.items():
+            if value is None:
+                reason = str(unavailable.get(field)
+                             or "غير متاح: لا قيمة صريحة")
+                if not reason.startswith("غير متاح"):
+                    reason = "غير متاح: %s" % reason
+                lines.append("- %s: %s"
+                             % (fb_field_label(field), reason))
+            else:
+                lines.append("- %s: %s"
+                             % (fb_field_label(field), value))
+        if section.get("fallback_reason"):
+            lines.extend(_unavailable_lines(
+                {"fallback_reason": section["fallback_reason"]}))
+        return lines
     insights = section.get("insights") or {}
     shown = 0
     # الشكل الحي: results[].metrics[] بـfield وrendered_text
@@ -481,6 +590,10 @@ def _fb_lines(section):
                 value = metric.get("value")
             if value is None:
                 value = "غير متاح (%s)" % metric.get("availability", "?")
+            elif isinstance(value, str) \
+                    and _FB_ABBREVIATED.match(value):
+                value = ("غير متاح (قيمة مختصرة %s — "
+                         "لا تحويل تخميني)" % value.strip())
             lines.append("- %s: %s"
                          % (fb_field_label(metric.get("field")), value))
             shown += 1
@@ -491,6 +604,7 @@ def _fb_lines(section):
                 shown += 1
     if not shown:
         lines.append("- غير متاح: لا مقاييس في مخرجات facebook-cli")
+    lines.extend(_unavailable_lines(section))
     return lines
 
 
@@ -542,6 +656,9 @@ def tiktok_section(directory=None, username=None):
                              if followers else None),
                "likes": (int(likes.group(1).replace(",", ""))
                          if likes else None),
+               # السجل اليومي لا يحمل حفظًا: غيابه صريح
+               # فيُستكمل من بديل الحفظ الوحيد عند الجلب.
+               "saves": None,
                "note": "من سجل التحليل اليومي، لا قراءة حية"}
     if followers is None or likes is None:
         # سجل موجود بلا رقم قابل للقراءة (كابتشا/صيغة أخرى):
@@ -555,23 +672,229 @@ def tiktok_section(directory=None, username=None):
 
 def _tiktok_lines(section):
     if not section.get("available"):
-        return ["تيك توك: %s" % section.get("reason", "غير متاح")]
+        lines = ["تيك توك: %s" % section.get("reason", "غير متاح")]
+        lines.extend(_unavailable_lines(section))
+        return lines
     who = ("@%s " % section["username"]
            if section.get("username") else "")
     if section.get("followers") is None \
-            and section.get("likes") is None:
-        return ["تيك توك %s(سجل %s): غير متاح — %s"
-                % (who, section.get("record_date"),
-                   section.get("reason")
-                   or "لا أرقام في السجل")]
-    return ["تيك توك %s(سجل %s): %s متابع، %s إعجاب"
-            % (who, section.get("record_date"),
-               section.get("followers")
-               if section.get("followers") is not None
-               else "غير متاح (غير مذكور في السجل)",
-               section.get("likes")
-               if section.get("likes") is not None
-               else "غير متاح (غير مذكور في السجل)")]
+            and section.get("likes") is None \
+            and not section.get("fallback"):
+        lines = ["تيك توك %s(سجل %s): غير متاح — %s"
+                 % (who, section.get("record_date"),
+                    section.get("reason")
+                    or "لا أرقام في السجل")]
+        lines.extend(_unavailable_lines(section))
+        return lines
+    where = ("ملف عام بلا دخول — بديل قياس"
+             if section.get("fallback")
+             else "سجل %s" % section.get("record_date"))
+    lines = ["تيك توك %s(%s): %s متابع، %s إعجاب"
+             % (who, where,
+                section.get("followers")
+                if section.get("followers") is not None
+                else "غير متاح (غير مذكور)",
+                section.get("likes")
+                if section.get("likes") is not None
+                else "غير متاح (غير مذكور)")]
+    # الحفظ/عدد الفيديوهات من البديل إن وُجدا، وناقصهما
+    # «غير متاح» في مكانه — الصفر المقاس يبقى صفرًا.
+    if section.get("saves") is not None:
+        lines.append("- الحفظ: %s" % section["saves"])
+    if section.get("video_count") is not None:
+        lines.append("- فيديوهات: %s" % section["video_count"])
+    lines.extend(_unavailable_lines(section))
+    return lines
+
+
+# --- دمج بدائل القياس (lib.metrics_fallback) -------------------
+# تقرير البدائل شكله: {youtube|tiktok|facebook: قسم}، كل قسم
+# available أو «غير متاح» بسببه، والمتاح قد يحمل unavailable
+# جزئيًا (احتفاظ/VPH، حفظ، حقول فيسبوك). الدمج: الأساسي
+# المتاح يبقى ويُستكمل ناقصه فقط، والأساسي الغائب يحل محله
+# البديل المتاح بمصدره، والغائبان معًا يظهر سبباهما — لا صفر
+# ولا رقم مخترع في أي حال.
+
+def _adapt_fallback_youtube(alt, primary, now=None):
+    videos = alt.get("latest_videos") or []
+    known = [_known_number(v.get("views")) for v in videos]
+    known = [v for v in known if v is not None]
+    latest_entry = None
+    if videos:
+        latest = videos[0]
+        latest_entry = {
+            "title": latest.get("title") or "",
+            "views": _known_number(latest.get("views")),
+            "published_at": latest.get("published_at") or "",
+            "url": latest.get("url") or ""}
+        latest_entry.update(_rate_fields(latest, now))
+    return {
+        "available": True, "fallback": True,
+        "source": alt.get("source") or "youtube_data_api",
+        "title": alt.get("title") or "",
+        "handle": alt.get("handle") or "",
+        "subscribers": _known_number(alt.get("subscribers")),
+        "video_count": _known_number(alt.get("video_count")),
+        "total_views": _known_number(alt.get("total_views")),
+        "latest_video": latest_entry,
+        "median_views_latest": (statistics.median(known)
+                                if known else None),
+        "outliers": [],
+        "quota_units": alt.get("quota_units"),
+        "unavailable": dict(alt.get("unavailable")
+                            or YOUTUBE_UNAVAILABLE_FIELDS),
+        "limits_ar": alt.get("limits_ar") or "",
+        "primary_reason": (primary or {}).get("reason") or "",
+    }
+
+
+def _adapt_fallback_tiktok(alt, primary):
+    return {
+        "available": True, "fallback": True,
+        "source": alt.get("source") or "tiktok_public_profile",
+        "username": str(alt.get("handle") or "").lstrip("@"),
+        "record_date": None,
+        "followers": _known_number(alt.get("followers")),
+        "likes": _known_number(alt.get("likes")),
+        "saves": _known_number(alt.get("saves")),
+        "video_count": _known_number(alt.get("video_count")),
+        "unavailable": dict(alt.get("unavailable") or {}),
+        "limits_ar": alt.get("limits_ar") or "",
+        "note": "من الملف العام بلا دخول (بديل قياس)، لا سجل يومي",
+        "primary_reason": (primary or {}).get("reason") or "",
+    }
+
+
+def _adapt_fallback_facebook(alt, primary):
+    metrics = {field: _known_number(value)
+               for field, value in (alt.get("metrics")
+                                    or {}).items()}
+    return {
+        "available": True, "fallback": True,
+        "source": alt.get("source") or "facebook_cli",
+        "page_id": alt.get("page_id") or "",
+        "time_range": alt.get("time_range") or "LAST_7D",
+        "metrics": metrics,
+        "unavailable": dict(alt.get("unavailable") or {}),
+        "limits_ar": alt.get("limits_ar") or "",
+        "primary_reason": (primary or {}).get("reason") or "",
+    }
+
+
+_FALLBACK_ADAPTERS = {
+    "youtube": _adapt_fallback_youtube,
+    "tiktok": _adapt_fallback_tiktok,
+    "facebook": _adapt_fallback_facebook,
+}
+
+# حقول تُستكمل من البديل إن غابت في الأساسي المتاح.
+_FALLBACK_FILL_FIELDS = {
+    "youtube": ("subscribers", "video_count", "total_views"),
+    "tiktok": ("followers", "likes", "saves", "video_count"),
+    "facebook": (),
+}
+
+
+def _section_missing_core(key, section):
+    if key == "youtube":
+        return any(section.get(f) is None for f in
+                   ("subscribers", "video_count", "total_views"))
+    if key == "tiktok":
+        # الحفظ ناقص أساسي أيضًا: السجل اليومي لا يحمله،
+        # فبديل غائب سببه يظهر ولا يُخفى غياب الرقم.
+        return (section.get("followers") is None
+                or section.get("likes") is None
+                or section.get("saves") is None)
+    if key == "facebook":
+        board = {"facebook": section}
+        return (_fb_metric(board, "views") is None
+                or _fb_metric(board, "follower_count") is None)
+    return False
+
+
+def merge_fallback_report(board, report, now=None):
+    """ادمج تقرير بدائل قياس في لوحة مبنية — وارجع اللوحة.
+
+    قسم غائب من التقرير = لم يُحاول، يبقى أساسيه كما هو.
+    بديل متاح وأساسي غائب: البديل يحل محله معلَّمًا
+    ``fallback`` بمصدره وسبب غياب الأساسي محفوظًا. أساسي
+    متاح: تُملأ حقوله الغائبة فقط من البديل، ويُدمج
+    ``unavailable`` الجزئي لما ما زال غائبًا. بديل غائب:
+    سببه «غير متاح» يظهر إن كان الأساسي غائبًا أو ناقصًا،
+    ولا يُلصق بأساسي مكتمل فيوحي أن رقمه غير متاح.
+    """
+    for key, adapter in _FALLBACK_ADAPTERS.items():
+        if not isinstance(report, dict) or key not in report:
+            continue
+        alt = report.get(key) or {}
+        primary = board.get(key) or {}
+        if alt.get("available"):
+            if not primary.get("available"):
+                board[key] = (adapter(alt, primary, now)
+                              if key == "youtube"
+                              else adapter(alt, primary))
+                continue
+            adapted = (adapter(alt, primary, now)
+                       if key == "youtube"
+                       else adapter(alt, primary))
+            for field in _FALLBACK_FILL_FIELDS[key]:
+                if primary.get(field) is None \
+                        and adapted.get(field) is not None:
+                    primary[field] = adapted[field]
+                    primary["fallback"] = True
+            if key == "tiktok" and not primary.get("username"):
+                primary["username"] = adapted.get("username") or ""
+            unavailable = dict(primary.get("unavailable") or {})
+            for field, reason in (adapted.get("unavailable")
+                                  or {}).items():
+                # لا «غير متاح» لحقل رقمه حاضر فعلًا.
+                if primary.get(field) is not None:
+                    continue
+                if key == "facebook" and _fb_metric(
+                        {"facebook": primary}, field) is not None:
+                    continue
+                unavailable.setdefault(field, reason)
+            if unavailable:
+                primary["unavailable"] = unavailable
+            board[key] = primary
+        else:
+            reason = str(alt.get("reason") or "غير متاح")
+            if not reason.startswith("غير متاح"):
+                reason = "غير متاح: %s" % reason
+            if not primary.get("available") \
+                    or _section_missing_core(key, primary):
+                primary["fallback_reason"] = reason
+                board[key] = primary
+    return board
+
+
+def _fetch_fallback_report(board, tiktok_username, ports):
+    """اجلب البديل المختلف المصدر فقط: تيك توك العام.
+
+    يوتيوب وفيسبوك بديلاهما مصدر الأساسي نفسه فلا إعادة
+    نداء (حصة/أداة)؛ قيمهما تصل بتقرير جاهز عبر
+    ``fallback``. تيك توك يُجلب إن غاب السجل اليومي أو
+    نقص متابعوه/إعجابه/حفظه (السجل لا يحمل حفظًا، فهذا
+    مسار قياس الحفظ الوحيد)، بمنفذي حقن اختياريين
+    ``tiktok_fetcher``/``tiktok_account_reader``.
+    """
+    tt = board.get("tiktok") or {}
+    if tt.get("available") and tt.get("followers") is not None \
+            and tt.get("likes") is not None \
+            and tt.get("saves") is not None:
+        return {}
+    username = (tiktok_username
+                or resolve_settings()["tiktok_username"])
+    if not username:
+        return {"tiktok": {
+            "available": False, "source": "tiktok",
+            "reason": ("غير متاح: غير مضبوط: لا اسم حساب "
+                       "تيك توك للبديل (metrics.tiktok_username)")}}
+    from lib import metrics_fallback as _mf
+    return {"tiktok": _mf.tiktok_public_metrics(
+        username, fetcher=(ports or {}).get("tiktok_fetcher"),
+        account_reader=(ports or {}).get(
+            "tiktok_account_reader"))}
 
 
 # --- اللوحة الموحدة ------------------------------------------------
@@ -580,7 +903,8 @@ def build_board(channel=None, fb_page_id=None,
                 yt_client=None, fb_runner=None, tiktok_dir=None,
                 ledger_path=None, cap=DEFAULT_DAILY_QUOTA_CAP,
                 now=None, history_path=None, record_history=False,
-                decline_threshold=None):
+                decline_threshold=None, fallback=None,
+                fallback_ports=None, tiktok_username=None):
     """لوحة الأرقام الثلاثة — كل قسم مستقل الفشل.
 
     مع record_history تُقارن اللوحة بلقطة ~7 أيام سابقة من
@@ -588,6 +912,15 @@ def build_board(channel=None, fb_page_id=None,
     مثبّتة بعد — بهذا الترتيب حتى لا تقارن اللوحة بنفسها،
     ولقطة اليوم لا تُستبدل في اليوم نفسه (``board["snapshot"]``
     يبيّن هل ثُبّتت الآن أم كانت ثابتة من عرض أبكر اليوم).
+
+    ``fallback``: تقرير بدائل جاهز (قاموس
+    ``analyze.fallback_metrics``) أو دالة ترجعه فيُدمج، أو
+    True لجلب بديل تيك توك العام عند نقص السجل/الحفظ
+    (``fallback_ports`` منافذ حقنه وتفعيله ضمنًا؛
+    المستهلكان الإنتاجيان studio.py metrics-board و
+    weekly_report يمرران True). الدمج
+    قبل التراجع واللقطة فتدخل قيم البديل السجل بمصدرها،
+    وناقصه «غير متاح» لا صفر.
     """
     board = {
         "generated_at": (now or datetime.now(timezone.utc)).isoformat(),
@@ -595,8 +928,19 @@ def build_board(channel=None, fb_page_id=None,
             channel, client=yt_client, ledger_path=ledger_path,
             cap=cap, now=now),
         "facebook": facebook_section(fb_page_id, runner=fb_runner),
-        "tiktok": tiktok_section(tiktok_dir),
+        "tiktok": tiktok_section(tiktok_dir,
+                                 username=tiktok_username),
     }
+    if callable(fallback):
+        fallback = fallback()
+    if isinstance(fallback, dict):
+        merge_fallback_report(board, fallback, now=now)
+    elif fallback or fallback_ports is not None:
+        merge_fallback_report(
+            board,
+            _fetch_fallback_report(board, tiktok_username,
+                                   fallback_ports),
+            now=now)
     if record_history:
         board["decline"] = decline_report(
             board, history=load_history(history_path),
@@ -748,19 +1092,31 @@ def _first_number(value):
 
 
 def _fb_metric(board, field):
-    """رقم حقل رؤى فيسبوك من لوحة مبنية — أو None إن غاب."""
+    """رقم حقل رؤى فيسبوك من لوحة مبنية — أو None إن غاب.
+
+    شكل بديل القياس (``metrics``) وشكل الرؤى الحي معًا؛
+    القيمة المختصرة (1.2K) None — «غير متاح» لا 1.2 ولا
+    صفر — والصفر الصريح صفر.
+    """
     fb = board.get("facebook") or {}
     if not fb.get("available"):
         return None
+    metrics = fb.get("metrics")
+    if isinstance(metrics, dict) and field in metrics:
+        value = _known_number(metrics.get(field))
+        return float(value) if value is not None else None
     insights = fb.get("insights") or {}
     for result in insights.get("results") or []:
         for metric in (result or {}).get("metrics") or []:
             if isinstance(metric, dict) \
                     and metric.get("field") == field:
-                return _first_number(
-                    metric.get("rendered_text")
-                    if metric.get("rendered_text") is not None
-                    else metric.get("value"))
+                raw = (metric.get("rendered_text")
+                       if metric.get("rendered_text") is not None
+                       else metric.get("value"))
+                if isinstance(raw, str) \
+                        and _FB_ABBREVIATED.match(raw):
+                    return None
+                return _first_number(raw)
     direct = insights.get(field)
     return float(direct) if type(direct) in (int, float) else None
 
@@ -791,6 +1147,10 @@ def extract_views(board):
                              if tt.get("available") else None),
         "tiktok_likes": (tt.get("likes")
                          if tt.get("available") else None),
+        # الحفظ من بديل الملف العام فقط؛ غيابه None
+        # («غير متاح») لا صفر.
+        "tiktok_saves": (tt.get("saves")
+                         if tt.get("available") else None),
         "tiktok_record_date": (tt.get("record_date")
                                if tt.get("available") else None),
     }
@@ -813,10 +1173,27 @@ def snapshot_from_board(board, now=None):
     unavailable = {}
     for key in ("facebook", "youtube", "tiktok"):
         section = board.get(key) or {}
+        if section.get("fallback"):
+            # قيمة البديل في اللقطة بمصدرها الصريح.
+            snap["sources"][key] = (
+                "%s (بديل قياس)" % (section.get("source")
+                                     or snap["sources"][key]))
         if not section.get("available"):
-            unavailable[key] = ("غير متاح: %s"
-                                % (section.get("reason")
-                                   or "لا بيانات"))
+            reason = str(section.get("reason") or "لا بيانات")
+            if section.get("fallback_reason"):
+                reason += "؛ بديل القياس: %s" \
+                    % section["fallback_reason"]
+            unavailable[key] = ("غير متاح: %s" % reason
+                                if not reason.startswith("غير متاح")
+                                else reason)
+        # ناقص جزئي (احتفاظ/VPH/حفظ/حقل فيسبوك): «غير
+        # متاح» بسببه في اللقطة، ورقمه None لا صفر.
+        for field, reason in (section.get("unavailable")
+                              or {}).items():
+            text = str(reason or "غير متاح")
+            unavailable["%s.%s" % (key, field)] = (
+                text if text.startswith("غير متاح")
+                else "غير متاح: %s" % text)
     tt = board.get("tiktok") or {}
     if tt.get("available") and tt.get("followers") is None \
             and tt.get("reason"):

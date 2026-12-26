@@ -23,12 +23,21 @@
 2. تيك توك — قراءة الملف العام بلا دخول حيث تسمح
    المنصة: طلب واحد لصفحة ``tiktok.com/@handle``
    العامة وتحليل إحصاءاتها المضمّنة (متابعون/إعجاب/
-   فيديوهات؛ الحفظ إن ظهر في إحصاءات الملف نفسها).
-   نجحت صباح 26 ديسمبر 2026 (24 متابعًا/116 إعجابًا/
-   حفظ واحد). حدودها: كابتشا أو حظر أو غياب الإحصاءات
-   = «غير متاح» بالسبب فورًا — لا تجاوز كابتشا، لا
-   كوكيز/جلسة، لا إعادة طرق، لا أرقام فيديو منفرد
-   تُستنتج من الملف.
+   فيديوهات). نجحت صباح 26 ديسمبر 2026 (24 متابعًا/
+   116 إعجابًا/حفظ واحد). **الحفظ مصدره الوحيد**
+   ``lib.tiktok_saves_source.read_tiktok_saves``
+   (موصول هنا 26 ديسمبر 2026، جولة «كلها» بند 1):
+   أرقام حساب صاحب القناة المحقونة أولًا حيث تسمح
+   المنصة، وإلا ``collectCount`` من الطلب العام نفسه
+   (طلب واحد مشترك، لا طلب ثانٍ ولا مصدران متنافسان
+   للرقم نفسه — لا يُقرأ الحفظ من إحصاءات هذا الملف
+   مباشرة بعد الآن). حدودها: كابتشا أو حظر أو غياب
+   الإحصاءات/حقل الحفظ = «غير متاح» بالسبب فورًا —
+   لا تجاوز كابتشا، لا كوكيز/جلسة، لا إعادة طرق، لا
+   صفر مخترع، لا أرقام فيديو منفرد تُستنتج من الملف.
+   إن أعطى قارئ الحساب الحفظ وحجبت الكابتشا الملف
+   العام: قسم جزئي متاح بالحفظ وحده وباقي الحقول
+   «غير متاح» بأسبابها، لا إخفاء للرقم المقاس.
 3. فيسبوك — ``facebook-cli pages account-insights``
    قراءة فقط للصفحة (متابعون/مشاهدات/مشاهدون فريدون/
    تفاعل/متابعون جدد). حدوده: ما يرجعه facebook-cli
@@ -36,8 +45,10 @@
    تحويل تخميني، وفشل الأداة/التوكن يُسمّى بسببه.
 
 لا أمر CLI جديد (تجميد الأوامر): المستهلك
-``analyze.fallback_metrics``، ودمجها في لوحة الأرقام
-(``lib/metrics_board.py``) توصيل المنسّق بعد دفعته.
+``analyze.fallback_metrics``، ومدمجة في لوحة الأرقام
+(``lib/metrics_board.py`` fallback) ومستهلكاها
+(``studio.py`` metrics-board و``lib/weekly_report.py``)
+بـ``fallback=True`` منذ 26 ديسمبر 2026.
 كل دالة تقبل منفذ حقن (client/fetcher/runner) فتعمل
 الاختبارات بلا شبكة وبلا مفتاح حقيقي.
 """
@@ -49,6 +60,7 @@ import subprocess
 import urllib.error
 import urllib.request
 
+from lib import tiktok_saves_source as saves_source_lib
 from lib import yt_official as yt_official_lib
 
 UNAVAILABLE = "غير متاح"
@@ -190,7 +202,8 @@ def _tiktok_stats(html):
     stats = {}
     for field in ("followerCount", "followingCount",
                   "heartCount", "heart", "videoCount",
-                  "diggCount", "collectCount"):
+                  "diggCount"):  # الحفظ لا يُقرأ هنا: مصدره
+                  # الوحيد read_tiktok_saves (لا منافس).
         found = re.search(r'"%s"\s*:\s*(\d+)' % field,
                           match.group(1))
         if found:
@@ -198,13 +211,18 @@ def _tiktok_stats(html):
     return stats
 
 
-def tiktok_public_metrics(handle, fetcher=None):
+def tiktok_public_metrics(handle, fetcher=None,
+                          account_reader=None):
     """قياس تيك توك من الملف العام بلا دخول — أو غير متاح.
 
-    طلب واحد فقط؛ كابتشا/حظر/غياب إحصاءات = «غير متاح»
-    بالسبب بلا تجاوز ولا إعادة محاولة. الحفظ يُعرض فقط
-    إن ظهر في إحصاءات الملف نفسها، وإلا «غير متاح».
-    fetcher محقون: fetcher(url) ← (حالة HTTP، نص HTML).
+    طلب عام واحد فقط مشترك بين إحصاءات الملف ومصدر
+    الحفظ؛ كابتشا/حظر/غياب إحصاءات = «غير متاح» بالسبب
+    بلا تجاوز ولا إعادة محاولة. الحفظ من
+    ``read_tiktok_saves`` وحده (``account_reader`` محقون
+    أولًا حيث تسمح المنصة، وإلا collectCount من الطلب
+    نفسه) — كابتشا/غيابه «غير متاح» بلا صفر، وصفره
+    المقاس قيمة حقيقية. fetcher محقون:
+    fetcher(url) ← (حالة HTTP، نص HTML).
     """
     name = str(handle or "").strip().lstrip("@")
     if not _HANDLE_RE.match(name):
@@ -212,28 +230,77 @@ def tiktok_public_metrics(handle, fetcher=None):
             "tiktok", "اسم حساب غير صالح: %r" % handle)
     url = "https://www.tiktok.com/@%s" % name
     fetch = fetcher or _default_tiktok_fetcher
+    cache = {}
+
+    def cached_fetch(request_url):
+        # طلب واحد فعلي مهما ناداه مصدر الحفظ وهذه الدالة؛
+        # الاستثناء يُكاش أيضًا فلا إعادة طرق بعد فشل.
+        if "error" in cache:
+            raise cache["error"]
+        if "result" not in cache:
+            try:
+                cache["result"] = fetch(request_url)
+            except Exception as exc:
+                cache["error"] = exc
+                raise
+        return cache["result"]
+
+    saves_result = saves_source_lib.read_tiktok_saves(
+        name, fetcher=cached_fetch,
+        account_reader=account_reader)
+    saves = (saves_result.get("saves")
+             if saves_result.get("available") else None)
+    saves_unavailable = {}
+    if saves is None:
+        saves_unavailable = {
+            "saves": (saves_result.get("unavailable") or {}).get(
+                "saves") or saves_result.get("reason")
+            or ("%s: الحفظ غير متاح" % UNAVAILABLE)}
+
+    def _partial_or_unavailable(reason):
+        # حفظ مقاس من الحساب لا يُخفى لأن الملف العام
+        # محجوب: قسم جزئي بالحفظ وحده والباقي غير متاح.
+        if saves is None:
+            return _unavailable(
+                "tiktok", reason, saves=None,
+                unavailable=dict(saves_unavailable))
+        unavailable = {
+            field: "%s: %s" % (UNAVAILABLE, reason)
+            for field in ("followers", "likes", "video_count")}
+        return {
+            "available": True,
+            "source": "tiktok_public_profile",
+            "handle": "@" + name, "url": url,
+            "followers": None, "following": None,
+            "likes": None, "video_count": None,
+            "saves": saves,
+            "saves_source": saves_result.get("source"),
+            "unavailable": unavailable,
+            "limits_ar": (
+                "الحفظ من %s؛ الملف العام غير متاح (%s) "
+                "فباقي الحقول غير متاحة بلا صفر مخترع"
+                % (saves_result.get("source"), reason)),
+        }
+
     try:
-        status, html = fetch(url)
+        status, html = cached_fetch(url)
     except Exception as exc:
-        return _unavailable("tiktok", str(exc))
+        return _partial_or_unavailable(str(exc))
     html = html or ""
     lowered = html.lower()
     if status in (401, 403, 429) or any(
             marker in lowered for marker in _CAPTCHA_MARKERS):
-        return _unavailable(
-            "tiktok",
+        return _partial_or_unavailable(
             "كابتشا/حظر من المنصة (حالة %s) — لا تجاوز "
             "ولا إعادة طرق؛ القياس غير متاح الآن" % status)
     if status != 200:
-        return _unavailable(
-            "tiktok", "صفحة الملف العامة ردت بحالة %s" % status)
+        return _partial_or_unavailable(
+            "صفحة الملف العامة ردت بحالة %s" % status)
     stats = _tiktok_stats(html)
     if "followerCount" not in stats:
-        return _unavailable(
-            "tiktok",
+        return _partial_or_unavailable(
             "لا إحصاءات ملف مضمّنة في الصفحة العامة — "
             "لا رقم يُستنتج")
-    saves = stats.get("collectCount")
     return {
         "available": True,
         "source": "tiktok_public_profile",
@@ -244,16 +311,15 @@ def tiktok_public_metrics(handle, fetcher=None):
         "likes": stats.get("heartCount", stats.get("heart")),
         "video_count": stats.get("videoCount"),
         "saves": saves,
-        "unavailable": ({} if saves is not None else {
-            "saves": (
-                "%s: الحفظ لا يظهر في إحصاءات الملف "
-                "العامة هذه المرة" % UNAVAILABLE)}),
+        "saves_source": saves_result.get("source"),
+        "unavailable": dict(saves_unavailable),
         "limits_ar": (
-            "ملف عام بلا دخول حيث تسمح المنصة؛ كابتشا = "
-            "غير متاح بلا تجاوز، ولا أرقام فيديو منفرد "
-            "من الملف"),
+            "ملف عام بلا دخول حيث تسمح المنصة؛ الحفظ من "
+            "مصدره الوحيد read_tiktok_saves (%s)؛ كابتشا "
+            "= غير متاح بلا تجاوز ولا صفر، ولا أرقام "
+            "فيديو منفرد من الملف"
+            % saves_result.get("source")),
     }
-
 
 _FB_METRICS = ("follower_count", "views", "unique_viewers",
                "engagement_including_clicks", "new_followers")
@@ -347,7 +413,8 @@ def fallback_report(youtube_ref=None, tiktok_handle=None,
     """تقرير البدائل الثلاثة — كل قسم بحكمه وحدوده.
 
     ports منافذ حقن اختيارية: youtube_client,
-    tiktok_fetcher, facebook_runner, quota_budget.
+    tiktok_fetcher, tiktok_account_reader (مصدر حفظ
+    الحساب المحقون)، facebook_runner, quota_budget.
     قسم بلا مدخل «غير متاح: غير مضبوط» لا يُحذف صامتًا.
     """
     return {
@@ -362,7 +429,9 @@ def fallback_report(youtube_ref=None, tiktok_handle=None,
         "tiktok": (
             tiktok_public_metrics(
                 tiktok_handle,
-                fetcher=ports.get("tiktok_fetcher"))
+                fetcher=ports.get("tiktok_fetcher"),
+                account_reader=ports.get(
+                    "tiktok_account_reader"))
             if tiktok_handle else _unavailable(
                 "tiktok", "غير مضبوط: لا اسم حساب")),
         "facebook": (

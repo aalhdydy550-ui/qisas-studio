@@ -9,7 +9,13 @@ GitHub (لا علامة آخر دفع وحدها — درس 2026-12-16: العل
 فوق ملفين فقالت البوابة «0 معدلة» كذبًا) وتشغّل مجموعات
 الاختبار المتأثرة + عدّ الأوامر + الترخيص + help-ar.
 تعذر الوصول للبعيد = فشل مغلق «لم يُتحقق من البعيد»، لا صفر
-مدّعى؛ التجاوز الصريح الوحيد --allow-unverified-remote.
+مدّعى؛ التجاوز الصريح الوحيد --allow-unverified-remote، وهو
+لا يعفي حارس اكتمال الدفعة (lib/push_batch_guard.py): بعد
+تحديد الدفعة وقبل أي اختبار تُفحص الوحدات الموصولة فيها
+(في الدفعة أو على البعيد — درس CI #541)، وخطة --cards
+(بطاقات مفصولة بـ«;» وملفاتها بفواصل) تُفحص كاملة قبل
+البطاقة الأولى فلا حالة وسيطة مكسورة؛ أي مشكلة رفض
+مسجَّل وخروج 1 قبل فتح أي بطاقة.
 بصمات البعيد تُكاش 15 دقيقة فالتشغيلات المتقاربة لا تنادي
 GitHub، وعند 429 تهدئة محفوظة متصاعدة بلا محاولات متقاربة
 (--refresh-remote يجبر إعادة جلب ولا يتجاوز التهدئة).
@@ -71,15 +77,21 @@ def _print_remote_report(resolved):
 
 def _annotate_files(root, changed, owner, repo,
                     refresh_remote=False):
-    """علّق على قائمة --files الصريحة بحالة كل ملف ضد البعيد."""
+    """علّق على قائمة --files بحالة كل ملف ضد البعيد.
+
+    يرجع مجموعة ملفات البعيد مرتبة لحارس اكتمال الدفعة،
+    أو None عند تعذر التحقق — وحينها يفشل الحارس مغلقًا
+    (لا «فحص اختباري فقط» كما كان قبل درس CI #541).
+    """
     try:
         remote, info = gate.fetch_remote_shas_info(
             owner, repo, refresh=refresh_remote)
     except gate.PrePushGateError as exc:
-        print("تحذير: لم يُتحقق من البعيد (%s/%s): %s — القائمة "
-              "الصريحة تُفحص اختباريًا فقط، ولا ادعاء أنها "
-              "كل المعدّلات." % (owner, repo, exc))
-        return
+        print("تحذير: لم يُتحقق من البعيد (%s/%s): %s — لا "
+              "ادعاء أن القائمة كل المعدّلات، وحارس اكتمال "
+              "الدفعة سيفشل مغلقًا بلا مجموعة البعيد."
+              % (owner, repo, exc))
+        return None
     if info["source"] == "cache":
         print("حالة البعيد من كاش بصمات عمره %d دقيقة "
               "(بلا نداءات GitHub)."
@@ -97,6 +109,37 @@ def _annotate_files(root, changed, owner, repo,
                   % rel)
         else:
             print("  ~ %s (مختلف عن البعيد)" % rel)
+    return sorted(remote)
+
+
+def _parse_cards(text):
+    """خطة بطاقات --cards: بطاقات بـ«;» وملفات بفواصل."""
+    if not text:
+        return None
+    return [[f.strip() for f in card.split(",") if f.strip()]
+            for card in text.split(";")]
+
+
+def _check_batch_guard(root, changed, remote_files, cards):
+    """حارس اكتمال الدفعة قبل أي اختبار/بطاقة.
+
+    True عند النجاح؛ عند أي مشكلة سطر إصابة مسجَّل
+    ورسالة عربية وFalse (المستدعي يخرج 1).
+    """
+    report = gate.check_batch_completeness(
+        root, changed, remote_files, cards=cards)
+    if report["ok"]:
+        print("حارس اكتمال الدفعة: ناجح — كل وحدة موصولة "
+              "في الدفعة أو على البعيد%s."
+              % ("، وخطة %d بطاقة بلا حالة وسيطة مكسورة"
+                 % len(cards) if cards else ""))
+        return True
+    reason = ("حارس اكتمال الدفعة يرفض قبل فتح أي "
+              "بطاقة:\n- " + "\n- ".join(report["problems"]))
+    gate.record_gate_rejection(
+        "push_batch_guard %d files" % len(changed), reason)
+    print("فشلت بوابة ما قبل الدفع: %s" % reason)
+    return False
 
 
 def _main(argv=None):
@@ -111,6 +154,12 @@ def _main(argv=None):
                              "الحسم لمقارنة البعيد)")
     parser.add_argument("--files", default=None,
                         help="ملفات صريحة مفصولة بفواصل")
+    parser.add_argument("--cards", default=None,
+                        help="خطة بطاقات الدفعة بترتيب الدفع: "
+                             "بطاقات مفصولة بـ«;» وملفات كل "
+                             "بطاقة بفواصل — تُفحص كاملة قبل "
+                             "البطاقة الأولى (لا حالة وسيطة "
+                             "مكسورة)")
     parser.add_argument("--marker", default=gate.DEFAULT_MARKER,
                         help="مسار علامة آخر دفع")
     parser.add_argument("--repo", default="%s/%s" % (
@@ -120,7 +169,8 @@ def _main(argv=None):
                         action="store_true",
                         help="تجاوز صريح: عند تعذر البعيد اعتمد "
                              "العلامة/--since مع تحذير ظاهر "
-                             "(بلا ادعاء صفر تعديلات)")
+                             "(بلا ادعاء صفر تعديلات؛ لا يعفي "
+                             "حارس اكتمال الدفعة فيفشل مغلقًا)")
     parser.add_argument("--refresh-remote", action="store_true",
                         help="تجاهل كاش بصمات البعيد (15 دقيقة) "
                              "وأعد الجلب حيًا — لا يتجاوز "
@@ -153,8 +203,9 @@ def _main(argv=None):
         changed = [f.strip() for f in args.files.split(",")
                    if f.strip()]
         print("ملفات صريحة: %d" % len(changed))
-        _annotate_files(args.root, changed, owner, repo,
-                        refresh_remote=args.refresh_remote)
+        remote_files = _annotate_files(
+            args.root, changed, owner, repo,
+            refresh_remote=args.refresh_remote)
     else:
         if args.since:
             since = gate.parse_since(args.since)
@@ -177,6 +228,9 @@ def _main(argv=None):
             print("فشلت بوابة ما قبل الدفع: %s" % exc)
             return 1
         changed = resolved["changed"]
+        remote_files = (resolved.get("remote_files")
+                        if resolved["remote_verified"]
+                        else None)
         if resolved["remote_verified"]:
             _print_remote_report(resolved)
         else:
@@ -187,6 +241,12 @@ def _main(argv=None):
             for rel in changed:
                 print("  ? %s" % rel)
         print("ملفات معدّلة معتمدة للفحص: %d" % len(changed))
+
+    # حارس اكتمال الدفعة وترتيب بطاقاتها قبل خريطة
+    # الاختبارات وأي تشغيل — فشل مغلق قبل أي بطاقة.
+    if not _check_batch_guard(args.root, changed, remote_files,
+                              _parse_cards(args.cards)):
+        return 1
 
     modules, uncovered = gate.map_tests(args.root, changed)
     print("مجموعات الاختبار المتأثرة: %d" % len(modules))

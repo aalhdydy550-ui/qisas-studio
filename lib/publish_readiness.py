@@ -25,9 +25,13 @@
 4. جلسة نشر متاحة: مجسّ محقون ``session_probe(platform)``
    يرجع True/قاموسًا فيه ok، أو الافتراضي حسب المنصة
    (فيسبوك: ``facebook_token_preflight`` قراءة فقط؛
-   تيك توك/إنستغرام: حداثة التوكن؛ يوتيوب: لا مجسّ
-   افتراضي آمن بلا جلسة رفع فتُسمّى «غير مثبتة» لا
-   «متاحة»). مجسّ يرفع استثناء = غير متاحة بالسبب.
+   تيك توك/إنستغرام: حداثة التوكن؛ يوتيوب: مجسّ
+   ``lib.youtube_session_probe.as_session_probe`` بمصدر
+   حقن اختياري ``youtube_session_source`` — انظر
+   ``_youtube_session_probe`` لما فُحص ولماذا لا مصدر
+   حيًا يثبت الجلسة الآن، فبلا مصدر محقون الحكم «غير
+   متاح» صراحة بالسبب، بلا رفع استثناء وبلا افتراض
+   نجاح). مجسّ يرفع استثناء = غير متاحة بالسبب.
 
 التوقيت نفسه شرط: فحص بعد الموعد أو داخل هامش أقل من
 ``lead_minutes`` يُسمّى ``late_check`` حتى لو سلمت
@@ -51,6 +55,7 @@ from zoneinfo import ZoneInfo
 from lib import caption_check as caption_check_lib
 from lib import omar_voice as omar_voice_lib
 from lib import social_publish as social_publish_lib
+from lib import youtube_session_probe as youtube_probe_lib
 
 CAIRO = ZoneInfo("Africa/Cairo")
 
@@ -219,8 +224,29 @@ def _check_captions(spec):
         % len(dict(captions)))
 
 
-def _default_session_probe(platform):
+def _youtube_session_probe(source=None):
+    """مجسّ جلسة يوتيوب بمصدر حقن اختياري — أو «غير متاح».
+
+    ما فُحص (حكم بند 3، 26 ديسمبر 2026): لا مصدر حي
+    يثبت جلسة يوتيوب الآن. مفتاح YouTube Data API
+    للبيانات العامة فقط (عدّادات قناة/فيديو) ولا يثبت
+    تسجيل دخول صاحب القناة، فتمريره ``authenticated``
+    كذب ممنوع. توكن OAuth قديم (22 نوفمبر 2026) لا
+    يثبت جلسة اليوم، وسجلات الرفع السابقة تاريخية لا
+    دليل حاضر. المصدر الصالح الوحيد المتاح تصميمًا:
+    ``browser_check`` لحظي قبل الموعد في جلسة صاحب
+    الحساب نفسه، يُحقن هنا ``source`` دالةً ترجع قاموس
+    دليل المجسّ. بلا مصدر محقون: «غير متاح» صراحة
+    بالسبب من ``as_session_probe(None)`` — لا استثناء
+    ولا افتراض نجاح ولا كوكيز/تسجيل بالنيابة بديلًا.
+    """
+    return youtube_probe_lib.as_session_probe(source)
+
+
+def _default_session_probe(platform, youtube_source=None):
     """مجسّ الجلسة الافتراضي — قراءة فقط، لا نشر أبدًا."""
+    if platform == "youtube":
+        return _youtube_session_probe(youtube_source)("youtube")
     if platform == "facebook":
         return social_publish_lib.facebook_token_preflight()
     if platform in ("tiktok", "instagram"):
@@ -240,14 +266,22 @@ def _default_session_probe(platform):
         "مثبتة لا «متاحة»" % (platform or "غير مسماة"))
 
 
-def _check_session(spec, session_probe):
+def _check_session(spec, session_probe,
+                   youtube_session_source=None):
     platform = str(spec.get("platform") or "").strip().lower()
     if not platform:
         return _check(
             "publish_session", False,
             "لا منصة مسماة — جلسة النشر غير مثبتة",
             "platform_missing")
-    probe = session_probe or _default_session_probe
+    if session_probe is not None:
+        probe = session_probe
+    elif platform == "youtube":
+        # نقطة حقن مصدر يوتيوب: as_session_probe(source)
+        # وسيط session_probe فعليًا لموعد يوتيوب.
+        probe = _youtube_session_probe(youtube_session_source)
+    else:
+        probe = _default_session_probe
     try:
         result = probe(platform)
     except Exception as exc:
@@ -262,27 +296,38 @@ def _check_session(spec, session_probe):
         if isinstance(result, dict):
             detail = str(result.get("detail")
                          or result.get("message") or "")
+        unavailable = isinstance(result, dict) and \
+            result.get("status") == youtube_probe_lib.UNAVAILABLE
         return _check(
             "publish_session", False,
             "جلسة نشر %s غير مثبتة%s"
             % (platform, (": " + detail) if detail else ""),
-            "session_unproven")
+            "session_unavailable" if unavailable
+            else "session_unproven")
+    detail = ""
+    if isinstance(result, dict):
+        detail = str(result.get("detail") or "")
     return _check(
         "publish_session", True,
-        "جلسة نشر %s متاحة (فحص قراءة فقط، بلا نشر)"
-        % platform)
+        "جلسة نشر %s متاحة (فحص قراءة فقط، بلا نشر)%s"
+        % (platform, (": " + detail) if detail else ""))
 
 
 def check_readiness(spec, now=None,
                     lead_minutes=DEFAULT_LEAD_MINUTES,
-                    omar_fn=None, session_probe=None):
+                    omar_fn=None, session_probe=None,
+                    youtube_session_source=None):
     """افحص جاهزية موعد واحد قبل وقته بوقت كافٍ.
 
     spec: {slot, planned "HH:MM", platform, script_text أو
     recording_path, required_files (+pack_dir اختياري),
     caption أو captions {منصة: نص}}. now قابل للحقن
     (بتوقيت القاهرة افتراضيًا). omar_fn/session_probe
-    منفذا حقن للاختبارات والمجسّات الخاصة.
+    منفذا حقن للاختبارات والمجسّات الخاصة؛
+    youtube_session_source مصدر دليل يوتيوب اختياري
+    (browser_check لحظي قبل الموعد) يُمرَّر عبر
+    as_session_probe إن لم يُعطَ session_probe صريح،
+    وبلاه يوتيوب «غير متاح» بالسبب لا «متاحة».
 
     يرجع {ready, status, slot, planned, platform,
     checked_at, minutes_until, lead_minutes, checks,
@@ -313,7 +358,8 @@ def check_readiness(spec, now=None,
         _check_omar(spec, omar_fn),
         _check_pack(spec),
         _check_captions(spec),
-        _check_session(spec, session_probe),
+        _check_session(spec, session_probe,
+                       youtube_session_source),
     ]
     blockers = [c for c in checks if not c["ok"]]
     if planned_minutes is None:
