@@ -439,6 +439,8 @@ class TestResolveChanged(unittest.TestCase):
         self.assertTrue(resolved["remote_verified"])
         self.assertEqual(resolved["changed"], [])
         self.assertEqual(resolved["report"]["identical"], 1)
+        # مجموعة البعيد لحارس اكتمال الدفعة.
+        self.assertEqual(resolved["remote_files"], ["a.py"])
 
     def test_unreachable_remote_fails_closed(self):
         def boom(path):
@@ -457,6 +459,7 @@ class TestResolveChanged(unittest.TestCase):
             self.td, since_ts=time.time(), runner=boom,
             allow_unverified=True)
         self.assertFalse(resolved["remote_verified"])
+        self.assertEqual(resolved["remote_files"], [])
         self.assertEqual(resolved["source"], "marker-unverified")
         self.assertIn("لم يُتحقق من البعيد",
                       resolved["warning"])

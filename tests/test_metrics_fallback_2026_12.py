@@ -117,6 +117,53 @@ class TestTiktokFallback(unittest.TestCase):
         self.assertEqual(len(calls), 1)  # لا إعادة طرق
         self.assertIn("كابتشا", result["reason"])
 
+    def test_saves_sole_source_account_reader_wins(self):
+        # مصدر الحفظ الوحيد read_tiktok_saves: قارئ الحساب
+        # المحقون يغلب collectCount العام المختلف، والطلب
+        # العام واحد مشترك لا طلب ثانٍ للحفظ.
+        calls = []
+        html = ('{"stats":{"followerCount":24,'
+                '"heartCount":116,"videoCount":31,'
+                '"collectCount":1}}')
+
+        def fetcher(url):
+            calls.append(url)
+            return 200, html
+
+        result = fallback.tiktok_public_metrics(
+            "qisaswaebareg", fetcher=fetcher,
+            account_reader=lambda handle: {"saves": 7})
+        self.assertTrue(result["available"])
+        self.assertEqual(result["saves"], 7)
+        self.assertEqual(result["saves_source"],
+                         "tiktok_account")
+        self.assertEqual(len(calls), 1)
+
+    def test_captcha_with_account_saves_partial_section(self):
+        # كابتشا الملف العام لا تخفي حفظًا مقاسًا من الحساب:
+        # قسم جزئي بالحفظ وحده والباقي غير متاح بلا صفر.
+        result = fallback.tiktok_public_metrics(
+            "qisaswaebareg",
+            fetcher=lambda url: (403, "captcha"),
+            account_reader=lambda handle: {"saves": 3})
+        self.assertTrue(result["available"])
+        self.assertEqual(result["saves"], 3)
+        self.assertIsNone(result["followers"])
+        self.assertIn("غير متاح",
+                      result["unavailable"]["followers"])
+        self.assertIn("كابتشا",
+                      result["unavailable"]["followers"])
+
+    def test_captcha_saves_unavailable_not_zero(self):
+        result = fallback.tiktok_public_metrics(
+            "qisaswaebareg",
+            fetcher=lambda url: (403, "captcha"))
+        self.assertFalse(result["available"])
+        self.assertIsNone(result["saves"])
+        self.assertIn("غير متاح",
+                      result["unavailable"]["saves"])
+        self.assertIn("كابتشا", result["unavailable"]["saves"])
+
     def test_no_embedded_stats_is_unavailable(self):
         result = fallback.tiktok_public_metrics(
             "qisaswaebareg",

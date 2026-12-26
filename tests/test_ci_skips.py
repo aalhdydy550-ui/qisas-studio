@@ -192,7 +192,11 @@ class TestCiWorkflow(unittest.TestCase):
         with open(path, encoding="utf-8") as fh:
             content = fh.read()
         self.assertIn("apt-get install -y ffmpeg", content)
-        self.assertIn("python -m unittest discover -s tests", content)
+        # الاختبارات على شظايا متوازية (26 ديسمبر 2026):
+        # كل ملفات tests/test_*.py موزعة بالتناوب فمجموع
+        # الشظايا هو مجموعة الاكتشاف نفسها بلا حذف/تكرار.
+        self.assertIn("glob.glob('tests/test_*.py')", content)
+        self.assertIn("files[shard::shards]", content)
 
     def test_ci_installs_arabic_font_and_node24_actions(self):
         """انحدار جولة v0.1.41 (إصلاح CI #247): سير العمل يثبّت
@@ -237,7 +241,15 @@ class TestCiWorkflow(unittest.TestCase):
             content = fh.read()
         self.assertIn("env -u PYTHONNOUSERSITE", content)
         self.assertIn("STUDIO_ENV_RESTORED=1", content)
-        self.assertIn("python -m unittest discover -s tests", content)
+        # أمر الشظية نفسه بمتغيري البيئة الموثقين، واختيار
+        # حتمي يفشل مغلقًا عند شظية فارغة/خارج النطاق،
+        # وحكم أخير واحد لا ينجح إلا بنجاح كل الشظايا.
+        self.assertIn(
+            "env -u PYTHONNOUSERSITE STUDIO_ENV_RESTORED=1 "
+            "python -m unittest -v $modules", content)
+        self.assertIn("empty test shard", content)
+        self.assertIn("fail-fast: false", content)
+        self.assertIn("needs: [checks, test]", content)
 
     def test_setup_scripts_live_in_repo_and_parse(self):
         """انحدار جولة v0.1.41: سكربتا الإعداد داخل شجرة

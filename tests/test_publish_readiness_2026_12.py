@@ -152,6 +152,9 @@ class TestReadinessFailures(unittest.TestCase):
                           result["lateness_record"]["reason"])
 
     def test_youtube_default_session_is_unproven_not_assumed(self):
+        # بلا مصدر محقون: «غير متاح» صراحة بالسبب عبر
+        # as_session_probe(None) — لا استثناء ولا افتراض
+        # نجاح، ولا مفتاح API/توكن قديم يثبت الجلسة.
         with tempfile.TemporaryDirectory() as root:
             result = readiness.check_readiness(
                 _spec(root, platform="youtube"), now=NOW,
@@ -160,6 +163,53 @@ class TestReadinessFailures(unittest.TestCase):
             self.assertIn(
                 "session_unavailable",
                 [c["reason_code"] for c in result["blockers"]])
+            self.assertIn("غير متاح",
+                          result["lateness_record"]["reason"])
+            self.assertIn("لا مصدر فحص موثوق محقون",
+                          result["lateness_record"]["reason"])
+
+    def test_youtube_browser_check_source_proves_session(self):
+        # نقطة الحقن: browser_check لحظي قبل الموعد عبر
+        # readiness_for_slot يثبت الجلسة بدليل مكتمل.
+        def source():
+            return {"kind": "browser_check",
+                    "authenticated": True,
+                    "handle": "@zoozka-o3f",
+                    "evidence": "صفحة القناة مفتوحة مسجلة",
+                    "checked_at": "2026-12-26 14:00"}
+
+        with tempfile.TemporaryDirectory() as root:
+            spec = _spec(root, platform="youtube")
+            del spec["slot"], spec["planned"]
+            result = prepublish_reminder.readiness_for_slot(
+                {"time": "15:00", "label": "شورت يوتيوب"},
+                spec, now=NOW, omar_fn=_ok_omar,
+                youtube_session_source=source)
+            self.assertTrue(result["ready"], result["detail_ar"])
+            session = [c for c in result["checks"]
+                       if c["name"] == "publish_session"][0]
+            self.assertIn("مثبتة بدليل browser_check",
+                          session["detail_ar"])
+
+    def test_youtube_api_key_source_never_authenticates(self):
+        # مفتاح Data API للبيانات العامة فقط: مصدر يدّعي
+        # authenticated به مرفوض بالاسم، لا جلسة مثبتة.
+        def source():
+            return {"kind": "api_key",
+                    "authenticated": True,
+                    "handle": "@zoozka-o3f",
+                    "evidence": "مفتاح API يعمل"}
+
+        with tempfile.TemporaryDirectory() as root:
+            result = readiness.check_readiness(
+                _spec(root, platform="youtube"), now=NOW,
+                omar_fn=_ok_omar,
+                youtube_session_source=source)
+            self.assertFalse(result["ready"])
+            self.assertIn("غير متاح",
+                          result["lateness_record"]["reason"])
+            self.assertIn("مصدر فحص غير موثوق",
+                          result["lateness_record"]["reason"])
 
     def test_late_check_named_even_when_conditions_ok(self):
         with tempfile.TemporaryDirectory() as root:

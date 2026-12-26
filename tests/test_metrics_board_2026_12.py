@@ -3,13 +3,24 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0 — see LICENSE.
 # Commercial use requires a separate licence — see LICENSE-COMMERCIAL-TEMPLATE.md.
 """اختبارات لوحة الأرقام الموحدة وتحليل ما قبل الرفع."""
+import contextlib
+import io
 import json
 import os
+import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+
+import studio
 from lib import metrics_board as mb
+from lib import metrics_fallback as mf
+from lib import weekly_report
 
 NOW = datetime(2026, 12, 13, 6, 0, tzinfo=timezone.utc)
 
@@ -165,6 +176,279 @@ class TestUnconfigured(unittest.TestCase):
         tt = mb.tiktok_section(directory="")
         self.assertFalse(tt["available"])
         self.assertIn("غير مضبوط", tt["reason"])
+
+
+class TestFallbackMerge(unittest.TestCase):
+    """دمج بدائل القياس في اللوحة (26 ديسمبر 2026).
+
+    قيمة البديل تظهر بمصدرها، وناقصه «غير متاح» بسببه في
+    مكانه، والغائب لا يتحول صفرًا (الصفر المقاس وحده صفر).
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.ledger = os.path.join(self.tmp, "ledger.jsonl")
+        self.missing_tt = os.path.join(self.tmp, "missing")
+
+    def _report(self, yt_client=None, tt_html=None,
+                fb_metrics=None):
+        def fetcher(url):
+            return 200, tt_html or (
+                '{"stats":{"followerCount":24,"heartCount":116,'
+                '"videoCount":30,"collectCount":1}}')
+
+        def runner(argv):
+            return 0, json.dumps({"results": [{"metrics": [
+                {"field": field, "rendered_text": value}
+                for field, value in (fb_metrics or {
+                    "follower_count": "262", "views": "5000",
+                    "unique_viewers": "4000",
+                    "engagement_including_clicks": "300",
+                }).items()]}]}), ""
+        channel = dict(_channel(), subscribers=72, video_count=80)
+        return mf.fallback_report(
+            youtube_ref="@test", tiktok_handle="qisaswaebareg",
+            facebook_page_id="123",
+            youtube_client=yt_client or _Client(channel),
+            tiktok_fetcher=fetcher, facebook_runner=runner)
+
+    def _board_primary_down(self, report):
+        def runner(argv):
+            return 1, "", "login required"
+        return mb.build_board(
+            channel="@test", fb_page_id="123",
+            yt_client=_Client(error=ValueError("لا مفتاح")),
+            fb_runner=runner, tiktok_dir=self.missing_tt,
+            ledger_path=self.ledger, now=NOW, fallback=report)
+
+    def test_fallback_values_shown_with_unavailable_fields(self):
+        board = self._board_primary_down(self._report())
+        for key in ("youtube", "facebook", "tiktok"):
+            self.assertTrue(board[key]["available"], key)
+            self.assertTrue(board[key]["fallback"], key)
+        text = mb.format_board(board)
+        self.assertIn("72 مشترك", text)
+        self.assertIn("- المشاهدات: 5000", text)
+        self.assertIn("24 متابع، 116 إعجاب", text)
+        self.assertIn("- الحفظ: 1", text)
+        # ناقص البديل في مكانه صراحة: احتفاظ/VPH وحقل فيسبوك.
+        self.assertIn("- الاحتفاظ: غير متاح:", text)
+        self.assertIn("- VPH (سرعة المشاهدة): غير متاح:", text)
+        self.assertIn("- متابعون جدد: غير متاح:", text)
+        views = mb.extract_views(board)
+        self.assertEqual(views["facebook_views_7d"], 5000.0)
+        self.assertEqual(views["tiktok_saves"], 1)
+        self.assertEqual(views["youtube_subscribers"], 72)
+        snap = mb.snapshot_from_board(board, now=NOW)
+        self.assertTrue(
+            snap["unavailable"]["youtube.retention"]
+            .startswith("غير متاح"))
+        self.assertIn("بديل قياس", snap["sources"]["tiktok"])
+
+    def test_all_unavailable_explicit_never_zero(self):
+        def captcha(url):
+            return 403, "captcha verify to continue"
+        report = mf.fallback_report(
+            youtube_ref="@test", tiktok_handle="qisaswaebareg",
+            facebook_page_id="123",
+            youtube_client=_Client(error=ValueError("حصة انتهت")),
+            tiktok_fetcher=captcha,
+            facebook_runner=lambda argv: (0, json.dumps(
+                {"results": [{"metrics": [
+                    {"field": "views",
+                     "rendered_text": "1.2K"}]}]}), ""))
+        board = self._board_primary_down(report)
+        text = mb.format_board(board)
+        self.assertIn("لا أرقام اليوم", text)
+        self.assertIn("كابتشا", text)
+        self.assertGreaterEqual(text.count("غير متاح"), 6)
+        self.assertNotIn("0 متابع", text)
+        self.assertNotIn("0 مشترك", text)
+        views = mb.extract_views(board)
+        for key in ("facebook_views_7d", "facebook_followers",
+                    "youtube_median_views", "youtube_subscribers",
+                    "tiktok_followers", "tiktok_likes",
+                    "tiktok_saves"):
+            self.assertIsNone(views[key], key)
+        snap = mb.snapshot_from_board(board, now=NOW)
+        self.assertIsNone(snap["tiktok_followers"])
+        self.assertIn("كابتشا", snap["unavailable"]["tiktok"])
+
+    def test_partial_facebook_and_measured_zero_stays_zero(self):
+        report = self._report(
+            tt_html=('{"stats":{"followerCount":0,'
+                     '"heartCount":0,"videoCount":0,'
+                     '"collectCount":0}}'),
+            fb_metrics={"follower_count": "1.2K",
+                        "views": "5000"})
+        board = self._board_primary_down(report)
+        text = mb.format_board(board)
+        # المختصر «غير متاح» في مكانه لا 1.2 ولا صفر.
+        self.assertIn("- عدد المتابعين: غير متاح:", text)
+        self.assertIn("- المشاهدات: 5000", text)
+        # الصفر المقاس فعلًا يظهر صفرًا.
+        self.assertIn("0 متابع، 0 إعجاب", text)
+        self.assertIn("- الحفظ: 0", text)
+        views = mb.extract_views(board)
+        self.assertIsNone(views["facebook_followers"])
+        self.assertEqual(views["facebook_views_7d"], 5000.0)
+        self.assertEqual(views["tiktok_followers"], 0)
+        self.assertEqual(views["tiktok_saves"], 0)
+
+    def test_fetch_mode_only_tiktok_no_duplicate_calls(self):
+        calls = {"fb": 0, "tt": 0}
+
+        def runner(argv):
+            calls["fb"] += 1
+            return 0, json.dumps({"results": [{"metrics": [
+                {"field": "views", "rendered_text": "5000"},
+                {"field": "follower_count",
+                 "rendered_text": "262"}]}]}), ""
+
+        def fetcher(url):
+            calls["tt"] += 1
+            return 200, ('{"stats":{"followerCount":24,'
+                         '"heartCount":116,"collectCount":1}}')
+        yt_client = _Client(_channel())
+        board = mb.build_board(
+            channel="@test", fb_page_id="123",
+            yt_client=yt_client, fb_runner=runner,
+            tiktok_dir=self.missing_tt,
+            ledger_path=self.ledger, now=NOW,
+            fallback_ports={"tiktok_fetcher": fetcher},
+            tiktok_username="qisaswaebareg")
+        self.assertEqual(board["tiktok"]["followers"], 24)
+        self.assertTrue(board["tiktok"]["fallback"])
+        # لا إعادة نداء يوتيوب/فيسبوك: بديلاهما مصدر الأساسي.
+        self.assertEqual(yt_client.calls, 1)
+        self.assertEqual(calls, {"fb": 1, "tt": 1})
+        text = mb.format_board(board)
+        self.assertIn("بديل قياس", text)
+        self.assertIn("- الاحتفاظ: غير متاح:", text)
+
+    def test_fetch_mode_captcha_is_unavailable_not_zero(self):
+        board = mb.build_board(
+            channel="@test", fb_page_id="123",
+            yt_client=_Client(_channel()),
+            fb_runner=lambda argv: (1, "", "login required"),
+            tiktok_dir=self.missing_tt,
+            ledger_path=self.ledger, now=NOW,
+            fallback_ports={"tiktok_fetcher":
+                            lambda url: (403, "captcha")},
+            tiktok_username="qisaswaebareg")
+        self.assertFalse(board["tiktok"]["available"])
+        text = mb.format_board(board)
+        self.assertIn("كابتشا", text)
+        self.assertNotIn("0 متابع", text)
+        self.assertIsNone(
+            mb.extract_views(board)["tiktok_followers"])
+
+    def test_primary_incomplete_filled_complete_not_glued(self):
+        tiktok = os.path.join(self.tmp, "tiktok-daily")
+        os.makedirs(tiktok)
+        with open(os.path.join(tiktok, "2026-12-26.md"),
+                  "w", encoding="utf-8") as fh:
+            fh.write("- المتابعون: 24\n")
+        board = mb.build_board(
+            channel="@test", fb_page_id="123",
+            yt_client=_Client(_channel()),
+            fb_runner=lambda argv: (1, "", "login required"),
+            tiktok_dir=tiktok, ledger_path=self.ledger, now=NOW,
+            fallback={"tiktok": self._report()["tiktok"]})
+        # الإعجاب والحفظ الناقصان في السجل من البديل.
+        self.assertEqual(board["tiktok"]["likes"], 116)
+        self.assertEqual(board["tiktok"]["saves"], 1)
+        self.assertIn("- الحفظ: 1", mb.format_board(board))
+        # أساسي مكتمل متابعين/إعجابًا لكن بلا حفظ (السجل
+        # لا يحمله) + بديل غائب: سبب غياب الحفظ يظهر صراحة
+        # ولا يُخفى، وأرقام الأساسي تبقى كما هي.
+        with open(os.path.join(tiktok, "2026-12-26.md"),
+                  "w", encoding="utf-8") as fh:
+            fh.write("- المتابعون: 24؛ تسجيلات الإعجاب: 116\n")
+        board2 = mb.build_board(
+            channel="@test", fb_page_id="123",
+            yt_client=_Client(_channel()),
+            fb_runner=lambda argv: (1, "", "login required"),
+            tiktok_dir=tiktok, ledger_path=self.ledger, now=NOW,
+            fallback={"tiktok": {
+                "available": False, "source": "tiktok",
+                "reason": "غير متاح: كابتشا"}})
+        self.assertEqual(board2["tiktok"]["followers"], 24)
+        self.assertIsNone(board2["tiktok"].get("saves"))
+        self.assertIn("كابتشا",
+                      board2["tiktok"]["fallback_reason"])
+
+    def test_fetch_mode_fills_saves_when_daily_complete(self):
+        # سجل يومي مكتمل متابعين/إعجابًا بلا حفظ: fallback
+        # يجلب الحفظ من مصدره الوحيد فلا يبقى غير مقاس.
+        tiktok = os.path.join(self.tmp, "tiktok-daily")
+        os.makedirs(tiktok)
+        with open(os.path.join(tiktok, "2026-12-26.md"),
+                  "w", encoding="utf-8") as fh:
+            fh.write("- المتابعون: 24؛ تسجيلات الإعجاب: 116\n")
+        calls = []
+
+        def fetcher(url):
+            calls.append(url)
+            return 200, ('{"stats":{"followerCount":24,'
+                         '"heartCount":116,"collectCount":5}}')
+
+        board = mb.build_board(
+            channel="@test", fb_page_id="123",
+            yt_client=_Client(_channel()),
+            fb_runner=lambda argv: (1, "", "login required"),
+            tiktok_dir=tiktok, ledger_path=self.ledger,
+            now=NOW, fallback=True,
+            fallback_ports={"tiktok_fetcher": fetcher},
+            tiktok_username="qisaswaebareg")
+        self.assertEqual(board["tiktok"]["saves"], 5)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("- الحفظ: 5", mb.format_board(board))
+
+    def test_consumers_enable_fallback_true(self):
+        # المستهلكان الإنتاجيان: weekly_report وstudio.py
+        # metrics-board show يمران fallback=True فعليًا.
+        board = {"generated_at": NOW.isoformat(),
+                 "youtube": {}, "facebook": {}, "tiktok": {}}
+        with mock.patch.object(
+                weekly_report.metrics_board, "build_board",
+                return_value=board) as weekly_build:
+            weekly_report.build_weekly_report(
+                records=[], backup_dir="/nonexistent", now=NOW)
+        self.assertIs(weekly_build.call_args.kwargs["fallback"],
+                      True)
+        args = types.SimpleNamespace(
+            action="show", channel=None, fb_page=None,
+            tiktok_dir=None, ledger=None, cap=1000,
+            history=None, threshold=None)
+        out = types.SimpleNamespace(json_mode=True,
+                                    result=lambda doc: None)
+        with mock.patch.object(
+                mb, "build_board", return_value=board) as build, \
+                mock.patch.object(
+                    mb, "format_board", return_value="لوحة"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = studio.cmd_metrics_board(args, out)
+        self.assertEqual(rc, 0)
+        self.assertIs(build.call_args.kwargs["fallback"], True)
+
+    def test_missing_views_never_zero_in_summary(self):
+        channel = {"title": "قناة", "handle": "@x",
+                   "subscribers": None, "video_count": None,
+                   "total_views": None, "quota_units": 3,
+                   "latest_videos": [
+                       {"title": "أ", "views": None,
+                        "published_at": "2026-12-10T00:00:00Z",
+                        "url": "u"}]}
+        summary = mb.summarize_channel(channel, now=NOW)
+        self.assertIsNone(summary["median_views_latest"])
+        self.assertIsNone(summary["latest_video"]["views"])
+        text = mb.format_pre_upload(
+            dict(summary, available=True, quota={}))
+        self.assertIn("غير متاح مشترك", text)
+        self.assertIn("غير متاح مشاهدة", text)
+        self.assertIn("- وسيط مشاهدات الأحدث: غير متاح", text)
+        self.assertNotIn("0 مشاهدة", text)
 
 
 if __name__ == "__main__":
