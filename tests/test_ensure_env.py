@@ -180,6 +180,9 @@ class TestGuardFixesPresent(unittest.TestCase):
         self.assertIn("apt_lock_held", src)
         self.assertNotIn('BG_LOG="/tmp/ensure-env-bg.log"', src)
         self.assertIn('BG_LOG="$WORKSPACE/ensure-env-bg.log"', src)
+        # الإصلاح الخلفي لا يرث أنابيب المستدعي (2026-12-26):
+        # output_drain_timeout في تشغيلات الكرون رغم EXIT=0.
+        self.assertIn(') >>"$BG_LOG" 2>&1 </dev/null &', src)
 
     @unittest.skipUnless(
         os.path.isfile(RESTORE),

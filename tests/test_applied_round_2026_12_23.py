@@ -15,12 +15,12 @@ from lib import relay_kit, script_check, sfx_kit
 from lib import transcript_edit
 
 GOOD = {
-    "title": "القاضي رفض الهدية قدام الناس",
-    "hook": "القاضي رفض الهدية قدام الناس",
+    "title": "القاضي رفض هدية تفضح شرف ابنه",
+    "hook": "القاضي رفض هدية تفضح شرف ابنه",
     "opponent": "التاجر الغني",
     "opponent_threat": "هدد القاضي بفضح سر ابنه",
-    "price": "شرف القاضي",
-    "phrases": ["القاضي رفض الهدية قدام الناس",
+    "price": "شرف ابنه",
+    "phrases": ["القاضي رفض هدية تفضح شرف ابنه",
                 "التاجر الغني هدده بفضح سر ابنه الليلة",
                 "شرف القاضي هيضيع لو سكت عن الحق"],
     "save_reason": "تتعرض عليك أمانة",
@@ -42,6 +42,51 @@ class FierceCriticTest(unittest.TestCase):
         self.assertFalse(script_check.taste_review(generic)["ok"])
         self.assertFalse(
             script_check.fierce_critic_gate(generic)["ok"])
+
+    def test_price_in_third_phrase_rejected_item38(self):
+        # حالة «التاجر» مساء 26 ديسمبر 2026: ثمنه في العبارة
+        # الثالثة لا داخل الهوك — بند 38 المحدّث يرفض تكراره
+        # في أي تجميد جديد (النص المجمّد بتسجيل عمر لا يُمسّ).
+        trader = dict(
+            GOOD,
+            title="تاجر اختبر تلات ولاد بألغاز مستحيلة؟",
+            hook="تاجر اختبر تلات ولاد بألغاز مستحيلة؟",
+            price="فرصة عمره في الشغل",
+            phrases=[
+                "تاجر اختبر تلات ولاد بألغاز مستحيلة؟",
+                "وكريم وسامي جاوبوا بثقة والتاجر هز راسه!",
+                "لو الولد الصغير غروره غلبه، "
+                "فرصة عمره في الشغل تضيع."])
+        gate = script_check.fierce_critic_gate(trader)
+        self.assertFalse(gate["ok"])
+        item = [i for i in gate["items"]
+                if i["name"].startswith("هوك بند 38")][0]
+        self.assertFalse(item["ok"])
+        self.assertIn("عبارة 3", item["detail"])
+        # الحالة السليمة: الثمن داخل عبارة الهوك نفسها.
+        good = dict(
+            trader, title="تاجر هيضيّع فرصة شغل الصغير؟",
+            hook="تاجر هيضيّع فرصة شغل الصغير؟",
+            price="فرصة شغل الصغير",
+            phrases=["تاجر هيضيّع فرصة شغل الصغير؟",
+                     "وكريم وسامي جاوبوا بثقة والتاجر هز راسه!",
+                     "الصغير سكت وقال: أنا مش عارف أجاوب."])
+        gate = script_check.fierce_critic_gate(good)
+        item = [i for i in gate["items"]
+                if i["name"].startswith("هوك بند 38")][0]
+        self.assertTrue(item["ok"], item["detail"])
+
+    def test_abstract_hook_actor_rejected_item38(self):
+        # «كلمة حق وقفت قدام جنود الحاكم؟» 5.43% في 25 ديسمبر.
+        bad = dict(
+            GOOD, title="كلمة حق وقفت قدام جنود الحاكم؟",
+            hook="كلمة حق وقفت قدام جنود الحاكم؟",
+            price="جنود الحاكم",
+            phrases=["كلمة حق وقفت قدام جنود الحاكم؟",
+                     "الشيخ قال كلمة واحدة قدام الجنود!",
+                     "عيال القرية ممكن تموت من الجوع."])
+        gate = script_check.fierce_critic_gate(bad)
+        self.assertFalse(gate["ok"])
 
     def test_title_leaking_ending_fails(self):
         bad = dict(GOOD, title="قالت له أنا أختك فأعطاها إبلًا وغنمًا")

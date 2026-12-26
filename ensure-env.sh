@@ -775,7 +775,10 @@ if [ "$FAST" -eq 0 ] && [ "$TEMP_HOME" -eq 0 ] && { [ "${#NEED[@]}" -gt 0 ] || [
             _tmp="$(mktemp "$(dirname "$BG_LOG")/.$(basename "$BG_LOG").XXXXXX")" \
                 && tail -n 500 "$BG_LOG" > "$_tmp" && mv "$_tmp" "$BG_LOG"
         fi
-    ) &
+    # تحويل stdio الخلفية عن أنابيب المستدعي (2026-12-26): بلا هذا
+    # يرث الإصلاح الخلفي stdout/stderr فيعلّق تفريغ مخرجات exec
+    # (output_drain_timeout في 10 تشغيلات كرون اليوم رغم EXIT=0).
+    ) >>"$BG_LOG" 2>&1 </dev/null &
     disown 2>/dev/null || true
 fi
 

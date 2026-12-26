@@ -1430,6 +1430,15 @@ _PERSONAL_MARKERS = ("لو كنت", "لو اتعرضت", "لو حصل", "تعم�
                      "هتعمل", "مكانك", "في حياتك", "حصلك")
 
 
+# فاعل مجرّد في صدر الهوك (بند 38، 26 ديسمبر 2026): قيمة
+# مجردة تفعل بدل شخص/شيء مسمّى — قائمة معلنة محافظة،
+# الصدر فقط، فلا تُرفض قيمة ترد لاحقًا في العبارة.
+_ABSTRACT_HOOK_ACTORS = (
+    "كلمة حق", "الحكمة", "حكمة", "الحق", "العدل", "الظلم",
+    "الصدق", "الأمانة", "الوفاء", "الخير", "الشر", "الغرور",
+    "الكذب", "الرحمة", "الصبر", "الكرم", "البخل")
+
+
 _GENERIC_TASTE = ("قصة مؤثرة", "حكاية وعبرة", "قصة جميلة",
                   "عبرة عظيمة", "شاهد للنهاية", "لن تصدق")
 
@@ -1486,12 +1495,28 @@ def fierce_critic_gate(script):
     _item("الخصم", bool(opp and threat) if declared else None,
           "المعارض: %s / تهديده: %s" % (opp or "—", threat or "—"))
     price = _clean(script.get("price"))
+    # بند 38 المحدّث (26 ديسمبر 2026): الثمن داخل عبارة الهوك
+    # نفسها لا بحلول العبارة الثالثة — خروج المشاهد بمتوسط
+    # ~3 ثوانٍ (25 ديسمبر: 8.02%) يعني ثمن العبارة الثالثة لا
+    # يُسمع أصلًا («كلمة حق» 5.43%، وهوك «التاجر» مساء
+    # 26 ديسمبر ثمنه عبارة 3 فلا يتكرر في تجميد جديد).
+    # والفاعل المجرّد في صدر الهوك مرفوض بقائمة معلنة محافظة.
     price_phrase = next((i + 1 for i, ph in enumerate(phrases[:3])
                          if price and price in ph), None)
-    _item("الثمن بحلول العبارة الثالثة",
-          bool(price and (price_phrase or not phrases))
+    hook_phrase = phrases[0] if phrases else hook
+    price_in_hook = bool(price and (price in hook_phrase
+                                    or price in hook))
+    abstract_actor = next(
+        (a for a in _ABSTRACT_HOOK_ACTORS
+         if hook_phrase.startswith(a)), None)
+    _item("هوك بند 38: ثمن داخل العبارة وفاعل ملموس",
+          bool(price_in_hook and not abstract_actor)
           if declared else None,
-          "الثمن: %s (عبارة %s)" % (price or "—", price_phrase or "—"))
+          "الثمن: %s (عبارة %s، داخل الهوك: %s)%s"
+          % (price or "—", price_phrase or "—",
+             "نعم" if price_in_hook else "لا",
+             "؛ فاعل مجرّد: %s" % abstract_actor
+             if abstract_actor else ""))
     head = title[:40]
     leaked = [v for v in _ENDING_VERBS if v in head]
     _item("العنوان يخفي النهاية", not leaked if title else None,

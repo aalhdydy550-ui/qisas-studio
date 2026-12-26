@@ -94,6 +94,14 @@ class TestGate(unittest.TestCase):
         self.assertEqual(
             a.pre_publish_gate(ev)["verdict_ar"], "موقوف")
 
+    def test_script_hook_label_matches_item38(self):
+        # بند 38 المحدّث: الثمن داخل عبارة الهوك نفسها، لا
+        # «أول 10 ثوانٍ» التي تسمح بتأخيره للعبارة الثالثة.
+        label = dict((k, n) for k, n, _ in a.GATE_CHECKS)[
+            "script_hook"]
+        self.assertIn("ثمن داخل عبارة الهوك", label)
+        self.assertNotIn("أول 10", label)
+
     def test_plan_shape(self):
         p = a.plan_auto_select()
         self.assertFalse(p["paid"])
