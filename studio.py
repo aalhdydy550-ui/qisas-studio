@@ -11895,7 +11895,10 @@ def cmd_metrics_board(args, out):
             ledger_path=ledger, cap=args.cap,
             history_path=(expand(args.history)
                           if args.history else None),
-            record_history=True, decline_threshold=args.threshold)
+            record_history=True, decline_threshold=args.threshold,
+            # بديل تيك توك العام عند نقص السجل/الحفظ
+            # (مصدر الحفظ الوحيد)؛ ناقصه «غير متاح» لا صفر.
+            fallback=True)
     finally:
         _bar.done()
     if args.action == "alert":
