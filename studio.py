@@ -5804,26 +5804,44 @@ def cmd_long_video(cfg, args, lang="ar"):
         for w in motion_log["warnings"]:
             print("تحذير حركة: %s" % w)
         log["motion"] = motion_log
-        # 2) سرد المقدمة والخاتمة (Piper مقسّم افتراضيًا؛ أو gTTS)
+        # 2) سرد المقدمة والخاتمة (Piper مقسّم افتراضيًا؛ أو gTTS).
+        # عمر الأصلي (2026-12-26): التسجيل المجمّد واحد كامل
+        # (الهوك+الجسم+العبرة)، فمقدمة/خاتمة افتراضيتان من نص
+        # بلا تسجيل منفصل كانتا تُفشلان التشغيل بعد نجاح الفصل
+        # (جريج 25 ديسمبر). بلا --intro/--outro صريحين (أو
+        # intro/outro في ملف الفصول) تُتخطيان؛ والصريح يُركَّب
+        # كما هو فينجح فقط إن طابق تسجيلًا أصليًا حرفيًا.
         narr_dir = os.path.join(run_dir, "narration")
         os.makedirs(narr_dir, exist_ok=True)
-        intro_info = long_narration.synthesize_long(
-            intro_text, os.path.join(narr_dir, "intro.wav"),
-            atempo=args.atempo, voice=voice, lang=lang,
-            model=model_path)
-        outro_info = long_narration.synthesize_long(
-            outro_text, os.path.join(narr_dir, "outro.wav"),
-            atempo=args.atempo, voice=voice, lang=lang,
-            model=model_path)
+        _explicit_intro = bool(args.intro or spec.get("intro"))
+        _explicit_outro = bool(args.outro or spec.get("outro"))
+        intro_part = None
+        outro_part = None
+        if voice != "omar" or _explicit_intro:
+            intro_info = long_narration.synthesize_long(
+                intro_text, os.path.join(narr_dir, "intro.wav"),
+                atempo=args.atempo, voice=voice, lang=lang,
+                model=model_path)
+            intro_part = {"text": intro_text,
+                          "narration": intro_info["output"],
+                          "duration": intro_info["duration"]}
+        if voice != "omar" or _explicit_outro:
+            outro_info = long_narration.synthesize_long(
+                outro_text, os.path.join(narr_dir, "outro.wav"),
+                atempo=args.atempo, voice=voice, lang=lang,
+                model=model_path)
+            outro_part = {"text": outro_text,
+                          "narration": outro_info["output"],
+                          "duration": outro_info["duration"]}
+        if intro_part is None or outro_part is None:
+            log["intro_outro"] = "skipped-omar-single-recording"
+            print("مقدمة/خاتمة بلا سرد منفصل: تسجيل عمر الأصلي "
+                  "الواحد الكامل هو الفيديو كله")
         # 3) بناء مشروع headless وريندره أفقيًا
         project, meta = long_video.build_project({
             "title": title, "hook": hook,
-            "intro": {"text": intro_text,
-                      "narration": intro_info["output"],
-                      "duration": intro_info["duration"]},
-            "outro": {"text": outro_text,
-                      "narration": outro_info["output"],
-                      "duration": outro_info["duration"]},
+            "intro": intro_part,
+            "outro": outro_part,
             "chapters": chapters, "music": music,
             "motion": motion,
             "width": 1280, "height": 720,
