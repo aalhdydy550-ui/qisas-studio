@@ -24,8 +24,15 @@
    عند ``caption_check.check_caption``.
 4. جلسة نشر متاحة: مجسّ محقون ``session_probe(platform)``
    يرجع True/قاموسًا فيه ok، أو الافتراضي حسب المنصة
-   (فيسبوك: ``facebook_token_preflight`` قراءة فقط؛
-   تيك توك/إنستغرام: حداثة التوكن؛ يوتيوب: مجسّ
+   ومسار النشر الفعلي ``publish_route`` (فيسبوك:
+   ``facebook_token_preflight`` قراءة فقط؛ تيك توك
+   افتراضيًا مسار ``browser`` — الرفع الفعلي من متصفح
+   صاحب الحساب بحزمة جاهزة، فلا توكن Content Posting
+   API مطلوب ولا يحجب غيابُه الجاهزية: الفحص استشاري
+   يسمّي أن جلسة المتصفح تُثبت لحظة الرفع لا هنا،
+   و``ready`` تعني اكتمال ما قبل الرفع لا إثبات جلسة؛
+   مسار ``api`` الصريح وحده يجعل حداثة توكن
+   تيك توك/إنستغرام حاجبًا؛ يوتيوب: مجسّ
    ``lib.youtube_session_probe.as_session_probe`` بمصدر
    حقن اختياري ``youtube_session_source`` — انظر
    ``_youtube_session_probe`` لما فُحص ولماذا لا مصدر
@@ -79,10 +86,12 @@ class PublishReadinessError(Exception):
     """خطأ فحص جاهزية (رسالته عربية)."""
 
 
-def _check(name, ok, detail_ar, reason_code=None):
+def _check(name, ok, detail_ar, reason_code=None,
+           advisory=False):
     return {"name": name, "ok": bool(ok),
             "detail_ar": detail_ar,
-            "reason_code": reason_code if not ok else None}
+            "reason_code": reason_code if not ok else None,
+            "advisory": bool(advisory)}
 
 
 def _minutes_of_day(value):
@@ -274,6 +283,41 @@ def _check_session(spec, session_probe,
             "publish_session", False,
             "لا منصة مسماة — جلسة النشر غير مثبتة",
             "platform_missing")
+    route = str(spec.get("publish_route") or "").strip().lower()
+    if not route:
+        # المسار الفعلي اليوم: تيك توك يُرفع من متصفح
+        # صاحب الحساب بحزمة جاهزة (لا توكن API أصلًا)،
+        # وباقي المنصات على مسارها الافتراضي القائم.
+        route = "browser" if platform == "tiktok" else "api"
+    if route not in ("browser", "api"):
+        return _check(
+            "publish_session", False,
+            "مسار نشر غير معروف %r — الجلسة غير مثبتة "
+            "(المسموح browser/api)" % route,
+            "publish_route_unknown")
+    if (session_probe is None and route == "browser"
+            and platform in ("tiktok", "instagram")):
+        # معنى الفحص الجديد (26 ديسمبر 2026): الجاهزية
+        # تقيس ما يلزم فعلًا قبل الرفع — تسجيل وحزمة
+        # وكابشن — ولا تحجب بتوكن API غير مطلوب لمسار
+        # المتصفح. جلسة المتصفح لا تُدّعى هنا؛ تُثبت
+        # لحظة الرفع في جلسة صاحب الحساب، وغيابها عندها
+        # تعثر نشر يُسجَّل بسببه الحقيقي لا «توكن غائب».
+        note = ""
+        try:
+            fresh = social_publish_lib.check_token_freshness(
+                platform)
+            note = " (%s — غير مطلوب لهذا المسار)" \
+                % fresh.get("message")
+        except Exception:
+            note = ""
+        return _check(
+            "publish_session", True,
+            "مسار متصفح %s: لا توكن API مطلوب ولا يحجب "
+            "غيابُه؛ جلسة المتصفح تُثبت لحظة الرفع لا هنا، "
+            "و«جاهز» تعني اكتمال ما قبل الرفع%s"
+            % (platform, note),
+            advisory=True)
     if session_probe is not None:
         probe = session_probe
     elif platform == "youtube":
@@ -321,7 +365,10 @@ def check_readiness(spec, now=None,
 
     spec: {slot, planned "HH:MM", platform, script_text أو
     recording_path, required_files (+pack_dir اختياري),
-    caption أو captions {منصة: نص}}. now قابل للحقن
+    caption أو captions {منصة: نص}, publish_route
+    اختياري browser/api (تيك توك browser افتراضيًا فلا
+    توكن API يحجب، وapi الصريح يجعل التوكن حاجبًا)}.
+    now قابل للحقن
     (بتوقيت القاهرة افتراضيًا). omar_fn/session_probe
     منفذا حقن للاختبارات والمجسّات الخاصة؛
     youtube_session_source مصدر دليل يوتيوب اختياري

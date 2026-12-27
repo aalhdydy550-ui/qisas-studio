@@ -259,5 +259,69 @@ class TestReadinessFailures(unittest.TestCase):
                 self.assertEqual(len(fh.readlines()), 1)
 
 
+class TestTiktokRouteTokenBlocker(unittest.TestCase):
+    """حاجب توكن تيك توك (26 ديسمبر 2026): الرفع الفعلي
+    من متصفح صاحب الحساب، فغياب توكن API لا يحجب."""
+
+    def _no_token(self, platform):
+        return {"platform": platform, "saved": None,
+                "age_days": None, "max_days": 1,
+                "stale": None,
+                "message": "لا يوجد ملف توكن لـ تيك توك"}
+
+    def test_tiktok_browser_default_no_token_not_blocked(self):
+        with tempfile.TemporaryDirectory() as root:
+            orig = readiness.social_publish_lib \
+                .check_token_freshness
+            readiness.social_publish_lib \
+                .check_token_freshness = self._no_token
+            try:
+                result = readiness.check_readiness(
+                    _spec(root, platform="tiktok"), now=NOW,
+                    omar_fn=_ok_omar)
+            finally:
+                readiness.social_publish_lib \
+                    .check_token_freshness = orig
+            self.assertTrue(result["ready"],
+                            result["detail_ar"])
+            session = [c for c in result["checks"]
+                       if c["name"] == "publish_session"][0]
+            self.assertTrue(session["advisory"])
+            self.assertIn("لا توكن API مطلوب",
+                          session["detail_ar"])
+            self.assertIn("تُثبت لحظة الرفع",
+                          session["detail_ar"])
+
+    def test_tiktok_api_route_token_still_blocks(self):
+        with tempfile.TemporaryDirectory() as root:
+            orig = readiness.social_publish_lib \
+                .check_token_freshness
+            readiness.social_publish_lib \
+                .check_token_freshness = self._no_token
+            try:
+                result = readiness.check_readiness(
+                    _spec(root, platform="tiktok",
+                          publish_route="api"),
+                    now=NOW, omar_fn=_ok_omar)
+            finally:
+                readiness.social_publish_lib \
+                    .check_token_freshness = orig
+            self.assertFalse(result["ready"])
+            self.assertIn(
+                "session_unavailable",
+                [c["reason_code"] for c in result["blockers"]])
+
+    def test_unknown_route_fail_closed(self):
+        with tempfile.TemporaryDirectory() as root:
+            result = readiness.check_readiness(
+                _spec(root, platform="tiktok",
+                      publish_route="carrier-pigeon"),
+                now=NOW, omar_fn=_ok_omar)
+            self.assertFalse(result["ready"])
+            self.assertIn(
+                "publish_route_unknown",
+                [c["reason_code"] for c in result["blockers"]])
+
+
 if __name__ == "__main__":
     unittest.main()

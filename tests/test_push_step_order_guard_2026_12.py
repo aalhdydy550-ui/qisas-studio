@@ -10,18 +10,15 @@ ci.yml الجديد وtest_ci_skips المتوقع نصه انفصلا على خ
 واحد في الخطة = تحذير لا رفض. يُختبر على شجرة اصطناعية وعلى
 حالة ci.yml/test_ci_skips الحقيقية في الشجرة.
 """
-import importlib.util
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_SPEC = importlib.util.spec_from_file_location(
-    "push_step_order_guard",
-    os.path.join(ROOT, "scripts", "push_step_order_guard.py"))
-guard = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(guard)
+sys.path.insert(0, ROOT)
+from lib import push_batch_guard as guard  # noqa: E402
 
 CI = ".github/workflows/ci.yml"
 TEST = "tests/test_ci_skips.py"

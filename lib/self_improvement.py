@@ -309,28 +309,71 @@ def publish_lateness(slots=None,
     للسبب مكان في الصف فمرّ الفوات بلا سبب مسجل بنيويًا:
     «reason» اختياري يُحفظ منظفًا، وكل متأخر/فائت/مجهول
     بلا سبب يُعدّ في reason_missing لا يمر صامتًا.
+    26 ديسمبر 2026 سجّلت الجاهزية 7 صفوف not_ready قبل
+    مواعيدها (actual=None) ونُشرت المواعيد المسائية،
+    فحسبها القياس 9 فائتة من 11 لمواعيد 4: صفوف الموعد
+    الواحد تُدمج (الاسم بلا أوقات مضمّنة ومخطط متقارب
+    <=15 دقيقة، والفعلي يغلب None)، وفحص ما قبل الموعد
+    وحده بلا فعلي ولا صف فوات صريح = unresolved غير
+    مقاس لا فائت مخترع.
     """
     threshold = _integer(threshold_minutes, "threshold", 0)
     if threshold is None:
         threshold = LATE_THRESHOLD_MINUTES
-    rows = []
-    counts = {"on_time": 0, "late": 0, "missed": 0,
-              "unknown": 0}
+    groups = []
     for raw in list(slots or []):
         item = raw if isinstance(raw, dict) else {}
+        key = re.sub(r"\d{1,2}:\d{2}", "",
+                     _clean_text(item.get("slot"), 60))
+        key = " ".join(key.split()).lower()
+        planned = _minutes_of_day(item.get("planned"))
+        placed = None
+        for group in groups:
+            if group["key"] != key or not key:
+                continue
+            if planned is None or group["planned"] is None \
+                    or abs(planned - group["planned"]) <= 15:
+                placed = group
+                break
+        if placed is None:
+            placed = {"key": key, "planned": planned,
+                      "items": []}
+            groups.append(placed)
+        placed["items"].append(item)
+    rows = []
+    counts = {"on_time": 0, "late": 0, "missed": 0,
+              "unknown": 0, "unresolved": 0}
+    for group in groups:
+        items = group["items"]
+        actual_item = next(
+            (i for i in items if i.get("actual") is not None),
+            None)
+        item = actual_item or items[-1]
         planned = _minutes_of_day(item.get("planned"))
         actual_raw = item.get("actual")
         actual = _minutes_of_day(actual_raw)
+        pre_slot_only = actual_item is None and all(
+            i.get("status") in ("not_ready", "late_check")
+            and (_integer(i.get("minutes_until"),
+                          "minutes_until") or 0) > 0
+            for i in items)
         if planned is None or (
                 actual_raw is not None and actual is None):
             status, delay = "unknown", None
         elif actual is None:
-            status, delay = "missed", None
+            status = "unresolved" if pre_slot_only else "missed"
+            delay = None
         else:
             delay = actual - planned
             status = "late" if delay > threshold else "on_time"
         counts[status] += 1
         reason = _clean_text(item.get("reason"), 120) or None
+        if reason is None and status != "on_time":
+            for other in reversed(items):
+                reason = _clean_text(
+                    other.get("reason"), 120) or None
+                if reason:
+                    break
         rows.append({
             "slot": _clean_text(item.get("slot"), 60),
             "planned": _clean_text(item.get("planned"), 10),

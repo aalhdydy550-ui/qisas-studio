@@ -180,6 +180,29 @@ class TestSelfImprovement(unittest.TestCase):
         self.assertEqual(
             result["slots"][2]["reason"], "render slow")
         self.assertEqual(result["reason_missing"], 1)
+        # حاجز دائم: جاهزية 26 ديسمبر سجّلت not_ready قبل
+        # المواعيد ثم نُشرت، فلا تُحسب فائتة ولا مكررة.
+        merged = si.publish_lateness([
+            {"slot": "fb 20:30 story", "planned": "20:30",
+             "actual": None, "status": "not_ready",
+             "minutes_until": 44, "reason": "pack missing"},
+            {"slot": "fb 20:30 story", "planned": "20:30",
+             "actual": "21:16", "reason": "published late"},
+            {"slot": "yt 21:00 story", "planned": "21:00",
+             "actual": None, "status": "not_ready",
+             "minutes_until": 74, "reason": "session"},
+            {"slot": "yt 21:01 story", "planned": "21:01",
+             "actual": "21:06"},
+            {"slot": "tt 22:30 long", "planned": "22:30",
+             "actual": None, "status": "not_ready",
+             "minutes_until": 43, "reason": "uncovered"},
+        ])
+        self.assertEqual(
+            [row["status"] for row in merged["slots"]],
+            ["late", "on_time", "unresolved"])
+        self.assertEqual(merged["measured"], 2)
+        self.assertEqual(merged["counts"]["missed"], 0)
+        self.assertEqual(merged["on_time_rate"], 0.5)
 
     def test_secret_shaped_title_is_redacted(self):
         item = si.evaluate_candidate(candidate(

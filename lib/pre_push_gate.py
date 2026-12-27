@@ -141,6 +141,9 @@ ALWAYS_TESTS = (
     # توصيل بلا وحدته أسقط CI #541، وترتيب بطاقتين كسر
     # حالة وسيطة — فحصه في كل دفعة مهما كانت الملفات.
     "tests.test_push_batch_guard_2026_12",
+    # حارس ترتيب خطوات الدفع (2026-12-26 مساءً): اختبار توقع
+    # انفصل عن ملفه بخطوة فبقي CI #545 أحمر — فحصه كل دفعة.
+    "tests.test_push_step_order_guard_2026_12",
 )
 
 # وسوم تصنيف لكل وحدة دائمة (2026-12-23، نمط garak):
@@ -175,6 +178,9 @@ MODULE_TAGS = {
     "tests.test_push_batch_guard_2026_12":
         {"risk": "push-batch",
          "checklist": "اكتمال الدفعة وترتيب بطاقاتها (CI #541)"},
+    "tests.test_push_step_order_guard_2026_12":
+        {"risk": "push-step-order",
+         "checklist": "اختبار التوقع وملفه خطوة واحدة (CI #545)"},
 }
 
 _DEFAULT_TAG = {"risk": "affected",
@@ -834,6 +840,13 @@ def check_batch_completeness(root, changed_files,
         card_plan = _push_batch_guard.check_card_plan(
             root, cards, remote_files)
         problems.extend(card_plan["problems"])
+        # اختبار توقع وملفه في الخطوة نفسها (درس CI #545):
+        # خطوات الخطة هي البطاقات بترتيبها، وخطوة ويب إن
+        # وُجدت تدخل في موضعها من cards نفسها.
+        step_order = _push_batch_guard.check_step_order(
+            root, cards)
+        problems.extend(step_order["problems"])
+        card_plan["step_order"] = step_order
     return {"ok": not problems, "problems": problems,
             "wired": wired, "card_plan": card_plan}
 
