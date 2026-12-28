@@ -2299,6 +2299,21 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     print("   %s"
           % result["steps"]["agent_skills_wave_patterns"]
           ["detail_ar"])
+    # أنماط منصة فيديو باللهجة (27 ديسمبر 2026، بند 98):
+    # موصولة بلا أمر جديد، وفشلها لا يعطّل النشر.
+    try:
+        from lib import dialect_video_platform_patterns as _dialect
+        result["steps"]["dialect_video_platform_patterns"] = (
+            _dialect.plan_dialect_video_platform_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["dialect_video_platform_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "dialect_video_platform_patterns_error",
+            "detail_ar": "تعذّرت خطة منصة فيديو باللهجة (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["dialect_video_platform_patterns"]
+          ["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد
     # الحقيقي ويقيّم فشلًا مغلقًا — فشله لا يعطّل النشر.

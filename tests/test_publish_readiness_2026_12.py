@@ -26,8 +26,9 @@ from lib import publish_readiness as readiness
 from lib import self_improvement
 
 CAIRO = ZoneInfo("Africa/Cairo")
-# قبل موعد 15:00 بـ60 دقيقة — داخل الهامش المطلوب.
-NOW = datetime(2026, 12, 26, 14, 0, tzinfo=CAIRO)
+# قبل موعد 15:00 بـ135 دقيقة — فوق هامش بطاقة الموافقة
+# الآمن (120) الذي فرضه تأخر 27 ديسمبر 2026.
+NOW = datetime(2026, 12, 26, 12, 45, tzinfo=CAIRO)
 CLEAN_CAPTION = "رجل باع بيته عشان ينقذ أخوه. تفتكر عمل الصح؟"
 
 
@@ -65,7 +66,7 @@ class TestReadinessSuccess(unittest.TestCase):
                 session_probe=_ok_session)
             self.assertTrue(result["ready"])
             self.assertEqual(result["status"], "ready")
-            self.assertEqual(result["minutes_until"], 60)
+            self.assertEqual(result["minutes_until"], 135)
             self.assertIsNone(result["lateness_record"])
             self.assertTrue(all(
                 c["ok"] for c in result["checks"]))
@@ -321,6 +322,64 @@ class TestTiktokRouteTokenBlocker(unittest.TestCase):
             self.assertIn(
                 "publish_route_unknown",
                 [c["reason_code"] for c in result["blockers"]])
+
+
+class TestApprovalCardLead(unittest.TestCase):
+    """درس 27 ديسمبر 2026: فيسبوك 09:00 نُشر 10:52؛
+    الرندر 5 دقائق وبطاقتا الموافقة 107 دقائق (مهلة
+    منتهية ثم انتظار موافقة). الجاهزية بلا منشور مجدول
+    داخل هامش البطاقة الآمن ليست جاهزية."""
+
+    def test_facebook_inside_card_lead_blocks(self):
+        with tempfile.TemporaryDirectory() as root:
+            result = readiness.check_readiness(
+                _spec(root),
+                now=datetime(2026, 12, 27, 8, 15, tzinfo=CAIRO),
+                omar_fn=_ok_omar, session_probe=_ok_session)
+            # موعد _spec ‏15:00 فالهامش هنا 405 — لا حاجز؛
+            # الحالة الحقيقية موعد 09:00 وفحص 08:15.
+            self.assertTrue(result["ready"])
+            result = readiness.check_readiness(
+                _spec(root, planned="09:00"),
+                now=datetime(2026, 12, 27, 8, 15, tzinfo=CAIRO),
+                omar_fn=_ok_omar, session_probe=_ok_session)
+            self.assertFalse(result["ready"])
+            self.assertIn(
+                "approval_card_lead_short",
+                [c["reason_code"] for c in result["blockers"]])
+            self.assertIn("منشورًا مجدولًا",
+                          result["lateness_record"]["reason"])
+            plan = result["schedule_plan"]
+            self.assertEqual(plan["verdict"], "schedule_now")
+            self.assertEqual(plan["latest_card_open_at"],
+                             "07:00")
+            slot = datetime(2026, 12, 27, 9, 0, tzinfo=CAIRO)
+            self.assertEqual(plan["scheduled_publish_time"],
+                             int(slot.timestamp()))
+
+    def test_scheduled_post_clears_card_lead(self):
+        with tempfile.TemporaryDirectory() as root:
+            result = readiness.check_readiness(
+                _spec(root, planned="09:00",
+                      scheduled_post_id="122100000000000000"),
+                now=datetime(2026, 12, 27, 8, 15, tzinfo=CAIRO),
+                omar_fn=_ok_omar, session_probe=_ok_session)
+            self.assertTrue(result["ready"],
+                            result["detail_ar"])
+            self.assertEqual(
+                result["schedule_plan"]["verdict"],
+                "already_scheduled")
+
+    def test_card_plan_past_schedule_minimum(self):
+        plan = readiness.approval_card_plan(
+            {"platform": "facebook", "planned": "09:00"},
+            now=datetime(2026, 12, 27, 8, 55, tzinfo=CAIRO))
+        self.assertEqual(plan["verdict"],
+                         "publish_now_late_risk")
+        plan = readiness.approval_card_plan(
+            {"platform": "tiktok", "planned": "09:00"},
+            now=datetime(2026, 12, 27, 8, 55, tzinfo=CAIRO))
+        self.assertEqual(plan["verdict"], "not_applicable")
 
 
 if __name__ == "__main__":

@@ -70,6 +70,20 @@ CAIRO = ZoneInfo("Africa/Cairo")
 # تسجيل) لا لاكتشافه عند الموعد — درس 25 ديسمبر 2026.
 DEFAULT_LEAD_MINUTES = 45
 
+# درس 27 ديسمبر 2026: نشر فيسبوك 09:00 تم 10:52؛ الرندر
+# نفسه 09:00–09:05 فقط، وبطاقتا الموافقة أكلتا الباقي
+# (أولى فُتحت 09:05 وانتهت مهلتها 09:42، وثانية فُتحت
+# 09:43 ووُوفق عليها 10:52). مساء 26 ديسمبر: بطاقة
+# 20:28 ووُوفق 21:16 (48 دقيقة). فبطاقة تُفتح عند
+# الموعد = تأخر مضمون حين لا يكون المستخدم حاضرًا.
+# الحل البنيوي: الرندر وإنشاء منشور مجدول
+# (--scheduled-publish-time) في فحص الجاهزية المبكر،
+# فتُفتح البطاقة قبل الموعد بهامش يستوعب انتهاء مهلة
+# وإعادة فتح (37+70=107 دقائق مقاسة) وحد الجدولة الأدنى
+# (10 دقائق قبل الموعد عند التنفيذ بعد الموافقة).
+APPROVAL_CARD_LEAD_MINUTES = 120
+SCHEDULE_MIN_AHEAD_MINUTES = 10
+
 _DIGIT_FOLD = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",
                             "01234567890123456789")
 # «اكتب 1 أو 2» وأخواتها: فعل اختيار/كتابة + رقم + بديل
@@ -357,6 +371,111 @@ def _check_session(spec, session_probe,
         % (platform, (": " + detail) if detail else ""))
 
 
+def approval_card_plan(spec, now=None, minutes_until=None):
+    """خطة بطاقة موافقة فيسبوك: جدولة مبكرة لا نشر عند الموعد.
+
+    يرجع {needs_card, verdict, scheduled_publish_time,
+    latest_card_open_at, minutes_until, detail_ar}:
+    already_scheduled إن وُجد scheduled_post_id (لا بطاقة
+    ثانية ولا تكرار)، schedule_now إن بقي >=10 دقائق
+    (أنشئ المنشور المجدول الآن فتُفتح البطاقة فورًا لا
+    عند الموعد)، publish_now_late_risk إن فات حد الجدولة،
+    not_applicable لغير فيسبوك. لا نشر فعلي هنا.
+    """
+    spec = dict(spec or {})
+    platform = str(spec.get("platform") or "").strip().lower()
+    moment = _coerce_now(now)
+    planned_minutes = _minutes_of_day(spec.get("planned"))
+    if minutes_until is None and planned_minutes is not None:
+        minutes_until = planned_minutes - (
+            moment.hour * 60 + moment.minute)
+    if platform != "facebook":
+        return {"needs_card": False,
+                "verdict": "not_applicable",
+                "scheduled_publish_time": None,
+                "latest_card_open_at": None,
+                "minutes_until": minutes_until,
+                "detail_ar": "بطاقة موافقة فيسبوك لا تنطبق "
+                             "على %s" % (platform or "غير مسماة")}
+    if spec.get("scheduled_post_id"):
+        return {"needs_card": False,
+                "verdict": "already_scheduled",
+                "scheduled_publish_time": None,
+                "latest_card_open_at": None,
+                "minutes_until": minutes_until,
+                "detail_ar": "منشور مجدول قائم (%s) — لا "
+                             "بطاقة ثانية ولا إنشاء مكرر"
+                             % spec.get("scheduled_post_id")}
+    if planned_minutes is None or minutes_until is None:
+        return {"needs_card": True, "verdict": "unknown",
+                "scheduled_publish_time": None,
+                "latest_card_open_at": None,
+                "minutes_until": minutes_until,
+                "detail_ar": "موعد غير صالح — خطة البطاقة "
+                             "غير مقاسة (فشل مغلق)"}
+    slot_at = moment.replace(
+        hour=planned_minutes // 60,
+        minute=planned_minutes % 60, second=0, microsecond=0)
+    latest_open = planned_minutes - APPROVAL_CARD_LEAD_MINUTES
+    latest_open_at = "%02d:%02d" % (
+        (latest_open // 60) % 24, latest_open % 60)
+    if minutes_until >= SCHEDULE_MIN_AHEAD_MINUTES:
+        verdict = "schedule_now"
+        detail = ("أنشئ المنشور المجدول الآن بـ"
+                  "--scheduled-publish-time %d (موعد %s) "
+                  "فتُفتح بطاقة الموافقة قبل الموعد بـ%d "
+                  "دقيقة لا عنده؛ آخر فتح آمن %s بهامش %d "
+                  "دقيقة (انتظار مقاس حتى 107)"
+                  % (int(slot_at.timestamp()),
+                     spec.get("planned"), minutes_until,
+                     latest_open_at, APPROVAL_CARD_LEAD_MINUTES))
+    else:
+        verdict = "publish_now_late_risk"
+        detail = ("فات حد الجدولة (بقي %d دقيقة، الحد "
+                  "الأدنى %d): النشر الفوري وبطاقته عند "
+                  "الموعد خطر تأخر مقاس — سجّل السبب "
+                  "ولا تفتح بطاقة ثانية قبل التحقق من عدم "
+                  "نشر الأولى"
+                  % (minutes_until, SCHEDULE_MIN_AHEAD_MINUTES))
+    return {"needs_card": True, "verdict": verdict,
+            "scheduled_publish_time": int(slot_at.timestamp()),
+            "latest_card_open_at": latest_open_at,
+            "minutes_until": minutes_until,
+            "detail_ar": detail}
+
+
+def _check_approval_card(spec, minutes_until):
+    """حاجز هامش البطاقة: فيسبوك بلا مجدول وداخل 120 دقيقة.
+
+    داخل هامش الجاهزية نفسه (<45) يحكم late_check أصلًا
+    فلا ازدواج؛ وبين 45 و120 بلا منشور مجدول فالجاهزية
+    الظاهرة كاذبة: البطاقة لم تُفتح بعد وانتظارها
+    المقاس (حتى 107 دقائق) يأكل الموعد.
+    """
+    platform = str(spec.get("platform") or "").strip().lower()
+    if platform != "facebook" or spec.get("scheduled_post_id"):
+        return _check(
+            "approval_card_lead", True,
+            "لا بطاقة فيسبوك معلقة لهذا الموعد",
+            advisory=True)
+    if minutes_until is None \
+            or minutes_until >= APPROVAL_CARD_LEAD_MINUTES \
+            or minutes_until < DEFAULT_LEAD_MINUTES:
+        return _check(
+            "approval_card_lead", True,
+            "هامش بطاقة الموافقة كافٍ أو يحكمه late_check",
+            advisory=True)
+    return _check(
+        "approval_card_lead", False,
+        "بطاقة موافقة فيسبوك لم تُفتح وبقي %d دقيقة فقط "
+        "(الهامش الآمن %d؛ انتظار مقاس 48–107 دقائق "
+        "26–27 ديسمبر) — ارندر الآن إن نقصت الحزمة "
+        "وأنشئ منشورًا مجدولًا للموعد فورًا فتُفتح "
+        "البطاقة الآن لا عند الموعد"
+        % (minutes_until, APPROVAL_CARD_LEAD_MINUTES),
+        "approval_card_lead_short")
+
+
 def check_readiness(spec, now=None,
                     lead_minutes=DEFAULT_LEAD_MINUTES,
                     omar_fn=None, session_probe=None,
@@ -407,7 +526,10 @@ def check_readiness(spec, now=None,
         _check_captions(spec),
         _check_session(spec, session_probe,
                        youtube_session_source),
+        _check_approval_card(spec, minutes_until),
     ]
+    schedule_plan = approval_card_plan(
+        spec, now=moment, minutes_until=minutes_until)
     blockers = [c for c in checks if not c["ok"]]
     if planned_minutes is None:
         status = "unknown"
@@ -435,6 +557,7 @@ def check_readiness(spec, now=None,
         "checked_at": moment.strftime("%Y-%m-%d %H:%M:%S"),
         "minutes_until": minutes_until,
         "lead_minutes": lead,
+        "schedule_plan": schedule_plan,
         "checks": checks,
         "blockers": blockers,
         "lateness_record": (None if ready else {

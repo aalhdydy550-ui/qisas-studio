@@ -203,6 +203,43 @@ class TestSelfImprovement(unittest.TestCase):
         self.assertEqual(merged["measured"], 2)
         self.assertEqual(merged["counts"]["missed"], 0)
         self.assertEqual(merged["on_time_rate"], 0.5)
+        # تخطٍّ مقرر (تيك توك 27 ديسمبر 09:00) لا فوات.
+        skipped = si.publish_lateness([
+            {"slot": "tt 09:00 story", "planned": "09:00",
+             "actual": None, "status": "skipped_deferred",
+             "reason": "no eligible short; 20:00 picks it"},
+        ])
+        self.assertEqual(skipped["slots"][0]["status"],
+                         "skipped")
+        self.assertEqual(skipped["measured"], 0)
+        self.assertEqual(skipped["reason_missing"], 0)
+        # حاجز دائم: صف ready_correction قبل موعد تيك توك
+        # 27 ديسمبر 20:00 لا يخترع فواتًا، ونصه ليس سببًا؛
+        # فوات صريح بعده يبقى فائتًا بسببه هو.
+        corrected = si.publish_lateness([
+            {"slot": "tt 20:00 story", "planned": "20:00",
+             "actual": None, "status": "not_ready",
+             "minutes_until": 105, "reason": "pack missing"},
+            {"slot": "tt 20:00 story", "planned": "20:00",
+             "actual": None, "status": "ready_correction",
+             "minutes_until": 47,
+             "reason": "correction: prior row void"},
+            {"slot": "fb 20:30 story", "planned": "20:30",
+             "actual": None, "status": "ready",
+             "minutes_until": 60, "reason": "ready ok"},
+            {"slot": "fb 20:30 story", "planned": "20:30",
+             "actual": None,
+             "status": "not_published_approval_timeout",
+             "minutes_until": -94, "reason": "card timed out"},
+        ])
+        self.assertEqual(
+            [row["status"] for row in corrected["slots"]],
+            ["unresolved", "missed"])
+        self.assertEqual(corrected["slots"][0]["reason"],
+                         "pack missing")
+        self.assertEqual(corrected["slots"][1]["reason"],
+                         "card timed out")
+        self.assertEqual(corrected["measured"], 1)
 
     def test_secret_shaped_title_is_redacted(self):
         item = si.evaluate_candidate(candidate(

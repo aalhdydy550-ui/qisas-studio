@@ -167,6 +167,7 @@ STEPS_EXCEPTIONS = {
     "open_model_patterns": _PLAN_ONLY,
     "claude_reel_patterns": _PLAN_ONLY,
     "agent_skills_wave_patterns": _PLAN_ONLY,
+    "dialect_video_platform_patterns": _PLAN_ONLY,
     "auto_select": _PLAN_ONLY,
     "sfx_kit": "خطة مؤثرات؛ حادثة الشكل الداخلي موثقة في رأس "
                "الوحدة، و" + _PLAN_ONLY,
@@ -543,6 +544,9 @@ STEP_SHAPES = {
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "ok": "bool", "gates": "list"}),
     "agent_skills_wave_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "ok": "bool", "gates": "list"}),
+    "dialect_video_platform_patterns": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "ok": "bool", "gates": "list"}),
     "ypp_funnel": _dict_shape(

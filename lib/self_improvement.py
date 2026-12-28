@@ -315,7 +315,12 @@ def publish_lateness(slots=None,
     الواحد تُدمج (الاسم بلا أوقات مضمّنة ومخطط متقارب
     <=15 دقيقة، والفعلي يغلب None)، وفحص ما قبل الموعد
     وحده بلا فعلي ولا صف فوات صريح = unresolved غير
-    مقاس لا فائت مخترع.
+    مقاس لا فائت مخترع. 27 ديسمبر 2026 أضافت الجاهزية
+    صف ready_correction قبل موعد تيك توك 20:00 فكسر
+    شرط ما قبل الموعد وحُسب فائتًا مخترعًا وسببه نص
+    التصحيح: صفوف ready/ready_correction قبل الموعد
+    فحوص ما قبل موعد كغيرها، ونص التصحيح ليس سبب
+    فوات/تأخر فلا يُختار سببًا.
     """
     threshold = _integer(threshold_minutes, "threshold", 0)
     if threshold is None:
@@ -342,7 +347,7 @@ def publish_lateness(slots=None,
         placed["items"].append(item)
     rows = []
     counts = {"on_time": 0, "late": 0, "missed": 0,
-              "unknown": 0, "unresolved": 0}
+              "unknown": 0, "unresolved": 0, "skipped": 0}
     for group in groups:
         items = group["items"]
         actual_item = next(
@@ -353,7 +358,8 @@ def publish_lateness(slots=None,
         actual_raw = item.get("actual")
         actual = _minutes_of_day(actual_raw)
         pre_slot_only = actual_item is None and all(
-            i.get("status") in ("not_ready", "late_check")
+            i.get("status") in ("not_ready", "late_check",
+                                "ready", "ready_correction")
             and (_integer(i.get("minutes_until"),
                           "minutes_until") or 0) > 0
             for i in items)
@@ -361,15 +367,28 @@ def publish_lateness(slots=None,
                 actual_raw is not None and actual is None):
             status, delay = "unknown", None
         elif actual is None:
-            status = "unresolved" if pre_slot_only else "missed"
+            # تخطٍّ مقرر بقاعدة (27 ديسمبر 2026: تيك توك
+            # 09:00 بلا شورت مؤهل، يلتقطه موعد لاحق) ليس
+            # فواتًا ولا يدخل المقاس، وسببه مطلوب كغيره.
+            skipped = any(
+                str(i.get("status") or "").startswith("skipped")
+                for i in items)
+            status = ("skipped" if skipped else
+                      "unresolved" if pre_slot_only else "missed")
             delay = None
         else:
             delay = actual - planned
             status = "late" if delay > threshold else "on_time"
         counts[status] += 1
-        reason = _clean_text(item.get("reason"), 120) or None
+        # نص صف تصحيح يلغي صفًا سابقًا، ليس سبب نتيجة.
+        reason = (None if str(item.get("status") or "")
+                  .endswith("_correction") else
+                  _clean_text(item.get("reason"), 120) or None)
         if reason is None and status != "on_time":
             for other in reversed(items):
+                if str(other.get("status") or "") \
+                        .endswith("_correction"):
+                    continue
                 reason = _clean_text(
                     other.get("reason"), 120) or None
                 if reason:
