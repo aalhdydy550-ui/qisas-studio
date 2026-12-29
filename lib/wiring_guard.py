@@ -181,6 +181,7 @@ STEPS_EXCEPTIONS = {
                  "test_daily* فقط، و" + _RECORD_ONLY,
     "visual_qc": _RECORD_ONLY,
     "zaka_patterns": _PLAN_ONLY,
+    "videofix_patterns": _PLAN_ONLY,
 }
 
 # مخطط شكل قيم steps الداخلية (2026-12-20، الخطوة التالية بعد
@@ -568,7 +569,12 @@ STEP_SHAPES = {
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "source": "str",
             "checked": "str", "patterns": "list",
-            "rejected": "list", "style_measured": "bool"}),
+            "rejected": "list", "style_measured": "bool",
+            "gates": "list"}),
+    "videofix_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "patterns": "list",
+            "rejected": "list", "gates": "list"}),
 }
 
 _STDLIB = getattr(sys, "stdlib_module_names", frozenset())

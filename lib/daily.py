@@ -1731,6 +1731,20 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
             "detail_ar": "تعذّرت أنماط زكا (%s) والنشر "
                          "لا يتوقف" % e}
     print("   %s" % result["steps"]["zaka_patterns"]["detail_ar"])
+    # أنماط مصلّح الفيديو من APK خارجي من الصفر (2026-12-29):
+    # كشف عطل وخطة حسبه وقبول بعينات لا بمدة، وفشلها لا يعطّل النشر.
+    try:
+        from lib import videofix_patterns as _vf
+        result["steps"]["videofix_patterns"] = (
+            _vf.plan_videofix_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["videofix_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "videofix_patterns_error",
+            "detail_ar": "تعذّرت أنماط مصلّح الفيديو (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["videofix_patterns"]["detail_ar"])
     # أنماط Hermes Agent المشروعة من الصفر (2026-12-19):
     # حلقة تعلّم بمسودة مهارة للمراجعة، ذاكرة لقطة بسقوف،
     # بحث جلسات FTS5 محلي، منسّق مهارات بلا حذف — بلا وكيل

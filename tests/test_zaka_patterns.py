@@ -92,5 +92,90 @@ class TestZakaPatterns(unittest.TestCase):
                       p["rejected"])
 
 
+class TestChatAgentGates20261229(unittest.TestCase):
+    """رابط zakadeep1_bot/1535: هوية وبيانات ورصيد ومخرج."""
+
+    def test_similar_username_is_not_documented(self):
+        r = zp.identity_gate("zakadeep1_bot", "zakadeep_bot",
+                             False)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["reason"], "username_mismatch")
+
+    def test_unreadable_message_unverified(self):
+        r = zp.identity_gate("zakadeep_bot", "zakadeep_bot",
+                             False)
+        self.assertEqual(r["reason"], "message_unreadable")
+        self.assertTrue(zp.identity_gate(
+            "zakadeep_bot", "zakadeep_bot", True)["ok"])
+
+    def test_secrets_and_client_code_forbidden(self):
+        for kind in ("secret", "api_key", "env_file",
+                     "client_code", "personal_data"):
+            self.assertFalse(zp.data_egress_gate(
+                True, True, 7, kind)["ok"], kind)
+
+    def test_anonymous_team_prototype_only(self):
+        r = zp.data_egress_gate(False, False, "7-90",
+                                "prototype_brief")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["scope"], "prototype_only")
+        self.assertFalse(zp.data_egress_gate(
+            False, False, 7, "mystery")["ok"])
+
+    def test_credit_stops_mid_task_without_checkpoint(self):
+        self.assertEqual(zp.credit_meter_gate(
+            15, 20, False, False)["reason"], "stops_mid_task")
+        self.assertTrue(zp.credit_meter_gate(
+            15, 20, True, False)["ok"])
+        self.assertEqual(zp.credit_meter_gate(
+            15, 5, False, False)["tasks_per_day"], 3)
+
+    def test_credit_referral_and_unknown_rejected(self):
+        self.assertEqual(zp.credit_meter_gate(
+            15, 5, True, True)["reason"],
+            "referral_harvesting")
+        self.assertFalse(zp.credit_meter_gate(
+            None, 5, True, False)["ok"])
+        self.assertFalse(zp.credit_meter_gate(
+            True, 5, True, False)["ok"])
+
+    def test_url_only_not_foundation(self):
+        r = zp.deploy_artifact_gate(False, False, False)
+        self.assertFalse(r["ok"])
+        self.assertEqual(len(r["missing"]), 3)
+        self.assertTrue(zp.deploy_artifact_gate(
+            True, True, True)["ok"])
+
+    def test_mid_task_interrupt_at_checkpoint(self):
+        r = zp.mid_task_interrupt_plan(
+            ["brief", "draft"], "عدّل", True)
+        self.assertTrue(r["ok"])
+        self.assertFalse(r["restart_from_zero"])
+        self.assertFalse(zp.mid_task_interrupt_plan(
+            [], "عدّل", True)["ok"])
+        self.assertFalse(zp.mid_task_interrupt_plan(
+            ["brief"], "عدّل", False)["ok"])
+
+    def test_api_claim_needs_official_paid_vault(self):
+        self.assertEqual(zp.api_claim_gate(
+            False, 1000000, True, True, True)["reason"],
+            "api_claim_unverified")
+        self.assertEqual(zp.api_claim_gate(
+            True, 1000000, True, False, True)["reason"],
+            "paid_unapproved")
+        self.assertEqual(zp.api_claim_gate(
+            True, 1000000, True, True, False)["reason"],
+            "key_not_in_vault")
+        self.assertTrue(zp.api_claim_gate(
+            True, 1000000, True, True, True)["ok"])
+
+    def test_plan_carries_link_facts(self):
+        p = zp.plan_zaka_patterns()
+        self.assertIn("identity_gate", p["patterns"])
+        self.assertEqual(p["gates"][0]["reason"],
+                         "username_mismatch")
+        self.assertFalse(p["gates"][3]["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

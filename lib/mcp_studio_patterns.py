@@ -37,6 +37,18 @@ Blender MCP اختياري مدفوع.
 ببوابة ترخيص حجم وبوابة ثابت، تفريغ للتوقيت فقط ونص
 الكابشن من السكربت المجمد، وعمليات FFmpeg لا تكتب
 فوق الأصل أبدًا. مدخل ناقص = «غير متاح» لا صفر.
+
+تحسين 29 ديسمبر 2026 (سبب الجديد: أُعيد إرسال المنشور
+نفسه فُقرئت تعليقاته الـ17 كاملة هذه المرة؛ القديم بلا
+بوابتي زمن الرندر ونطاق الرصيد فأُضيفتا هنا بدل وحدة
+مكررة، ولا قديم أُزيل لأن بوابات 26 ديسمبر حاكمة):
+تعليق «بيقعد في الريندر ساعتين» دليل أن «بالكلام بس»
+لا يلغي زمن حساب الجهاز، وتعليق الحد الأسبوعي الذي لا
+يُستخدم في توليد الفيديوهات دليل أن رصيدًا لا يغطي
+الفيديو ليس رصيد فيديو، وأغلب التعليقات أكواد دعوة
+وادعاءات مليار توكن مرفوضة حصادًا، وروابط أول تعليق
+بردوده الأربعة لم تُقرأ رسميًا فهوية المستودعات تبقى
+«لم أتحقق».
 """
 
 UNAVAILABLE = "غير متاح"
@@ -248,6 +260,62 @@ def auto_install_gate(links_pasted=None, static_checked=None,
                          "مشروع"}
 
 
+def render_budget_gate(estimated_minutes=None, slot_minutes=None,
+                       preview_first=None):
+    """زمن رندر الجهاز ميزانية صريحة قبل أي مهمة توليد.
+
+    «بالكلام بس» لا يلغي حساب الجهاز: تقدير دقائق صريح
+    مقابل نافذة الموعد، ومعاينة منخفضة أولًا؛ تقدير فوق
+    النافذة = تخفيض جودة/تقسيم/ثابت، لا انتظار ساعتين
+    يفوت الموعد. مجهول = «غير متاح» فشلًا مغلقًا.
+    """
+    if type(estimated_minutes) not in (int, float) \
+            or estimated_minutes <= 0:
+        return {"ok": False, "verdict": "لم أتحقق",
+                "detail_ar": "تقدير رندر مجهول: «غير متاح»"}
+    if type(slot_minutes) not in (int, float) or slot_minutes <= 0:
+        return {"ok": False, "verdict": "لم أتحقق",
+                "detail_ar": "نافذة موعد مجهولة: «غير متاح»"}
+    if preview_first is not True:
+        return {"ok": False, "verdict": "معاينة أولًا",
+                "detail_ar": "معاينة منخفضة قبل رندر كامل"}
+    if estimated_minutes > slot_minutes:
+        return {"ok": False, "verdict": "فوق النافذة",
+                "detail_ar": "رندر %sد فوق نافذة %sد: خفّض أو "
+                             "قسّم أو ثابت، لا فوات موعد"
+                             % (estimated_minutes, slot_minutes)}
+    return {"ok": True, "verdict": "داخل الميزانية",
+            "detail_ar": "رندر %sد داخل نافذة %sد بمعاينة أولًا"
+                         % (estimated_minutes, slot_minutes)}
+
+
+def credit_scope_gate(balance=None, covers_video=None,
+                      weekly_limit_hit=None):
+    """رصيد لا يغطي الفيديو ليس رصيد فيديو.
+
+    حد أسبوعي منتهٍ أو رصيد توكن لا يُستخدم في توليد
+    الفيديوهات = صفر فيديو صراحة لا «عندي رصيد»؛ والبديل
+    مسار مشروع آخر أو ثابت، لا أكواد دعوة تعليقات.
+    """
+    if type(balance) not in (int, float) or balance < 0:
+        return {"ok": False, "verdict": "لم أتحقق",
+                "detail_ar": "رصيد مجهول: «غير متاح» لا صفر"}
+    if covers_video is not True:
+        return {"ok": False, "verdict": "لا يغطي الفيديو",
+                "detail_ar": "رصيد %s لا يُستخدم في توليد "
+                             "الفيديوهات = صفر فيديو" % balance}
+    if weekly_limit_hit:
+        return {"ok": False, "verdict": "حد أسبوعي منتهٍ",
+                "detail_ar": "الحد الأسبوعي انتهى: مسار مشروع "
+                             "آخر أو ثابت، لا حصاد أكواد"}
+    if balance == 0:
+        return {"ok": False, "verdict": "رصيد صفر",
+                "detail_ar": "رصيد فيديو صفر صراحة"}
+    return {"ok": True, "verdict": "رصيد فيديو صالح",
+            "detail_ar": "رصيد %s يغطي الفيديو وحدّه قائم"
+                         % balance}
+
+
 def plan_mcp_studio_patterns(cfg=None):
     """خطة أنماط استوديو MCP لليوم — بلا شبكة وبلا دفع."""
     gates = [
@@ -255,6 +323,7 @@ def plan_mcp_studio_patterns(cfg=None):
         "layer_edit_plan", "workflow_job_plan",
         "code_motion_gate", "transcript_caption_gate",
         "ffmpeg_op_plan", "auto_install_gate",
+        "render_budget_gate", "credit_scope_gate",
     ]
     return {
         "paid": False, "network": False, "ok": True,

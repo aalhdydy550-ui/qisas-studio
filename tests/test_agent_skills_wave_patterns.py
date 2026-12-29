@@ -83,7 +83,7 @@ class TestPlan(unittest.TestCase):
         self.assertFalse(p["paid"])
         self.assertFalse(p["network"])
         self.assertTrue(p["ok"])
-        self.assertEqual(len(p["gates"]), 14)
+        self.assertEqual(len(p["gates"]), 18)  # +4 كتالوج 29 ديسمبر
         # الأخيرة ملف TeraBox «لم أتحقق»: رفضها مقصود.
         self.assertFalse(p["gates"][-1]["ok"])
 
@@ -209,3 +209,56 @@ class TestGapPatterns20261226(unittest.TestCase):
     def test_team_at_free_limit_ok(self):
         self.assertTrue(
             m.commercial_tier_gate(False, False, 3, 3)["ok"])
+
+
+class CatalogPatternsTest(unittest.TestCase):
+    def test_catalog_count_mismatch(self):
+        r = m.catalog_claim_gate(30, 29, 10, True)
+        self.assertEqual(r["reason"], "count_mismatch")
+
+    def test_catalog_links_unverified(self):
+        r = m.catalog_claim_gate(30, 30, 10, False)
+        self.assertEqual(r["reason"], "links_unverified")
+
+    def test_domain_pick_one_starter(self):
+        r = m.catalog_domain_pick(
+            {"video": ["a", "b", "c", "a"]}, "video", "كابشن")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["starter"], "a")
+        self.assertEqual(r["alternatives"], ["b", "c"])
+
+    def test_domain_pick_needs_problem(self):
+        r = m.catalog_domain_pick({"video": ["a"]}, "video", "")
+        self.assertEqual(r["reason"], "no_problem")
+
+    def test_trial_rejects_many_and_sensitive(self):
+        self.assertEqual(
+            m.one_skill_trial_gate(100, True, False, True,
+                                   True)["reason"],
+            "not_one_skill")
+        self.assertEqual(
+            m.one_skill_trial_gate(1, True, True, True,
+                                   True)["reason"],
+            "sensitive_first_task")
+        self.assertTrue(
+            m.one_skill_trial_gate(1, True, False, True,
+                                   True)["ok"])
+
+    def test_keep_or_remove(self):
+        self.assertEqual(
+            m.keep_or_remove_gate(0, 7, False, False)["decision"],
+            "remove")
+        self.assertEqual(
+            m.keep_or_remove_gate(3, 7, True, True)["decision"],
+            "keep")
+        self.assertEqual(
+            m.keep_or_remove_gate(3, 7, False, True)["reason"],
+            "benefit_unmeasured")
+
+    def test_own_skill_first(self):
+        self.assertEqual(
+            m.own_skill_first_gate("video", ["pipeline-kit"])
+            ["decision"], "use_own")
+        self.assertEqual(
+            m.own_skill_first_gate("career", [])["decision"],
+            "gap_named")

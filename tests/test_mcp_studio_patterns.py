@@ -155,13 +155,61 @@ class AutoInstallTest(unittest.TestCase):
         self.assertFalse(r["ok"])
 
 
+class RenderBudgetTest(unittest.TestCase):
+    def test_two_hour_render_over_slot_rejected(self):
+        r = m.render_budget_gate(estimated_minutes=120,
+                                 slot_minutes=60,
+                                 preview_first=True)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["verdict"], "فوق النافذة")
+
+    def test_inside_budget_with_preview_passes(self):
+        r = m.render_budget_gate(estimated_minutes=20,
+                                 slot_minutes=60,
+                                 preview_first=True)
+        self.assertTrue(r["ok"])
+
+    def test_unknown_estimate_unavailable(self):
+        r = m.render_budget_gate(slot_minutes=60,
+                                 preview_first=True)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["verdict"], "لم أتحقق")
+
+    def test_no_preview_rejected(self):
+        r = m.render_budget_gate(estimated_minutes=20,
+                                 slot_minutes=60)
+        self.assertFalse(r["ok"])
+
+
+class CreditScopeTest(unittest.TestCase):
+    def test_balance_not_covering_video_is_zero_video(self):
+        r = m.credit_scope_gate(balance=1000000000,
+                                covers_video=False)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["verdict"], "لا يغطي الفيديو")
+
+    def test_weekly_limit_hit_rejected(self):
+        r = m.credit_scope_gate(balance=50, covers_video=True,
+                                weekly_limit_hit=True)
+        self.assertFalse(r["ok"])
+
+    def test_valid_video_credit_passes(self):
+        r = m.credit_scope_gate(balance=50, covers_video=True)
+        self.assertTrue(r["ok"])
+
+    def test_unknown_balance_unavailable_not_zero(self):
+        r = m.credit_scope_gate(covers_video=True)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["verdict"], "لم أتحقق")
+
+
 class PlanTest(unittest.TestCase):
     def test_plan_shape(self):
         r = m.plan_mcp_studio_patterns()
         self.assertFalse(r["paid"])
         self.assertFalse(r["network"])
         self.assertTrue(r["ok"])
-        self.assertEqual(len(r["gates"]), 8)
+        self.assertEqual(len(r["gates"]), 10)
         self.assertIn("عمر", r["detail_ar"])
 
 

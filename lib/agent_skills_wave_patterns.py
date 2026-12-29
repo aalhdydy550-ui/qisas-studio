@@ -41,6 +41,16 @@ SKILL.md، لا مفتاح مزوّد باسمه، لا تنزيل كتاب مج
 مسارات فيديو بلا وجه بمناطق أمان وحلقة، بوابة توجيه
 موديل مجاني بمفتاح وحدود وخصوصية، وبوابة استلام ملف
 مشارك بلا تنزيل أعمى.
+
+تحسين 29 ديسمبر 2026 (منشور «كل يوم معلومه جديده» 28 ديسمبر
+22:05: أهم 30 مهارة Muse في 10 مجالات، 3 لكل مجال، وقاعدته
+لا تثبّت مئة بل واحدة في مجالك وجرّبها على مهمة غير حساسة بعد
+قراءة صلاحياتها، نفعت تبقى وإلا تُزال، والروابط في أول تعليق):
+سبب الجديد أن الوحدة فحصت مهارة مفردة فقط فأُضيفت بوابات
+كتالوج/اختيار مجال/تجربة واحدة/إبقاء أو إزالة/مهارتنا أولًا
+هنا بدل وحدة مكررة، ولا قديم أُزيل لأن بوابات المفردة حاكمة.
+روابط أول تعليق لم تُقرأ رسميًا فهي «لم أتحقق»، وتعليقات
+المنشور 18 أغلبها أكواد دعوة/توكن مرفوضة حصادًا.
 """
 
 import re
@@ -164,6 +174,12 @@ def plan_agent_skills_wave_patterns(cfg=None):
         delegated_skill_gate(True, "user_only"),
         proxy_limits_gate("127.0.0.1", "user_own", 0, True),
         commercial_tier_gate(True, True, 1, 3),
+        catalog_domain_pick(
+            {"video": ["remotion", "ffmpeg", "whisperx"]},
+            "video", "كابشن متزامن"),
+        one_skill_trial_gate(1, True, False, True, True),
+        keep_or_remove_gate(3, 7, True, True),
+        own_skill_first_gate("video", ["pipeline-kit"]),
         shared_file_intake("كتاب تعليم ميوز مجاني .pdf",
                            None, "unknown", False),
     ]
@@ -172,10 +188,10 @@ def plan_agent_skills_wave_patterns(cfg=None):
             # النتيجة الصحيحة لا فشل الخطة.
             "ok": all(g["ok"] for g in gates[:-1]),
             "gates": gates,
-            "detail_ar": "موجة مهارات الوكيل: فحص ملف مهارة "
+            "detail_ar": "موجة مهارات الوكيل: كتالوج بمجال "
                          "وتحقيق قبل إنتاج ومسار بلا وجه "
                          "بصوت عمر وبوابة موديل مجاني وملف "
-                         "مشارك بلا تنزيل أعمى"}
+                         "مشارك بلا تنزيل أعمى، وكتالوج مجالات بواحدة لا مئة"}
 
 
 def frontier_round_gate(rounds, facts_looked_up,
@@ -367,3 +383,117 @@ def commercial_tier_gate(commercial_licence, monetised_line,
                              "يدخل خط ربح"}
     return {"ok": True,
             "detail_ar": "ترخيص تجاري مثبت وداخل حد الفريق"}
+
+
+# --- كتالوج مهارات بمجالات (منشور 28 ديسمبر 2026) ---
+# سبب الجديد: الوحدة كانت تفحص مهارة مفردة، والمنشور كتالوج
+# 30 مهارة في 10 مجالات وقاعدته «واحدة لا مئة» — فأُضيفت
+# بوابات الكتالوج هنا بدل وحدة منفصلة مكررة، ولا قديم يُزال
+# لأن بوابات المفردة ما زالت حاكمة على كل مهارة مختارة.
+
+def catalog_claim_gate(claimed_count, listed_count, domains,
+                       official_links_verified):
+    """ادعاء كتالوج: العدد المعدود يحكم، وروابط تعليق لم تُتحقق."""
+    if type(claimed_count) is not int \
+            or type(listed_count) is not int \
+            or type(domains) is not int:
+        return {"ok": False, "reason": "count_unverified",
+                "detail_ar": "عدد الكتالوج «لم أتحقق» بلا عدّ فعلي"}
+    if listed_count != claimed_count:
+        return {"ok": False, "reason": "count_mismatch",
+                "detail_ar": "المُدّعى %d والمعدود %d — المعدود يحكم"
+                             % (claimed_count, listed_count)}
+    if official_links_verified is not True:
+        return {"ok": False, "reason": "links_unverified",
+                "detail_ar": "%d مهارة في %d مجالات معدودة، لكن "
+                             "روابطها الرسمية «لم أتحقق» فلا "
+                             "تثبيت منها" % (listed_count, domains)}
+    return {"ok": True,
+            "detail_ar": "كتالوج معدود %d في %d مجالات بروابط "
+                         "رسمية متحقق منها"
+                         % (listed_count, domains)}
+
+
+def catalog_domain_pick(catalog, domain, problem):
+    """اختر مجالًا واحدًا ومشكلة واحدة: بداية واحدة لا الكتالوج كله."""
+    skills = (catalog or {}).get(domain)
+    if not skills:
+        return {"ok": False, "reason": "unknown_domain",
+                "detail_ar": "مجال غير موجود في الكتالوج: %s"
+                             % domain}
+    if not str(problem or "").strip():
+        return {"ok": False, "reason": "no_problem",
+                "detail_ar": "لا مشكلة مسماة = لا اختيار؛ "
+                             "المهارة لحل مشكلة لا للتجميع"}
+    unique = list(dict.fromkeys(skills))
+    return {"ok": True, "domain": domain, "starter": unique[0],
+            "alternatives": unique[1:3],
+            "detail_ar": "ابدأ بواحدة من %s لحل «%s» وجرّبها، "
+                         "والباقي بدائل لا تثبيت جماعي"
+                         % (domain, problem)}
+
+
+def one_skill_trial_gate(selected_count, permissions_read,
+                         sensitive_task, licence_known,
+                         official_source):
+    """تجربة مهارة واحدة: صلاحيات مقروءة ومهمة غير حساسة أولًا."""
+    if selected_count != 1:
+        return {"ok": False, "reason": "not_one_skill",
+                "detail_ar": "مهارة واحدة في التجربة لا %s؛ "
+                             "مئة مهارة لا تُستخدم"
+                             % selected_count}
+    if permissions_read is not True:
+        return {"ok": False, "reason": "permissions_unread",
+                "detail_ar": "اقرأ ما تفعله المهارة وصلاحياتها "
+                             "قبل أي تجربة"}
+    if sensitive_task:
+        return {"ok": False, "reason": "sensitive_first_task",
+                "detail_ar": "أول مهمة غير حساسة؛ الحساسة بعد "
+                             "إثبات المهارة"}
+    if licence_known is not True or official_source is not True:
+        return {"ok": False, "reason": "source_or_licence_unverified",
+                "detail_ar": "مصدر رسمي وترخيص معروف قبل التجربة، "
+                             "وإلا «لم أتحقق»"}
+    return {"ok": True,
+            "detail_ar": "تجربة واحدة بصلاحيات مقروءة على مهمة "
+                         "غير حساسة من مصدر رسمي"}
+
+
+def keep_or_remove_gate(used_count, trial_days, benefit_measured,
+                        solved_problem):
+    """بعد التجربة: نفع مقاس يُبقي، وعدم استخدام يُزيل، بلا تراكم."""
+    if type(used_count) is not int or used_count < 0 \
+            or type(trial_days) is not int or trial_days < 1:
+        return {"ok": False, "reason": "trial_unmeasured",
+                "detail_ar": "لا حكم بلا أيام تجربة وعدّ استخدام"}
+    if used_count == 0:
+        return {"ok": True, "decision": "remove",
+                "detail_ar": "لم تُستخدم في %d يومًا: تُزال، "
+                             "فالتراكم بلا استخدام هو العيب"
+                             % trial_days}
+    if benefit_measured is not True:
+        return {"ok": False, "reason": "benefit_unmeasured",
+                "detail_ar": "استُخدمت %d مرة بلا قياس نفع: "
+                             "قِس الوقت/الجودة قبل الإبقاء"
+                             % used_count}
+    if solved_problem:
+        return {"ok": True, "decision": "keep",
+                "detail_ar": "حلّت مشكلتها بنفع مقاس: تبقى، "
+                             "والتي بعدها واحدة جديدة"}
+    return {"ok": True, "decision": "remove",
+            "detail_ar": "استُخدمت وقِيست ولم تحل المشكلة: "
+                         "تُزال وتُجرَّب بديلتها وحدها"}
+
+
+def own_skill_first_gate(domain, existing_own):
+    """عندنا مهارة خاصة بالمجال؟ تُستخدم هي قبل أي تثبيت خارجي."""
+    own = [s for s in (existing_own or []) if str(s).strip()]
+    if own:
+        return {"ok": True, "decision": "use_own",
+                "detail_ar": "مجال %s عندنا فيه %s: تُستخدم "
+                             "الخاصة ولا تثبيت خارجي"
+                             % (domain, "، ".join(own))}
+    return {"ok": True, "decision": "gap_named",
+            "detail_ar": "مجال %s بلا مهارة خاصة: فجوة مسماة، "
+                         "تُبنى من الصفر أو تُجرَّب واحدة "
+                         "ببوابة التجربة" % domain}
