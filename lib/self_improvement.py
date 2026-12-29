@@ -320,7 +320,14 @@ def publish_lateness(slots=None,
     شرط ما قبل الموعد وحُسب فائتًا مخترعًا وسببه نص
     التصحيح: صفوف ready/ready_correction قبل الموعد
     فحوص ما قبل موعد كغيرها، ونص التصحيح ليس سبب
-    فوات/تأخر فلا يُختار سببًا.
+    فوات/تأخر فلا يُختار سببًا. 28 ديسمبر 2026 نُشر
+    فيسبوك 20:30 من منشور مجدول (صف scheduled قبل
+    الموعد) ويوتيوب بعد صف corrected_guard_ok، فحسبهما
+    القياس فائتين وسبب يوتيوب نص التصحيح: صف scheduled
+    قبل الموعد فحص ما قبل موعد (unresolved لا فائت
+    مخترع ولا في-الموعد مخترع حتى يأتي actual)، وصفوف
+    التصحيح بصيغتيها *_correction وcorrected_* لا تكسر
+    شرط ما قبل الموعد ولا تُختار سببًا.
     """
     threshold = _integer(threshold_minutes, "threshold", 0)
     if threshold is None:
@@ -357,9 +364,15 @@ def publish_lateness(slots=None,
         planned = _minutes_of_day(item.get("planned"))
         actual_raw = item.get("actual")
         actual = _minutes_of_day(actual_raw)
+        def _is_correction(row):
+            status = str(row.get("status") or "")
+            return (status.endswith("_correction")
+                    or status.startswith("corrected_"))
+
         pre_slot_only = actual_item is None and all(
-            i.get("status") in ("not_ready", "late_check",
-                                "ready", "ready_correction")
+            (i.get("status") in ("not_ready", "late_check",
+                                 "ready", "scheduled")
+             or _is_correction(i))
             and (_integer(i.get("minutes_until"),
                           "minutes_until") or 0) > 0
             for i in items)
@@ -381,13 +394,11 @@ def publish_lateness(slots=None,
             status = "late" if delay > threshold else "on_time"
         counts[status] += 1
         # نص صف تصحيح يلغي صفًا سابقًا، ليس سبب نتيجة.
-        reason = (None if str(item.get("status") or "")
-                  .endswith("_correction") else
+        reason = (None if _is_correction(item) else
                   _clean_text(item.get("reason"), 120) or None)
         if reason is None and status != "on_time":
             for other in reversed(items):
-                if str(other.get("status") or "") \
-                        .endswith("_correction"):
+                if _is_correction(other):
                     continue
                 reason = _clean_text(
                     other.get("reason"), 120) or None

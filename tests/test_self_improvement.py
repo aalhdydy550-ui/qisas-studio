@@ -240,6 +240,47 @@ class TestSelfImprovement(unittest.TestCase):
         self.assertEqual(corrected["slots"][1]["reason"],
                          "card timed out")
         self.assertEqual(corrected["measured"], 1)
+        # حاجز دائم: 28 ديسمبر 2026 صف scheduled قبل موعد
+        # فيسبوك 20:30 وصف corrected_guard_ok قبل يوتيوب
+        # حُسبا فائتين مخترعين؛ scheduled وحده unresolved
+        # حتى actual، والتصحيح بصيغة corrected_* لا يكسر
+        # ما قبل الموعد ولا يُختار سببًا، وفوات صريح بعده
+        # يبقى فائتًا بسببه.
+        scheduled = si.publish_lateness([
+            {"slot": "fb 20:30 story", "planned": "20:30",
+             "actual": None, "status": "scheduled",
+             "minutes_until": 43,
+             "reason": "scheduled post created"},
+            {"slot": "yt 21:01 story", "planned": "21:01",
+             "actual": None, "status": "not_ready",
+             "minutes_until": 43, "reason": "session unproven"},
+            {"slot": "yt 21:01 story", "planned": "21:01",
+             "actual": None, "status": "corrected_guard_ok",
+             "minutes_until": 41,
+             "reason": "correction: recording exists"},
+            {"slot": "fb 09:00 story", "planned": "09:00",
+             "actual": None, "status": "corrected_guard_ok",
+             "minutes_until": 60, "reason": "correction: ok"},
+            {"slot": "fb 09:00 story", "planned": "09:00",
+             "actual": None,
+             "status": "approval_card_timed_out",
+             "minutes_until": -7, "reason": "card timed out"},
+            {"slot": "fb 15:00 story", "planned": "15:00",
+             "actual": None, "status": "scheduled",
+             "minutes_until": 43, "reason": "scheduled"},
+            {"slot": "fb 15:00 story", "planned": "15:00",
+             "actual": "15:00", "status": "published",
+             "minutes_until": -1, "reason": "published"},
+        ])
+        self.assertEqual(
+            [row["status"] for row in scheduled["slots"]],
+            ["unresolved", "unresolved", "missed",
+             "on_time"])
+        self.assertEqual(scheduled["slots"][1]["reason"],
+                         "session unproven")
+        self.assertEqual(scheduled["slots"][2]["reason"],
+                         "card timed out")
+        self.assertEqual(scheduled["measured"], 2)
 
     def test_secret_shaped_title_is_redacted(self):
         item = si.evaluate_candidate(candidate(
