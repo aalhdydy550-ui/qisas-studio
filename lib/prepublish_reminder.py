@@ -18,11 +18,20 @@
   9 التوقيت والطول، 10 السلامة.
 
 التنبيه واحد مؤقت لكل موعد في اليوم (مفتاح
-``prepublish-reminder:<routine|time>:<YYYY-MM-DD>``)
-عبر قناة السجل فقط؛ ولا إرسال خارجي في هذه الوحدة
-إطلاقًا. الأمر (`ops remind`) يُربط في T9 — هذه الوحدة
-دوال فقط، بلا ربط CLI.
+``prepublish-reminder:<routine>:<time>:<YYYY-MM-DD>``
+أو بلا روتين ``...:<time>:<YYYY-MM-DD>``) عبر قناة
+السجل فقط؛ ولا إرسال خارجي في هذه الوحدة إطلاقًا.
+الأمر (`ops remind`) يُربط في T9 — هذه الوحدة دوال
+فقط، بلا ربط CLI.
+
+إصلاح تدقيق 29 ديسمبر 2026 (سبب الجديد): أُزيل مفتاح
+إزالة بالروتين وحده كان يكتم موعدًا ثانيًا بنفس
+الروتين، وتذكيرٌ بعد الفوات بلا علامة، وعدُّ ``None``
+من دالة التنبيه «أُرسل»؛ الجديد مفتاح بالروتين والوقت
+معًا، وحقلا ``late``/``minutes_late`` بعلامة في النص
+والرسالة، و``notified`` لا يصدق إلا بـ``True`` صريحة.
 """
+import math
 import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -172,10 +181,20 @@ def normalize_slot(slot):
         raise PrepublishReminderError(
             "موعد غير صالح: %r (مرّر HH:MM أو قاموسًا فيه time)"
             % (slot,))
-    if _parse_time(time_text) is None:
+    parsed = _parse_time(time_text)
+    if parsed is None:
         raise PrepublishReminderError(
             "صيغة موعد غير صالحة: %s (الصيغة HH:MM)" % time_text)
-    return {"time": time_text, "routine": routine,
+    if routine is not None and not isinstance(routine, str):
+        raise PrepublishReminderError(
+            "روتين غير صالح: %r (نص أو بلا قيمة)" % (routine,))
+    # وقت قانوني HH:MM: ‏9:00 و09:00 موعد واحد بمفتاح
+    # إزالة واحد، لا تذكيران لموعد واحد.
+    canonical_time = "%02d:%02d" % parsed
+    if label == time_text:
+        label = canonical_time
+    return {"time": canonical_time,
+            "routine": routine.strip() if routine else None,
             "label": label}
 
 
@@ -218,9 +237,13 @@ def remind(slot, asset=None, runs_dir=None, now=None,
     notify_fn: تجاوز قابل للحقن
     notify_fn(key, message, channel, runs_dir).
 
-    ترجع {"slot", "due", "checklist", "asset_status",
-    "notified", "text"} — وnotified=False في التشغيل
-    الثاني على الموعد نفسه في اليوم (تذكير واحد مؤقت).
+    ترجع {"slot", "due", "late", "minutes_late",
+    "checklist", "asset_status", "notified", "text"} —
+    وnotified=False في التشغيل الثاني على الموعد نفسه
+    في اليوم (تذكير واحد مؤقت لكل روتين+وقت)، ولا
+    تصدق إلا إن رجعت دالة التنبيه True صريحة (None
+    ليست إرسالًا). تذكير عند الموعد أو بعده late=True
+    بعلامة تأخر في النص والرسالة، لا تذكير «قبل» كاذب.
     """
     base = os.path.abspath(os.path.expanduser(
         runs_dir or default_runs_dir()))
@@ -233,28 +256,49 @@ def remind(slot, asset=None, runs_dir=None, now=None,
                          publish_guard_lib.check(
                              asset_value, preflights=preflights))
     asset_status = _check_asset(asset, check)
+    late = moment >= due
+    minutes_late = math.floor(
+        (moment - due).total_seconds() / 60) if late else 0
     result = {"slot": normalized,
               "due": due.isoformat(timespec="seconds"),
+              "late": late,
+              "minutes_late": minutes_late,
               "checklist": checklist_items(),
               "asset_status": asset_status,
               "notified": False}
     result["text"] = format_reminder(result)
-    key_part = normalized["routine"] or normalized["time"]
+    # الروتين والوقت معًا: موعدان بنفس الروتين (صباحي
+    # ومسائي) تذكيران، لا يكتم الأولُ الثاني.
+    key_part = ("%s:%s" % (normalized["routine"],
+                           normalized["time"])
+                if normalized["routine"]
+                else normalized["time"])
     notify_key = "prepublish-reminder:%s:%s" % (
         key_part, due.date().isoformat())
     send = notify_fn or (lambda key, message, channel, runs_dir:
                          notify_lib.notify_once(
                              key, message, channel=channel,
                              runs_dir=runs_dir))
-    message = ("تذكير قبل موعد النشر %s (%s): راجع قائمة فحص "
-               "المشاهد قبل النشر."
-               % (normalized["label"], normalized["time"]))
+    if late:
+        message = ("تذكير متأخر: فات موعد النشر %s (%s) "
+                   "منذ %d دقيقة — راجع قائمة فحص المشاهد "
+                   "الآن وسجّل سبب التأخر."
+                   % (normalized["label"], normalized["time"],
+                      minutes_late))
+    else:
+        message = ("تذكير قبل موعد النشر %s (%s): راجع "
+                   "قائمة فحص المشاهد قبل النشر."
+                   % (normalized["label"], normalized["time"]))
     if asset_status.get("checked") \
             and not asset_status.get("ok"):
         message += " تنبيه: فحص الأصل رفض: %s" \
             % asset_status.get("error")
     sent = send(notify_key, message, "log", base)
-    result["notified"] = sent is not False
+    # True الصريحة وحدها إرسال مثبت: None/قيمة غامضة
+    # ليست «أُرسل» (فشل مغلق في التسمية).
+    result["notified"] = sent is True
+    result["notify_unproven"] = sent is not True \
+        and sent is not False
     result["notify_key"] = notify_key
     return result
 
@@ -268,6 +312,11 @@ def format_reminder(result):
                 slot.get("time") or "بلا وقت")]
     if result.get("due"):
         lines.append("الموعد: %s" % result["due"])
+    if result.get("late"):
+        lines.append(
+            "تنبيه تأخر: هذا التذكير بعد الموعد بـ%d دقيقة "
+            "— ليس تذكيرًا قبل النشر"
+            % int(result.get("minutes_late") or 0))
     lines.append("")
     lines.append(checklist_text())
     lines.append("")

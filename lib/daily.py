@@ -1230,6 +1230,192 @@ def _note_veo_spend_in_cfg(cfg, spent):
     veo_cfg["spent_today_date"] = _balance.now_iso_cairo()[:10]
 
 
+# ─── توصيل قياس التحسين الذاتي وحارس المكرر (تدقيق
+# 29 ديسمبر 2026) ───
+# العيب المثبت: plan_self_improvement كانت تُستدعى بلا
+# metrics/candidates/publish_slots فلا تقيس أبدًا، وحارس
+# المكرر/readiness_for_slot بلا مستدعي إنتاجي في daily
+# فيمكن نشر مكرر رغم وجود الحارس (درس «الحلاق»
+# 27 ديسمبر). الجديد يزيل الاستدعاء الأعمى القديم:
+# صفوف المواعيد من سجل الجاهزية/النشر المتاح فعلًا
+# (قائمة في cfg أو ملف JSONL مضبوط/موجود في runs_dir)
+# ومقاييس/مرشحون من cfg إن وُجدوا — بلا أي رقم مخترع؛
+# وقائمة منشورات اليوم من cfg إن وُجدت وإلا «غير متاح»
+# مسجل بعدّاد None لا صفر، والنشر يمضي (لا كسر لمسار
+# بلا إعداد) إلا duplicate_blocked فيحجب قبل publish_fn.
+_READINESS_LOG_NAME = "publish-readiness.jsonl"
+_SLOT_DEFAULT_TIMES = {"morning": "09:00", "evening": "20:30"}
+
+
+def _cfg_section(cfg, name):
+    raw = cfg.get(name) if isinstance(cfg, dict) else None
+    return raw if isinstance(raw, dict) else {}
+
+
+def _readiness_log_path(cfg, runs_dir):
+    """مسار سجل الجاهزية: مضبوط صراحةً أو الافتراضي في
+    runs_dir. الإعداد: publish_readiness.log_file أو
+    paths.readiness_log_file (نسبي = نسبي لـruns_dir)."""
+    explicit = (_cfg_section(cfg, "publish_readiness")
+                .get("log_file")
+                or _cfg_section(cfg, "paths")
+                .get("readiness_log_file"))
+    if explicit:
+        path = os.path.expanduser(str(explicit))
+        if not os.path.isabs(path):
+            path = os.path.join(runs_dir or ".", path)
+        return os.path.abspath(path)
+    return os.path.join(
+        os.path.abspath(runs_dir or "."),
+        _READINESS_LOG_NAME)
+
+
+def _read_slot_rows(log_path, limit=200):
+    """صفوف مواعيد من سجل JSONL موجود؛ الغائب/التالف
+    سطرًا يُتخطى ولا يُخترع بديله. آخر limit صفًا فقط."""
+    rows = []
+    if not log_path or not os.path.isfile(log_path):
+        return rows
+    with open(log_path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and (
+                    row.get("slot") or row.get("planned")):
+                rows.append(row)
+    return rows[-limit:]
+
+
+def _self_improvement_inputs(cfg, runs_dir):
+    """مدخلات plan_self_improvement من المتاح فعلًا.
+
+    cfg["self_improvement"]: metrics/candidates/
+    critical_domain/known_fingerprints/publish_slots إن
+    وُجدت بأنواعها الصحيحة؛ وصفوف المواعيد من
+    publish_slots في cfg وإلا سجل الجاهزية JSONL.
+    يرجع (وسائط، وصف مصادر للسجل خارج steps)."""
+    section = _cfg_section(cfg, "self_improvement")
+    readiness = _cfg_section(cfg, "publish_readiness")
+    slots = section.get("publish_slots")
+    slots_source = None
+    if isinstance(slots, list) and slots:
+        slots = [r for r in slots if isinstance(r, dict)]
+        slots_source = "cfg.self_improvement.publish_slots"
+    else:
+        log_path = _readiness_log_path(cfg, runs_dir)
+        slots = _read_slot_rows(log_path)
+        if slots:
+            slots_source = log_path
+    metrics = section.get("metrics")
+    candidates = section.get("candidates")
+    known = section.get("known_fingerprints")
+    kwargs = {
+        "metrics": metrics if isinstance(metrics, dict)
+        and metrics else None,
+        "candidates": candidates
+        if isinstance(candidates, list) else (),
+        "critical_domain": section.get("critical_domain"),
+        "known_fingerprints": known
+        if isinstance(known, (list, tuple, set)) else (),
+        "publish_slots": slots or None,
+    }
+    sources = {
+        "publish_slots_source": slots_source,
+        "publish_slots_count": len(slots),
+        "metrics_source": (
+            "cfg.self_improvement.metrics"
+            if kwargs["metrics"] else None),
+        "candidates_count": len(kwargs["candidates"]),
+        "readiness_log_file": _readiness_log_path(
+            cfg, runs_dir),
+    }
+    return kwargs, sources
+
+
+def _todays_posts_from_cfg(cfg):
+    """(قائمة اليوم أو None، مصدرها). الغياب None =
+    «غير متاح» لا قائمة فارغة؛ [] الصريحة في cfg تعني
+    صفحة قُرئت وكانت فارغة فعلًا (مسؤولية من ضبطها)."""
+    for section_name in ("publish_readiness", "publish"):
+        section = _cfg_section(cfg, section_name)
+        for key in ("todays_posts", "published_today",
+                    "today_posts"):
+            if section.get(key) is not None:
+                return section[key], "cfg.%s.%s" % (
+                    section_name, key)
+    if isinstance(cfg, dict) \
+            and cfg.get("todays_posts") is not None:
+        return cfg["todays_posts"], "cfg.todays_posts"
+    return None, None
+
+
+def _slot_planned_time(cfg, slot):
+    schedule = _cfg_section(cfg, "schedule")
+    value = str(schedule.get(slot) or "").strip()
+    if re.fullmatch(r"\d{1,2}:\d{2}", value):
+        return value
+    return _SLOT_DEFAULT_TIMES.get(slot, "20:30")
+
+
+def _duplicate_guard_before_publish(cfg, plan, video, thumb,
+                                    runs_dir):
+    """حارس المكرر قبل publish_fn عبر readiness_for_slot.
+
+    يرجع نتيجة الجاهزية كاملة (تُسجَّل خارج steps لعقد
+    شكلها)؛ duplicate_blocked وحده يحجب عند المستدعي.
+    بقية عوائق الجاهزية (جلسة/حزمة) استشارية هنا لأن
+    daily أنتج وفحص فعلًا — لا حجب بها. تعذّر الحارس
+    نفسه «غير متاح» مسجل بعدّاد None لا صفر ولا حجب،
+    كغياب قائمة اليوم تمامًا."""
+    from lib import prepublish_reminder as _reminder
+    todays_posts, source = _todays_posts_from_cfg(cfg)
+    planned = _slot_planned_time(cfg, plan.get("slot"))
+    spec = {
+        "platform": "facebook",
+        "title": plan.get("title"),
+        "hook": plan.get("hook"),
+        "caption": plan.get("caption"),
+        "required_files": [p for p in (video, thumb) if p],
+    }
+    if todays_posts is not None:
+        spec["todays_posts"] = todays_posts
+    try:
+        result = _reminder.readiness_for_slot(
+            {"time": planned,
+             "label": "facebook %s %s" % (
+                 plan.get("slot"), plan.get("title") or "")},
+            spec)
+    except Exception as exc:  # تعذر الحارس ≠ خلوّ مكرر
+        return {
+            "ready": False, "status": "unavailable",
+            "slot": plan.get("slot"), "planned": planned,
+            "duplicate_guard": {
+                "status": "unavailable", "blocked": False,
+                "checked_count": None, "matched": None,
+                "reason_code": None,
+                "detail_ar": "فحص المكرر غير متاح: تعذّر "
+                             "الحارس (%s) — العدّاد غير "
+                             "متاح لا صفرًا ولا حظر" % exc},
+            "todays_posts_source": source,
+            "detail_ar": "حارس المكرر غير متاح: %s" % exc}
+    result["todays_posts_source"] = source
+    if (result.get("duplicate_guard") or {}).get("blocked"):
+        # الحظر يُسجَّل بنيويًا في سجل الجاهزية فيقرأه
+        # قياس التحسين الذاتي لاحقًا؛ فشل التسجيل لا
+        # يلغي الحجب.
+        try:
+            from lib import publish_readiness as _pr
+            _pr.log_readiness(
+                result, _readiness_log_path(cfg, runs_dir))
+        except Exception as exc:
+            print("⚠️ تعذّر تسجيل حظر المكرر في سجل الجاهزية: %s" % exc)
+    return result
+
 
 def execute_daily(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                   publish_fn, runs_dir, **kwargs):
@@ -1745,6 +1931,22 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s" % result["steps"]
           ["videofix_patterns"]["detail_ar"])
+    # أنماط ذكاء محلي من منشور Locally Uncensored (2026-12-29):
+    # إعداد مرتب وتنزيل مكوّن معلن ونموذج صغير للاختبار ومثبّت
+    # ببصمة وسحابة بموافقة مبلغ — بلا تثبيت ولا تنزيل، وفشلها
+    # لا يعطّل النشر.
+    try:
+        from lib import local_ai as _la
+        result["steps"]["local_ai_patterns"] = (
+            _la.plan_local_ai_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["local_ai_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "local_ai_patterns_error",
+            "detail_ar": "تعذّرت أنماط الذكاء المحلي (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s" % result["steps"]
+          ["local_ai_patterns"]["detail_ar"])
     # أنماط Hermes Agent المشروعة من الصفر (2026-12-19):
     # حلقة تعلّم بمسودة مهارة للمراجعة، ذاكرة لقطة بسقوف،
     # بحث جلسات FTS5 محلي، منسّق مهارات بلا حذف — بلا وكيل
@@ -1798,10 +2000,17 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
     # بُعد مقاس، مرشح واحد كحد أقصى بتحسن صارم على مهام
     # محتجزة، اعتماد محلي فقط وبلا دفع تلقائي. التنفيذ
     # في تشغيل 06:30 اليومي، وفشل الخطة لا يعطّل النشر.
+    # تدقيق 29 ديسمبر 2026: الاستدعاء الأعمى القديم بلا
+    # مدخلات أُزيل — صفوف المواعيد من سجل الجاهزية/النشر
+    # المتاح ومقاييس/مرشحون cfg إن وُجدوا، بلا اختراع؛
+    # ومصادرها تُسجَّل خارج steps لعقد شكلها.
     try:
         from lib import self_improvement as _si
+        _si_kwargs, _si_sources = _self_improvement_inputs(
+            cfg, runs_dir)
+        result["self_improvement_inputs"] = _si_sources
         result["steps"]["self_improvement"] = (
-            _si.plan_self_improvement(cfg=cfg))
+            _si.plan_self_improvement(cfg=cfg, **_si_kwargs))
     except Exception as e:
         result["steps"]["self_improvement"] = {
             "paid": False, "network": False,
@@ -2592,6 +2801,22 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                                       "reused": True}
         rc = 0
     else:
+        # حارس منع المكرر قبل publish_fn (تدقيق 29 ديسمبر
+        # 2026: كان بلا مستدعي إنتاجي هنا). قائمة اليوم من
+        # cfg إن وُجدت؛ غيابها «غير متاح» مسجل بعدّاد None
+        # لا صفر والنشر يمضي، وduplicate_blocked وحده يحجب
+        # فلا تُفتح بطاقة/نشر ثانٍ لنفس العنوان/الهوك اليوم.
+        _readiness = _duplicate_guard_before_publish(
+            cfg, plan, video, thumb, runs_dir)
+        result["publish_readiness"] = _readiness
+        _guard = _readiness.get("duplicate_guard") or {}
+        print("   %s" % _guard.get("detail_ar"))
+        if _guard.get("blocked"):
+            result["steps"]["publish"] = {
+                "status": "duplicate_blocked"}
+            print("النشر محظور duplicate_blocked — نفس "
+                  "العنوان/الهوك موجود اليوم، لا نشر ثانٍ")
+            return 1, result
         rc = publish_fn(cfg, video, plan["title"], plan["caption"], thumb)
         result["steps"]["publish"] = {"status": "done" if rc == 0
                                       else "failed"}

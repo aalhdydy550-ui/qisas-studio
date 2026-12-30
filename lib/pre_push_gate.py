@@ -645,6 +645,10 @@ def _clean_env(tmpdir):
     """
     env = dict(os.environ)
     env.pop("PYTHONNOUSERSITE", None)
+    # سبب الجديد (29 ديسمبر 2026): PYTHONDONTWRITEBYTECODE
+    # الموروث يمنع كتابة بايت كود العامل أصلًا فيُحمرّ اختبار
+    # عزل البوابة كاذبًا في أي بيئة تضبطه — يُنزع كسابقيه.
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
     env.pop("QISAS_CHECK_CACHE_DIR", None)
     env["STUDIO_ENV_RESTORED"] = "1"
     env["TMPDIR"] = tmpdir

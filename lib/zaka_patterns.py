@@ -39,7 +39,15 @@ t.me/zakadeep1_bot/1535 اسمُه يختلف حرفيًا بـ«1» عن الم
 ثانوية/إحالة بلا مصدر رسمي مقروء فهي «لم أتحقق». الجديد
 من الصفر: هوية حرفية، خروج بيانات، عدّاد رصيد بنقطة
 حفظ، رابط وحده لا أساس، تدخل عند نقطة حفظ، ادعاء API.
+
+إصلاح بوابات 29 ديسمبر 2026 مساءً — سبب الجديد: تدقيق
+أثبت أن غير المصنّف كان مسموحًا في reject_banned وأن
+NaN/نصوص الأعلام تمر في بوابات الرصيد والبيانات؛ أُزيل
+منطق القبول الافتراضي والصدق النصي القديم وحلّ محله
+فحص صريح: أعلام is True/is False، أرقام منتهية موجبة،
+غير المصنّف مرفوض، تطبيع حالة الأحرف، ونص ليس قائمة.
 """
+import math
 import re
 from collections import Counter
 
@@ -83,15 +91,42 @@ _EMOJI = re.compile(
     "[\U0001F300-\U0001FAFF☀-➿]")
 
 
-def reject_banned(method):
-    """حكم صريح: الطريقة المرفوضة لا تمرّ أبدًا."""
-    if method in REJECTED:
-        return {"allowed": False, "method": method,
-                "detail_ar": "مرفوض صريحًا: %s — لا يُنفَّذ"
-                             % method}
-    return {"allowed": True, "method": method,
-            "detail_ar": "طريقة مشروعة"}
+# المشروع المصنّف صراحة فقط؛ غير المصنّف مرفوض فشلًا مغلقًا.
+ALLOWED = (
+    "style_memory_local", "deep_search_plan",
+    "group_command_plan", "points_ledger",
+    "onboarding_plan", "audit_bot_claims", "identity_gate",
+    "data_egress_gate", "credit_meter_gate",
+    "deploy_artifact_gate", "mid_task_interrupt_plan",
+    "api_claim_gate",
+)
 
+
+def _finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _norm(value):
+    return value.strip().lower() if isinstance(value, str) else None
+
+
+
+def reject_banned(method):
+    """حكم صريح: المرفوض والمجهول لا يمرّان أبدًا."""
+    norm = _norm(method)
+    if norm in REJECTED:
+        return {"allowed": False, "method": method,
+                "reason": "banned",
+                "detail_ar": "مرفوض صريحًا: %s — لا يُنفَّذ"
+                             % norm}
+    if norm not in ALLOWED:
+        return {"allowed": False, "method": method,
+                "reason": "unclassified",
+                "detail_ar": "طريقة غير مصنّفة — مرفوضة فشلًا "
+                             "مغلقًا حتى تُصنَّف صراحة"}
+    return {"allowed": True, "method": norm,
+            "reason": "allowed",
+            "detail_ar": "طريقة مشروعة مصنّفة"}
 
 def audit_bot_claims(text):
     """تدقيق ادعاءات بوت من نص ترويجي عام — بلا اتصال به.
@@ -127,7 +162,9 @@ def style_memory(texts):
     المتكررة، لبطاقة أسلوب تُستخدم في كتابتنا نحن. لا استنتاج
     صفات حساسة، ولا مغادرة للجهاز، وفارغ صريح بلا نصوص.
     """
-    clean = [t.strip() for t in (texts or [])
+    if not isinstance(texts, (list, tuple)):
+        texts = []
+    clean = [t.strip() for t in texts
              if isinstance(t, str) and t.strip()]
     if not clean:
         return {"measured": False, "texts": 0,
@@ -167,9 +204,12 @@ def deep_search_plan(question, max_sources=8):
     بحث مشروع بمصادر عامة واستشهاد؛ لا تجاوز حواجز دفع أو
     تسجيل، ولا إجابة بلا مصدر عند ادعاء واقعة متغيرة.
     """
-    q = (question or "").strip()
+    q = question.strip() if isinstance(question, str) else ""
     if not q:
         return {"ok": False, "detail_ar": "سؤال فارغ"}
+    if not _finite_number(max_sources) or max_sources < 1:
+        return {"ok": False,
+                "detail_ar": "حد مصادر غير صالح (NaN/سالب مرفوض)"}
     return {
         "ok": True, "question": q,
         "subqueries": [
@@ -214,7 +254,8 @@ def group_command_plan(command_ar, actor_role="member"):
     ومعاينة جافة أولًا، وكل فعل يُسجَّل. السبام وكشط
     الأعضاء مرفوضان بالاسم.
     """
-    cmd = (command_ar or "").strip()
+    cmd = command_ar.strip() if isinstance(command_ar, str) else ""
+    actor_role = _norm(actor_role)
     if any(b in cmd for b in _GROUP_BANNED):
         return {"allowed": False, "action": None,
                 "detail_ar": "مرفوض: سبام/كشط أعضاء لا يُنفَّذ"}
@@ -255,9 +296,17 @@ POINT_RULES = {
 def award_points(ledger, user_id, reason, referrer_id=None,
                  today_total=0):
     """منح نقاط بضد إساءة: تكرار/ذاتي/سقف يومي يُرفض."""
-    ledger = {} if ledger is None else ledger
+    if ledger is None:
+        ledger = {}
+    reason = _norm(reason)
+    if not isinstance(ledger, dict) \
+            or not _finite_number(today_total) or today_total < 0:
+        return {"awarded": 0, "ledger": ledger,
+                "detail_ar": "دفتر/مجموع يومي غير صالح "
+                             "(NaN/سالب مرفوض)"}
     rule = POINT_RULES.get(reason)
-    if not isinstance(rule, dict) or not user_id:
+    if not isinstance(rule, dict) \
+            or not isinstance(user_id, str) or not user_id.strip():
         return {"awarded": 0, "ledger": ledger,
                 "detail_ar": "سبب نقاط غير معروف"}
     if reason == "referral_real_friend" and (
@@ -265,6 +314,10 @@ def award_points(ledger, user_id, reason, referrer_id=None,
         return {"awarded": 0, "ledger": ledger,
                 "detail_ar": "إحالة ذاتية/بلا محيل — مرفوضة"}
     seen = ledger.setdefault(user_id, {})
+    if not isinstance(seen, dict) or not _finite_number(
+            seen.get("balance", 0)):
+        return {"awarded": 0, "ledger": ledger,
+                "detail_ar": "رصيد دفتر فاسد — لا منح"}
     if rule["once"] and seen.get(reason):
         return {"awarded": 0, "ledger": ledger,
                 "detail_ar": "سبب مرة واحدة وقد مُنح — "
@@ -301,18 +354,23 @@ def onboarding_plan(channel_name="قصص وعبر"):
     }
 
 
+
 def identity_gate(linked_username, documented_username,
                   public_message_readable):
     """هوية حرفية: اسم مشابه ليس الاسم، وغير المقروء مجهول."""
-    if not linked_username or not documented_username:
+    linked = (linked_username.strip()
+              if isinstance(linked_username, str) else "")
+    documented = (documented_username.strip()
+                  if isinstance(documented_username, str) else "")
+    if not linked or not documented:
         return {"ok": False, "reason": "identity_unverified",
                 "detail_ar": "هوية «لم أتحقق»: اسم ناقص"}
-    if linked_username != documented_username:
+    if linked != documented:
         return {"ok": False, "reason": "username_mismatch",
                 "detail_ar": "الاسم المرتبط %s يختلف حرفيًا عن "
                              "الموثق %s فلا تُنسب إليه صفاته"
-                             % (linked_username, documented_username)}
-    if not public_message_readable:
+                             % (linked, documented)}
+    if public_message_readable is not True:
         return {"ok": False, "reason": "message_unreadable",
                 "detail_ar": "الرسالة غير مقروءة علنًا فمحتواها "
                              "«لم أتحقق» ولا يُخمَّن"}
@@ -323,16 +381,22 @@ def identity_gate(linked_username, documented_username,
 def data_egress_gate(team_known, privacy_policy, retention_days,
                      payload_kind):
     """خروج بيانات لخادم غيرنا: أسرار/عملاء ممنوع دائمًا."""
-    if payload_kind in ("secret", "api_key", "env_file",
-                        "client_code", "personal_data"):
+    kind = _norm(payload_kind)
+    if kind in ("secret", "api_key", "env_file",
+                "client_code", "personal_data"):
         return {"ok": False, "reason": "payload_forbidden",
                 "detail_ar": "ممنوع إرسال %s لأي وكيل خارجي"
-                             % payload_kind}
-    if payload_kind not in ("prototype_brief", "public_text",
-                            "throwaway_code"):
+                             % kind}
+    if kind not in ("prototype_brief", "public_text",
+                    "throwaway_code"):
         return {"ok": False, "reason": "payload_unknown",
                 "detail_ar": "نوع حمولة مجهول فشل مغلق"}
-    if not team_known or not privacy_policy:
+    if type(team_known) is not bool \
+            or type(privacy_policy) is not bool:
+        return {"ok": False, "reason": "flags_unverified",
+                "detail_ar": "أعلام فريق/خصوصية غير صريحة "
+                             "(نص «false» ليس False) فشل مغلق"}
+    if team_known is not True or privacy_policy is not True:
         return {"ok": True, "scope": "prototype_only",
                 "detail_ar": "فريق/خصوصية غير موثقين: نموذج أولي "
                              "قابل للرمي فقط، والحفظ %s يومًا "
@@ -346,17 +410,22 @@ def credit_meter_gate(daily_points, estimated_task_points,
                       checkpoint_before_exhaustion,
                       referral_points_needed):
     """رصيد بنقاط: تقدير قبل البدء ونقطة حفظ قبل النفاد."""
-    if referral_points_needed:
+    if type(referral_points_needed) is not bool \
+            or type(checkpoint_before_exhaustion) is not bool:
+        return {"ok": False, "reason": "flags_unverified",
+                "detail_ar": "أعلام رصيد غير صريحة فشل مغلق"}
+    if referral_points_needed is True:
         return {"ok": False, "reason": "referral_harvesting",
                 "detail_ar": "إتمام المهمة بنقاط إحالة مرفوض: "
                              "لا حصاد إحالات"}
-    if type(daily_points) not in (int, float) or \
-            type(estimated_task_points) not in (int, float) or \
-            daily_points <= 0 or estimated_task_points <= 0:
+    if not _finite_number(daily_points) \
+            or not _finite_number(estimated_task_points) \
+            or daily_points <= 0 or estimated_task_points <= 0:
         return {"ok": False, "reason": "credit_unverified",
-                "detail_ar": "نقاط/كلفة «غير متاح» لا صفر"}
+                "detail_ar": "نقاط/كلفة «غير متاح» لا صفر "
+                             "(NaN/سالب مرفوض)"}
     if estimated_task_points > daily_points and \
-            not checkpoint_before_exhaustion:
+            checkpoint_before_exhaustion is not True:
         return {"ok": False, "reason": "stops_mid_task",
                 "detail_ar": "الكلفة %s فوق اليومي %s وبلا نقطة "
                              "حفظ فيتوقف منتصف المهمة"
@@ -367,12 +436,12 @@ def credit_meter_gate(daily_points, estimated_task_points,
             "detail_ar": "كلفة مقدّرة قبل البدء ونقطة حفظ قبل "
                          "النفاد فلا توقف صامت منتصف مهمة"}
 
-
 def deploy_artifact_gate(source_export, own_hosting, rollback):
     """رابط حي وحده ليس أصلًا: مصدر واستضافة وتراجع."""
     missing = [n for n, v in (("source_export", source_export),
                               ("own_hosting", own_hosting),
-                              ("rollback", rollback)) if not v]
+                              ("rollback", rollback))
+               if v is not True]
     if missing:
         return {"ok": False, "reason": "url_only_artifact",
                 "missing": missing,
@@ -384,16 +453,22 @@ def deploy_artifact_gate(source_export, own_hosting, rollback):
                          "وتراجع موثق"}
 
 
+
 def mid_task_interrupt_plan(completed_steps, revised_brief,
                             reserved_action_approved):
     """تدخل أثناء مهمة: عند نقطة حفظ وبموجز معدَّل."""
-    done = [str(x).strip() for x in (completed_steps or [])
-            if str(x).strip()]
-    if not done:
+    if not isinstance(completed_steps, (list, tuple)):
+        return {"ok": False, "reason": "no_checkpoint",
+                "detail_ar": "خطوات منجزة قائمة صريحة، "
+                             "النص ليس قائمة"}
+    done = [x.strip() for x in completed_steps
+            if isinstance(x, str) and x.strip()]
+    if not done or len(done) != len(completed_steps):
         return {"ok": False, "reason": "no_checkpoint"}
-    if not revised_brief or not str(revised_brief).strip():
+    if not isinstance(revised_brief, str) \
+            or not revised_brief.strip():
         return {"ok": False, "reason": "no_revised_brief"}
-    if not reserved_action_approved:
+    if reserved_action_approved is not True:
         return {"ok": False, "reason": "reserved_unapproved",
                 "detail_ar": "نشر/إرسال/دفع أثناء التدخل "
                              "بموافقة حاضرة فقط"}
@@ -407,22 +482,22 @@ def mid_task_interrupt_plan(completed_steps, revised_brief,
 def api_claim_gate(official_source_dated, context_tokens,
                    price_known, paid_approved, key_in_vault):
     """ادعاء API: مصدر رسمي مؤرخ وموافقة مبلغ ومفتاح خزنة."""
-    if not official_source_dated or not context_tokens \
-            or not price_known:
+    if official_source_dated is not True \
+            or not _finite_number(context_tokens) \
+            or context_tokens <= 0 or price_known is not True:
         return {"ok": False, "reason": "api_claim_unverified",
                 "detail_ar": "سياق/سعر/توافق بلا مصدر رسمي "
-                             "مؤرخ «لم أتحقق»"}
-    if not paid_approved:
+                             "مؤرخ «لم أتحقق» (NaN مرفوض)"}
+    if paid_approved is not True:
         return {"ok": False, "reason": "paid_unapproved",
                 "detail_ar": "مبلغ بلا موافقة تسمي المبلغ "
                              "والخدمة مرفوض"}
-    if not key_in_vault:
+    if key_in_vault is not True:
         return {"ok": False, "reason": "key_not_in_vault",
                 "detail_ar": "مفتاح API في الخزنة فقط لا محادثة"}
     return {"ok": True,
             "detail_ar": "API موثق المصدر والسعر وبموافقة "
                          "ومفتاح خزنة"}
-
 
 def plan_zaka_patterns(cfg=None, texts=None):
     """ملخص يومي: الأنماط المشروعة جاهزة، والمرفوض مسمى."""

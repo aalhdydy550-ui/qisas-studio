@@ -128,7 +128,6 @@ STEPS_EXCEPTIONS = {
     "google_vids": _PLAN_ONLY,
     "hermes_patterns": _PLAN_ONLY,
     "higgsfield_patterns": _PLAN_ONLY,
-    "hook_gate": _RECORD_ONLY,
     "paid_gate": "بوابة مبلغ؛ مذكورة في اختبار خارج test_daily* "
                  "فقط، و" + _RECORD_ONLY,
     "probe_error": "نص خطأ فحص مسجل؛ " + _RECORD_ONLY,
@@ -137,7 +136,6 @@ STEPS_EXCEPTIONS = {
     "scene_motion": _PLAN_ONLY,
     "scene_plan": "خطة مشاهد وإنفاق؛ مذكورة في اختبار خارج "
                   "test_daily* فقط، و" + _RECORD_ONLY,
-    "self_improvement": _PLAN_ONLY,
     "senses_patterns": _PLAN_ONLY,
     "motion_direction": _PLAN_ONLY,
     "moneyprinter_patterns": _PLAN_ONLY,
@@ -182,6 +180,7 @@ STEPS_EXCEPTIONS = {
     "visual_qc": _RECORD_ONLY,
     "zaka_patterns": _PLAN_ONLY,
     "videofix_patterns": _PLAN_ONLY,
+    "local_ai_patterns": _PLAN_ONLY,
 }
 
 # مخطط شكل قيم steps الداخلية (2026-12-20، الخطوة التالية بعد
@@ -572,6 +571,10 @@ STEP_SHAPES = {
             "rejected": "list", "style_measured": "bool",
             "gates": "list"}),
     "videofix_patterns": _dict_shape(
+        {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
+            **_PLAN_ERROR, "patterns": "list",
+            "rejected": "list", "gates": "list"}),
+    "local_ai_patterns": _dict_shape(
         {"paid": "bool", "network": "bool", **_PLAN_REQ}, {
             **_PLAN_ERROR, "patterns": "list",
             "rejected": "list", "gates": "list"}),

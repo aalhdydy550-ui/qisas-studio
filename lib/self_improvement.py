@@ -227,7 +227,12 @@ def evaluate_candidate(candidate):
         reasons.append("no_strict_heldout_gain")
     if raw.get("reversible") is not True:
         reasons.append("not_reversible")
-    if raw.get("paid") is True:
+    # تدقيق 29 ديسمبر 2026: paid="yes" كان يمر لأن الفحص
+    # `is True` فقط. الجديد fail-closed: غياب الحقل أو
+    # False الصريح وحدهما «غير مدفوع»؛ أي قيمة أخرى
+    # (True/"yes"/1/None) غامضة أو مدفوعة فتحتاج موافقة
+    # مبلغ ولا تُعتمد. أُزيل الفحص القديم لهذا السبب.
+    if "paid" in raw and raw.get("paid") is not False:
         reasons.append("paid_requires_amount_approval")
 
     if kind == "code":
@@ -292,8 +297,40 @@ def _minutes_of_day(value):
     return hour * 60 + minute
 
 
+def _row_date(item):
+    """تاريخ صف (checked_at/date/day) كـdate أو None."""
+    import datetime
+    for key in ("checked_at", "date", "day"):
+        match = re.search(r"(\d{4})-(\d{2})-(\d{2})",
+                          str(item.get(key) or ""))
+        if match:
+            try:
+                return datetime.date(
+                    *(int(g) for g in match.groups()))
+            except ValueError:
+                return None
+    return None
+
+
+def _today_cairo(now):
+    """تاريخ اليوم (القاهرة) من now محقون أو الآن فعليًا."""
+    import datetime
+    if isinstance(now, datetime.datetime):
+        return now.date()
+    if isinstance(now, datetime.date):
+        return now
+    if isinstance(now, str) and now.strip():
+        parsed = _row_date({"date": now})
+        if parsed is not None:
+            return parsed
+    from zoneinfo import ZoneInfo
+    return datetime.datetime.now(
+        tz=ZoneInfo("Africa/Cairo")).date()
+
+
 def publish_lateness(slots=None,
-                     threshold_minutes=LATE_THRESHOLD_MINUTES):
+                     threshold_minutes=LATE_THRESHOLD_MINUTES,
+                     now=None):
     """قياس انضباط مواعيد النشر: مخطط مقابل فعلي.
 
     24 ديسمبر 2026 نُشر «القاتل» 16:23 بدل 15:00 (تأخر
@@ -328,6 +365,21 @@ def publish_lateness(slots=None,
     مخترع ولا في-الموعد مخترع حتى يأتي actual)، وصفوف
     التصحيح بصيغتيها *_correction وcorrected_* لا تكسر
     شرط ما قبل الموعد ولا تُختار سببًا.
+    تدقيق 29 ديسمبر 2026 أصلح عيوبًا وأزال سلوكها
+    القديم: (أ) تأخر عبر منتصف الليل (مخطط 23:50 وفعلي
+    00:10) كان سالبًا فيُحسب في الموعد — التأخر يُلفّ
+    الآن لأقرب اتجاه ضمن ±12 ساعة. (ب) صف بلا planned
+    كان يندمج في أي مجموعة بنفس الاسم ويختفي — لا دمج
+    بلا planned صالح في الطرفين، فيظهر unknown بنفسه.
+    30 ديسمبر 2026: ملف أمس صفوف جاهزية فقط بلا صفوف
+    actual، فحسب القياس 6 فائتة والواقع 4 منشورة و1
+    متأخرة و1 فائتة — أُزيل حكم «scheduled فات تاريخه =
+    missed» لأنه يخترع فواتًا لمنشور مجدول نُشر فعلًا؛
+    الجديد: آخر حالة مُجهِّزة (scheduled/ready/guard_ok)
+    بلا actual = unresolved «نتيجة غير مسجلة» لا فائت
+    مخترع ولا في-الموعد مخترع، وآخر حالة فشل معروف
+    (not_created/long_uncovered/not_ready بلا تجهيز
+    لاحق) بعد فوات التاريخ = missed مقاس.
     """
     threshold = _integer(threshold_minutes, "threshold", 0)
     if threshold is None:
@@ -343,8 +395,12 @@ def publish_lateness(slots=None,
         for group in groups:
             if group["key"] != key or not key:
                 continue
-            if planned is None or group["planned"] is None \
-                    or abs(planned - group["planned"]) <= 15:
+            # لا دمج بلا planned صالح في الطرفين (29 ديسمبر
+            # 2026): صف بلا planned كان يلتحق بأي مجموعة
+            # بنفس الاسم ويختفي من القياس.
+            if planned is not None \
+                    and group["planned"] is not None \
+                    and abs(planned - group["planned"]) <= 15:
                 placed = group
                 break
         if placed is None:
@@ -362,6 +418,15 @@ def publish_lateness(slots=None,
             None)
         item = actual_item or items[-1]
         planned = _minutes_of_day(item.get("planned"))
+        planned_text = item.get("planned")
+        if planned is None:
+            # صف فعلي بلا planned داخل مجموعة مخططة: مخطط
+            # المجموعة هو مخططه، لا unknown مخترع.
+            for other in items:
+                planned = _minutes_of_day(other.get("planned"))
+                if planned is not None:
+                    planned_text = other.get("planned")
+                    break
         actual_raw = item.get("actual")
         actual = _minutes_of_day(actual_raw)
         def _is_correction(row):
@@ -369,13 +434,22 @@ def publish_lateness(slots=None,
             return (status.endswith("_correction")
                     or status.startswith("corrected_"))
 
+        def _is_prepared(row):
+            status = str(row.get("status") or "")
+            return (status in ("ready", "scheduled")
+                    or status.startswith("guard_ok")
+                    or _is_correction(row))
+
         pre_slot_only = actual_item is None and all(
-            (i.get("status") in ("not_ready", "late_check",
-                                 "ready", "scheduled")
-             or _is_correction(i))
+            (i.get("status") in ("not_ready", "late_check")
+             or _is_prepared(i))
             and (_integer(i.get("minutes_until"),
                           "minutes_until") or 0) > 0
             for i in items)
+        # آخر حالة ذات معنى تحسم: تجهيز أخير بلا actual
+        # نتيجة غير مسجلة، وفشل معروف أخير فوات مقاس
+        # (30 ديسمبر 2026، سبب الجديد في docstring).
+        prepared_last = _is_prepared(items[-1])
         if planned is None or (
                 actual_raw is not None and actual is None):
             status, delay = "unknown", None
@@ -386,11 +460,28 @@ def publish_lateness(slots=None,
             skipped = any(
                 str(i.get("status") or "").startswith("skipped")
                 for i in items)
+            # فشل معروف أخير بتاريخ فات ولا actual =
+            # missed مقاس؛ تجهيز أخير بلا actual نتيجة
+            # غير مسجلة unresolved مهما فات التاريخ
+            # (30 ديسمبر 2026). بلا تاريخ صف لا حكم جديد.
+            dates = [d for d in (_row_date(i) for i in items)
+                     if d is not None]
+            date_passed = bool(dates) and \
+                max(dates) < _today_cairo(now)
             status = ("skipped" if skipped else
+                      "unresolved" if prepared_last else
+                      "missed" if date_passed else
                       "unresolved" if pre_slot_only else "missed")
             delay = None
         else:
             delay = actual - planned
+            # لفّ منتصف الليل (29 ديسمبر 2026): 23:50→00:10
+            # تأخر +20 لا ‎-1420 في الموعد، و00:10←23:50
+            # مبكر ‎-20 لا تأخر 1420.
+            if delay < -720:
+                delay += 1440
+            elif delay > 720:
+                delay -= 1440
             status = "late" if delay > threshold else "on_time"
         counts[status] += 1
         # نص صف تصحيح يلغي صفًا سابقًا، ليس سبب نتيجة.
@@ -406,7 +497,7 @@ def publish_lateness(slots=None,
                     break
         rows.append({
             "slot": _clean_text(item.get("slot"), 60),
-            "planned": _clean_text(item.get("planned"), 10),
+            "planned": _clean_text(planned_text, 10),
             "actual": (_clean_text(actual_raw, 10)
                        if actual_raw is not None else None),
             "delay_minutes": delay,
@@ -465,23 +556,39 @@ def schedule_policy():
 def plan_self_improvement(cfg=None, metrics=None, candidates=(),
                           critical_domain=None,
                           known_fingerprints=(),
-                          publish_slots=None):
+                          publish_slots=None, now=None):
     """خطة تحسين اليوم لخط النشر: قياس واختيار، بلا شبكة.
 
     التنفيذ الفعلي يقوم به تشغيل 06:30 اليومي؛ هذه الخطة
     تثبت التركيز والبوابات داخل نتيجة daily، وفشلها لا
     يعطّل النشر.
+    تدقيق 29 ديسمبر 2026: الاقتطاع لثلاثة مرشحين كان
+    قبل حذف المكرر/المعروف فيحجز المكرر مكان مرشح جديد
+    — الحذف بالبصمة أولًا ثم سقف الثلاثة على المقيَّم.
+    وبلا metrics مُدخلة يُشتق بُعد reliability من قياس
+    انضباط النشر نفسه إن كان مقاسًا (on_time_rate بعينة
+    measured) فلا تبقى الخطة «قياس أولًا» أبدًا رغم
+    صفوف مواعيد حقيقية؛ بلا صفوف مقاسة لا رقم مخترع.
     """
-    focus = choose_daily_focus(metrics, critical_domain)
+    timing = publish_lateness(publish_slots, now=now)
+    effective_metrics = dict(metrics) \
+        if isinstance(metrics, dict) else {}
+    if "reliability" not in effective_metrics \
+            and timing["measured"] > 0 \
+            and timing["on_time_rate"] is not None:
+        effective_metrics["reliability"] = {
+            "score": timing["on_time_rate"],
+            "sample": timing["measured"]}
+    focus = choose_daily_focus(
+        effective_metrics or None, critical_domain)
     known = set(known_fingerprints or ())
     evaluated = []
     duplicates = 0
     already_known = 0
     seen = set()
 
-    for candidate in list(candidates or ())[:MAX_CANDIDATES_PER_DAY]:
-        item = evaluate_candidate(candidate)
-        fp = item["fingerprint"]
+    for candidate in list(candidates or ()):
+        fp = fingerprint(candidate)
         if fp in seen:
             duplicates += 1
             continue
@@ -489,7 +596,9 @@ def plan_self_improvement(cfg=None, metrics=None, candidates=(),
         if fp in known:
             already_known += 1
             continue
-        evaluated.append(item)
+        if len(evaluated) >= MAX_CANDIDATES_PER_DAY:
+            continue
+        evaluated.append(evaluate_candidate(candidate))
 
     adoptable = [
         item for item in evaluated
@@ -552,7 +661,7 @@ def plan_self_improvement(cfg=None, metrics=None, candidates=(),
         "drafts": drafts,
         "rejected_buffer": rejected,
         "rejected": list(REJECTED),
-        "publish_timing": publish_lateness(publish_slots),
+        "publish_timing": timing,
         "detail_ar": (
             "تحسين ذاتي يومي 06:30: تركيز «%s»، %s؛ "
             "مرشح واحد كحد أقصى وبلا دفع تلقائي"

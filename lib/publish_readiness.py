@@ -13,15 +13,20 @@
 
 1. تسجيل عمر مطابق موجود: ``script_text`` المجمّد يُطابَق
    بتسجيله الأصلي عبر ``omar_voice.find_original`` (الأصلي
-   فقط، بلا توليد/استنساخ/بديل)، أو مسار تسجيل صريح موجود
-   غير فارغ. بلا أيهما = غير جاهز (فشل مغلق).
+   فقط، بلا توليد/استنساخ/بديل)؛ وإن أُعطي
+   ``recording_path`` معه وجب أن يكون هو المطابق نفسه.
+   مسار وحده بلا نص فحصُ وجودٍ لا مطابقة وحاجب. بلا
+   مطابقة مثبتة = غير جاهز (فشل مغلق).
 2. حزمة كاملة: كل ملف في ``required_files`` موجود غير
    فارغ (أو أسماء نسبية تحت ``pack_dir``). بلا قائمة =
    غير مثبت، لا افتراض اكتمال.
 3. كابشنات سليمة: كل كابشن (``caption`` أو ``captions``
-   {منصة: نص}) غير فارغ، بلا «اكتب 1 أو 2» وأخواتها
-   (معضلة محذوفة على المنصات الثلاث)، وبلا جمل محظورة
-   عند ``caption_check.check_caption``.
+   {منصة: نص}) غير فارغ، بلا «اكتب 1 أو 2»/«اكتب واحد
+   أو اثنين» وأخواتها (معضلة محذوفة على المنصات الثلاث؛
+   تعداد «علّق 1، 2 أسباب» ليس معضلة)، وبلا جمل محظورة
+   عند ``caption_check.check_caption``؛ و``first_comment``
+   إن أُعطي يُفحص للمعضلة نفسها. مدخل بنوع خاطئ
+   (نص كقائمة حروف، كابشنات قائمة) حاجب لا استثناء.
 4. جلسة نشر متاحة: مجسّ محقون ``session_probe(platform)``
    يرجع True/قاموسًا فيه ok، أو الافتراضي حسب المنصة
    ومسار النشر الفعلي ``publish_route`` (فيسبوك:
@@ -51,9 +56,22 @@
    رفع استثناء/صيغتها غير صالحة) = «غير متاح» صراحة
    بعدّاد ``None`` لا صفرًا، ولا يُحظر النشر بها.
 
-التوقيت نفسه شرط: فحص بعد الموعد أو داخل هامش أقل من
-``lead_minutes`` يُسمّى ``late_check`` حتى لو سلمت
-الشروط — جاهزية تُكتشف عند الموعد لا تمنع تأخرًا.
+أسماء المنصة تُطبَّع (fb/Facebook Page = facebook
+وأخواتها) والمجهول حاجب لا ``not_applicable``.
+التوقيت نفسه شرط: ``now`` يُحوَّل لقاهرة والدقائق
+المتبقية تُحسب بالثواني (أرضية)، وفحص بعد الموعد أو
+داخل هامش أقل من ``lead_minutes`` يُسمّى ``late_check``
+حتى لو سلمت الشروط؛ واستثناء هامش البطاقة يتبع
+``lead_minutes`` نفسه لا 45 ثابتة، ولا جدولة إن بقي
+أقل من 10 دقائق فعلية بالثواني.
+
+إصلاح تدقيق 29 ديسمبر 2026 (سبب الجديد): أُزيل قبول أي
+ملف غير فارغ كتسجيل مطابق، واختصار تاريخ المنشور دون
+منطقته، وحساب الدقائق بلا ثوانٍ/تحويل قاهرة، واستثناء
+بطاقة ثابت 45، وقبول قوائم حروف/قوائم كابشن تنفجر،
+ومعضلة الأرقام فقط، و``not_applicable`` لأسماء منصة
+بديلة — لأن كلها فشل مفتوح أو حكم كاذب؛ الجديد فشل
+مغلق صريح كما في البنود أدناه.
 
 عند أي تعثر يرجع ``lateness_record`` بصيغة مدخل
 ``publish_lateness`` نفسها حرفيًا
@@ -65,6 +83,7 @@
 الاستدعاء قبل كل موعد (كرون/يومي) توصيل المنسّق.
 """
 import json
+import math
 import os
 import re
 import unicodedata
@@ -98,18 +117,52 @@ SCHEDULE_MIN_AHEAD_MINUTES = 10
 
 _DIGIT_FOLD = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",
                             "01234567890123456789")
-# «اكتب 1 أو 2» وأخواتها: فعل اختيار/كتابة + رقم + بديل
-# برقم، بأي ترتيب أرقام وفواصل شائعة. سؤال مفتوح بلا
-# خيارات مرقمة هو المعتمد؛ هذا النمط وحده المحظور هنا.
+# «اكتب 1 أو 2»/«اكتب واحد أو اثنين» وأخواتها: فعل
+# اختيار/كتابة + بديلان مرقمان (رقمًا أو كلمة) بينهما
+# حرف اختيار. الفاصلة وحدها تعداد لا معضلة («علّق 1، 2
+# أسباب» سليم). سؤال مفتوح بلا خيارات مرقمة هو المعتمد.
+_DIACRITICS_RE = re.compile(r"[ً-ٰٟـ]")
+_NUM_ONE = r"(?:1|واحد|واحدة)"
+_NUM_TWO = r"(?:2|اثنين|اثنان|اثنتين|اتنين)"
 _DILEMMA_RE = re.compile(
-    r"(اكتب|اكتبوا|اختار|اختر|صوّت|صوت|علّق|علق|كومنت)"
-    r"[^\n]{0,24}?\b[12]\b\s*(أو|او|ولا|أم|/|-|،|,)\s*\b[12]\b")
+    r"(اكتبوا|اكتب|اختار|اختر|صوت|علق|كومنت|جاوب|رد)"
+    r"[^\n]{0,24}?\b(?:"
+    + _NUM_ONE + r"\s*[،,]?\s*(?:أو|او|ولا|أم|/)\s*"
+    + _NUM_TWO + r"|"
+    + _NUM_TWO + r"\s*[،,]?\s*(?:أو|او|ولا|أم|/)\s*"
+    + _NUM_ONE + r")\b")
 _DILEMMA_BARE_RE = re.compile(
     r"\b1\s*(أو|او|ولا)\s*2\b|\b2\s*(أو|او|ولا)\s*1\b")
 
 
 class PublishReadinessError(Exception):
     """خطأ فحص جاهزية (رسالته عربية)."""
+
+
+_PLATFORM_ALIASES = {
+    "facebook": "facebook", "fb": "facebook",
+    "facebook page": "facebook", "fb page": "facebook",
+    "فيسبوك": "facebook", "فيس بوك": "facebook",
+    "youtube": "youtube", "yt": "youtube",
+    "youtube shorts": "youtube", "يوتيوب": "youtube",
+    "tiktok": "tiktok", "tik tok": "tiktok",
+    "تيك توك": "tiktok",
+    "instagram": "instagram", "ig": "instagram",
+    "insta": "instagram", "انستغرام": "instagram",
+    "إنستغرام": "instagram",
+}
+
+
+def normalize_platform(value):
+    """اسم منصة بديل ← الاسم القانوني، أو None للمجهول.
+
+    fb/Facebook Page فيسبوكٌ كامل الحواجز لا منصة أخرى
+    تفلت بـnot_applicable؛ والمجهول None فيُرفض حاجبًا."""
+    if not isinstance(value, str):
+        return None
+    key = " ".join(value.strip().lower()
+                   .replace("-", " ").replace("_", " ").split())
+    return _PLATFORM_ALIASES.get(key)
 
 
 def _check(name, ok, detail_ar, reason_code=None,
@@ -135,70 +188,179 @@ def _minutes_of_day(value):
 
 
 def _coerce_now(now):
+    """now بتوقيت القاهرة دائمًا: الواعي بمنطقته يُحوَّل
+    إليها، والساذج يُقرأ قاهرةً كما كان."""
     if now is None:
         return datetime.now(CAIRO)
     if isinstance(now, datetime):
-        return now if now.tzinfo else now.replace(tzinfo=CAIRO)
+        moment = now if now.tzinfo \
+            else now.replace(tzinfo=CAIRO)
+        return moment.astimezone(CAIRO)
     raise PublishReadinessError(
         "now يجب أن يكون datetime أو None: %r" % (now,))
 
 
+def _minutes_until(planned_minutes, moment):
+    """دقائق كاملة متبقية لموعد اليوم قاهرةً، بالثواني.
+
+    الأرضية فشل مغلق: 9 دقائق و59 ثانية = 9 لا 10، فلا
+    تُجدول بطاقة دون حد 10 دقائق ولا يُقرأ هامش ناقص
+    كاملًا؛ و30 ثانية بعد الموعد = ‎-1 لا صفر."""
+    slot_at = moment.replace(
+        hour=planned_minutes // 60,
+        minute=planned_minutes % 60, second=0, microsecond=0)
+    return math.floor((slot_at - moment).total_seconds() / 60)
+
+
+def _fmt_minutes(value):
+    if type(value) is float and not value.is_integer():
+        return "%.1f" % value
+    return "%d" % value
+
+
 def _check_omar(spec, omar_fn):
-    script = str(spec.get("script_text") or "").strip()
+    """مطابقة عمر مثبتة أو حاجب — الوجود وحده لا يكفي.
+
+    بنص مجمّد: find_original وحده الحكم، وrecording_path
+    إن أُعطي وجب أن يكون هو المطابق نفسه موجودًا غير
+    فارغ (أي ملف آخر حاجب mismatch). بمسار وحده: الفحص
+    يُسمّى وجودًا لا مطابقة وهو حاجب، فلا يُقرأ ملف
+    موجود كإثبات أن صوت عمر يطابق نص الموعد."""
+    script_raw = spec.get("script_text")
+    if script_raw is not None \
+            and not isinstance(script_raw, str):
+        return _check(
+            "omar_recording", False,
+            "script_text ليس نصًا (%s) — مطابقة عمر غير "
+            "مثبتة (فشل مغلق)" % type(script_raw).__name__,
+            "omar_script_invalid")
+    script = (script_raw or "").strip()
     recording = spec.get("recording_path")
-    if recording:
+    path = None
+    if recording not in (None, ""):
+        if not isinstance(recording, (str, os.PathLike)):
+            return _check(
+                "omar_recording", False,
+                "recording_path ليس مسارًا (%s) — فحص وجود "
+                "لا مطابقة، وحاجب" % type(recording).__name__,
+                "omar_recording_invalid")
         path = os.path.expanduser(str(recording))
-        if os.path.isfile(path) and os.path.getsize(path) > 0:
+    exists = False
+    if path:
+        try:
+            exists = os.path.isfile(path) \
+                and os.path.getsize(path) > 0
+        except OSError:
+            exists = False
+    if script:
+        fn = omar_fn or omar_voice_lib.find_original
+        try:
+            found = fn(script)
+        except Exception as exc:  # غموض/حزمة ناقصة = سبب صريح
+            return _check(
+                "omar_recording", False,
+                "تعذر إثبات تسجيل عمر مطابق: %s" % exc,
+                "omar_recording_unproven")
+        if not found:
+            return _check(
+                "omar_recording", False,
+                "لا تسجيل أصلي لعمر مطابق للنص المجمّد%s — "
+                "يلزم تسجيله قبل الموعد، بلا توليد أو بديل"
+                % (" (المسار المعطى موجود لكنه فحص وجود "
+                   "لا مطابقة)" if exists else ""),
+                "omar_recording_missing")
+        if path:
+            if not exists:
+                return _check(
+                    "omar_recording", False,
+                    "مسار تسجيل عمر غائب أو فارغ: %s" % path,
+                    "omar_recording_missing")
+            if os.path.realpath(str(found)) \
+                    != os.path.realpath(path):
+                return _check(
+                    "omar_recording", False,
+                    "recording_path ‏%s ليس التسجيل الأصلي "
+                    "المطابق للنص (%s) — أي ملف غير فارغ لا "
+                    "يكفي (حاجب)"
+                    % (os.path.basename(path),
+                       os.path.basename(str(found))),
+                    "omar_recording_mismatch")
             return _check(
                 "omar_recording", True,
-                "تسجيل عمر موجود: %s" % os.path.basename(path))
-        return _check(
-            "omar_recording", False,
-            "مسار تسجيل عمر غائب أو فارغ: %s" % path,
-            "omar_recording_missing")
-    if not script:
-        return _check(
-            "omar_recording", False,
-            "لا نص مجمّد ولا مسار تسجيل — مطابقة عمر غير "
-            "مثبتة (فشل مغلق، لا بديل صوت)",
-            "omar_script_missing")
-    fn = omar_fn or omar_voice_lib.find_original
-    try:
-        found = fn(script)
-    except Exception as exc:  # غموض/حزمة ناقصة = سبب صريح
-        return _check(
-            "omar_recording", False,
-            "تعذر إثبات تسجيل عمر مطابق: %s" % exc,
-            "omar_recording_unproven")
-    if found:
+                "تسجيل عمر الأصلي المطابق موجود: %s"
+                % os.path.basename(path))
         return _check(
             "omar_recording", True,
             "تسجيل عمر الأصلي المطابق موجود: %s"
             % os.path.basename(str(found)))
+    if path:
+        if exists:
+            return _check(
+                "omar_recording", False,
+                "فحص وجود لا مطابقة: %s موجود غير فارغ، "
+                "لكن بلا script_text لا إثبات أنه تسجيل "
+                "عمر المطابق لنص الموعد (حاجب)"
+                % os.path.basename(path),
+                "omar_recording_unmatched")
+        return _check(
+            "omar_recording", False,
+            "فحص وجود لا مطابقة: مسار تسجيل عمر غائب أو "
+            "فارغ: %s (حاجب)" % path,
+            "omar_recording_missing")
     return _check(
         "omar_recording", False,
-        "لا تسجيل أصلي لعمر مطابق للنص المجمّد — يلزم "
-        "تسجيله قبل الموعد، بلا توليد أو بديل",
-        "omar_recording_missing")
+        "لا نص مجمّد ولا مسار تسجيل — مطابقة عمر غير "
+        "مثبتة (فشل مغلق، لا بديل صوت)",
+        "omar_script_missing")
 
 
 def _check_pack(spec):
     required = spec.get("required_files")
-    if not required:
+    if required is None or required == [] \
+            or required == () or required == set():
         return _check(
             "pack_complete", False,
             "لا قائمة ملفات مطلوبة — اكتمال الحزمة غير "
             "مثبت (لا افتراض)",
             "pack_spec_missing")
+    if isinstance(required, (str, bytes, dict)) or not \
+            isinstance(required, (list, tuple, set, frozenset)):
+        # نص "ab" قائمة حروف في بايثون: يُرفض حاجبًا لا
+        # يُفحص حرفًا حرفًا فيمرّ أو يضلّل السبب.
+        return _check(
+            "pack_complete", False,
+            "required_files ليس قائمة ملفات (%s) — اكتمال "
+            "الحزمة غير مثبت (فشل مغلق)"
+            % type(required).__name__,
+            "pack_spec_invalid")
+    items = list(required)
     pack_dir = spec.get("pack_dir")
+    if pack_dir is not None and not isinstance(
+            pack_dir, (str, os.PathLike)):
+        return _check(
+            "pack_complete", False,
+            "pack_dir ليس مسارًا (%s) — اكتمال الحزمة غير "
+            "مثبت (فشل مغلق)" % type(pack_dir).__name__,
+            "pack_spec_invalid")
     missing = []
-    for item in required:
+    for item in items:
+        if not isinstance(item, (str, os.PathLike)) \
+                or not str(item).strip():
+            return _check(
+                "pack_complete", False,
+                "عنصر required_files ليس مسارًا: %r — "
+                "اكتمال الحزمة غير مثبت (فشل مغلق)" % (item,),
+                "pack_spec_invalid")
         path = os.path.expanduser(str(item))
         if not os.path.isabs(path) and pack_dir:
             path = os.path.join(
                 os.path.expanduser(str(pack_dir)), path)
-        if not (os.path.isfile(path)
-                and os.path.getsize(path) > 0):
+        try:
+            present = os.path.isfile(path) \
+                and os.path.getsize(path) > 0
+        except OSError:
+            present = False
+        if not present:
             missing.append(str(item))
     if missing:
         return _check(
@@ -207,13 +369,13 @@ def _check_pack(spec):
             "pack_incomplete")
     return _check(
         "pack_complete", True,
-        "الحزمة كاملة: %d ملفًا موجودًا غير فارغ"
-        % len(list(required)))
+        "الحزمة كاملة: %d ملفًا موجودًا غير فارغ" % len(items))
 
 
 def caption_dilemma(text):
     """«اكتب 1 أو 2» وأخواتها في نص، أو None إن سليم."""
-    folded = str(text or "").translate(_DIGIT_FOLD)
+    folded = _DIACRITICS_RE.sub(
+        "", str(text or "").translate(_DIGIT_FOLD))
     match = _DILEMMA_RE.search(folded) \
         or _DILEMMA_BARE_RE.search(folded)
     return match.group(0) if match else None
@@ -231,11 +393,9 @@ _TITLE_FOLD = str.maketrans({
     "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا",
     "ى": "ي", "ئ": "ي", "ؤ": "و", "ة": "ه",
 })
-_DIACRITICS_RE = re.compile(r"[ً-ٰٟـ]")
 _URL_RE = re.compile(r"https?://\S+|www\.\S+")
 _HASHTAG_RE = re.compile(r"#\S+")
 _NON_WORD_RE = re.compile(r"[^\w\s]+", re.UNICODE)
-_ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
 
 
 def normalize_publish_title(text):
@@ -335,15 +495,20 @@ def _entry_day(value):
         except (OverflowError, OSError, ValueError):
             return None
     text = str(value).strip()
-    match = _ISO_DATE_RE.match(text)
-    if match:
+    # الاختصار للتاريخ المجرد فقط: وقت بإزاحة يُحوَّل
+    # لقاهرة أولًا فقد يقع في يوم آخر (01:30+05:00 أمسِ
+    # قاهرةً) — أخذ جزء التاريخ وحده كان يفلت/يحظر خطأً.
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
         try:
-            return date(*(int(g) for g in match.groups()))
+            return date.fromisoformat(text)
         except ValueError:
             return None
+    iso = text[:-1] + "+00:00" if text[-1:] in ("Z", "z") \
+        else text
+    iso = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", iso)
+    iso = re.sub(r"([+-]\d{2})$", r"\1:00", iso)
     try:
-        moment = datetime.fromisoformat(
-            text.replace("Z", "+00:00"))
+        moment = datetime.fromisoformat(iso)
     except ValueError:
         return None
     if moment.tzinfo is None:
@@ -412,7 +577,9 @@ def duplicate_today_guard(spec=None, todays_posts=None,
 
     يرجع {status, blocked, platform, checked_count,
     matched, reason_code, detail_ar}:
-    duplicate_blocked لنفس العنوان/الهوك منشورًا أو
+    أسماء بديلة (fb/Facebook Page) تُطبَّع فيسري الحارس،
+    والمجهول unknown_platform محظور. duplicate_blocked
+    لنفس العنوان/الهوك منشورًا أو
     مجدولًا اليوم (مجدول اليوم يحظر أيضًا: بطاقتان
     معلّقتان هما أصل درس «الحلاق»)، clear لقائمة مقروءة
     بلا تطابق (checked_count عدد منشورات اليوم المفحوصة،
@@ -420,11 +587,23 @@ def duplicate_today_guard(spec=None, todays_posts=None,
     غياب عنوان/هوك للمقارنة (checked_count ‏None لا صفرًا
     ولا حظر)، not_applicable لغير فيسبوك."""
     spec = dict(spec or {})
-    platform = str(spec.get("platform") or "facebook") \
-        .strip().lower()
-    base = {"blocked": False, "platform": platform,
+    raw_platform = spec.get("platform")
+    platform = "facebook" if raw_platform in (None, "") \
+        else normalize_platform(raw_platform)
+    base = {"blocked": False,
+            "platform": platform or str(raw_platform)
+            .strip().lower(),
             "checked_count": None, "matched": None,
             "reason_code": None}
+    if platform is None:
+        # مجهول لا not_applicable: اسم بديل لم يُطبَّع أو
+        # منصة غريبة يُرفض حاجبًا (فشل مغلق) لا يفلت.
+        return dict(
+            base, status="unknown_platform", blocked=True,
+            reason_code="platform_unknown",
+            detail_ar="منصة غير معروفة %r — حارس المكرر "
+                      "لا يفترض عدم الانطباق؛ صحّح اسم "
+                      "المنصة (حاجب)" % (raw_platform,))
     if platform != "facebook":
         return dict(base, status="not_applicable",
                     detail_ar="حارس المكرر لفيسبوك فقط، "
@@ -523,8 +702,9 @@ def _check_duplicate(spec, todays_posts, moment):
     guard = duplicate_today_guard(
         spec, todays_posts=todays_posts, now=moment)
     if guard["blocked"]:
-        return _check("duplicate_today", False,
-                      guard["detail_ar"], DUPLICATE_BLOCKED), guard
+        return _check(
+            "duplicate_today", False, guard["detail_ar"],
+            guard.get("reason_code") or DUPLICATE_BLOCKED), guard
     # غير متاح/لا ينطبق/سليم: لا حظر. الاستشاري يسمّي
     # التعذر صراحة فلا يُقرأ «جاهز» كإثبات خلوّ من مكرر.
     return _check(
@@ -532,21 +712,69 @@ def _check_duplicate(spec, todays_posts, moment):
         advisory=guard["status"] != "clear"), guard
 
 
+def _first_comment_items(spec):
+    """(قائمة (وسم، نص)، مشاكل نوع) لأول تعليق إن أُعطي.
+
+    first_comment نص أو {منصة: نص}، وfirst_comments
+    مثله؛ نوع آخر (قائمة مثلًا) مشكلة حاجبة لا استثناء.
+    غيابه ليس مشكلة: مواصفات قائمة بلا أول تعليق."""
+    items, problems = [], []
+    for key in ("first_comment", "first_comments"):
+        if key not in spec or spec.get(key) is None:
+            continue
+        value = spec[key]
+        if isinstance(value, str):
+            items.append(("أول تعليق", value))
+        elif isinstance(value, dict):
+            for platform, text in sorted(
+                    value.items(), key=lambda kv: str(kv[0])):
+                if not isinstance(platform, str) \
+                        or not isinstance(text, str):
+                    problems.append(
+                        "أول تعليق %r: ليس نصًا" % (platform,))
+                else:
+                    items.append(
+                        ("أول تعليق %s" % platform, text))
+        else:
+            problems.append(
+                "%s ليس نصًا ولا قاموسًا (%s)"
+                % (key, type(value).__name__))
+    return items, problems
+
+
 def _check_captions(spec):
     captions = spec.get("captions")
     if captions is None and spec.get("caption") is not None:
         captions = {spec.get("platform") or "default":
                     spec.get("caption")}
+    if isinstance(captions, str):
+        captions = {"default": captions}
+    if captions is not None and not isinstance(captions, dict):
+        # قائمة نصوص كانت ترفع ValueError غير ملتقط من
+        # dict(captions)؛ الآن حاجب صريح (فشل مغلق).
+        return _check(
+            "captions", False,
+            "captions ليست قاموس {منصة: نص} (%s) — سلامة "
+            "الكابشن غير مثبتة (فشل مغلق)"
+            % type(captions).__name__,
+            "caption_invalid")
     if not captions:
         return _check(
             "captions", False,
             "لا كابشن مُدخل — سلامته غير مثبتة",
             "caption_missing")
-    if isinstance(captions, str):
-        captions = {"default": captions}
     problems = []
-    for platform, text in sorted(dict(captions).items()):
-        text = str(text or "")
+    for platform in sorted(captions, key=str):
+        text = captions[platform]
+        if not isinstance(platform, str) or not platform.strip():
+            problems.append("مفتاح كابشن ليس اسم منصة: %r"
+                            % (platform,))
+            continue
+        if not isinstance(text, str):
+            problems.append(
+                "%s: كابشن ليس نصًا (%s)"
+                % (platform, type(text).__name__))
+            continue
         if not text.strip():
             problems.append("%s: كابشن فارغ" % platform)
             continue
@@ -563,13 +791,25 @@ def _check_captions(spec):
                 for i in result.get("issues") or [])
             problems.append(
                 "%s: جمل كابشن محظورة (%s)" % (platform, reasons))
+    comment_items, comment_problems = _first_comment_items(spec)
+    problems.extend(comment_problems)
+    for label, text in comment_items:
+        if not text.strip():
+            problems.append("%s: فارغ" % label)
+            continue
+        dilemma = caption_dilemma(text)
+        if dilemma:
+            problems.append(
+                "%s: معضلة مرقمة محذوفة «%s» — سؤال مفتوح "
+                "خاص بالقصة بدلها" % (label, dilemma))
     if problems:
         return _check("captions", False, "؛ ".join(problems),
                       "caption_invalid")
     return _check(
         "captions", True,
-        "الكابشنات سليمة (%d) بلا معضلة مرقمة"
-        % len(dict(captions)))
+        "الكابشنات سليمة (%d) بلا معضلة مرقمة%s"
+        % (len(captions),
+           " وأول تعليق سليم" if comment_items else ""))
 
 
 def _youtube_session_probe(source=None):
@@ -616,12 +856,20 @@ def _default_session_probe(platform, youtube_source=None):
 
 def _check_session(spec, session_probe,
                    youtube_session_source=None):
-    platform = str(spec.get("platform") or "").strip().lower()
-    if not platform:
+    raw_platform = spec.get("platform")
+    if raw_platform in (None, ""):
         return _check(
             "publish_session", False,
             "لا منصة مسماة — جلسة النشر غير مثبتة",
             "platform_missing")
+    platform = normalize_platform(raw_platform)
+    if platform is None:
+        return _check(
+            "publish_session", False,
+            "منصة غير معروفة %r — جلسة النشر غير مثبتة "
+            "(حاجب، لا افتراض انطباق/عدم انطباق)"
+            % (raw_platform,),
+            "platform_unknown")
     route = str(spec.get("publish_route") or "").strip().lower()
     if not route:
         # المسار الفعلي اليوم: تيك توك يُرفع من متصفح
@@ -714,12 +962,25 @@ def approval_card_plan(spec, now=None, minutes_until=None,
     تحجب البطاقة وتُسمّى في duplicate_guard. لا نشر هنا.
     """
     spec = dict(spec or {})
-    platform = str(spec.get("platform") or "").strip().lower()
+    raw_platform = spec.get("platform")
+    platform = normalize_platform(raw_platform)
     moment = _coerce_now(now)
     planned_minutes = _minutes_of_day(spec.get("planned"))
-    if minutes_until is None and planned_minutes is not None:
-        minutes_until = planned_minutes - (
-            moment.hour * 60 + moment.minute)
+    if planned_minutes is not None:
+        # الدقائق الفعلية بالثواني وقاهرةً تحكم دائمًا:
+        # قيمة ممرَّرة قديمة/بلا ثوانٍ لا تُجدول دون حد
+        # 10 دقائق (9:59 متبقية ليست 10).
+        minutes_until = _minutes_until(planned_minutes, moment)
+    if platform is None:
+        return {"needs_card": False,
+                "verdict": "unknown_platform",
+                "scheduled_publish_time": None,
+                "latest_card_open_at": None,
+                "minutes_until": minutes_until,
+                "detail_ar": "منصة غير معروفة %r — خطة "
+                             "البطاقة مرفوضة حاجبًا لا "
+                             "not_applicable" % (raw_platform,),
+                "duplicate_guard": duplicate_guard}
     if platform != "facebook":
         return {"needs_card": False,
                 "verdict": "not_applicable",
@@ -727,7 +988,7 @@ def approval_card_plan(spec, now=None, minutes_until=None,
                 "latest_card_open_at": None,
                 "minutes_until": minutes_until,
                 "detail_ar": "بطاقة موافقة فيسبوك لا تنطبق "
-                             "على %s" % (platform or "غير مسماة"),
+                             "على %s" % platform,
                 "duplicate_guard": duplicate_guard}
     guard = duplicate_guard if duplicate_guard is not None \
         else duplicate_today_guard(spec, now=moment)
@@ -763,26 +1024,33 @@ def approval_card_plan(spec, now=None, minutes_until=None,
     latest_open = planned_minutes - APPROVAL_CARD_LEAD_MINUTES
     latest_open_at = "%02d:%02d" % (
         (latest_open // 60) % 24, latest_open % 60)
-    if minutes_until >= SCHEDULE_MIN_AHEAD_MINUTES:
+    seconds_until = (slot_at - moment).total_seconds()
+    if seconds_until >= SCHEDULE_MIN_AHEAD_MINUTES * 60:
         verdict = "schedule_now"
+        scheduled_time = int(slot_at.timestamp())
         detail = ("أنشئ المنشور المجدول الآن بـ"
                   "--scheduled-publish-time %d (موعد %s) "
-                  "فتُفتح بطاقة الموافقة قبل الموعد بـ%d "
+                  "فتُفتح بطاقة الموافقة قبل الموعد بـ%s "
                   "دقيقة لا عنده؛ آخر فتح آمن %s بهامش %d "
                   "دقيقة (انتظار مقاس حتى 107)"
-                  % (int(slot_at.timestamp()),
-                     spec.get("planned"), minutes_until,
+                  % (scheduled_time,
+                     spec.get("planned"),
+                     _fmt_minutes(minutes_until),
                      latest_open_at, APPROVAL_CARD_LEAD_MINUTES))
     else:
         verdict = "publish_now_late_risk"
-        detail = ("فات حد الجدولة (بقي %d دقيقة، الحد "
-                  "الأدنى %d): النشر الفوري وبطاقته عند "
-                  "الموعد خطر تأخر مقاس — سجّل السبب "
+        # لا وقت جدولة يُسلَّم دون الحد: تسليمه كان
+        # جدولةً فعلية بأقل من 10 دقائق.
+        scheduled_time = None
+        detail = ("فات حد الجدولة (بقي %s دقيقة بالثواني، "
+                  "الحد الأدنى %d): النشر الفوري وبطاقته "
+                  "عند الموعد خطر تأخر مقاس — سجّل السبب "
                   "ولا تفتح بطاقة ثانية قبل التحقق من عدم "
                   "نشر الأولى"
-                  % (minutes_until, SCHEDULE_MIN_AHEAD_MINUTES))
+                  % (_fmt_minutes(minutes_until),
+                     SCHEDULE_MIN_AHEAD_MINUTES))
     return {"needs_card": True, "verdict": verdict,
-            "scheduled_publish_time": int(slot_at.timestamp()),
+            "scheduled_publish_time": scheduled_time,
             "latest_card_open_at": latest_open_at,
             "minutes_until": minutes_until,
             "detail_ar": detail,
@@ -790,15 +1058,18 @@ def approval_card_plan(spec, now=None, minutes_until=None,
 
 
 def _check_approval_card(spec, minutes_until,
-                         duplicate_blocked=False):
+                         duplicate_blocked=False,
+                         lead_minutes=DEFAULT_LEAD_MINUTES):
     """حاجز هامش البطاقة: فيسبوك بلا مجدول وداخل 120 دقيقة.
 
-    داخل هامش الجاهزية نفسه (<45) يحكم late_check أصلًا
-    فلا ازدواج؛ وبين 45 و120 بلا منشور مجدول فالجاهزية
-    الظاهرة كاذبة: البطاقة لم تُفتح بعد وانتظارها
-    المقاس (حتى 107 دقائق) يأكل الموعد.
+    داخل هامش الجاهزية المطلوب نفسه (<lead_minutes)
+    يحكم late_check أصلًا فلا ازدواج؛ وبين lead_minutes
+    و120 بلا منشور مجدول فالجاهزية الظاهرة كاذبة:
+    البطاقة لم تُفتح بعد وانتظارها المقاس (حتى 107
+    دقائق) يأكل الموعد. الاستثناء يتبع lead_minutes
+    الممرَّر لا 45 ثابتة (تدقيق 29 ديسمبر 2026).
     """
-    platform = str(spec.get("platform") or "").strip().lower()
+    platform = normalize_platform(spec.get("platform"))
     if duplicate_blocked:
         # المكرر محظور أصلًا: لا تعليمات بفتح بطاقة تناقض
         # الحظر؛ سبب التعثر الوحيد duplicate_blocked.
@@ -813,19 +1084,20 @@ def _check_approval_card(spec, minutes_until,
             advisory=True)
     if minutes_until is None \
             or minutes_until >= APPROVAL_CARD_LEAD_MINUTES \
-            or minutes_until < DEFAULT_LEAD_MINUTES:
+            or minutes_until < lead_minutes:
         return _check(
             "approval_card_lead", True,
             "هامش بطاقة الموافقة كافٍ أو يحكمه late_check",
             advisory=True)
     return _check(
         "approval_card_lead", False,
-        "بطاقة موافقة فيسبوك لم تُفتح وبقي %d دقيقة فقط "
+        "بطاقة موافقة فيسبوك لم تُفتح وبقي %s دقيقة فقط "
         "(الهامش الآمن %d؛ انتظار مقاس 48–107 دقائق "
         "26–27 ديسمبر) — ارندر الآن إن نقصت الحزمة "
         "وأنشئ منشورًا مجدولًا للموعد فورًا فتُفتح "
         "البطاقة الآن لا عند الموعد"
-        % (minutes_until, APPROVAL_CARD_LEAD_MINUTES),
+        % (_fmt_minutes(minutes_until),
+           APPROVAL_CARD_LEAD_MINUTES),
         "approval_card_lead_short")
 
 
@@ -871,18 +1143,26 @@ def check_readiness(spec, now=None,
     spec = dict(spec or {})
     slot = str(spec.get("slot") or "").strip()
     planned = str(spec.get("planned") or "").strip()
-    platform = str(spec.get("platform") or "").strip().lower()
+    canonical = normalize_platform(spec.get("platform"))
+    platform = canonical or str(
+        spec.get("platform") or "").strip().lower()
+    if canonical:
+        # كل الفحوص ترى الاسم القانوني: fb فيسبوكٌ
+        # بحارس مكرر وبطاقة وجلسة، لا منصة مجهولة.
+        spec["platform"] = canonical
     moment = _coerce_now(now)
-    try:
-        lead = int(lead_minutes)
-    except (TypeError, ValueError):
+    if isinstance(lead_minutes, bool):
         lead = DEFAULT_LEAD_MINUTES
+    else:
+        try:
+            lead = int(lead_minutes)
+        except (TypeError, ValueError):
+            lead = DEFAULT_LEAD_MINUTES
     lead = max(0, lead)
     planned_minutes = _minutes_of_day(planned)
     minutes_until = None
     if planned_minutes is not None:
-        minutes_until = planned_minutes - (
-            moment.hour * 60 + moment.minute)
+        minutes_until = _minutes_until(planned_minutes, moment)
     duplicate_check, duplicate_guard = _check_duplicate(
         spec, todays_posts, moment)
     checks = [
@@ -894,7 +1174,8 @@ def check_readiness(spec, now=None,
         duplicate_check,
         _check_approval_card(
             spec, minutes_until,
-            duplicate_blocked=duplicate_guard["blocked"]),
+            duplicate_blocked=duplicate_guard["blocked"],
+            lead_minutes=lead),
     ]
     schedule_plan = approval_card_plan(
         spec, now=moment, minutes_until=minutes_until,
@@ -914,10 +1195,10 @@ def check_readiness(spec, now=None,
         reason = "؛ ".join(c["detail_ar"] for c in ordered)
     elif minutes_until < lead:
         status = "late_check"
-        reason = ("فحص الجاهزية متأخر: بقي %d دقيقة على "
+        reason = ("فحص الجاهزية متأخر: بقي %s دقيقة على "
                   "الموعد والهامش المطلوب %d — العائق لو "
                   "ظهر الآن لا وقت لإصلاحه"
-                  % (minutes_until, lead))
+                  % (_fmt_minutes(minutes_until), lead))
     else:
         status = "ready"
         reason = None
@@ -943,8 +1224,8 @@ def check_readiness(spec, now=None,
         }),
         "detail_ar": (
             "جاهز لموعد %s (%s): الشروط سليمة "
-            "وبقي %d دقيقة" % (slot or planned, planned,
-                                minutes_until)
+            "وبقي %s دقيقة" % (slot or planned, planned,
+                                _fmt_minutes(minutes_until))
             if ready else
             "غير جاهز لموعد %s (%s): %s"
             % (slot or planned, planned, reason)),

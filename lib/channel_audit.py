@@ -24,7 +24,15 @@ GitHub web — بلا نسخ كود): ينظر بالترتيب إلى آخر 10
 5. الاحتفاظ: منحدر أو انزلاق في التصدير.
 6. SEO: بيانات النشر الأخيرة غير سليمة.
 7. لا شيء حرج: بلا إصلاح، مع أصغر تحسين تالٍ.
+
+إصلاح بوابات 29 ديسمبر 2026 مساءً — سبب الجديد: تدقيق
+أثبت أن assistant_roster_gate يعدّ تكرار اسم واحد 11 مرة
+قائمة كاملة، وأن تاريخ رفع واحدًا يُحسب إيقاعًا ثابتًا؛
+أُزيل العدّ بالتكرار وحكم الثبات بلا عيّنة القديم وحلّ
+محلهما عدّ أسماء فريدة مصنّفة وثبات بثلاث رفعات على
+الأقل، مع أعلام is True/is False ونص ليس قائمة.
 """
+import math
 import statistics
 from collections import Counter
 from datetime import date
@@ -140,8 +148,13 @@ def _hooks_section(hooks):
     }
 
 
+
 def _rhythm_section(dates):
-    """إيقاع الرفع: الانتظام لا التكرار."""
+    """إيقاع الرفع: الانتظام لا التكرار، وبعيّنة كافية.
+
+    تاريخ واحد (أو اثنان) ليس إيقاعًا ثابتًا: الثبات يحتاج
+    ثلاث رفعات على الأقل (فاصلين) وإلا «غير مقيَّم».
+    """
     gaps = [(b - a).days for a, b in zip(dates, dates[1:])]
     median_gap = statistics.median(gaps) if gaps else 0
     longest = max(gaps) if gaps else 0
@@ -155,15 +168,17 @@ def _rhythm_section(dates):
         if len(before) >= BURST_MIN_UPLOADS:
             burst_silence = True
             break
+    assessed = len(dates) >= 3
     return {
         "count": len(dates),
         "median_gap_days": median_gap,
         "longest_gap_days": longest,
         "burst_silence": burst_silence,
-        "steady": median_gap <= STEADY_MEDIAN_GAP_DAYS
+        "assessed": assessed,
+        "steady": assessed
+        and median_gap <= STEADY_MEDIAN_GAP_DAYS
         and longest < LONG_GAP_DAYS,
     }
-
 
 def audit_channel(titles, hooks=None, thumb_texts=None, upload_dates=None,
                   retention_csv=None, retention_duration=None,
@@ -187,9 +202,16 @@ def audit_channel(titles, hooks=None, thumb_texts=None, upload_dates=None,
                               or any(not isinstance(h, str) or not h.strip()
                                      for h in hooks)):
         raise ValueError("الهوكات يجب أن تكون قائمة أسطر غير فارغة")
-    if thumb_texts is not None and not isinstance(
-            thumb_texts, (list, tuple)):
-        raise ValueError("نصوص المصغرات يجب أن تكون قائمة")
+    if thumb_texts is not None and (not isinstance(
+            thumb_texts, (list, tuple)) or any(
+                t is not None and not isinstance(t, str)
+                for t in thumb_texts)):
+        raise ValueError("نصوص المصغرات يجب أن تكون قائمة نصوص")
+    if retention_duration is not None and (
+            type(retention_duration) not in (int, float)
+            or not math.isfinite(retention_duration)
+            or retention_duration <= 0):
+        raise ValueError("مدة الاحتفاظ يجب أن تكون موجبة منتهية")
     if latest_meta is not None:
         if not isinstance(latest_meta, dict) \
                 or not isinstance(latest_meta.get("title"), str) \
@@ -210,7 +232,9 @@ def audit_channel(titles, hooks=None, thumb_texts=None, upload_dates=None,
     if latest_meta is not None:
         sections["seo"] = seo_check.check_seo(
             latest_meta["title"], latest_meta.get("description", ""),
-            latest_meta.get("tags", []))
+            latest_meta.get("tags", [])
+            if isinstance(latest_meta.get("tags", []),
+                          (list, tuple)) else [])
 
     fix = None
     tsec = sections["titles"]
@@ -374,3 +398,160 @@ def format_report(result):
     lines.append("ما لا يُفعل بعد: %s — %s" % (
         result["not_yet"]["text"], result["not_yet"]["why"]))
     return "\n".join(lines)
+
+
+# --- تحسين 29 ديسمبر 2026 (صفحة ghalebgi.com/yt-skill) ---
+# سبب الجديد: الصفحة تعيد تقديم مهارة youtube-agent-skill
+# المبنية عندنا أصلًا (بند 55) لكنها تضيف ما لم يكن موثقًا
+# كبوابات: ملف صوت قناة واحد من 3 فيديوهات صاحبها يقرأه كل
+# المساعدين، تأكيد تركيب باختبار دخان قبل الاعتماد، ست أدوات
+# Python لا تعمل في محادثة عادية، وباقة عربية مدفوعة (12 موظفًا
+# و30 مهارة و40 أمرًا مدّعاة) وحزمة موشن بصوت ElevenLabs.
+# أُزيلت فكرة وحدة منفصلة لهذه الصفحة لأن هذه الوحدة هي بيت
+# yt-audit أصلًا — الجديد يُدمج هنا لا يتراكم بجانبه، ولا قديم
+# أُزيل لأن بوابات التدقيق القائمة حاكمة. أعداد الباقة وسعرها
+# بلا مصدر رسمي مقروء فهي «لم أتحقق»، وتعليق «يوتيوب» طُعم
+# مرفوض والرابط المباشر العام هو الطريق.
+YT_ASSISTANTS = (
+    "viral", "script", "package", "edit", "retention",
+    "shorts", "seo", "chapters", "comment", "plan", "audit",
+)
+
+
+
+def voice_profile_gate(own_video_count, profile_local,
+                       single_shared_file, invented_numbers):
+    """ملف صوت القناة: 3 فيديوهات صاحبها على الأقل، محلي،
+    ملف واحد يقرأه كل المساعدين، وبلا أرقام مخترعة."""
+    if type(own_video_count) is not int or own_video_count < 3:
+        return {"ok": False, "reason": "voice_profile_thin",
+                "detail_ar": "ملف الصوت من أقل من 3 فيديوهات "
+                             "لصاحب القناة عيّنة لا أسلوب"}
+    if profile_local is not True \
+            or single_shared_file is not True:
+        return {"ok": False, "reason": "voice_profile_scattered",
+                "detail_ar": "ملف الصوت محلي واحد مشترك، لا "
+                             "نسخ متفرقة ولا خادم طرف ثالث"}
+    if invented_numbers is not False:
+        return {"ok": False, "reason": "invented_numbers",
+                "detail_ar": "رقم ناقص يُسأل عنه ولا يُخترع"}
+    return {"ok": True,
+            "detail_ar": "ملف صوت محلي واحد من %d فيديوهات "
+                         "صاحبها بلا أرقام مخترعة"
+                         % own_video_count}
+
+
+def install_smoke_gate(smoke_confirmed, python_tool_count,
+                       runtime_has_python):
+    """تركيب مهارة: تأكيد أمر يعمل فعلًا، وأدوات Python
+    تحتاج بيئة تشغّلها لا محادثة عادية."""
+    if smoke_confirmed is not True:
+        return {"ok": False, "reason": "install_unconfirmed",
+                "detail_ar": "تركيب بلا اختبار دخان مؤكد "
+                             "«لم أتحقق» لا يُعتمد"}
+    if type(python_tool_count) is not int \
+            or python_tool_count < 0:
+        return {"ok": False, "reason": "tool_count_unverified",
+                "detail_ar": "عدد أدوات غير صالح (NaN/سالب مرفوض)"}
+    if python_tool_count > 0 and runtime_has_python is not True:
+        return {"ok": False, "reason": "python_runtime_missing",
+                "detail_ar": "%d أدوات Python لا تعمل في بيئة "
+                             "بلا Python" % python_tool_count}
+    return {"ok": True,
+            "detail_ar": "تركيب مؤكد باختبار دخان وبيئة "
+                         "تشغّل أدواته"}
+
+
+def assistant_roster_gate(claimed_count, verified_names):
+    """عدد مساعدين مدّعى يُعدّ بالأسماء الفريدة الموثقة.
+
+    تكرار اسم واحد 11 مرة ليس 11 مساعدًا، واسم غير مصنّف
+    أو نص بدل قائمة يرفض العدّ كله فشلًا مغلقًا.
+    """
+    if type(claimed_count) is not int or claimed_count < 1 \
+            or not isinstance(verified_names, (list, tuple)):
+        return {"ok": False, "reason": "roster_unverified",
+                "detail_ar": "عدد مدّعى موجب وقائمة أسماء "
+                             "صريحة (النص ليس قائمة)"}
+    names = [n.strip().lower() if isinstance(n, str) else None
+             for n in verified_names]
+    if any(n not in YT_ASSISTANTS for n in names):
+        return {"ok": False, "reason": "roster_unverified",
+                "detail_ar": "اسم مساعد غير مصنّف في القائمة "
+                             "فالعدد «لم أتحقق»"}
+    unique = set(names)
+    if claimed_count != len(unique):
+        return {"ok": False, "reason": "roster_unverified",
+                "detail_ar": "مدّعى %s وموثق بالأسماء الفريدة %d "
+                             "من القائمة المعروفة فالعدد "
+                             "«لم أتحقق»"
+                             % (claimed_count, len(unique))}
+    return {"ok": True, "verified": len(unique),
+            "detail_ar": "العدد %d معدود بالأسماء الفريدة الموثقة"
+                         % len(unique)}
+
+
+def paid_bundle_gate(price_known, paid_approved, voice_source,
+                     counts_verified):
+    """باقة مدفوعة: سعر معروف وموافقة مبلغ وأعداد موثقة،
+    والصوت عمر الأصلي لا ElevenLabs لخطنا."""
+    voice = (voice_source.strip().lower()
+             if isinstance(voice_source, str) else None)
+    if voice != "omar_original":
+        return {"ok": False, "reason": "voice_not_omar",
+                "detail_ar": "صوت مولّد بديل عن عمر الأصلي "
+                             "المطابق مرفوض لخط النشر"}
+    if counts_verified is not True or price_known is not True:
+        return {"ok": False, "reason": "bundle_unverified",
+                "detail_ar": "أعداد/سعر الباقة بلا مصدر رسمي "
+                             "مقروء «لم أتحقق»"}
+    if paid_approved is not True:
+        return {"ok": False, "reason": "paid_unapproved",
+                "detail_ar": "مبلغ بلا موافقة تسمي المبلغ "
+                             "والخدمة مرفوض"}
+    return {"ok": True,
+            "detail_ar": "باقة موثقة الأعداد والسعر وبموافقة "
+                         "وصوت عمر"}
+
+
+def comment_bait_gate(requires_comment_word, direct_link_public):
+    """رابط خلف تعليق كلمة طُعم؛ الطريق رابط مباشر عام."""
+    if type(requires_comment_word) is not bool \
+            or type(direct_link_public) is not bool:
+        return {"ok": False, "reason": "flags_unverified",
+                "detail_ar": "أعلام رابط غير صريحة فشل مغلق"}
+    if requires_comment_word is True:
+        return {"ok": False, "reason": "comment_bait",
+                "detail_ar": "تعليق كلمة لاستلام رابط طُعم "
+                             "مرفوض ولا يُنفَّذ"}
+    if direct_link_public is not True:
+        return {"ok": False, "reason": "no_direct_link",
+                "detail_ar": "بلا رابط مباشر عام المصدر "
+                             "«لم أتحقق»"}
+    return {"ok": True,
+            "detail_ar": "رابط مباشر عام بلا طُعم تعليق"}
+
+def plan_yt_skill_patterns():
+    """وقائع صفحة 29 ديسمبر نفسها: الرفض الصحيح نتيجة."""
+    return {
+        "source": "ghalebgi.com/yt-skill",
+        "checked": "2026-12-29",
+        "patterns": ["voice_profile_gate", "install_smoke_gate",
+                     "assistant_roster_gate", "paid_bundle_gate",
+                     "comment_bait_gate"],
+        "gates": [
+            # ملف صوت من 3 فيديوهاتنا غير موثق عندنا بعد.
+            voice_profile_gate(0, True, True, False),
+            install_smoke_gate(True, 6, True),
+            assistant_roster_gate(11, list(YT_ASSISTANTS)),
+            paid_bundle_gate(False, False, "elevenlabs", False),
+            comment_bait_gate(True, True),
+        ],
+        "paid": False, "network": False,
+        "detail_ar": (
+            "المهارة نفسها مبنية عندنا بند 55؛ الجديد بوابات "
+            "ملف صوت واحد واختبار تركيب وعدّ مساعدين بالأسماء "
+            "وباقة مدفوعة وطُعم تعليق — الباقة وElevenLabs "
+            "وتعليق «يوتيوب» مرفوضة، وملف صوتنا من 3 "
+            "فيديوهات خطوة تالية محلية"),
+    }

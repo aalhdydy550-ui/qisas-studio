@@ -12,8 +12,17 @@
 القابلة للتكييف من الصفر هنا كفحوص محلية قراءة فقط: تقدير
 ذاكرة، ترتيب ملاءمة عتاد، فحص قدرة/وسائط قبل الإرسال، تحقق
 طلبات متوافقة، تحليل أخطاء، فحص اكتشاف وإعداد نموذج وتخزين.
+
+إصلاح بوابات 29 ديسمبر 2026 مساءً — سبب الجديد: تدقيق
+أثبت أن أعلامًا نصية "false" تفتح بوابتي الاستخدام
+المشروع والمبلغ، وأن purpose="Chat" بحرف كبير يتجاوز
+حكم النموذج الصغير، وأن budget_plan يرتّب التكميم قبل
+السياق خلاف وعده «أكبر سياق يدخل»؛ أُزيل منطق الصدق
+والترتيب القديم وحلّ محله أعلام is True/is False صريحة،
+تطبيع حالة الغرض، أرقام منتهية، وسياق أولًا ثم تكميم.
 """
 import json
+import math
 import os
 
 # بتّات فعالة تقريبية لكل وزن حسب التكميم الشائع (GGUF).
@@ -47,6 +56,23 @@ class LocalAIError(Exception):
     """خطأ فحص محلي برسالة عربية واضحة."""
 
 
+
+def _finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _require_number(value, label, minimum=None, exclusive=False):
+    if not _finite_number(value):
+        raise LocalAIError(
+            "%s يجب أن يكون رقمًا منتهيًا (NaN/نص مرفوض): %r"
+            % (label, value))
+    if minimum is not None and (value <= minimum if exclusive
+                                else value < minimum):
+        raise LocalAIError(
+            "%s خارج النطاق المسموح: %s" % (label, value))
+    return value
+
+
 def _gb(nbytes):
     return round(nbytes / (1024 ** 3), 2)
 
@@ -59,15 +85,19 @@ def estimate_memory(params_b, quant="q4_k_m", context=8192,
     كاش KV الدقيق يحتاج طبقات/رؤوس KV/بُعد رأس؛ بلا ها يُقدَّر
     بنطاق متحفظ من حجم النموذج ويُعلن كتقدير لا قياس.
     """
-    if params_b <= 0:
-        raise LocalAIError("عدد المعلمات يجب أن يكون موجبًا (بالمليار)")
-    q = str(quant).lower()
+    _require_number(params_b, "عدد المعلمات", 0, exclusive=True)
+    q = quant.strip().lower() if isinstance(quant, str) else ""
     if q not in QUANT_BITS:
         raise LocalAIError(
             "تكميم غير معروف: %s (المعروف: %s)"
             % (quant, ", ".join(sorted(QUANT_BITS))))
-    if context <= 0:
-        raise LocalAIError("حجم السياق يجب أن يكون موجبًا")
+    _require_number(context, "حجم السياق", 0, exclusive=True)
+    _require_number(kv_bits, "بتات KV", 0, exclusive=True)
+    _require_number(overhead_ratio, "هامش التشغيل", 0)
+    for _label, _val in (("طبقات", layers), ("رؤوس KV", kv_heads),
+                         ("بُعد رأس", head_dim)):
+        if _val is not None:
+            _require_number(_val, _label, 0, exclusive=True)
     weights = params_b * 1e9 * QUANT_BITS[q] / 8.0
     assumptions = ["أوزان ≈ معلمات × %.1f بت/وزن" % QUANT_BITS[q]]
     if layers and kv_heads and head_dim:
@@ -94,7 +124,13 @@ def estimate_memory(params_b, quant="q4_k_m", context=8192,
 
 def fit_verdict(estimate, ram_gb=None, vram_gb=None):
     """حكم ملاءمة: GPU كامل / CPU / لا يكفي — بهامش أمان 10%."""
-    total = estimate["total_gb"]
+    if not isinstance(estimate, dict):
+        raise LocalAIError("تقدير الملاءمة كائن صريح")
+    total = _require_number(estimate.get("total_gb"),
+                            "إجمالي الذاكرة", 0)
+    for _label, _val in (("RAM", ram_gb), ("VRAM", vram_gb)):
+        if _val is not None:
+            _require_number(_val, _label, 0)
     need = round(total * 1.10, 2)
     if vram_gb and vram_gb >= need:
         verdict = "gpu"
@@ -127,9 +163,11 @@ def rank_models(models, ram_gb=None, vram_gb=None, context=8192):
                 or not m.get("params_b"):
             raise LocalAIError(
                 "كل نموذج يحتاج name وparams_b: %r" % (m,))
-        est = estimate_memory(float(m["params_b"]),
+        _require_number(m["params_b"], "params_b", 0,
+                        exclusive=True)
+        est = estimate_memory(m["params_b"],
                               m.get("quant", "q4_k_m"),
-                              int(m.get("context", context)))
+                              m.get("context", context))
         fit = fit_verdict(est, ram_gb, vram_gb)
         rows.append({"name": m["name"], "params_b": m["params_b"],
                      "quant": est["quant"], "total_gb": est["total_gb"],
@@ -151,6 +189,16 @@ def check_fit(model, need=None, inputs=(), outputs=(), context=None):
     caps = model.get("capabilities") or []
     in_mods = model.get("input_modalities") or ["text"]
     out_mods = model.get("output_modalities") or ["text"]
+    for _v in (caps, in_mods, out_mods, inputs, outputs):
+        if not isinstance(_v, (list, tuple)):
+            raise LocalAIError(
+                "قدرات/وسائط قوائم صريحة — النص ليس قائمة")
+    caps = [str(c).strip().lower() for c in caps]
+    in_mods = [str(c).strip().lower() for c in in_mods]
+    out_mods = [str(c).strip().lower() for c in out_mods]
+    inputs = tuple(str(c).strip().lower() for c in inputs)
+    outputs = tuple(str(c).strip().lower() for c in outputs)
+    need = need.strip().lower() if isinstance(need, str) else need
     problems, conversions = [], []
     if need and need not in caps:
         problems.append("القدرة «%s» غير معلنة (المعلن: %s)"
@@ -173,6 +221,11 @@ def check_fit(model, need=None, inputs=(), outputs=(), context=None):
             problems.append("النموذج لا ينتج %s (ينتج: %s)"
                             % (mod, ", ".join(out_mods)))
     ctx = model.get("context_size")
+    if context is not None:
+        _require_number(context, "السياق المطلوب", 0,
+                        exclusive=True)
+    if ctx is not None:
+        _require_number(ctx, "السياق المعلن", 0, exclusive=True)
     if context and ctx and context > ctx:
         problems.append("السياق المطلوب %d أكبر من المعلن %d"
                         % (context, ctx))
@@ -184,6 +237,8 @@ def check_fit(model, need=None, inputs=(), outputs=(), context=None):
 
 def check_request(endpoint, payload):
     """تحقق طلب متوافق OpenAI قبل الإرسال لأي خادم محلي."""
+    endpoint = (endpoint.strip().lower()
+                if isinstance(endpoint, str) else endpoint)
     if endpoint not in ENDPOINTS:
         raise LocalAIError("نقطة نهاية غير معروفة: %s (المعروف: %s)"
                            % (endpoint, ", ".join(sorted(ENDPOINTS))))
@@ -200,7 +255,7 @@ def check_request(endpoint, payload):
                     "رسالة %d بلا role/content" % (i + 1))
     if endpoint == "rerank":
         top_n = payload.get("top_n")
-        if top_n is not None and (not isinstance(top_n, int)
+        if top_n is not None and (type(top_n) is not int
                                   or top_n < 1):
             problems.append("top_n يجب أن يكون عددًا صحيحًا ≥ 1")
     return {"endpoint": endpoint, "method": method, "path": path,
@@ -281,7 +336,7 @@ def check_model_config(cfg):
     if not isinstance(params, dict) or not params.get("model"):
         problems.append("parameters.model غائب — ملف/معرّف النموذج")
     ctx = cfg.get("context_size")
-    if ctx is not None and (not isinstance(ctx, int) or ctx == 0
+    if ctx is not None and (type(ctx) is not int or ctx == 0
                             or ctx < -1):
         problems.append("context_size غير صالح: %r" % (ctx,))
     gpu_layers = cfg.get("gpu_layers")
@@ -289,10 +344,11 @@ def check_model_config(cfg):
         warnings.append(
             "gpu_layers غير مضبوط — في خوادم محلية كثيرة الافتراضي "
             "CPU فقط، اضبطه صراحة إن أردت GPU")
-    elif not isinstance(gpu_layers, int) or gpu_layers < 0:
+    elif type(gpu_layers) is not int or gpu_layers < 0:
         problems.append("gpu_layers غير صالح: %r" % (gpu_layers,))
     temp = params.get("temperature") if isinstance(params, dict) else None
-    if temp is not None and not (0 <= temp <= 2):
+    if temp is not None and (not _finite_number(temp)
+                             or not (0 <= temp <= 2)):
         problems.append("temperature خارج 0–2: %r" % (temp,))
     return {"name": cfg.get("name"), "backend": cfg.get("backend"),
             "ok": not problems, "problems": problems,
@@ -407,12 +463,14 @@ def gguf_card(ram_gb=None, vram_gb=None, context=8192,
     بوابة الحقوق: Apache-2.0 يسمح تجاريًا مع الإسناد، لكن إزالة
     الرقابة لا تبيح تجاوز ضوابط منصات — ذلك يوقف الحكم دائمًا.
     """
-    if context <= 0:
-        raise LocalAIError("حجم السياق يجب أن يكون موجبًا")
+    _require_number(context, "حجم السياق", 0, exclusive=True)
     for label, value in (("RAM", ram_gb), ("VRAM", vram_gb)):
-        if value is not None and value < 0:
-            raise LocalAIError(
-                "قيمة %s لا تكون سالبة: %s" % (label, value))
+        if value is not None:
+            _require_number(value, label, 0)
+    if type(commercial) is not bool \
+            or type(bypass_platform_rules) is not bool:
+        raise LocalAIError(
+            "أعلام تجاري/تجاوز صريحة — نص «false» ليس False")
     rows = []
     for quant, size in sorted(GGUF_CARD["quants_gb"].items(),
                               key=lambda kv: kv[1]):
@@ -427,7 +485,10 @@ def gguf_card(ram_gb=None, vram_gb=None, context=8192,
     warnings = list(GGUF_CARD["limits"])
     lang_ok = None
     if need_language:
-        lang_ok = need_language.lower() in GGUF_CARD["languages"]
+        if not isinstance(need_language, str):
+            raise LocalAIError("اللغة المطلوبة نص صريح")
+        lang_ok = (need_language.strip().lower()
+                   in GGUF_CARD["languages"])
         if not lang_ok:
             warnings.append(
                 "اللغة المطلوبة (%s) غير معلنة في البطاقة — اختبر "
@@ -438,7 +499,7 @@ def gguf_card(ram_gb=None, vram_gb=None, context=8192,
             "uncensored_note": "إزالة رقابة بـHeretic (رفض %s) — "
                                "مسؤولية المخرجات على المستخدم"
                                % GGUF_CARD["refusals"]}
-    blocked = bool(bypass_platform_rules)
+    blocked = bypass_platform_rules is True
     if blocked:
         warnings.append("مرفوض: لا استخدام لتجاوز ضوابط منصات أو "
                         "توليد محتوى مخالف — البوابة مغلقة")
@@ -447,7 +508,8 @@ def gguf_card(ram_gb=None, vram_gb=None, context=8192,
                "unknown" if not (ram_gb or vram_gb) else "no-fit")
     return {"card": GGUF_CARD, "context": context, "quants": rows,
             "runnable_quants": runnable, "language_ok": lang_ok,
-            "rights_gate": gate, "commercial": bool(commercial),
+            "rights_gate": gate,
+            "commercial": commercial is True,
             "warnings": warnings, "verdict": verdict,
             "download": "لا تنزيل من الاستوديو — قرار مستقل للمستخدم"}
 
@@ -495,7 +557,14 @@ def engine_plan(present=(), expose_lan=False, token=False):
     لا مسح شبكة هنا). التعريض الشبكي مغلق افتراضيًا وبوابته
     توكن/رمز مرور؛ بلا توكن الحكم blocked.
     """
-    present = [str(p).strip().lower() for p in present if str(p).strip()]
+    if not isinstance(present, (list, tuple)):
+        raise LocalAIError(
+            "المحركات الحاضرة قائمة أسماء — النص ليس قائمة")
+    if type(expose_lan) is not bool or type(token) is not bool:
+        raise LocalAIError(
+            "أعلام تعريض/توكن صريحة — نص «false» ليس False")
+    present = [p.strip().lower() for p in present
+               if isinstance(p, str) and p.strip()]
     unknown = [p for p in present if p not in ENGINES]
     if unknown:
         raise LocalAIError(
@@ -532,19 +601,20 @@ def engine_plan(present=(), expose_lan=False, token=False):
             "تشغيل يكشف القائم قبل أي تثبيت)",
             "بعد التثبيت أعد الإعلان هنا ليصير الحكم reuse",
         ]
-    if expose_lan and not token:
+    if expose_lan is True and token is not True:
         verdict = "blocked"
         warnings.append(
             "مرفوض: تعريض واجهة محلية على الشبكة بلا توكن/رمز "
             "مرور — الافتراضي مغلق، والفتح بتوكن وقائمة أجهزة "
             "متصلة ظاهرة")
-    elif expose_lan:
+    elif expose_lan is True:
         warnings.append(
             "التعريض الشبكي مفتوح بتوكن: ربط كل الواجهات يعني "
             "أي جهاز بالشبكة يصل للباب — أغلقه عند الانتهاء، "
             "ونفق خارجي ليس تشفيرًا طرفًا لطرف بالضرورة")
     return {"present": rows, "verdict": verdict, "steps": steps,
-            "expose_lan": bool(expose_lan), "token": bool(token),
+            "expose_lan": expose_lan is True,
+            "token": token is True,
             "warnings": warnings,
             "install": "لا تثبيت من الاستوديو — قرار مستقل للمستخدم"}
 
@@ -586,9 +656,10 @@ def catalog_fit(ram_gb=None, vram_gb=None, modality=None):
     عتاد معلن لا يُخترع حكم.
     """
     for label, value in (("RAM", ram_gb), ("VRAM", vram_gb)):
-        if value is not None and value < 0:
-            raise LocalAIError(
-                "قيمة %s لا تكون سالبة: %s" % (label, value))
+        if value is not None:
+            _require_number(value, label, 0)
+    modality = (modality.strip().lower()
+                if isinstance(modality, str) else modality)
     if modality and modality not in MODALITIES:
         raise LocalAIError(
             "وسيط غير معروف: %s (المعروف: %s)"
@@ -641,9 +712,8 @@ def memory_budget(ram_gb=None, vram_gb=None, desktop_gb=1.0):
     """
     for label, value in (("RAM", ram_gb), ("VRAM", vram_gb),
                          ("سطح المكتب", desktop_gb)):
-        if value is not None and value < 0:
-            raise LocalAIError(
-                "قيمة %s لا تكون سالبة: %s" % (label, value))
+        if value is not None:
+            _require_number(value, label, 0)
     if vram_gb:
         return {"budget_gb": round(max(vram_gb - desktop_gb, 0), 2),
                 "basis": "VRAM %.1f ناقص %.1f لسطح المكتب"
@@ -665,9 +735,9 @@ def budget_plan(params_b, ram_gb=None, vram_gb=None, disk_free_gb=None,
     صريحًا دائمًا، والقرص يحتاج حجم الملف + 5GB فراغًا.
     لا تنزيل ولا تثبيت من الاستوديو — خطة فقط.
     """
-    if disk_free_gb is not None and disk_free_gb < 0:
-        raise LocalAIError(
-            "قيمة القرص الحر لا تكون سالبة: %s" % disk_free_gb)
+    _require_number(params_b, "عدد المعلمات", 0, exclusive=True)
+    if disk_free_gb is not None:
+        _require_number(disk_free_gb, "القرص الحر", 0)
     budget = memory_budget(ram_gb, vram_gb, desktop_gb)
     if budget["budget_gb"] is None:
         return {"verdict": "unknown", "params_b": params_b,
@@ -682,8 +752,10 @@ def budget_plan(params_b, ram_gb=None, vram_gb=None, disk_free_gb=None,
     limit = budget["budget_gb"]
     slow_limit = limit + (ram_gb or 0) / 2.0 if vram_gb else limit
     tried = []
-    for quant in QUANT_LADDER:
-        for context in CONTEXT_LADDER:
+    # الوعد: أكبر سياق يدخل أولًا، وداخله أفضل تكميم —
+    # لا تكميم أعلى بسياق أصغر على حساب السياق.
+    for context in CONTEXT_LADDER:
+        for quant in QUANT_LADDER:
             est = estimate_memory(params_b, quant, context)
             need = round(est["total_gb"] * 1.10, 2)
             tried.append({"quant": quant, "context": context,
@@ -740,16 +812,21 @@ def local_model_selection_plan(
         "name": (str(model_name).strip() if model_name
                  else "نموذج محلي غير مسمى"),
         "params_b": params_b,
-        "uncensored": bool(uncensored),
+        "uncensored": uncensored is True,
         "license": (str(license_name).strip() if license_name
                     else "غير معلن — تحقق من الترخيص قبل التنزيل"),
     }
     problems = []
+    if type(uncensored) is not bool \
+            or type(lawful_personal_use) is not bool:
+        problems.append(
+            "أعلام مزال رقابة/إقرار مشروع غير صريحة — "
+            "نص «false» ليس False والخطة مغلقة")
     if str(intended_use or "").strip().lower() != "personal-lawful":
         problems.append(
             "الغرض المعلن ليس استخدامًا شخصيًا مشروعًا؛ "
             "الخطة مغلقة ولا تُستخدم لتجاوز ضوابط أو محتوى مخالف")
-    if uncensored and not lawful_personal_use:
+    if uncensored is True and lawful_personal_use is not True:
         problems.append(
             "نموذج مزال الرقابة يحتاج إقرارًا صريحًا "
             "--lawful-personal-use قبل خطة الاختيار")
@@ -783,3 +860,196 @@ def local_model_selection_plan(
     }
     plan["problems"] = []
     return plan
+
+
+# --- تحسين 2026-12-29 من منشور Locally Uncensored v3.1.9 ---
+# سبب الجديد: مسح 13 ديسمبر غطّى خطة المحركات وكتالوج المسارات،
+# لكن منشور 27 ديسمبر جرّب فعليًا معالج أول تشغيل وتنزيلات
+# مكونات بأحجام معلنة ونموذجًا صغيرًا 1.7B على CPU — بوابات
+# الإعداد والتنزيل والجودة والثقة لم تكن عندنا. لا وحدة منفصلة
+# تُنشأ (أُزيلت الفكرة) ولا قديم يُزال لأن بوابات 13 ديسمبر حاكمة.
+SETUP_ORDER = ("engine", "media", "chat-model", "docs")
+
+
+def setup_wizard_gate(done=(), hardware_read=False):
+    """معالج أول تشغيل مرتب: محرك ثم وسائط ثم نموذج ثم مستندات.
+
+    قراءة العتاد قبل اقتراح أي نموذج، وخطوة بلا سابقتها تُرفض
+    بدل إعداد نصف مكسور يصعب تشخيصه.
+    """
+    if not isinstance(done, (list, tuple)):
+        return {"ok": False, "done": [], "next": SETUP_ORDER[0],
+                "problems": ["خطوات منجزة قائمة صريحة — "
+                             "النص ليس قائمة"]}
+    done = tuple(s.strip().lower() if isinstance(s, str) else s
+                 for s in done)
+    unknown = [s for s in done if s not in SETUP_ORDER]
+    problems = []
+    if unknown:
+        problems.append("خطوات إعداد غير معروفة: %s"
+                        % ", ".join(unknown))
+    for i, step in enumerate(SETUP_ORDER):
+        if step in done and any(p not in done
+                                for p in SETUP_ORDER[:i]):
+            problems.append(
+                "خطوة %s قبل سابقتها — الترتيب %s"
+                % (step, " ← ".join(SETUP_ORDER)))
+    if "chat-model" in done and hardware_read is not True:
+        problems.append(
+            "اختيار نموذج قبل قراءة العتاد — الاقتراح بلا عتاد "
+            "مقروء تخمين")
+    nxt = next((s for s in SETUP_ORDER if s not in done), None)
+    return {"ok": not problems, "done": list(done),
+            "next": nxt, "problems": problems}
+
+
+
+def component_download_gate(name, download_gb, disk_free_gb=None,
+                            license_known=False,
+                            official_source=False, beta=False,
+                            arabic_documented=False):
+    """تنزيل مكوّن بحجم معلن قبل البدء لا مفاجأة أثناءه.
+
+    الحجم والمساحة الإجمالية والترخيص والمصدر الرسمي تُعلن
+    قبل أي تنزيل، وبيتا/عربية غير موثقة تُسمّى صراحة.
+    """
+    problems, warnings = [], []
+    if not isinstance(name, str) or not name.strip():
+        problems.append("اسم المكوّن غائب")
+    if not _finite_number(download_gb) or download_gb <= 0:
+        problems.append("حجم التنزيل غير معلن — لا تنزيل أعمى "
+                        "(NaN/سالب مرفوض)")
+    elif disk_free_gb is not None and (
+            not _finite_number(disk_free_gb)
+            or disk_free_gb < download_gb + 2):
+        problems.append(
+            "قرص حر %sGB لا يكفي تنزيل %.1fGB + هامش 2GB"
+            % (disk_free_gb, download_gb))
+    if license_known is not True:
+        problems.append(
+            "ترخيص المكوّن/النموذج غير معروف — كل نموذج بترخيصه، "
+            "راجعه قبل أي استخدام تجاري")
+    if official_source is not True:
+        problems.append(
+            "المصدر غير رسمي — التنزيل من صفحة إصدارات المشروع "
+            "فقط لا روابط تعليقات")
+    if beta is True:
+        warnings.append("المكوّن بيتا — تجربة لا اعتماد إنتاج")
+    elif type(beta) is not bool:
+        problems.append("علم بيتا غير صريح فشل مغلق")
+    if arabic_documented is not True:
+        warnings.append(
+            "دعم العربية غير موثق — ردّ عربي واحد لا يثبت جودة")
+    return {"component": name, "ok": not problems,
+            "download_gb": download_gb, "problems": problems,
+            "warnings": warnings,
+            "download": DOWNLOAD_DECISION}
+
+
+def small_model_gate(params_b, purpose="chat",
+                     arabic_measured=False):
+    """نموذج أصغر من 7B للاختبار لا لشغل جاد، بعربية مقاسة.
+
+    تجربة المنشور: 1.7B على CPU ردّ بالعربي ببطء وجودة متوسطة
+    وهاشتاجات معطوبة — التشغيل يعمل والجودة شيء آخر.
+    الغرض يُطبَّع حالة أحرف فلا يتسلل "Chat"، وغير المصنّف
+    مرفوض لا يمر كأنه اختبار.
+    """
+    _require_number(params_b, "عدد المعلمات", 0, exclusive=True)
+    purpose_norm = (purpose.strip().lower()
+                    if isinstance(purpose, str) else None)
+    problems, warnings = [], []
+    if purpose_norm not in ("chat", "agent", "production",
+                            "test"):
+        problems.append(
+            "غرض غير مصنّف %r — مرفوض فشلًا مغلقًا" % (purpose,))
+    elif params_b < 7 and purpose_norm in (
+            "chat", "agent", "production"):
+        problems.append(
+            "نموذج %.1fB أصغر من 7B: اختبار وتجربة فقط، لا شات "
+            "أو وكيل جاد ولا خط نشر" % params_b)
+    if arabic_measured is not True:
+        warnings.append(
+            "جودة العربية وسرعتها غير مقاستين عندنا — عينة عربية "
+            "مقاسة قبل أي اعتماد")
+    return {"params_b": params_b, "purpose": purpose_norm,
+            "ok": not problems, "problems": problems,
+            "warnings": warnings}
+
+
+def installer_trust_gate(signed=False, official_releases=False,
+                         sideload_apk=False, hash_verified=False):
+    """ثقة مثبّت: غير موقّع أو APK جانبي يحتاج مصدرًا وبصمة.
+
+    تحذير نظام التشغيل لا يُتجاوز بالنقر الأعمى؛ يُتحقق من
+    المصدر الرسمي وبصمة الملف أولًا أو لا تثبيت.
+    """
+    problems, warnings = [], []
+    if official_releases is not True:
+        problems.append("المثبّت ليس من إصدارات المشروع الرسمية")
+    if signed is not True and hash_verified is not True:
+        problems.append(
+            "مثبّت غير موقّع رقميًا وبلا بصمة متحقق منها — "
+            "تحذير SmartScreen/النظام لا يُتجاوز قبل التحقق")
+    elif signed is not True:
+        warnings.append(
+            "غير موقّع لكن بصمته متحقق منها من المصدر الرسمي")
+    if sideload_apk is True:
+        warnings.append(
+            "APK خارج المتجر: مصدر رسمي وبصمة فقط، وصلاحياته "
+            "تُفحص ساكنًا قبل التثبيت")
+    elif type(sideload_apk) is not bool:
+        problems.append("علم APK جانبي غير صريح فشل مغلق")
+    return {"ok": not problems, "problems": problems,
+            "warnings": warnings, "install": DOWNLOAD_DECISION}
+
+
+def cloud_fallback_gate(paid=False, amount_approved=False,
+                        egress_declared=False):
+    """سحابة اختيارية مدفوعة لا تتسلل من وضع محلي مجاني.
+
+    المحلي مجاني بلا حساب؛ أي سحابة خروج بيانات ومبلغ يحتاج
+    موافقة صريحة على المبلغ والخدمة قبل أي رفع. أعلام نصية
+    "false" لا تفتح شيئًا.
+    """
+    problems = []
+    if type(paid) is not bool:
+        problems.append(
+            "علم مدفوع غير صريح — نص «false» ليس False")
+    elif paid is True and amount_approved is not True:
+        problems.append(
+            "وضع سحابي مدفوع بلا موافقة صريحة على المبلغ والخدمة")
+    if paid is True and egress_declared is not True:
+        problems.append(
+            "خروج الشغل لخادم غيرنا غير معلن — المحلي وحده "
+            "يبقي البيانات على الجهاز")
+    return {"ok": not problems, "paid": paid is True,
+            "problems": problems}
+
+def plan_local_ai_patterns(cfg=None):
+    """ملخص يومي: بوابات الإعداد المحلي على وقائع المنشور."""
+    return {
+        "patterns": ["setup_wizard_gate",
+                     "component_download_gate",
+                     "small_model_gate", "installer_trust_gate",
+                     "cloud_fallback_gate"],
+        "gates": [
+            setup_wizard_gate(("engine", "media"), True),
+            component_download_gate(
+                "create-comfyui", 6.5, 20, False, True),
+            small_model_gate(1.7, "chat", False),
+            installer_trust_gate(False, True, False, False),
+            cloud_fallback_gate(True, False, False),
+        ],
+        "rejected": ["تثبيت Locally Uncensored أو تنزيل نماذجه "
+                     "تلقائيًا", "نموذج صغير لخط النشر",
+                     "تجاوز تحذير مثبّت غير موقّع بلا بصمة",
+                     "سحابة مدفوعة بلا موافقة مبلغ",
+                     "«غير مقيّد» غرضًا أو رخصة"],
+        "paid": False, "network": False,
+        "detail_ar": (
+            "أنماط ذكاء محلي: إعداد مرتب بعتاد مقروء وتنزيل "
+            "مكوّن بحجم وترخيص معلنين ونموذج <7B للاختبار "
+            "فقط ومثبّت غير موقّع ببصمة وسحابة بموافقة مبلغ؛ "
+            "بلا تثبيت ولا تنزيل ولا شبكة"),
+    }

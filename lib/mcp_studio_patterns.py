@@ -49,13 +49,41 @@ Blender MCP اختياري مدفوع.
 وادعاءات مليار توكن مرفوضة حصادًا، وروابط أول تعليق
 بردوده الأربعة لم تُقرأ رسميًا فهوية المستودعات تبقى
 «لم أتحقق».
+
+إصلاح بوابات 29 ديسمبر 2026 مساءً — سبب الجديد: تدقيق
+أثبت أن addon_claim_gate يقبل local_only=False مع
+watermark=True، وأن NaN يمر في render_budget و
+credit_scope، وأن ffmpeg_op_plan يقبل مسار ../evil بلا
+تنقية؛ أُزيل منطق القبول بالصدق القديم وحلّ محله فحص
+صريح: أعلام is True/is False، أرقام منتهية، أسماء ملفات
+مجرّدة بلا مسار، وغير المصنّف مرفوض.
 """
+
+import math
+import re
 
 UNAVAILABLE = "غير متاح"
 
 
+def _finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _plain_filename(value):
+    """اسم ملف مجرّد فقط: لا مسار ولا .. ولا مطلق ولا محرك."""
+    name = _text(value)
+    if not name or name in (".", ".."):
+        return None
+    if "/" in name or "\\" in name or "\x00" in name:
+        return None
+    if re.match(r"^[A-Za-z]:", name):
+        return None
+    return name
+
+
 def _text(value):
     return value.strip() if isinstance(value, str) and value.strip() else None
+
 
 
 def addon_claim_gate(name=None, repo=None, license_name=None,
@@ -67,22 +95,39 @@ def addon_claim_gate(name=None, repo=None, license_name=None,
     يلزم مستودع محدد وترخيص ومحلية ووحدات مدفوعة
     (نماذج/GPU/مفاتيح) وعلامة مائية وعربي متحقق وحاجة
     حساب. أي ناقص = «غير متاح» والحكم «لم أتحقق» فشلًا
-    مغلقًا، لا «مجاني كامل» تسويقيًا.
+    مغلقًا، لا «مجاني كامل» تسويقيًا. المحلية الصريحة
+    وغياب العلامة شرطان لا مجرد حقلين ممتلئين.
     """
     fields = {"name": _text(name), "repo": _text(repo),
               "license": _text(license_name),
-              "paid_units": _text(paid_units),
-              "watermark": watermark,
-              "arabic_verified": arabic_verified,
-              "local_only": local_only,
-              "account_required": account_required}
+              "paid_units": _text(paid_units)}
     missing = [k for k, v in fields.items() if v is None]
+    for key, value in (("watermark", watermark),
+                       ("arabic_verified", arabic_verified),
+                       ("local_only", local_only),
+                       ("account_required", account_required)):
+        if type(value) is not bool:
+            missing.append(key)
     if missing:
         return {"ok": False, "verdict": "لم أتحقق",
                 "missing": missing,
                 "detail_ar": "إضافة بلا %s: «غير متاح» لا مجاني "
                              "كامل" % "، ".join(missing)}
-    if account_required:
+    if local_only is not True:
+        return {"ok": False, "verdict": "غير محلية",
+                "missing": [],
+                "detail_ar": "إضافة غير محلية: بيانات/حساب عند "
+                             "طرف ثالث، لا «محلية مجانية»"}
+    if watermark is True:
+        return {"ok": False, "verdict": "علامة مائية",
+                "missing": [],
+                "detail_ar": "ناتج بعلامة مائية لا يدخل خط "
+                             "النشر"}
+    if arabic_verified is not True:
+        return {"ok": False, "verdict": "عربي غير متحقق",
+                "missing": [],
+                "detail_ar": "دعم العربية غير متحقق منه فعليًا"}
+    if account_required is True:
         return {"ok": False, "verdict": "حساب مطلوب",
                 "missing": [],
                 "detail_ar": "حساب/مفتاح مزوّد: خطوة صاحب "
@@ -93,7 +138,6 @@ def addon_claim_gate(name=None, repo=None, license_name=None,
             "detail_ar": "%s موثقة: %s، وحداتها %s"
                          % (fields["name"], fields["license"],
                             fields["paid_units"])}
-
 
 def local_bridge_gate(host=None, token_required=None,
                       arbitrary_code=None, read_default=None,
@@ -106,11 +150,12 @@ def local_bridge_gate(host=None, token_required=None,
     داخل البرنامج (نمط Blender MCP) مرفوض في خطنا.
     """
     problems = []
-    if host not in ("127.0.0.1", "localhost", "::1"):
+    host_norm = host.strip().lower() if isinstance(host, str) else None
+    if host_norm not in ("127.0.0.1", "localhost", "::1"):
         problems.append("مضيف غير loopback")
     if token_required is not True:
         problems.append("بلا توكن")
-    if arbitrary_code:
+    if arbitrary_code is not False:
         problems.append("تنفيذ كود اعتباطي")
     if read_default is not True:
         problems.append("كتابة افتراضية")
@@ -138,7 +183,8 @@ def layer_edit_plan(layers=None):
     for i, layer in enumerate(layers):
         if not isinstance(layer, dict):
             return {"ok": False, "detail_ar": "طبقة غير صالحة"}
-        name, role = _text(layer.get("name")), _text(layer.get("role"))
+        name = _plain_filename(layer.get("name"))
+        role = _text(layer.get("role"))
         if not name or not role or name in names:
             return {"ok": False,
                     "detail_ar": "طبقة بلا اسم/دور أو مكررة"}
@@ -160,7 +206,7 @@ def workflow_job_plan(workflow=None, timeout_s=None):
     """
     if not _text(workflow):
         return {"ok": False, "detail_ar": "سير عمل بلا اسم"}
-    if type(timeout_s) not in (int, float) or timeout_s <= 0:
+    if not _finite_number(timeout_s) or timeout_s <= 0:
         return {"ok": False, "detail_ar": "مهلة غير صريحة"}
     return {"ok": True, "workflow": workflow.strip(),
             "timeout_s": timeout_s,
@@ -206,7 +252,9 @@ def transcript_caption_gate(frozen_script=None, asr_text=None,
     """
     if not _text(frozen_script):
         return {"ok": False, "detail_ar": "بلا سكربت مجمد لا كابشن"}
-    if caption_position != "below_picture":
+    pos = (caption_position.strip().lower()
+           if isinstance(caption_position, str) else None)
+    if pos != "below_picture":
         return {"ok": False,
                 "detail_ar": "الكابشن أسفل الصورة فقط أبدًا"}
     return {"ok": True, "text_source": "frozen_script",
@@ -215,28 +263,47 @@ def transcript_caption_gate(frozen_script=None, asr_text=None,
                          "للتوقيت فقط أسفل الصورة"}
 
 
+
 def ffmpeg_op_plan(input_name=None, op=None, output_name=None,
                    frame_accurate=None):
-    """عملية FFmpeg لا تكتب فوق الأصل أبدًا.
+    """عملية FFmpeg لا تكتب فوق الأصل أبدًا ولا تخرج بمسار.
 
-    مخرج افتراضي بلاحقة عملية وعدّاد عند التصادم، وقص
-    دقيق الإطار بإعادة ترميز معلنة مقابل نسخ سريع،
-    وتسلسل عمليات بمخرج كلٍّ مدخلًا للتالية.
+    أسماء ملفات مجرّدة فقط (../evil مرفوض لا يُنقّى صامتًا
+    إلى اسم آخر)، ومخرج افتراضي بلاحقة عملية، وقص دقيق
+    الإطار بإعادة ترميز معلنة مقابل نسخ سريع.
     """
-    if not _text(input_name) or not _text(op):
-        return {"ok": False, "detail_ar": "مدخل/عملية بلا اسم"}
-    stem = input_name.strip().rsplit(".", 1)[0]
-    out = _text(output_name) or "%s_%s.mp4" % (stem, op.strip())
-    if out == input_name.strip():
+    src = _plain_filename(input_name)
+    op_norm = _text(op)
+    if not src or not op_norm \
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", op_norm):
+        return {"ok": False,
+                "detail_ar": "مدخل/عملية بلا اسم مجرّد صالح — "
+                             "مسارات ../ مرفوضة"}
+    if frame_accurate is not None \
+            and type(frame_accurate) is not bool:
+        return {"ok": False,
+                "detail_ar": "علم دقة إطار غير صريح فشل مغلق"}
+    stem = src.rsplit(".", 1)[0]
+    if not stem or stem in (".", ".."):
+        return {"ok": False, "detail_ar": "اسم مدخل بلا جذع"}
+    if output_name is None:
+        out = "%s_%s.mp4" % (stem, op_norm)
+    else:
+        out = _plain_filename(output_name)
+        if not out:
+            return {"ok": False,
+                    "detail_ar": "اسم مخرج بمسار مرفوض — "
+                                 "اسم مجرّد فقط"}
+    if out == src:
         return {"ok": False,
                 "detail_ar": "لا كتابة فوق الأصل أبدًا"}
     return {"ok": True, "output": out,
-            "mode": ("re_encode" if frame_accurate
+            "mode": ("re_encode" if frame_accurate is True
                      else "fast_copy"),
             "detail_ar": "مخرج %s بلا مسّ الأصل (%s)"
                          % (out, "إعادة ترميز دقيقة الإطار"
-                            if frame_accurate else "نسخ سريع")}
-
+                            if frame_accurate is True
+                            else "نسخ سريع")}
 
 def auto_install_gate(links_pasted=None, static_checked=None,
                       isolated=None, explicit_word=None):
@@ -246,7 +313,11 @@ def auto_install_gate(links_pasted=None, static_checked=None,
     وكلمة صريحة بالتثبيت الكامل؛ «ابعتهم للوكيل وهو
     يثبّت بنفسه» ليست كلمة ولا فحصًا.
     """
-    if links_pasted and not explicit_word:
+    if links_pasted is not None \
+            and type(links_pasted) is not bool:
+        return {"ok": False,
+                "detail_ar": "علم لصق روابط غير صريح فشل مغلق"}
+    if links_pasted is True and explicit_word is not True:
         return {"ok": False,
                 "detail_ar": "لصق روابط للتثبيت التلقائي مرفوض"}
     if static_checked is not True or isolated is not True:
@@ -269,11 +340,11 @@ def render_budget_gate(estimated_minutes=None, slot_minutes=None,
     النافذة = تخفيض جودة/تقسيم/ثابت، لا انتظار ساعتين
     يفوت الموعد. مجهول = «غير متاح» فشلًا مغلقًا.
     """
-    if type(estimated_minutes) not in (int, float) \
+    if not _finite_number(estimated_minutes) \
             or estimated_minutes <= 0:
         return {"ok": False, "verdict": "لم أتحقق",
                 "detail_ar": "تقدير رندر مجهول: «غير متاح»"}
-    if type(slot_minutes) not in (int, float) or slot_minutes <= 0:
+    if not _finite_number(slot_minutes) or slot_minutes <= 0:
         return {"ok": False, "verdict": "لم أتحقق",
                 "detail_ar": "نافذة موعد مجهولة: «غير متاح»"}
     if preview_first is not True:
@@ -297,14 +368,18 @@ def credit_scope_gate(balance=None, covers_video=None,
     الفيديوهات = صفر فيديو صراحة لا «عندي رصيد»؛ والبديل
     مسار مشروع آخر أو ثابت، لا أكواد دعوة تعليقات.
     """
-    if type(balance) not in (int, float) or balance < 0:
+    if not _finite_number(balance) or balance < 0:
         return {"ok": False, "verdict": "لم أتحقق",
                 "detail_ar": "رصيد مجهول: «غير متاح» لا صفر"}
     if covers_video is not True:
         return {"ok": False, "verdict": "لا يغطي الفيديو",
                 "detail_ar": "رصيد %s لا يُستخدم في توليد "
                              "الفيديوهات = صفر فيديو" % balance}
-    if weekly_limit_hit:
+    if weekly_limit_hit is not None \
+            and type(weekly_limit_hit) is not bool:
+        return {"ok": False, "verdict": "لم أتحقق",
+                "detail_ar": "علم حد أسبوعي غير صريح فشل مغلق"}
+    if weekly_limit_hit is True:
         return {"ok": False, "verdict": "حد أسبوعي منتهٍ",
                 "detail_ar": "الحد الأسبوعي انتهى: مسار مشروع "
                              "آخر أو ثابت، لا حصاد أكواد"}
