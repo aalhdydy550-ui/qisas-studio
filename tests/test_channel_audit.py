@@ -379,3 +379,107 @@ class TestChannelAuditCmd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestYtSkillPatterns20261229(unittest.TestCase):
+    """بوابات صفحة ghalebgi.com/yt-skill — 29 ديسمبر 2026."""
+
+    def test_voice_profile_needs_three_own_videos(self):
+        from lib.channel_audit import voice_profile_gate
+        self.assertFalse(voice_profile_gate(2, True, True, False)["ok"])
+        self.assertTrue(voice_profile_gate(3, True, True, False)["ok"])
+
+    def test_voice_profile_local_single_no_invented(self):
+        from lib.channel_audit import voice_profile_gate
+        self.assertFalse(voice_profile_gate(3, False, True, False)["ok"])
+        self.assertFalse(voice_profile_gate(3, True, False, False)["ok"])
+        self.assertFalse(voice_profile_gate(3, True, True, True)["ok"])
+
+    def test_install_smoke_and_python_runtime(self):
+        from lib.channel_audit import install_smoke_gate
+        self.assertFalse(install_smoke_gate(False, 6, True)["ok"])
+        self.assertFalse(install_smoke_gate(True, 6, False)["ok"])
+        self.assertTrue(install_smoke_gate(True, 6, True)["ok"])
+
+    def test_roster_counted_by_names(self):
+        from lib.channel_audit import (YT_ASSISTANTS,
+                                       assistant_roster_gate)
+        self.assertEqual(len(YT_ASSISTANTS), 11)
+        self.assertTrue(assistant_roster_gate(
+            11, list(YT_ASSISTANTS))["ok"])
+        self.assertFalse(assistant_roster_gate(
+            12, list(YT_ASSISTANTS))["ok"])
+
+    def test_paid_bundle_rejects_elevenlabs_and_unverified(self):
+        from lib.channel_audit import paid_bundle_gate
+        self.assertFalse(paid_bundle_gate(
+            True, True, "elevenlabs", True)["ok"])
+        self.assertFalse(paid_bundle_gate(
+            False, False, "omar_original", False)["ok"])
+        self.assertTrue(paid_bundle_gate(
+            True, True, "omar_original", True)["ok"])
+
+    def test_comment_bait_rejected(self):
+        from lib.channel_audit import comment_bait_gate
+        self.assertFalse(comment_bait_gate(True, True)["ok"])
+        self.assertTrue(comment_bait_gate(False, True)["ok"])
+
+    def test_plan_page_facts(self):
+        from lib.channel_audit import plan_yt_skill_patterns
+        plan = plan_yt_skill_patterns()
+        oks = [g["ok"] for g in plan["gates"]]
+        self.assertEqual(oks, [False, True, True, False, False])
+        self.assertFalse(plan["paid"])
+        self.assertFalse(plan["network"])
+
+
+class GateHardening20261229Test(unittest.TestCase):
+    """تدقيق 29 ديسمبر: تكرار اسم وتاريخ واحد ثابت."""
+
+    def test_roster_duplicate_name_not_eleven(self):
+        from lib.channel_audit import assistant_roster_gate
+        self.assertFalse(assistant_roster_gate(
+            11, ["viral"] * 11)["ok"])
+        self.assertFalse(assistant_roster_gate(
+            11, "viral")["ok"])
+        self.assertFalse(assistant_roster_gate(
+            0, [])["ok"])
+        self.assertFalse(assistant_roster_gate(
+            2, ["viral", "mystery"])["ok"])
+        self.assertTrue(assistant_roster_gate(
+            2, [" Viral ", "SCRIPT"])["ok"])
+
+    def test_single_date_not_steady(self):
+        from lib.channel_audit import audit_channel
+        titles = ["قصة أولى بعبرة؟", "قصة ثانية مختلفة",
+                  "حكاية ثالثة 3"]
+        one = audit_channel(
+            titles, upload_dates=["2026-12-01"])
+        self.assertFalse(one["sections"]["rhythm"]["steady"])
+        self.assertFalse(one["sections"]["rhythm"]["assessed"])
+        two = audit_channel(
+            titles,
+            upload_dates=["2026-12-01", "2026-12-03"])
+        self.assertFalse(two["sections"]["rhythm"]["steady"])
+        three = audit_channel(
+            titles,
+            upload_dates=["2026-12-01", "2026-12-03",
+                          "2026-12-05"])
+        self.assertTrue(three["sections"]["rhythm"]["steady"])
+
+    def test_gate_flag_hardening(self):
+        from lib.channel_audit import (comment_bait_gate,
+                                       install_smoke_gate,
+                                       paid_bundle_gate,
+                                       voice_profile_gate)
+        self.assertFalse(voice_profile_gate(
+            3, "yes", True, False)["ok"])
+        self.assertFalse(voice_profile_gate(
+            True, True, True, False)["ok"])
+        self.assertFalse(install_smoke_gate(
+            True, float("nan"), True)["ok"])
+        self.assertFalse(paid_bundle_gate(
+            "yes", True, "omar_original", True)["ok"])
+        self.assertTrue(paid_bundle_gate(
+            True, True, " Omar_Original ", True)["ok"])
+        self.assertFalse(comment_bait_gate("false", True)["ok"])

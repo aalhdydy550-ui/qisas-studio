@@ -163,5 +163,72 @@ class TestRemind(unittest.TestCase):
                           result["asset_status"]["error"])
 
 
+class TestAudit20261229(unittest.TestCase):
+    """عيوب تدقيق 29 ديسمبر 2026 في التذكير."""
+
+    def test_same_routine_two_slots_both_notified(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            morning = prepublish_reminder.remind(
+                {"time": "09:00", "routine": "qisas-publish",
+                 "label": "الصباحي"},
+                runs_dir=tmpdir,
+                now="2026-11-29T08:00:00+02:00",
+                check_fn=_ok_check)
+            evening = prepublish_reminder.remind(
+                {"time": "20:30", "routine": "qisas-publish",
+                 "label": "المسائي"},
+                runs_dir=tmpdir,
+                now="2026-11-29T19:00:00+02:00",
+                check_fn=_ok_check)
+            self.assertTrue(morning["notified"])
+            self.assertTrue(evening["notified"])
+            self.assertNotEqual(morning["notify_key"],
+                                evening["notify_key"])
+            # نفس الموعد بصيغة 9:00: مفتاح واحد، لا تكرار
+            again = prepublish_reminder.remind(
+                {"time": "9:00", "routine": "qisas-publish",
+                 "label": "الصباحي"},
+                runs_dir=tmpdir,
+                now="2026-11-29T08:30:00+02:00",
+                check_fn=_ok_check)
+            self.assertFalse(again["notified"])
+
+    def test_late_reminder_marked_late(self):
+        sent = []
+        def fake_notify(key, message, channel, runs_dir):
+            sent.append(message)
+            return True
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = prepublish_reminder.remind(
+                {"time": "21:00", "routine": "novel",
+                 "label": "فصل الرواية"},
+                runs_dir=tmpdir,
+                now="2026-11-29T21:25:00+02:00",
+                check_fn=_ok_check, notify_fn=fake_notify)
+            self.assertTrue(result["late"])
+            self.assertEqual(result["minutes_late"], 25)
+            self.assertIn("تنبيه تأخر", result["text"])
+            self.assertIn("تذكير متأخر", sent[0])
+            early = prepublish_reminder.remind(
+                {"time": "21:00", "routine": "novel",
+                 "label": "فصل الرواية"},
+                runs_dir=tmpdir,
+                now="2026-11-30T20:00:00+02:00",
+                check_fn=_ok_check, notify_fn=fake_notify)
+            self.assertFalse(early["late"])
+            self.assertEqual(early["minutes_late"], 0)
+
+    def test_notify_none_is_not_sent(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = prepublish_reminder.remind(
+                "21:00", runs_dir=tmpdir,
+                now="2026-11-29T20:00:00+02:00",
+                check_fn=_ok_check,
+                notify_fn=lambda *args: None)
+            self.assertFalse(result["notified"])
+            self.assertTrue(result["notify_unproven"])
+
+
+
 if __name__ == "__main__":
     unittest.main()

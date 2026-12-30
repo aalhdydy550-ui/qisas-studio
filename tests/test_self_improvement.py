@@ -302,5 +302,129 @@ class TestSelfImprovement(unittest.TestCase):
         self.assertTrue(policy["no_forced_change"])
 
 
+class TestAuditFixes20261229(unittest.TestCase):
+    """عيوب تدقيق 29 ديسمبر 2026 — حاجز دائم لكل عيب."""
+
+    def test_paid_ambiguous_values_fail_closed(self):
+        # paid="yes" كان يمر لأن الفحص `is True` فقط.
+        for paid in ("yes", True, 1, "false", None):
+            item = si.evaluate_candidate(candidate(paid=paid))
+            self.assertEqual(item["status"], "rejected_buffer",
+                             paid)
+            self.assertIn("paid_requires_amount_approval",
+                          item["reasons"], paid)
+        for overrides in ({}, {"paid": False}):
+            item = si.evaluate_candidate(candidate(**overrides))
+            self.assertEqual(item["status"], "adopt_locally",
+                             overrides)
+
+    def test_lateness_wraps_midnight(self):
+        result = si.publish_lateness([
+            {"slot": "late_night", "planned": "23:50",
+             "actual": "00:10", "reason": "card late"},
+            {"slot": "early", "planned": "00:10",
+             "actual": "23:50"},
+            {"slot": "same_day_late", "planned": "09:00",
+             "actual": "21:00", "reason": "slow"},
+        ])
+        self.assertEqual(
+            [row["status"] for row in result["slots"]],
+            ["late", "on_time", "late"])
+        self.assertEqual(result["slots"][0]["delay_minutes"], 20)
+        self.assertEqual(result["slots"][1]["delay_minutes"], -20)
+
+    def test_row_without_planned_does_not_merge_or_vanish(self):
+        result = si.publish_lateness([
+            {"slot": "fb story", "planned": "20:30",
+             "actual": "20:30"},
+            {"slot": "fb story", "actual": None,
+             "reason": "no planned recorded"},
+            {"slot": "fb story", "planned": "20:30",
+             "actual": None, "status": "scheduled",
+             "minutes_until": 43, "reason": "scheduled"},
+        ])
+        # الصف بلا planned يظهر unknown بنفسه، والمخطط
+        # يندمج مع الفعلي في الموعد — لا اختفاء ولا تكرار.
+        self.assertEqual(
+            [row["status"] for row in result["slots"]],
+            ["on_time", "unknown"])
+        self.assertEqual(result["counts"]["unknown"], 1)
+        self.assertEqual(result["measured"], 1)
+
+    def test_scheduled_past_its_date_becomes_missed(self):
+        # حاجز دائم 30 ديسمبر 2026: أُزيل حكم missed
+        # القديم لأن ملف 29 ديسمبر (جاهزية بلا actual)
+        # حسب 6 فائتة والواقع 4 منشورة و1 متأخرة و1
+        # فائتة؛ التجهيز الأخير بلا actual نتيجة غير
+        # مسجلة، والفشل المعروف الأخير وحده missed.
+        rows = [
+            {"slot": "fb story", "planned": "20:30",
+             "actual": None, "status": "scheduled",
+             "minutes_until": 43,
+             "checked_at": "2026-12-28 19:47:00",
+             "reason": "scheduled post created"},
+        ]
+        past = si.publish_lateness(rows, now="2026-12-29")
+        self.assertEqual(past["slots"][0]["status"],
+                         "unresolved")
+        self.assertEqual(past["measured"], 0)
+        for status, expected in (
+                ("ready", "unresolved"),
+                ("guard_ok_session_unavailable",
+                 "unresolved"),
+                ("not_created_approval_card_timed_out",
+                 "missed"),
+                ("long_uncovered", "missed")):
+            held = si.publish_lateness(
+                [dict(rows[0], status=status)],
+                now="2026-12-29")
+            self.assertEqual(held["slots"][0]["status"],
+                             expected, status)
+        same_day = si.publish_lateness(rows, now="2026-12-28")
+        self.assertEqual(same_day["slots"][0]["status"],
+                         "unresolved")
+        # بلا تاريخ صف لا حكم مخترع مهما تأخر now.
+        undated = si.publish_lateness(
+            [dict(rows[0], checked_at=None)], now="2027-01-05")
+        self.assertEqual(undated["slots"][0]["status"],
+                         "unresolved")
+
+    def test_candidate_cap_applies_after_dedupe_and_known(self):
+        known_item = candidate(title="معروف")
+        plan = si.plan_self_improvement(
+            candidates=[
+                known_item, dict(known_item),
+                candidate(title="جديد أول"),
+                candidate(title="جديد ثانٍ"),
+                candidate(title="جديد ثالث"),
+                candidate(title="جديد رابع"),
+            ],
+            known_fingerprints=[si.fingerprint(known_item)])
+        # المكرر/المعروف لا يحجزان مكانًا: ثلاثة جدد
+        # يُقيَّمون والرابع فوق السقف.
+        self.assertEqual(plan["candidate_count"], 3)
+        self.assertEqual(plan["duplicates"], 1)
+        self.assertEqual(plan["already_known"], 1)
+        titles = {item["title"] for item in
+                  plan["adopted"] + plan["drafts"]}
+        self.assertEqual(
+            titles, {"جديد أول", "جديد ثانٍ", "جديد ثالث"})
+
+    def test_plan_derives_reliability_from_measured_slots(self):
+        plan = si.plan_self_improvement(publish_slots=[
+            {"slot": "morning", "planned": "09:00",
+             "actual": "09:00"},
+            {"slot": "evening", "planned": "20:30",
+             "actual": "21:30", "reason": "card"},
+        ])
+        self.assertEqual(plan["focus"]["domain"], "reliability")
+        self.assertEqual(plan["focus"]["score"], 0.5)
+        self.assertEqual(plan["focus"]["sample"], 2)
+        # بلا صفوف مقاسة يبقى «القياس أولًا» بلا رقم مخترع.
+        empty = si.plan_self_improvement()
+        self.assertEqual(empty["focus"]["domain"],
+                         "measure_first")
+
+
 if __name__ == "__main__":
     unittest.main()

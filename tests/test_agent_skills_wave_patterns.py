@@ -262,3 +262,81 @@ class CatalogPatternsTest(unittest.TestCase):
         self.assertEqual(
             m.own_skill_first_gate("career", [])["decision"],
             "gap_named")
+
+
+class GateHardening20261229Test(unittest.TestCase):
+    """تدقيق 29 ديسمبر: إصدار وهمي وyes وNaN وصفر ونص."""
+
+    def test_advisory_garbage_version_not_patched(self):
+        self.assertFalse(
+            m.advisory_version_gate("abc123", "1.0")["ok"])
+        self.assertFalse(
+            m.advisory_version_gate("6.20.0", "abc123")["ok"])
+        self.assertFalse(
+            m.advisory_version_gate("v6.20.x", "6.20.0")["ok"])
+        self.assertTrue(
+            m.advisory_version_gate("V6.20", "6.20.0")["ok"])
+        self.assertFalse(
+            m.advisory_version_gate("6.19.9", "6.20")["ok"])
+
+    def test_commercial_text_flags_rejected(self):
+        self.assertFalse(
+            m.commercial_tier_gate("yes", True, 1, 3)["ok"])
+        self.assertFalse(
+            m.commercial_tier_gate(False, "yes", 1, 3)["ok"])
+        self.assertFalse(
+            m.commercial_tier_gate(True, "yes", 1, 3)["ok"])
+
+    def test_proxy_nan_rejected(self):
+        nan = float("nan")
+        self.assertFalse(m.proxy_limits_gate(
+            "127.0.0.1", "user_own", nan, True)["ok"])
+        self.assertFalse(m.proxy_limits_gate(
+            "127.0.0.1", "user_own", -1, True)["ok"])
+        self.assertTrue(m.proxy_limits_gate(
+            "LOCALHOST", " USER_OWN ", 0, True)["ok"])
+
+    def test_catalog_zero_and_text_rejected(self):
+        self.assertFalse(m.catalog_claim_gate(0, 0, 0, True)["ok"])
+        self.assertFalse(
+            m.catalog_claim_gate("30", 30, 10, True)["ok"])
+        self.assertFalse(m.catalog_claim_gate(30, 30, 0, True)["ok"])
+        self.assertTrue(m.catalog_claim_gate(30, 30, 10, True)["ok"])
+        self.assertFalse(m.catalog_domain_pick(
+            {"video": "remotion"}, "video", "كابشن")["ok"])
+        self.assertTrue(m.catalog_domain_pick(
+            {"Video": ["a"]}, "video", "كابشن")["ok"])
+
+    def test_frontier_empty_rejected(self):
+        self.assertFalse(m.frontier_round_gate([], True, True)["ok"])
+        self.assertFalse(m.frontier_round_gate(
+            [[]], True, True)["ok"])
+        self.assertFalse(m.frontier_round_gate(
+            "جولة", True, True)["ok"])
+        self.assertFalse(m.frontier_round_gate(
+            [[{"q": "أ؟", "recommended": "نعم"}]],
+            "yes", True)["ok"])
+
+    def test_own_skill_text_not_counted_as_chars(self):
+        gate = m.own_skill_first_gate("video", "pipeline-kit")
+        self.assertFalse(gate["ok"])
+        self.assertEqual(gate["decision"], "unverified")
+        self.assertTrue(m.own_skill_first_gate(
+            "video", ["pipeline-kit"])["ok"])
+
+    def test_more_numeric_and_text_hardening(self):
+        nan = float("nan")
+        self.assertFalse(m.cost_before_spend_gate(
+            nan, "USD", True, True)["ok"])
+        self.assertFalse(m.cost_before_spend_gate(
+            -1, "USD", True, True)["ok"])
+        self.assertFalse(m.shared_file_intake(
+            "f.pdf", nan, "MIT", False)["ok"])
+        self.assertFalse(m.grill_interview_gate(
+            "سؤال؟", ["سؤال؟"])["ok"])
+        self.assertFalse(m.default_deny_gate(
+            "admin", "127.0.0.1", False)["ok"])
+        self.assertFalse(m.one_skill_trial_gate(
+            True, True, False, True, True)["ok"])
+        self.assertFalse(m.one_skill_trial_gate(
+            1, True, "false", True, True)["ok"])

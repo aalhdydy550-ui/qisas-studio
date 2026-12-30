@@ -15,7 +15,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 sys.path.insert(
@@ -380,6 +380,202 @@ class TestApprovalCardLead(unittest.TestCase):
             {"platform": "tiktok", "planned": "09:00"},
             now=datetime(2026, 12, 27, 8, 55, tzinfo=CAIRO))
         self.assertEqual(plan["verdict"], "not_applicable")
+
+
+class TestAudit20261229(unittest.TestCase):
+    """عيوب تدقيق 29 ديسمبر 2026: كل إصلاح باختباره."""
+
+    def _run(self, root, spec, **kwargs):
+        kwargs.setdefault("now", NOW)
+        kwargs.setdefault("omar_fn", _ok_omar)
+        kwargs.setdefault("session_probe", _ok_session)
+        return readiness.check_readiness(spec, **kwargs)
+
+    def _codes(self, result):
+        return [c["reason_code"] for c in result["blockers"]]
+
+    # (1) recording_path: مطابقة لا أي ملف غير فارغ
+    def test_recording_path_must_be_the_matched_original(self):
+        with tempfile.TemporaryDirectory() as root:
+            other = os.path.join(root, "any-file.wav")
+            with open(other, "wb") as fh:
+                fh.write(b"x" * 16)
+            result = self._run(
+                root, _spec(root, recording_path=other))
+            self.assertFalse(result["ready"])
+            self.assertIn("omar_recording_mismatch",
+                          self._codes(result))
+
+    def test_recording_path_alone_is_existence_not_match(self):
+        with tempfile.TemporaryDirectory() as root:
+            rec = os.path.join(root, "omar.wav")
+            with open(rec, "wb") as fh:
+                fh.write(b"x" * 16)
+            result = self._run(
+                root, _spec(root, script_text="",
+                            recording_path=rec))
+            self.assertFalse(result["ready"])
+            self.assertIn("omar_recording_unmatched",
+                          self._codes(result))
+            self.assertIn("وجود لا مطابقة",
+                          result["lateness_record"]["reason"])
+
+    def test_recording_path_matching_original_passes(self):
+        with tempfile.TemporaryDirectory() as root:
+            rec = os.path.join(root, "omar.wav")
+            with open(rec, "wb") as fh:
+                fh.write(b"x" * 16)
+            result = self._run(
+                root, _spec(root, recording_path=rec),
+                omar_fn=lambda script: rec)
+            self.assertTrue(result["ready"],
+                            result["detail_ar"])
+
+    # (2) _entry_day: إزاحة تُحوَّل لقاهرة أولًا
+    def test_entry_day_offset_converted_to_cairo(self):
+        spec = {"platform": "facebook", "title": "الحلاق"}
+        now = datetime(2026, 12, 27, 12, 0, tzinfo=CAIRO)
+        # 01:30+05:00 = 22:30 أمس قاهرةً: ليس منشور اليوم
+        guard = readiness.duplicate_today_guard(
+            spec, now=now, todays_posts=[{
+                "title": "الحلاق",
+                "published_at": "2026-12-27T01:30:00+05:00"}])
+        self.assertEqual(guard["status"], "clear")
+        self.assertEqual(guard["checked_count"], 0)
+        # 23:30-02:00 أمس = 03:30 اليوم قاهرةً: مكرر اليوم
+        guard = readiness.duplicate_today_guard(
+            spec, now=now, todays_posts=[{
+                "title": "الحلاق",
+                "published_at": "2026-12-26T23:30:00-02:00"}])
+        self.assertEqual(guard["status"], "duplicate_blocked")
+        # التاريخ المجرد وحده اختصار مسموح
+        guard = readiness.duplicate_today_guard(
+            spec, now=now, todays_posts=[{
+                "title": "الحلاق",
+                "published_at": "2026-12-27"}])
+        self.assertEqual(guard["status"], "duplicate_blocked")
+
+    # (3) دقائق بقاهرة والثواني، lead، حد جدولة 10
+    def test_minutes_until_cairo_and_seconds(self):
+        with tempfile.TemporaryDirectory() as root:
+            # 10:45:30 UTC = 12:45:30 قاهرة: بقي 134 كاملة
+            result = self._run(
+                root, _spec(root),
+                now=datetime(2026, 12, 26, 10, 45, 30,
+                             tzinfo=timezone.utc))
+            self.assertEqual(result["minutes_until"], 134)
+            self.assertTrue(result["ready"])
+
+    def test_approval_plan_never_schedules_under_10_minutes(self):
+        plan = readiness.approval_card_plan(
+            {"platform": "facebook", "planned": "09:00"},
+            now=datetime(2026, 12, 27, 8, 50, 30,
+                         tzinfo=CAIRO),
+            minutes_until=10)  # قيمة ممرَّرة لا تغلب الساعة
+        self.assertEqual(plan["verdict"],
+                         "publish_now_late_risk")
+        self.assertIsNone(plan["scheduled_publish_time"])
+        self.assertEqual(plan["minutes_until"], 9)
+
+    def test_card_lead_exemption_follows_lead_minutes(self):
+        with tempfile.TemporaryDirectory() as root:
+            # lead=10 وبقي 30: لا استثناء 45 ثابت، البطاقة تحجب
+            result = self._run(
+                root, _spec(root),
+                now=datetime(2026, 12, 26, 14, 30,
+                             tzinfo=CAIRO),
+                lead_minutes=10)
+            self.assertFalse(result["ready"])
+            self.assertIn("approval_card_lead_short",
+                          self._codes(result))
+            # lead=180 وبقي 135: late_check وحده بلا حاجب بطاقة
+            result = self._run(root, _spec(root),
+                               lead_minutes=180)
+            self.assertEqual(result["status"], "late_check")
+            self.assertNotIn("approval_card_lead_short",
+                             self._codes(result))
+
+    # (4) مدخلات نصية كقوائم حروف / كابشنات قائمة: فشل مغلق
+    def test_string_required_files_fail_closed(self):
+        with tempfile.TemporaryDirectory() as root:
+            result = self._run(
+                root, _spec(root, required_files="ab"))
+            self.assertFalse(result["ready"])
+            self.assertIn("pack_spec_invalid",
+                          self._codes(result))
+
+    def test_list_captions_fail_closed_no_exception(self):
+        with tempfile.TemporaryDirectory() as root:
+            result = self._run(
+                root, _spec(root, captions=[CLEAN_CAPTION]))
+            self.assertFalse(result["ready"])
+            self.assertIn("caption_invalid", self._codes(result))
+            result = self._run(
+                root, _spec(root,
+                            captions={"facebook": ["نص"]}))
+            self.assertFalse(result["ready"])
+            self.assertIn("caption_invalid", self._codes(result))
+
+    # (5) معضلة كلمات، تعداد سليم، أول تعليق يُفحص
+    def test_dilemma_word_numbers_and_enumeration(self):
+        self.assertIsNotNone(readiness.caption_dilemma(
+            "اكتب واحد أو اثنين في التعليقات"))
+        self.assertIsNotNone(readiness.caption_dilemma(
+            "اختار اتنين ولا واحد؟"))
+        self.assertIsNone(readiness.caption_dilemma(
+            "علّق 1، 2 أسباب خلّت البطل يرجع"))
+        self.assertIsNone(readiness.caption_dilemma(
+            "علق 1, 2 أسباب"))
+
+    def test_first_comment_dilemma_blocks(self):
+        with tempfile.TemporaryDirectory() as root:
+            result = self._run(
+                root, _spec(root,
+                            first_comment="اكتب 1 أو 2"))
+            self.assertFalse(result["ready"])
+            self.assertIn("caption_invalid", self._codes(result))
+            self.assertIn("أول تعليق",
+                          result["lateness_record"]["reason"])
+            result = self._run(
+                root, _spec(
+                    root,
+                    first_comment="تفتكر البطل عمل الصح؟ ليه؟"))
+            self.assertTrue(result["ready"],
+                            result["detail_ar"])
+
+    # (6) أسماء منصة بديلة تُطبَّع والمجهول حاجب
+    def test_platform_aliases_normalized(self):
+        now = datetime(2026, 12, 27, 12, 0, tzinfo=CAIRO)
+        for alias in ("fb", "Facebook Page", "FB-page"):
+            guard = readiness.duplicate_today_guard(
+                {"platform": alias, "title": "الحلاق"},
+                now=now, todays_posts=[{
+                    "title": "الحلاق",
+                    "published_at": "2026-12-27"}])
+            self.assertEqual(guard["status"],
+                             "duplicate_blocked", alias)
+            self.assertEqual(guard["platform"], "facebook")
+        plan = readiness.approval_card_plan(
+            {"platform": "Facebook Page", "planned": "15:00"},
+            now=NOW)
+        self.assertEqual(plan["verdict"], "schedule_now")
+
+    def test_unknown_platform_blocked_not_not_applicable(self):
+        guard = readiness.duplicate_today_guard(
+            {"platform": "myspace", "title": "الحلاق"},
+            now=NOW, todays_posts=[])
+        self.assertEqual(guard["status"], "unknown_platform")
+        self.assertTrue(guard["blocked"])
+        with tempfile.TemporaryDirectory() as root:
+            result = self._run(
+                root, _spec(root, platform="myspace"))
+            self.assertFalse(result["ready"])
+            self.assertIn("platform_unknown",
+                          self._codes(result))
+            self.assertEqual(
+                result["schedule_plan"]["verdict"],
+                "unknown_platform")
+
 
 
 if __name__ == "__main__":

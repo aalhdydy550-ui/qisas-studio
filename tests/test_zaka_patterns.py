@@ -179,3 +179,51 @@ class TestChatAgentGates20261229(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGateHardening20261229(unittest.TestCase):
+    """تدقيق 29 ديسمبر: غير مصنّف وNaN وأعلام نصية."""
+
+    def test_unclassified_method_rejected(self):
+        self.assertFalse(zp.reject_banned("something_new")["allowed"])
+        self.assertFalse(zp.reject_banned(None)["allowed"])
+        self.assertFalse(
+            zp.reject_banned(" SELF_REFERRAL ")["allowed"])
+        self.assertTrue(
+            zp.reject_banned(" Style_Memory_Local ")["allowed"])
+
+    def test_credit_nan_and_negative_rejected(self):
+        nan = float("nan")
+        self.assertFalse(zp.credit_meter_gate(
+            nan, 5, True, False)["ok"])
+        self.assertFalse(zp.credit_meter_gate(
+            15, nan, True, False)["ok"])
+        self.assertFalse(zp.credit_meter_gate(
+            -15, 5, True, False)["ok"])
+        self.assertFalse(zp.credit_meter_gate(
+            float("inf"), 5, True, False)["ok"])
+
+    def test_text_flags_do_not_open_gates(self):
+        self.assertFalse(zp.credit_meter_gate(
+            15, 20, "yes", False)["ok"])
+        self.assertFalse(zp.data_egress_gate(
+            "false", "false", 7, "prototype_brief")["ok"])
+        self.assertEqual(zp.data_egress_gate(
+            True, True, 7, " SECRET ")["reason"],
+            "payload_forbidden")
+        self.assertFalse(zp.deploy_artifact_gate(
+            "yes", True, True)["ok"])
+        self.assertFalse(zp.api_claim_gate(
+            True, float("nan"), True, True, True)["ok"])
+        self.assertFalse(zp.identity_gate(
+            "zakadeep_bot", "zakadeep_bot", "yes")["ok"])
+
+    def test_text_is_not_a_list(self):
+        self.assertFalse(zp.style_memory("نص واحد")["measured"])
+        self.assertFalse(zp.mid_task_interrupt_plan(
+            "brief", "عدّل", True)["ok"])
+        self.assertFalse(zp.deep_search_plan(
+            "سؤال", max_sources=float("nan"))["ok"])
+        self.assertEqual(zp.award_points(
+            {}, "u9", "welcome",
+            today_total=float("nan"))["awarded"], 0)

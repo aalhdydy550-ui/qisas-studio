@@ -238,3 +238,121 @@ class EnginesCatalogTest(unittest.TestCase):
             intended_use="platform-bypass")
         self.assertEqual(plan["verdict"], "blocked")
         self.assertTrue(plan["problems"])
+
+
+class LocallyUncensoredPost20261229Test(unittest.TestCase):
+    """منشور 27 ديسمبر: إعداد مرتب وتنزيل معلن ونموذج صغير."""
+
+    def test_setup_order_and_hardware_first(self):
+        ok = la.setup_wizard_gate(("engine", "media"), True)
+        self.assertTrue(ok["ok"])
+        self.assertEqual(ok["next"], "chat-model")
+        bad = la.setup_wizard_gate(("chat-model",), False)
+        self.assertFalse(bad["ok"])
+        self.assertTrue(any("قبل سابقتها" in p
+                            for p in bad["problems"]))
+        self.assertTrue(any("قراءة العتاد" in p
+                            for p in bad["problems"]))
+
+    def test_component_download_declared(self):
+        gate = la.component_download_gate(
+            "create-comfyui", 6.5, 20, False, True)
+        self.assertFalse(gate["ok"])  # ترخيص مجهول
+        ok = la.component_download_gate(
+            "voice", 0.708, 20, True, True, beta=True)
+        self.assertTrue(ok["ok"])
+        self.assertTrue(any("بيتا" in w for w in ok["warnings"]))
+        tight = la.component_download_gate(
+            "create", 6.5, 7, True, True)
+        self.assertFalse(tight["ok"])
+
+    def test_small_model_test_only(self):
+        gate = la.small_model_gate(1.7, "chat", False)
+        self.assertFalse(gate["ok"])
+        self.assertTrue(la.small_model_gate(
+            1.7, "test", False)["ok"])
+        self.assertTrue(la.small_model_gate(
+            8, "chat", True)["ok"])
+
+    def test_installer_trust(self):
+        self.assertFalse(la.installer_trust_gate(
+            False, True, False, False)["ok"])
+        self.assertTrue(la.installer_trust_gate(
+            False, True, True, True)["ok"])
+        self.assertFalse(la.installer_trust_gate(
+            True, False, False, True)["ok"])
+
+    def test_cloud_fallback_paid_gate(self):
+        self.assertFalse(la.cloud_fallback_gate(
+            True, False, False)["ok"])
+        self.assertTrue(la.cloud_fallback_gate(
+            True, True, True)["ok"])
+        self.assertTrue(la.cloud_fallback_gate()["ok"])
+
+    def test_plan_shape(self):
+        plan = la.plan_local_ai_patterns()
+        self.assertFalse(plan["paid"])
+        self.assertFalse(plan["network"])
+        self.assertEqual(len(plan["gates"]), 5)
+        self.assertIn("detail_ar", plan)
+
+
+class GateHardening20261229Test(unittest.TestCase):
+    """تدقيق 29 ديسمبر: false نصية وChat وترتيب سياق."""
+
+    def test_text_false_flags_do_not_open(self):
+        self.assertFalse(la.cloud_fallback_gate(
+            "false", "false", "false")["ok"])
+        self.assertFalse(la.cloud_fallback_gate(
+            True, "false", True)["ok"])
+        plan = la.local_model_selection_plan(
+            4, ram_gb=7, uncensored="false",
+            lawful_personal_use="false")
+        self.assertEqual(plan["verdict"], "blocked")
+        plan = la.local_model_selection_plan(
+            4, ram_gb=7, uncensored=True,
+            lawful_personal_use="false")
+        self.assertEqual(plan["verdict"], "blocked")
+        self.assertFalse(la.installer_trust_gate(
+            "false", True, False, "false")["ok"])
+        self.assertFalse(la.component_download_gate(
+            "x", 1, 20, "false", True)["ok"])
+
+    def test_small_model_purpose_case_normalized(self):
+        gate = la.small_model_gate(1.7, "Chat", False)
+        self.assertFalse(gate["ok"])
+        self.assertEqual(gate["purpose"], "chat")
+        self.assertFalse(la.small_model_gate(
+            1.7, "mystery", True)["ok"])
+        self.assertTrue(la.small_model_gate(
+            1.7, " TEST ", True)["ok"])
+        with self.assertRaises(la.LocalAIError):
+            la.small_model_gate(float("nan"), "chat", True)
+
+    def test_budget_plan_context_before_quant(self):
+        # ترتيب قديم: iq3 بسياق 16384؛ الوعد: أكبر سياق
+        # يدخل ولو بتكميم أقل (q2 بسياق 65536).
+        plan = la.budget_plan(8, ram_gb=7, disk_free_gb=30)
+        self.assertEqual(plan["context"], 65536)
+        self.assertEqual(plan["quant"], "q2_k")
+        self.assertIn(plan["verdict"], ("fits", "slow"))
+
+    def test_numeric_nan_rejected(self):
+        nan = float("nan")
+        with self.assertRaises(la.LocalAIError):
+            la.estimate_memory(nan)
+        with self.assertRaises(la.LocalAIError):
+            la.estimate_memory(4, context=nan)
+        with self.assertRaises(la.LocalAIError):
+            la.budget_plan(nan, ram_gb=7)
+        with self.assertRaises(la.LocalAIError):
+            la.catalog_fit(ram_gb=nan)
+        with self.assertRaises(la.LocalAIError):
+            la.engine_plan(present="ollama")
+        with self.assertRaises(la.LocalAIError):
+            la.engine_plan(present=("ollama",),
+                           expose_lan=True, token="false")
+        self.assertFalse(la.component_download_gate(
+            "x", nan, 20, True, True)["ok"])
+        self.assertFalse(la.setup_wizard_gate(
+            "engine", True)["ok"])
