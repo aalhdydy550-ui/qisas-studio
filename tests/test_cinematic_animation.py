@@ -216,3 +216,38 @@ class TestSpeculativeAndFrameQc(unittest.TestCase):
              "sample_rate": 48000, "channels": 2},
             frame_scores=[0.9] * 2)
         self.assertFalse(qc_bad["ok"])
+
+
+class SentenceFilmGateTests(unittest.TestCase):
+    def test_sentence_expands_to_independent_scenes(self):
+        scenes = [{"place": "قرية", "characters": "طفلان",
+                   "action": "يساعد صديقه"}] * 3
+        ok = c.sentence_to_film_gate("طفل يساعد صديقه",
+                                     scenes, 20)
+        self.assertTrue(ok["ok"])
+        self.assertFalse(c.sentence_to_film_gate(
+            "جملة", scenes[:1], 20)["ok"])
+        self.assertFalse(c.sentence_to_film_gate(
+            "جملة", scenes, 60)["ok"])
+        bad = [dict(scenes[0], action="")] + scenes[1:]
+        self.assertFalse(c.sentence_to_film_gate(
+            "جملة", bad, 20)["ok"])
+
+    def test_first_output_needs_full_review(self):
+        full = {"hands": True, "faces": True,
+                "lip_sync": True, "continuity": True}
+        self.assertTrue(c.first_output_gate(2, full)["ok"])
+        self.assertFalse(c.first_output_gate(1, {})["ok"])
+        self.assertFalse(c.first_output_gate(
+            1, dict(full, hands="yes"))["ok"])
+
+    def test_rights_gate_fail_closed(self):
+        self.assertTrue(c.film_rights_gate(
+            "Flow", True, False, True)["ok"])
+        self.assertFalse(c.film_rights_gate(
+            "Flow", None, False, True)["ok"])
+        self.assertFalse(c.film_rights_gate(
+            "Seedance", True, True, True)["ok"])
+        self.assertFalse(c.film_rights_gate(
+            "Flow", True, False, True,
+            voice="generated")["ok"])

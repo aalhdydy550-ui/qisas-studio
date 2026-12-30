@@ -142,4 +142,78 @@ def plan_earn_app_patterns(cfg=None):
     return {"paid": False, "network": False, "ok": True,
             "detail_ar": "حد سحب ورسوم وسياسة أتمتة وعائد "
                          "ساعة شامل الاستبعاد قبل توصية "
-                         "أي تطبيق كسب، وناقص غير متاح"}
+                         "أي تطبيق كسب، ورعاية بقيم وإفصاح "
+                         "وعائد مقاس أو لا، ومتوسط 7-8 "
+                         "يُساعد مرة ثم يُوقف"}
+
+
+def sponsor_offer_gate(values_fit, disclosure_named,
+                       measurable_return_named,
+                       payment_terms_named,
+                       route_named):
+    """عرض رعاية: قيم وإفصاح وعائد مقاس وشروط ومسار مسمّاة.
+
+    سبب الجديد 2026-12-30: منشور دروس بيزنس أظهر أن الرعاية
+    مصدر ربح مستقل، لكن عرضًا يتعارض مع قيم الصفحة أو بلا
+    إفصاح يدمر السمعة؛ لا قديم أُزيل لأن بوابات الكسب حاكمة.
+    """
+    issues = []
+    if values_fit is not True:
+        issues.append("values_misfit_say_no")
+    if disclosure_named is not True:
+        issues.append("disclosure_unnamed")
+    if measurable_return_named is not True:
+        issues.append("return_unmeasurable")
+    if payment_terms_named is not True:
+        issues.append("payment_terms_unnamed")
+    if route_named not in ("brand_direct", "media_buyer",
+                           "agency", "inbound"):
+        issues.append("route_unnamed")
+    return {"ok": not issues, "issues": issues,
+            "detail_ar": "رعاية بقيم متوافقة وإفصاح وعائد "
+                         "مقاس وشروط دفع ومسار مسمّاة، "
+                         "وإلا قل لا مهما كان المبلغ"}
+
+
+def give_first_ask_gate(researched, specific_ask,
+                        minutes_asked, value_given_first):
+    """طلب من خبير/شريك: بحث وطلب محدد قصير وقيمة قبل الطلب."""
+    issues = []
+    if researched is not True:
+        issues.append("person_not_researched")
+    if specific_ask is not True:
+        issues.append("ask_not_specific")
+    if not _num(minutes_asked) or minutes_asked <= 0 \
+            or minutes_asked > 10:
+        issues.append("ask_too_long")
+    if value_given_first is not True:
+        issues.append("no_value_given_first")
+    return {"ok": not issues, "issues": issues,
+            "detail_ar": "ادرس الشخص، اسأل سؤالًا واحدًا "
+                         "محددًا في 10 دقائق، وقدّم قيمة "
+                         "قبل أن تطلب"}
+
+
+def mediocre_keep_gate(score, help_tried=False,
+                       moved_role_tried=False):
+    """قاعدة 7-8 للتجربة/الميزة: المتوسط يستهلك وقت الممتاز."""
+    if not _num(score) or score < 1 or score > 10:
+        return {"ok": False, "action": "unavailable",
+                "detail_ar": "تقييم غير متاح لا صفر"}
+    if score >= 9:
+        return {"ok": True, "action": "keep",
+                "detail_ar": "ممتاز: حافظ عليه"}
+    if score <= 2:
+        return {"ok": False, "action": "stop",
+                "detail_ar": "فاشل بوضوح: أوقفه"}
+    if score >= 7:
+        if help_tried is True and moved_role_tried is True:
+            return {"ok": False, "action": "stop_after_help",
+                    "detail_ar": "متوسط 7-8 بعد مساعدة ونقل "
+                                 "دور: أوقفه ولا تستهلك "
+                                 "وقت الممتاز"}
+        return {"ok": False, "action": "help_or_move_once",
+                "detail_ar": "متوسط 7-8: مساعدة أو نقل دور "
+                             "مرة واحدة بمهلة، ثم قرار"}
+    return {"ok": False, "action": "improve_or_stop",
+            "detail_ar": "دون المتوسط: تحسين بمهلة أو إيقاف"}

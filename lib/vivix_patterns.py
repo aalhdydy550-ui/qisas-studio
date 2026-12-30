@@ -40,6 +40,17 @@ Vivix Studio بموديل W1.2: ادعى 240 كريديت مجاني
 (فريمات أو مراجع) وربط كل مرجع بدور مسمّى في
 البرومت، وحياة مهمة غير متزامنة بلا إعادة مدفوعة
 تلقائية عند الفشل.
+
+تحسين 2026-12-30 (سبب الجديد): منشور مجموعة
+24 ديسمبر «Omni Flash 1.2 Unlimited» بلقطة شاشة
+(22 يومًا متبقية، Ingredients to Video، بورتريه
+720p/1080p، مقطع 15 ثانية) وخطة شهر «تستحق»
+وحلقة بيع وصول في التعليقات (رابط/كيف/بكم/راسلني
+أعلّمك) واتهام تعديل صورة — فأُضيفت بوابات ادعاء
+«لامحدود» وخطة حلقة بمقاطع ومكونات بحقوق، بدل
+وحدة مكررة؛ ولا قديم أُزيل لأن بوابات الرصيد
+حاكمة. هوية الأداة وسعرها وحدود «اللامحدود»
+الحقيقية «لم أتحقق» بلا مصدر رسمي.
 """
 
 import math
@@ -52,6 +63,9 @@ REJECTED = [
     "مبلغ أو باقة بلا موافقة تسمي الخدمة والمبلغ",
     "سعر خصم مؤقت يُقدَّم سعرًا دائمًا في خطة",
     "نسخ كود أو نص المنشور",
+    "شراء وصول/حساب مشترك من بائع تعليقات أو رسائل",
+    "تعليق «رابط/كيف» طُعمًا لاستلام أداة",
+    "«لامحدود» بلقطة شاشة يُبنى عليه خط إنتاج",
 ]
 
 # أسعار رسمية مؤقتة (خصم Black Friday) بالدولار/ثانية
@@ -197,6 +211,74 @@ def job_next_action(status):
             "auto_retry_paid": False}
 
 
+def unlimited_claim_gate(official_source=False,
+                         price_known=False,
+                         days_left=None,
+                         seller_pm_only=False,
+                         screenshot_only=False):
+    """«لامحدود» بلقطة وبائع رسائل ادعاء لا خطة."""
+    if seller_pm_only:
+        return {"ok": False, "reason": "seller_pm_access",
+                "detail_ar": "وصول يُباع بالرسائل بلا مصدر "
+                             "رسمي: لم أتحقق، ولا شراء "
+                             "حساب مشترك"}
+    if screenshot_only or not official_source \
+            or not price_known:
+        return {"ok": False,
+                "reason": "unlimited_unverified",
+                "detail_ar": "«لامحدود» بلا مصدر رسمي "
+                             "وسعر وحدود مكتوبة: لم أتحقق"}
+    if days_left is not None and not (
+            _num(days_left) and days_left >= 0):
+        return {"ok": False, "reason": "invalid_days_left"}
+    return {"ok": True, "days_left": days_left,
+            "warning_ar": "خطة تنتهي؛ الحلقات قبل الانتهاء "
+                          "لا بعده" if days_left else ""}
+
+
+def episode_clip_plan(episode_seconds, clip_seconds=15,
+                      gen_minutes_per_clip=None,
+                      portrait=True, resolution="720p"):
+    """حلقة بمقاطع 15 ثانية: عدد وزمن توليد صريحان."""
+    if not (_num(episode_seconds) and episode_seconds > 0
+            and _num(clip_seconds) and 5 <= clip_seconds <= 15):
+        return {"ok": False, "reason": "invalid_duration"}
+    if resolution not in ("720p", "1080p"):
+        return {"ok": False, "reason": "unknown_resolution"}
+    clips = math.ceil(episode_seconds / clip_seconds)
+    if gen_minutes_per_clip is not None and not (
+            _num(gen_minutes_per_clip)
+            and gen_minutes_per_clip > 0):
+        return {"ok": False, "reason": "invalid_gen_time"}
+    return {
+        "ok": True, "clips": clips,
+        "portrait": bool(portrait),
+        "resolution": resolution,
+        "gen_minutes_total": round(
+            clips * gen_minutes_per_clip, 1)
+        if gen_minutes_per_clip else None,
+        "warning_ar": "" if gen_minutes_per_clip else
+        "زمن توليد المقطع غير مقاس: لم أتحقق، "
+        "فلا وعد «حلقة سريعة» قبل قياس مقطع واحد",
+    }
+
+
+def ingredients_gate(ingredients):
+    """مكونات مرجعية: دور وحقوق لكل مكوّن."""
+    bound = prompt_binding(ingredients)
+    if not bound["ok"]:
+        return bound
+    no_rights = [i for i, r in enumerate(ingredients)
+                 if r.get("rights") is not True]
+    if no_rights:
+        return {"ok": False,
+                "reason": "ingredient_rights_unknown",
+                "indexes": no_rights,
+                "detail_ar": "مكوّن بلا حقوق مثبتة لا "
+                             "يدخل خط الربح"}
+    return {"ok": True, "bound": bound["bound"]}
+
+
 def plan_vivix_patterns(cfg=None):
     return {
         "paid": False,
@@ -206,7 +288,10 @@ def plan_vivix_patterns(cfg=None):
         "gates": ["credit_math", "currency_scope_gate",
                   "cost_estimate", "mode_gate",
                   "prompt_binding", "native_audio_gate",
-                  "job_next_action"],
+                  "job_next_action",
+                  "unlimited_claim_gate",
+                  "episode_clip_plan",
+                  "ingredients_gate"],
         "audio_rule_ar": "مقطع مولّد صورة متحركة يُكتم "
                          "صوتها؛ عمر الأصلي وحده يُنشر",
         "detail_ar": "أنماط Vivix: رصيد بثوانيه وانتهائه، "

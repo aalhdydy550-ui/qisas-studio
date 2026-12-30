@@ -662,6 +662,81 @@ def qc_gate(probe=None, manifest=None, frame_scores=None):
     }
 
 
+# سبب الجديد (2026-12-30، مقال ملهمون «جملة واحدة إلى فيلم
+# كرتوني»): المقال عام وأدواته (ChatGPT/Gemini/Flow/Veo/
+# Canva/CapCut) عندنا أصلًا بمساراتها المشروعة، فلا وحدة
+# مكررة؛ الجديد بوابات الجملة-إلى-فيلم: تجربة قصيرة قبل
+# الكامل، مشاهد مستقلة لا أمر طويل واحد، المخرج الأول لا
+# يُنشر بلا مراجعة أيدٍ/وجوه/شفاه/اتساق، وحقوق تجارية
+# وعلامة مائية معلنة قبل أي خط ربح. لا قديم أُزيل لأن
+# بوابات الفيلم أعلاه حاكمة.
+
+
+def sentence_to_film_gate(sentence="", scenes=None,
+                          trial_seconds=None):
+    """جملة واحدة تُوسَّع مشاهد مستقلة وتجربة قصيرة أولًا."""
+    text = _clean_text(sentence, limit=400)
+    rows = scenes if isinstance(scenes, list) else []
+    complete = [r for r in rows if isinstance(r, dict)
+                and _clean_text(r.get("place"))
+                and _clean_text(r.get("characters"))
+                and _clean_text(r.get("action"))]
+    trial_ok = type(trial_seconds) in (int, float) \
+        and not isinstance(trial_seconds, bool) \
+        and 15 <= trial_seconds <= 30
+    ok = bool(text) and len(rows) >= 3 \
+        and len(complete) == len(rows) and trial_ok
+    return {"ok": bool(ok), "scene_count": len(rows),
+            "complete_scenes": len(complete),
+            "trial_seconds": trial_seconds if trial_ok else None,
+            "detail_ar": ("جملة موسعة إلى %d مشاهد مستقلة "
+                          "وتجربة %.0f ثانية قبل الكامل"
+                          % (len(rows), trial_seconds) if ok else
+                          "يلزم جملة و3 مشاهد مستقلة على الأقل "
+                          "(مكان/شخصيات/حركة لكل مشهد) وتجربة "
+                          "15–30 ثانية قبل الفيلم الكامل؛ أمر "
+                          "طويل واحد لكل التفاصيل مرفوض")}
+
+
+def first_output_gate(attempt=1, reviewed=None):
+    """المخرج الأول لا يُنشر؛ مراجعة أيدٍ/وجوه/شفاه/اتساق."""
+    checks = reviewed if isinstance(reviewed, dict) else {}
+    names = ("hands", "faces", "lip_sync", "continuity")
+    passed = [n for n in names if checks.get(n) is True]
+    attempt_ok = type(attempt) is int and attempt >= 1
+    ok = attempt_ok and len(passed) == len(names)
+    return {"ok": bool(ok), "attempt": attempt if attempt_ok
+            else None, "reviewed": passed,
+            "detail_ar": ("مخرج مراجع كاملًا: أيدٍ ووجوه "
+                          "وشفاه واتساق" if ok else
+                          "المخرج الأول لا يُنشر بلا مراجعة "
+                          "الأيدي والوجوه ومطابقة الشفاه "
+                          "واتساق الشخصيات بين المشاهد")}
+
+
+def film_rights_gate(tool="", free_limits_known=None,
+                     visible_watermark=None,
+                     commercial_rights=None,
+                     voice="omar_original"):
+    """حقوق أي أداة فيلم قبل خط الربح؛ المجهول «لم أتحقق»."""
+    known = free_limits_known is True
+    clean = visible_watermark is False
+    commercial = commercial_rights is True
+    voice_ok = voice == "omar_original"
+    ok = bool(_clean_text(tool)) and known and clean \
+        and commercial and voice_ok
+    return {"ok": bool(ok), "tool": _clean_text(tool),
+            "unverified": not (known and commercial),
+            "detail_ar": ("أداة بحدود مجانية وحقوق تجارية "
+                          "موثقة وبلا علامة مرئية وصوت عمر "
+                          "الأصلي" if ok else
+                          "حدود مجانية أو حقوق تجارية غير "
+                          "موثقة «لم أتحقق» أو علامة مرئية أو "
+                          "صوت مولّد بديل عن عمر — لا يدخل "
+                          "خط الربح؛ كريدت مجاني مشروع فقط "
+                          "وبلا علامة مخفية الإزالة")}
+
+
 def plan_cinematic_animation(cfg=None, title="", slot="evening",
                              segments=None, scene_plan=None,
                              duration=None, clip_paths=None,
@@ -703,6 +778,13 @@ def plan_cinematic_animation(cfg=None, title="", slot="evening",
         "allocation": alloc,
         "assembly": manifest,
         "qc": qc_gate(manifest=manifest),
+        "sentence_film": {
+            "trial_first": "15-30s_before_full",
+            "scenes_independent": True,
+            "first_output_never_published_unreviewed": True,
+            "rights_before_monetized_line": True,
+            "voice": "omar_original_only",
+        },
         "prompt_pack": [
             {"shot_id": shot["shot_id"], "beat": shot["beat"],
              "prompt_en": shot["prompt_en"],

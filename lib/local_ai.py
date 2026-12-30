@@ -1026,13 +1026,118 @@ def cloud_fallback_gate(paid=False, amount_approved=False,
     return {"ok": not problems, "paid": paid is True,
             "problems": problems}
 
+# --- تحسين 2026-12-30 من منشور Edge0 ---
+# سبب الجديد: ادعاء «35B في 1-2.5GB على 4 منصات» يخلط
+# المعاملات الكلية بالنشطة وبصمة القرص بذاكرة العملية
+# وطبقة التطبيقات بالمنصة المدعومة فعلًا — بوابات 29 ديسمبر
+# لا تفك هذا الخلط. لا وحدة منفصلة ولا قديم يُزال.
+def streaming_moe_claim_gate(total_params_b, active_params_b,
+                             checkpoint_gb, ram_peak_gb,
+                             process_gb=None, disk_free_gb=None,
+                             ram_gb=None, preview=False,
+                             arabic_measured=False):
+    """ادعاء MoE متدفق: أربعة أرقام منفصلة لا رقم عنوان.
+
+    الكلية للجودة والنشطة للسرعة، وبصمة القرص للتنزيل
+    وذروة الذاكرة للتشغيل وذاكرة العملية للحكم الفعلي —
+    غياب أيٍّ منها «لم أتحقق» لا صفرًا، والمعاينة لا إنتاج.
+    """
+    problems, warnings = [], []
+    for label, value in (("المعاملات الكلية", total_params_b),
+                         ("المعاملات النشطة", active_params_b),
+                         ("بصمة القرص", checkpoint_gb),
+                         ("ذروة الذاكرة", ram_peak_gb)):
+        if not _finite_number(value) or value <= 0:
+            problems.append("%s غير معلنة — ادعاء العنوان "
+                            "وحده «لم أتحقق»" % label)
+    if (_finite_number(total_params_b)
+            and _finite_number(active_params_b)
+            and active_params_b > total_params_b):
+        problems.append("النشطة أكبر من الكلية — أرقام مخلوطة")
+    if process_gb is None:
+        warnings.append(
+            "ذاكرة العملية الكلية غير معلنة — ذروة المخصص "
+            "ليست ما يحمله الجهاز فعليًا")
+    elif not _finite_number(process_gb) or process_gb <= 0:
+        problems.append("ذاكرة عملية غير صالحة فشل مغلق")
+    elif _finite_number(ram_gb) and process_gb > ram_gb * 0.6:
+        problems.append(
+            "ذاكرة العملية %.1fGB فوق 60%% من RAM %.1fGB — "
+            "لا يصلح خطًا يوميًا" % (process_gb, ram_gb))
+    if (_finite_number(checkpoint_gb)
+            and _finite_number(disk_free_gb)
+            and disk_free_gb < checkpoint_gb + 2):
+        problems.append(
+            "قرص حر %.1fGB لا يكفي بصمة %.1fGB + هامش 2GB "
+            "مهما صغرت الذاكرة" % (disk_free_gb, checkpoint_gb))
+    if preview is True:
+        warnings.append("إصدار معاينة — تجربة لا اعتماد إنتاج")
+    elif type(preview) is not bool:
+        problems.append("علم معاينة غير صريح فشل مغلق")
+    if arabic_measured is not True:
+        warnings.append(
+            "جودة العربية وسرعتها على عتادنا غير مقاستين — "
+            "أرقام المنصة الغريبة لا تنتقل")
+    return {"ok": not problems, "problems": problems,
+            "warnings": warnings,
+            "download": DOWNLOAD_DECISION}
+
+
+def platform_support_gate(claimed=(), supported=(),
+                          our_platform=None,
+                          license_per_tier=False,
+                          signed_release=False):
+    """منصة مدعاة ليست منصة مدعومة، وترخيص فئة لا يعمم.
+
+    طبقة تطبيقات مفتوحة لأربع منصات لا تعني محركًا يعمل
+    عليها كلها؛ الحكم على منصتنا في قائمة الدعم الرسمية،
+    وترخيص كل فئة نموذج يُقرأ وحده قبل أي استخدام تجاري.
+    """
+    problems, warnings = [], []
+    for label, value in (("المدعاة", claimed),
+                         ("المدعومة", supported)):
+        if not isinstance(value, (list, tuple)):
+            problems.append("قائمة المنصات %s ليست قائمة "
+                            "صريحة" % label)
+    claimed = tuple(str(c).strip().lower() for c in claimed) \
+        if isinstance(claimed, (list, tuple)) else ()
+    supported = tuple(str(s).strip().lower() for s in supported) \
+        if isinstance(supported, (list, tuple)) else ()
+    extra = [c for c in claimed if c not in supported]
+    if extra:
+        warnings.append(
+            "منصات مدعاة بلا دعم رسمي موثق: %s — طبقة "
+            "تطبيقات لا محرك يعمل" % ", ".join(extra))
+    if not isinstance(our_platform, str) \
+            or not our_platform.strip():
+        problems.append("منصتنا غير مسماة — لا حكم بلا عتاد")
+    elif our_platform.strip().lower() not in supported:
+        problems.append(
+            "منصتنا %s ليست في الدعم الرسمي %s — لا تنزيل "
+            "ولا بناء خط عليها" % (our_platform,
+                                   ", ".join(supported) or "∅"))
+    if license_per_tier is not True:
+        problems.append(
+            "ترخيص فئة النموذج نفسها غير مقروء — ترخيص "
+            "المستودع أو فئة أخرى لا يعمم تجاريًا")
+    if signed_release is not True:
+        warnings.append(
+            "إصدار غير موقّع/خارج المتجر — مصدر رسمي وبصمة "
+            "وفحص صلاحيات قبل أي تثبيت")
+    return {"ok": not problems, "problems": problems,
+            "warnings": warnings,
+            "install": DOWNLOAD_DECISION}
+
+
 def plan_local_ai_patterns(cfg=None):
     """ملخص يومي: بوابات الإعداد المحلي على وقائع المنشور."""
     return {
         "patterns": ["setup_wizard_gate",
                      "component_download_gate",
                      "small_model_gate", "installer_trust_gate",
-                     "cloud_fallback_gate"],
+                     "cloud_fallback_gate",
+                     "streaming_moe_claim_gate",
+                     "platform_support_gate"],
         "gates": [
             setup_wizard_gate(("engine", "media"), True),
             component_download_gate(
@@ -1040,12 +1145,19 @@ def plan_local_ai_patterns(cfg=None):
             small_model_gate(1.7, "chat", False),
             installer_trust_gate(False, True, False, False),
             cloud_fallback_gate(True, False, False),
+            streaming_moe_claim_gate(
+                35, 3, 23, 2.9, None, None, 7.8, True, False),
+            platform_support_gate(
+                ("ios", "macos", "android", "windows"),
+                ("macos",), "linux", False, False),
         ],
         "rejected": ["تثبيت Locally Uncensored أو تنزيل نماذجه "
                      "تلقائيًا", "نموذج صغير لخط النشر",
                      "تجاوز تحذير مثبّت غير موقّع بلا بصمة",
                      "سحابة مدفوعة بلا موافقة مبلغ",
-                     "«غير مقيّد» غرضًا أو رخصة"],
+                     "«غير مقيّد» غرضًا أو رخصة",
+                     "تنزيل بصمة 23GB لادعاء ذاكرة 2.5GB",
+                     "بناء خط على منصة غير مدعومة رسميًا"],
         "paid": False, "network": False,
         "detail_ar": (
             "أنماط ذكاء محلي: إعداد مرتب بعتاد مقروء وتنزيل "

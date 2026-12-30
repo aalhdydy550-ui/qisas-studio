@@ -293,7 +293,7 @@ class LocallyUncensoredPost20261229Test(unittest.TestCase):
         plan = la.plan_local_ai_patterns()
         self.assertFalse(plan["paid"])
         self.assertFalse(plan["network"])
-        self.assertEqual(len(plan["gates"]), 5)
+        self.assertEqual(len(plan["gates"]), 7)  # 5 بوابات 29 ديسمبر + بوابتا Edge0 30 ديسمبر
         self.assertIn("detail_ar", plan)
 
 
@@ -356,3 +356,48 @@ class GateHardening20261229Test(unittest.TestCase):
             "x", nan, 20, True, True)["ok"])
         self.assertFalse(la.setup_wizard_gate(
             "engine", True)["ok"])
+
+
+class Edge0Post20261230Test(unittest.TestCase):
+    def test_streaming_claim_four_numbers(self):
+        gate = la.streaming_moe_claim_gate(
+            35, 3, 23, 2.9, None, None, 7.8, True, False)
+        self.assertTrue(gate["ok"])
+        self.assertTrue(any("العملية" in w
+                            for w in gate["warnings"]))
+        self.assertTrue(any("معاينة" in w
+                            for w in gate["warnings"]))
+
+    def test_streaming_claim_rejects_mixed(self):
+        self.assertFalse(la.streaming_moe_claim_gate(
+            3, 35, 23, 2.9)["ok"])
+        self.assertFalse(la.streaming_moe_claim_gate(
+            35, 3, None, 2.5)["ok"])
+        self.assertFalse(la.streaming_moe_claim_gate(
+            35, 3, 23, 2.9, 6.4, None, 7.8)["ok"])
+        self.assertFalse(la.streaming_moe_claim_gate(
+            35, 3, 23, 2.9, None, 20, 7.8)["ok"])
+        self.assertFalse(la.streaming_moe_claim_gate(
+            35, 3, 23, 2.9, None, None, None,
+            "false")["ok"])
+
+    def test_platform_claim_vs_support(self):
+        gate = la.platform_support_gate(
+            ("ios", "macos", "android", "windows"),
+            ("macos",), "linux", False, False)
+        self.assertFalse(gate["ok"])
+        self.assertTrue(any("مدعاة" in w
+                            for w in gate["warnings"]))
+        ok = la.platform_support_gate(
+            ("macos",), ("macos",), "macos", True, True)
+        self.assertTrue(ok["ok"])
+        self.assertFalse(la.platform_support_gate(
+            "macos", ("macos",), "macos", True)["ok"])
+
+    def test_plan_includes_edge0_gates(self):
+        plan = la.plan_local_ai_patterns()
+        self.assertIn("streaming_moe_claim_gate",
+                      plan["patterns"])
+        self.assertIn("platform_support_gate",
+                      plan["patterns"])
+        self.assertFalse(plan["gates"][-1]["ok"])

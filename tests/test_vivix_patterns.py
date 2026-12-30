@@ -82,6 +82,48 @@ class AudioJobTest(unittest.TestCase):
         self.assertFalse(vp.job_next_action("???")["ok"])
 
 
+class UnlimitedTest(unittest.TestCase):
+    def test_screenshot_unlimited_unverified(self):
+        r = vp.unlimited_claim_gate(screenshot_only=True,
+                                    days_left=22)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["reason"],
+                         "unlimited_unverified")
+
+    def test_seller_pm_rejected(self):
+        r = vp.unlimited_claim_gate(seller_pm_only=True)
+        self.assertFalse(r["ok"])
+
+    def test_official_priced_ok(self):
+        r = vp.unlimited_claim_gate(
+            official_source=True, price_known=True,
+            days_left=22)
+        self.assertTrue(r["ok"])
+
+
+class EpisodeIngredientsTest(unittest.TestCase):
+    def test_episode_clips_and_unknown_gen_time(self):
+        r = vp.episode_clip_plan(60)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["clips"], 4)
+        self.assertIsNone(r["gen_minutes_total"])
+        self.assertIn("لم أتحقق", r["warning_ar"])
+
+    def test_episode_gen_time_measured(self):
+        r = vp.episode_clip_plan(55, gen_minutes_per_clip=2)
+        self.assertEqual(r["clips"], 4)
+        self.assertEqual(r["gen_minutes_total"], 8)
+
+    def test_ingredient_rights_required(self):
+        bad = vp.ingredients_gate(
+            [{"role": "وجه", "subject": "البطل"}])
+        self.assertFalse(bad["ok"])
+        ok = vp.ingredients_gate(
+            [{"role": "وجه", "subject": "البطل",
+              "rights": True}])
+        self.assertTrue(ok["ok"])
+
+
 class PlanTest(unittest.TestCase):
     def test_plan_shape(self):
         p = vp.plan_vivix_patterns()

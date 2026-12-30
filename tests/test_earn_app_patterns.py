@@ -98,5 +98,51 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(p["network"])
 
 
+class SponsorGateTest(unittest.TestCase):
+    def test_fit_offer_ok(self):
+        r = e.sponsor_offer_gate(True, True, True, True,
+                                 "media_buyer")
+        self.assertTrue(r["ok"])
+
+    def test_values_misfit_say_no(self):
+        r = e.sponsor_offer_gate(False, True, True, True,
+                                 "inbound")
+        self.assertIn("values_misfit_say_no", r["issues"])
+
+    def test_disclosure_and_terms_required(self):
+        r = e.sponsor_offer_gate(True, False, False, False,
+                                 "unknown")
+        self.assertEqual(len(r["issues"]), 4)
+
+
+class GiveFirstTest(unittest.TestCase):
+    def test_specific_short_ask_ok(self):
+        self.assertTrue(
+            e.give_first_ask_gate(True, True, 10, True)["ok"])
+
+    def test_vague_long_ask_rejected(self):
+        r = e.give_first_ask_gate(False, False, 60, False)
+        self.assertEqual(len(r["issues"]), 4)
+
+
+class MediocreGateTest(unittest.TestCase):
+    def test_excellent_kept(self):
+        self.assertEqual(e.mediocre_keep_gate(9)["action"],
+                         "keep")
+
+    def test_mediocre_help_once_then_stop(self):
+        self.assertEqual(
+            e.mediocre_keep_gate(8)["action"],
+            "help_or_move_once")
+        self.assertEqual(
+            e.mediocre_keep_gate(7, True, True)["action"],
+            "stop_after_help")
+
+    def test_unavailable_not_zero(self):
+        self.assertEqual(
+            e.mediocre_keep_gate(None)["action"],
+            "unavailable")
+
+
 if __name__ == "__main__":
     unittest.main()
