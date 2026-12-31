@@ -388,6 +388,30 @@ class TestAuditFixes20261229(unittest.TestCase):
             [dict(rows[0], checked_at=None)], now="2027-01-05")
         self.assertEqual(undated["slots"][0]["status"],
                          "unresolved")
+        # حاجز دائم 31 ديسمبر 2026: صفوف النشر الفعلية
+        # كتبت reason="scheduled_ready" بلا status فحُسب
+        # منشوران مجدولان منشوران فائتين، وlate_check بلا
+        # حاجب (يوتيوب نُشر فعلًا) حُسب فائتًا لفوات
+        # تاريخه؛ التجهيز بالسبب الصريح وlate_check بلا
+        # حاجب unresolved، وبحاجب يبقى missed.
+        for row, expected in (
+                ({"slot": "fb am", "planned": "09:00",
+                  "actual": None, "reason": "scheduled_ready",
+                  "checked_at": "2026-12-30 08:26:00"},
+                 "unresolved"),
+                ({"slot": "yt", "planned": "21:01",
+                  "actual": None, "status": "late_check",
+                  "blockers": [], "minutes_until": 40,
+                  "checked_at": "2026-12-30 20:20:03",
+                  "reason": "فحص متأخر"}, "unresolved"),
+                ({"slot": "yt blocked", "planned": "21:01",
+                  "actual": None, "status": "late_check",
+                  "blockers": ["pack_incomplete"],
+                  "checked_at": "2026-12-30 20:20:03",
+                  "reason": "حزمة ناقصة"}, "missed")):
+            held = si.publish_lateness([row], now="2026-12-31")
+            self.assertEqual(held["slots"][0]["status"],
+                             expected, row["slot"])
 
     def test_candidate_cap_applies_after_dedupe_and_known(self):
         known_item = candidate(title="معروف")

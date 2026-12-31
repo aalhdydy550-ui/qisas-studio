@@ -380,6 +380,14 @@ def publish_lateness(slots=None,
     مخترع ولا في-الموعد مخترع، وآخر حالة فشل معروف
     (not_created/long_uncovered/not_ready بلا تجهيز
     لاحق) بعد فوات التاريخ = missed مقاس.
+    31 ديسمبر 2026: صفوف النشر الفعلية كتبت التجهيز في
+    reason=\"scheduled_ready\" بلا status فحُسب منشوران
+    مجدولان منشوران فائتين، وصف late_check (فحص متأخر
+    بحزمة جاهزة وبلا حاجب، يوتيوب نُشر فعلًا) حُسب
+    فائتًا لمجرد فوات تاريخه — أُزيل الحكمان: التجهيز
+    يُقرأ من reason الصريح أيضًا، وlate_check بلا
+    حاجب فحص ما قبل موعد نتيجته غير مسجلة unresolved
+    لا فشل معروف؛ late_check بحاجب يبقى missed.
     """
     threshold = _integer(threshold_minutes, "threshold", 0)
     if threshold is None:
@@ -436,7 +444,13 @@ def publish_lateness(slots=None,
 
         def _is_prepared(row):
             status = str(row.get("status") or "")
+            # 31 ديسمبر 2026: صفوف النشر الفعلية كتبت
+            # التجهيز في reason بلا status (scheduled_ready)
+            # فحُسب المنشور المجدول فائتًا؛ السبب الصريح
+            # المطابق تجهيز كالحالة.
             return (status in ("ready", "scheduled")
+                    or str(row.get("reason") or "").strip()
+                    in ("scheduled_ready", "scheduled")
                     or status.startswith("guard_ok")
                     or _is_correction(row))
 
@@ -470,6 +484,14 @@ def publish_lateness(slots=None,
                 max(dates) < _today_cairo(now)
             status = ("skipped" if skipped else
                       "unresolved" if prepared_last else
+                      # late_check بلا حاجب فحص متأخر بحزمة
+                      # جاهزة لا فشل معروف (31 ديسمبر 2026:
+                      # يوتيوب نُشر فعلًا وحُسب فائتًا).
+                      "unresolved" if (
+                          str(items[-1].get("status") or "")
+                          == "late_check"
+                          and not items[-1].get("blockers"))
+                      else
                       "missed" if date_passed else
                       "unresolved" if pre_slot_only else "missed")
             delay = None
