@@ -918,6 +918,14 @@ def plan_daily(cfg, slot, video=None, moral="", question="",
             "صيغة المعضلة المحذوفة «اكتب 1 أو 2» حاضرة في "
             "أحد أسطح النشر — التنفيذ سيحجب النشر؛ أزلها من "
             "العنوان/العبرة قبل أي إنتاج")
+    # تدقيق عنوان يوتيوب بدليل القناة (1 يناير 2027):
+    # تحذير في الخطة قبل الإنتاج، لا حجب نشر — الارتباط
+    # لا يثبت سببية والاحتفاظ/مصادر الزيارات غير متاحة.
+    for _yt_issue in publish.youtube_title_audit(title):
+        warnings.append(
+            "عنوان يوتيوب: %s — أعد صياغته ضربتين بثمن/زمن "
+            "ملموس منفصلًا عن الهوك المنطوق (بوابة الاسمين "
+            "≤7 كلمات كما هي)" % _yt_issue)
     planned_video = None
     if video:
         planned_video = os.path.abspath(os.path.expanduser(video))
@@ -2536,6 +2544,21 @@ def _execute_daily_inner(cfg, plan, produce_fn, check_fn, thumbnail_fn,
                          "والنشر لا يتوقف" % e}
     print("   %s"
           % result["steps"]["dialect_video_platform_patterns"]
+          ["detail_ar"])
+    # أنماط فيديو واي (1 يناير 2027، بند 113):
+    # موصولة بلا أمر جديد، وفشلها لا يعطّل النشر.
+    try:
+        from lib import video_way_patterns as _vway
+        result["steps"]["video_way_patterns"] = (
+            _vway.plan_video_way_patterns(cfg=cfg))
+    except Exception as e:
+        result["steps"]["video_way_patterns"] = {
+            "paid": False, "network": False,
+            "reason": "video_way_patterns_error",
+            "detail_ar": "تعذّرت خطة فيديو واي (%s) "
+                         "والنشر لا يتوقف" % e}
+    print("   %s"
+          % result["steps"]["video_way_patterns"]
           ["detail_ar"])
     # اختيار تلقائي للمهارات/المشروعات + بوابة تقييم قبل
     # النشر (2026-12-24، أمر المستخدم): يختار بنفسه من الجرد

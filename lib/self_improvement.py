@@ -388,6 +388,13 @@ def publish_lateness(slots=None,
     يُقرأ من reason الصريح أيضًا، وlate_check بلا
     حاجب فحص ما قبل موعد نتيجته غير مسجلة unresolved
     لا فشل معروف؛ late_check بحاجب يبقى missed.
+    1 يناير 2027: صف not_created_* المسجل قبل موعده
+    (بهلول 29 ديسمبر 14:55 نُشر 16:52، وعم سيد 31
+    ديسمبر 18:17 نُشر 22:26) حالة وسيطة لا نتيجة
+    نهائية، فحُسب منشوران متأخران فائتين — أُزيل حكم
+    «not_created قبل الموعد = missed»؛ الجديد unresolved
+    حتى صف نهائي/actual، وnot_created عند الموعد أو
+    بعده يبقى missed مقاسًا.
     """
     threshold = _integer(threshold_minutes, "threshold", 0)
     if threshold is None:
@@ -464,6 +471,22 @@ def publish_lateness(slots=None,
         # نتيجة غير مسجلة، وفشل معروف أخير فوات مقاس
         # (30 ديسمبر 2026، سبب الجديد في docstring).
         prepared_last = _is_prepared(items[-1])
+        # not_created قبل الموعد حالة وسيطة قد تنقلب نشرًا
+        # متأخرًا (1 يناير 2027، سبب الجديد في docstring).
+        last = items[-1]
+        last_minutes = _integer(last.get("minutes_until"),
+                                "minutes_until")
+        checked = re.search(r"(\d{1,2}:\d{2})",
+                            str(last.get("checked_at") or ""))
+        checked_minutes = (_minutes_of_day(checked.group(1))
+                           if checked else None)
+        pre_slot_not_created = (
+            str(last.get("status") or "").startswith(
+                "not_created")
+            and (last_minutes > 0 if last_minutes is not None
+                 else checked_minutes is not None
+                 and planned is not None
+                 and checked_minutes < planned))
         if planned is None or (
                 actual_raw is not None and actual is None):
             status, delay = "unknown", None
@@ -491,6 +514,8 @@ def publish_lateness(slots=None,
                           str(items[-1].get("status") or "")
                           == "late_check"
                           and not items[-1].get("blockers"))
+                      else
+                      "unresolved" if pre_slot_not_created
                       else
                       "missed" if date_passed else
                       "unresolved" if pre_slot_only else "missed")

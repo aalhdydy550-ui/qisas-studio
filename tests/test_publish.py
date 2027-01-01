@@ -48,6 +48,20 @@ class TestCaption(unittest.TestCase):
         with self.assertRaises(publish.PublishError):
             publish.build_youtube_title("")
 
+    def test_youtube_title_audit_evidence_based(self):
+        # فائز القناة الفعلي: ضربتان وثمن/زمن ملموس = نظيف
+        self.assertEqual(publish.youtube_title_audit(
+            "طالب الخليفة بتلاتة دنانير من عشرين سنة "
+            "فأعطاه تلاتمائة! | قصة حقيقية"), [])
+        self.assertEqual(publish.youtube_title_audit(
+            "رجع بعد تلات سنين... والباب اتفتح 3 الفجر!"), [])
+        # خاسر فعلي مجرد قصير = العيوب الثلاثة
+        issues = publish.youtube_title_audit("حسن الظن | قصة حقيقية")
+        self.assertEqual(len(issues), 3)
+        # سؤال قصير بلا ملموس ولا ضربة ثانية يُعلَّم
+        issues = publish.youtube_title_audit("مظروف بني واسم ست تانية؟")
+        self.assertGreaterEqual(len(issues), 2)
+
 
 class TestFacebookCommand(unittest.TestCase):
     def test_argv_is_reel_with_single_mp4(self):

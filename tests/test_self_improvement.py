@@ -372,8 +372,13 @@ class TestAuditFixes20261229(unittest.TestCase):
                 ("ready", "unresolved"),
                 ("guard_ok_session_unavailable",
                  "unresolved"),
+                # 1 يناير 2027: not_created قبل الموعد
+                # (minutes_until=43) حالة وسيطة unresolved
+                # لا فائت؛ أُزيل توقع missed القديم لأن
+                # بهلول وعم سيد نُشرا متأخرين بعد صفّين
+                # كهذا.
                 ("not_created_approval_card_timed_out",
-                 "missed"),
+                 "unresolved"),
                 ("long_uncovered", "missed")):
             held = si.publish_lateness(
                 [dict(rows[0], status=status)],
@@ -410,6 +415,38 @@ class TestAuditFixes20261229(unittest.TestCase):
                   "checked_at": "2026-12-30 20:20:03",
                   "reason": "حزمة ناقصة"}, "missed")):
             held = si.publish_lateness([row], now="2026-12-31")
+            self.assertEqual(held["slots"][0]["status"],
+                             expected, row["slot"])
+        # حاجز دائم 1 يناير 2027: not_created قبل الموعد
+        # unresolved، وعند الموعد/بعده missed (4 حالات).
+        for row, expected in (
+                ({"slot": "fb eve", "planned": "20:30",
+                  "actual": None,
+                  "status":
+                      "not_created_approval_card_pending",
+                  "minutes_until": 132,
+                  "checked_at": "2026-12-31 18:17:00",
+                  "reason": "card pending"}, "unresolved"),
+                ({"slot": "fb top", "planned": "15:00",
+                  "actual": None,
+                  "status":
+                      "not_created_approval_card_timed_out",
+                  "minutes_until": -4,
+                  "checked_at": "2026-12-30 15:04:00",
+                  "reason": "card timed out"}, "missed"),
+                ({"slot": "fb am late", "planned": "09:00",
+                  "actual": None,
+                  "status":
+                      "not_created_approval_card_timed_out",
+                  "checked_at": "2026-12-31 09:49:00",
+                  "reason": "checked after"}, "missed"),
+                ({"slot": "fb am early", "planned": "09:00",
+                  "actual": None,
+                  "status":
+                      "not_created_approval_card_timed_out",
+                  "checked_at": "2026-12-31 08:28:00",
+                  "reason": "checked before"}, "unresolved")):
+            held = si.publish_lateness([row], now="2027-01-01")
             self.assertEqual(held["slots"][0]["status"],
                              expected, row["slot"])
 
